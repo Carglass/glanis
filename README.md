@@ -2,4 +2,7 @@
 
 # Glanis
 
-Created in [T3 Code](https://t3.codes).
+An open-source, decentralized, patient-centered Electronic Health Record (EHR) system with modern clinical UX.
+
+- [Vision & Founding Intent](docs/vision.md)
+- [Documentation & ADRs](docs/README.md)
