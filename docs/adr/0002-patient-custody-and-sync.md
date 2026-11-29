@@ -30,23 +30,28 @@ Later phases add reconciliation across sources and node-to-node exchange. Record
 | Data | Authoritative copy | Replicas |
 | ---- | ------------------ | -------- |
 | Clinical record authored by organization O | O's node | Patient device, and organizations it is shared with (as a *received* record) |
-| Consent grants, revocations, discovery settings, patient restrictions | Patient device (signed by the patient) | Mirrored to the organizations they concern, so those organizations can enforce them |
+| Consent grants, revocations, discovery settings | Patient device (signed by the patient) | Mirrored to the organizations they concern, so those organizations can enforce them |
+| Patient restrictions on a record | Patient device (signed by the patient) | Mirrored **only** to organizations that already hold that record. Organizations that don't hold it never learn it exists. Before a record's first delivery, the patient app enforces the restriction itself |
 | Audit events | The node where the access happened | Access events about a patient are pushed to that patient's device |
 
 The patient device holds a **replica of clinical records but can never edit them**. Patients can't change or delete clinical records (principle 4, authorship). They can add two kinds of patient-authored data. Both are kept separate from clinical content and never change its hash or signature:
 
 - **Annotations:** notes the patient adds to a record.
-- **Restrictions:** extra sensitivity labels, or a per-record `patient-restricted` exclusion ([ADR-0004](./0004-category-taxonomy.md) §3).
+- **Restrictions:** extra sensitivity labels, or a per-record `patient-restricted` exclusion ([ADR-0004](./0004-category-taxonomy.md) §4).
 
 ### 2. Records: immutable, versioned, signed
 
 - **Two IDs per record:** a **record ID** names the logical record, globally unique and not specific to one node. A **version ID** names each version of it. Versions are never updated in place. A correction creates a new version that points to the previous one.
-- **Statuses:** a version can be `current`, `amended` (superseded) or `entered-in-error`. The default clinical and patient views show only the current, valid version. Superseded content stays available in a clearly marked history.
-- **Wrong-patient corrections:** when a record was filed against the wrong patient, it is marked `retracted-wrong-patient`. A purge event is sent to that patient's device, and the node keeps its internal audit trail of the error.
+- **Statuses are derived, never written into a signed version:**
+  - `amended` means a newer signed version exists that points to this one.
+  - `entered-in-error` and `retracted-wrong-patient` are **separate status assertions**, signed by the organization, that refer to a version ID.
+  - The default clinical and patient views show only the current, valid version. Superseded content stays in a clearly marked history.
+- **Wrong-patient corrections:** a `retracted-wrong-patient` assertion purges the record from the wrong patient's device and from every organization it was shared with. The authoring node keeps its internal audit trail of the error.
 - **Drafts:** a record is mutable while it is a **draft**. It becomes immutable and enters the patient's feed only when the clinician **signs it off**.
 - **Provenance from day one:** every version carries:
   - record ID and version ID, plus a link to the previous version;
   - the originating node and organization;
+  - the **subject**: the authoring organization's pseudonymous identifier for the patient (§6);
   - the author (clinician account and role);
   - authored-at and signed-off-at timestamps;
   - its category and clinician-set sensitivity labels ([ADR-0004](./0004-category-taxonomy.md));
@@ -58,8 +63,8 @@ The patient device holds a **replica of clinical records but can never edit them
 ### 3. Sync: per-patient change feed, node → device
 
 - **Feed contents:** each organization keeps an **append-only change feed** per linked patient, containing:
-  - signed-off record versions and label assertions;
-  - status changes, including retractions;
+  - signed-off record versions;
+  - label assertions and status assertions, including retractions;
   - incoming **access requests**;
   - acknowledgements of consent changes;
   - **access audit events**;
@@ -85,12 +90,24 @@ The patient device holds a **replica of clinical records but can never edit them
 
   Individual grant evaluations are not logged one by one.
 - **What the patient sees:** access events about a patient go into that patient's feed. Sync pulls stay on the node for security forensics.
-- **Witnessing:** each feed batch carries the current chain-head hash. The patient's device therefore acts as an outside witness, which makes it detectable if the node operator rewrites the log.
+- **Witnessing:** each feed batch carries a **checkpoint signed by the organization**: the sequence number, chain-head hash and timestamp. The patient's device keeps these checkpoints as evidence. If the operator rewrites the log, an auditor with access to the full log can detect it by comparing against the checkpoints. The device can't detect a rewrite by itself, and no checkpoint can reveal an access the node never logged. Consistency proofs the patient's app can check directly are a follow-up.
 - **Break-glass:** break-glass access (principle 5) will add its justification to this same mechanism, so it won't need a separate log.
 
 ### 6. Patient identifiers are per organization
 
-There is **no global patient identifier**. When a patient links to an organization, the link creates a **pseudonymous identifier for that organization**, bound to a device key. The patient app keeps the mapping between these identifiers. A record shared with another organization is bound to the receiving organization's identifier through the patient-signed grant, so two organizations can't match a patient without the patient's consent.
+There is **no global patient identifier**:
+
+- **Pseudonymous subject per organization:** each organization gives the patient a pseudonymous **subject** identifier when it registers them. This can happen before the patient links their app, so records written earlier already carry the subject.
+- **Link statement:** when the patient links, the app creates a **patient key specific to that organization**. Keys are never reused across organizations, so a key can't become a global identifier. The organization signs a link statement: "subject X at organization O is bound to key K_O".
+- **Mapping:** the patient app keeps the mapping between subjects and keys for all its organizations.
+- **Binding when sharing:** when the app delivers organization A's record to organization B, it sends three things together:
+  - the record, signed by A, with subject X;
+  - A's link statement binding X to K_A;
+  - a **delivery binding**, signed with both K_A and K_B, stating that X at A and the patient's identity at B are the same person.
+
+  B verifies the whole chain, and checks that the grant is signed with K_B. B learns that A has a pseudonym for this patient only because the patient consented to the share. Unless the patient consents, two organizations can't match a patient.
+
+This ADR fixes the requirement. The proof format and its cryptography belong to the identity and linking ADR.
 
 ## Alternatives Considered
 
@@ -105,7 +122,7 @@ There is **no global patient identifier**. When a patient links to an organizati
 ### Positive
 - The patient's copy covers every linked organization and doesn't depend on any one clinic staying reachable.
 - Signatures, immutability and provenance make authorship checkable, verification at share time possible, and later reconciliation tractable.
-- The audit trail exists before break-glass does and has an outside witness.
+- The audit trail exists before break-glass does. Patients keep signed checkpoints of it as evidence.
 
 ### Trade-offs & Risks
 - **Device loss.** Grants and restrictions that were already acknowledged survive on the organizations' nodes, and each organization can resend its own records. Changes still pending, patient annotations, and records from organizations that no longer exist are lost unless there is a backup the patient controls. This ADR doesn't solve it.

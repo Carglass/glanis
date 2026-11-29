@@ -26,7 +26,7 @@ Some information is sensitive whatever its clinical category: a mental health di
 - **Category (exactly one per record):** *what kind of clinical information* this is. It drives discovery, grants and how the clinician UI groups records.
 - **Sensitivity labels (zero or more per record):** *why the record needs extra protection*. They drive what is hidden from discovery by default, and the explicit opt-in a grant needs to include them.
 
-No category is sensitive in itself. Sensitivity is carried only by labels, so the two axes stay independent.
+No category is sensitive in itself. Sensitivity is carried only by labels, so the two axes stay independent. Separately, each category has a `discoverableByDefault` flag. It is `false` only for `encounters` (§4), because free text can contain anything. The flag controls only the default discovery setting, not grant evaluation.
 
 ### 2. Records and encounters
 
@@ -60,10 +60,15 @@ A record is one categorized clinical entry: a diagnosis, a prescription, a resul
 `mental-health`, `sexual-reproductive-health`, `hiv-sti`, `substance-use`, `genetic`, `violence-abuse`, and the per-record exclusion `patient-restricted`, which only the patient can apply.
 
 - **Clinician labels** are set at sign-off, with suggestions based on codes (for example, a psychiatric diagnosis code suggests `mental-health`). `pregnancy` records get `sexual-reproductive-health` automatically. A label that was missed can be added later through a signed label assertion that doesn't amend the record ([ADR-0002](./0002-patient-custody-and-sync.md) §2).
-- **Patient restrictions** are a separate overlay that the patient controls and signs. They add labels, or exclude a record entirely with `patient-restricted`. They never change the clinical record, and they are mirrored to organizations like other consent data. A patient can't remove a label a clinician set.
-- **Enforcement** uses the union of clinician labels and patient restrictions, in discovery, in grant evaluation and when records are ingested ([ADR-0003](./0003-consent-discovery-and-grants.md) §5–6).
-- **Free-text `encounters` notes are hidden from discovery by default**, and they are only shared when the patient selects them explicitly. Free text can contain anything, and the default must be set before any grants exist.
-- **Category-level discovery rule:** a category is left out of the discovery manifest by default when every record the patient has in it carries a label or a restriction. Otherwise the category appears, and only its unlabeled records are covered by an ordinary grant.
+- **Patient restrictions** are a separate overlay that the patient controls and signs. They add labels, or exclude a record entirely with `patient-restricted`. They never change the clinical record. They are mirrored only to organizations that already hold the record ([ADR-0002](./0002-patient-custody-and-sync.md) §1). A patient can't remove a label a clinician set.
+- **Enforcement** uses the union of clinician labels and patient restrictions:
+  - the patient app applies all of them before a record's first delivery;
+  - the receiving node applies clinician labels when records arrive, plus any restrictions mirrored to it ([ADR-0003](./0003-consent-discovery-and-grants.md) §5–6).
+- **Default discovery rule:** a category is left out of the discovery manifest by default when either of these is true:
+  - its `discoverableByDefault` flag is `false`, which is the case for `encounters`;
+  - every record the patient holds in it carries a label or a restriction.
+
+  Otherwise the category appears, and only its unlabeled, unrestricted records are covered by an ordinary grant. The patient must select `encounters` themselves before it is included in a grant ([ADR-0003](./0003-consent-discovery-and-grants.md) §5).
 
 ### 5. Versioning and governance
 
