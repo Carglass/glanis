@@ -43,11 +43,11 @@ The patient device holds a **replica of clinical records but can never edit them
 
 - **Two IDs per record:** a **record ID** names the logical record, globally unique and not specific to one node. A **version ID** names each version of it. Versions are never updated in place. A correction creates a new version that points to the previous one.
 - **Statuses are derived, never written into a signed version:**
-  - `amended` means a newer signed version exists that points to this one. The authoring organization also signs a **supersession assertion** for the old version. It names only the old version and reveals none of the new content, so organizations that may not receive the new version still learn the old one is out of date.
-  - `entered-in-error` and `retracted-wrong-patient` are **separate status assertions**, signed by the organization, that refer to a version ID.
+  - `amended` is derived either from a newer signed version that points to this one or from a supersession assertion. The authoring organization also signs a **supersession assertion** for the old version. It names only the old version and reveals none of the new content, so organizations that may not receive the new version still learn the old one is out of date.
+  - `entered-in-error` and `retracted-wrong-patient` are **separate status assertions**, signed by the organization. `entered-in-error` refers to a version ID. `retracted-wrong-patient` refers to the **record ID**.
   - The default clinical and patient views show only the current, valid version. Superseded content stays in a clearly marked history.
-- **At a receiving organization:** superseded versions stay in the marked history as long as the record's current version is still covered by a grant. An `entered-in-error` version is replaced by a "withdrawn" marker with no content. The marker is shown to care-team members who had accessed that version.
-- **Wrong-patient corrections:** a `retracted-wrong-patient` assertion applies to **every version** of the record. It purges them from the wrong patient's device and from every organization that holds them, whatever the state of the grant. Each holder keeps a minimal **retraction marker**, so a delivery that arrives late can't bring the content back. The authoring node keeps its internal audit trail of the error.
+- **At a receiving organization:** a superseded version stays in the marked history as long as an active grant still covers that version under [ADR-0003](./0003-consent-discovery-and-grants.md) §5 rules 1–4. Rule 5 applies only to delivery. The supersession assertion is enough to show the version as out of date, whether or not the newer version was delivered. An `entered-in-error` version is replaced by a "withdrawn" marker with no content. The marker is shown to care-team members who had accessed that version.
+- **Wrong-patient corrections:** a `retracted-wrong-patient` assertion applies to **every version** of the record. It purges them from the wrong patient's device and from every organization that holds them, whatever the state of the grant. Each holder keeps a minimal **retraction marker**, keyed by record ID, so a delivery that arrives late can't bring the content back. The authoring node keeps its internal audit trail of the error.
 - **Drafts:** a record is mutable while it is a **draft**. It becomes immutable and enters the patient's feed only when the clinician **signs it off**.
 - **Provenance from day one:** every version carries:
   - record ID and version ID, plus a link to the previous version;
@@ -73,7 +73,7 @@ The patient device holds a **replica of clinical records but can never edit them
 - **Pulling:** the patient app pulls each feed incrementally with a cursor. Sync is idempotent: applying a version the device already has does nothing.
 - **Push notifications:** these are opaque wake-up pings that carry **no health information or category metadata**. They go through third-party gateways (APNs, FCM).
 - **Several organizations:** a patient app can be linked to several organizations, with one cursor each. The local store is the union of all of them, keyed by record ID and version ID.
-- **Consent changes:** changes made on the device are signed by the patient and sent to the organization concerned. A revocation takes effect when that organization's node durably applies it. Until then the UI shows it as "pending". Expiry is time-based and needs no acknowledgement ([ADR-0003](./0003-consent-discovery-and-grants.md) §5).
+- **Consent changes:** changes made on the device are signed by the patient and sent to the organization concerned. The patient app stops sharing as soon as the revocation is signed locally. The receiving node enforces it once it has durably applied it. Until then the UI shows it as "pending". Expiry is time-based and needs no acknowledgement ([ADR-0003](./0003-consent-discovery-and-grants.md) §5).
 
 ### 4. On-device storage
 
