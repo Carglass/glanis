@@ -13,4 +13,7 @@ This directory contains Architecture Decision Records for **Glanis**. Each ADR d
 
 | ID | Title | Status | Date |
 | -- | ----- | ------ | ---- |
-| — | *No ADRs recorded yet* | — | — |
+| [ADR-0001](./0001-monorepo-layout.md) | Monorepo Layout with a Shared Domain Package | current | 2026-11-28 |
+| [ADR-0002](./0002-patient-custody-and-sync.md) | Dual Custody — Node-Authoritative Records, Patient-Held Replica | current | 2026-11-28 |
+| [ADR-0003](./0003-consent-discovery-and-grants.md) | Consent Model — Discovery, Requests and Grants | current | 2026-11-28 |
+| [ADR-0004](./0004-category-taxonomy.md) | Health Data Category Taxonomy and Sensitivity Labels | current | 2026-11-28 |
