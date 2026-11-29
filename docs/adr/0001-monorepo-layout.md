@@ -43,7 +43,7 @@ docs/
 
 Rules:
 
-1. `packages/domain` is the **single source of truth** for the record, category, grant and provenance types and for pure functions such as "does grant G allow reading record R". Apps and services depend on it; it depends on nothing in the repo.
+1. `packages/domain` is the **single source of truth** for the record, category, grant and provenance types and for pure functions such as grant evaluation (`grantCovers`, `canRead`; [ADR-0003](./0003-consent-discovery-and-grants.md) §5). Apps and services depend on it; it depends on nothing in the repo.
 2. `packages/api-contract` defines the wire contract. The backend implements it; the apps consume generated clients. Changes to it are reviewed as API changes.
 3. Apps never import from each other or from `services/*` directly — only from `packages/*`.
 4. Future **modules** (scheduling, Rx, labs, …) and **adapters** (FHIR, IPS, terminologies) get their own top-level folders (`modules/`, `adapters/`) when the first one starts. In-repo modules and adapters may import `packages/domain`. The **stable extension boundary** for community or external modules and adapters is `packages/api-contract` plus versioned domain schemas, which don't depend on any language. They are never required to share the monorepo's language.

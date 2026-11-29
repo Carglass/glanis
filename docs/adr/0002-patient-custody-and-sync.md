@@ -31,7 +31,7 @@ Later phases add reconciliation across sources and node-to-node exchange. Record
 | ---- | ------------------ | -------- |
 | Clinical record authored by organization O | O's node | Patient device, and organizations it is shared with (as a *received* record) |
 | Consent grants, revocations, discovery settings | Patient device (signed by the patient) | Mirrored to the organizations they concern, so those organizations can enforce them |
-| Patient restrictions on a record | Patient device (signed by the patient) | Mirrored **only** to organizations that already hold that record. Organizations that don't hold it never learn it exists. Before a record's first delivery, the patient app enforces the restriction itself |
+| Patient restrictions on a record | Patient device (signed by the patient) | Mirrored **only** to organizations that already hold that record. Organizations that don't hold it never learn it exists. Before a record's first delivery, the patient app enforces the restriction itself. On first delivery, the record's current restrictions are sent with it |
 | Audit events | The node where the access happened | Access events about a patient are pushed to that patient's device |
 
 The patient device holds a **replica of clinical records but can never edit them**. Patients can't change or delete clinical records (principle 4, authorship). They can add two kinds of patient-authored data. Both are kept separate from clinical content and never change its hash or signature:
@@ -43,10 +43,11 @@ The patient device holds a **replica of clinical records but can never edit them
 
 - **Two IDs per record:** a **record ID** names the logical record, globally unique and not specific to one node. A **version ID** names each version of it. Versions are never updated in place. A correction creates a new version that points to the previous one.
 - **Statuses are derived, never written into a signed version:**
-  - `amended` means a newer signed version exists that points to this one.
+  - `amended` means a newer signed version exists that points to this one. The authoring organization also signs a **supersession assertion** for the old version. It names only the old version and reveals none of the new content, so organizations that may not receive the new version still learn the old one is out of date.
   - `entered-in-error` and `retracted-wrong-patient` are **separate status assertions**, signed by the organization, that refer to a version ID.
   - The default clinical and patient views show only the current, valid version. Superseded content stays in a clearly marked history.
-- **Wrong-patient corrections:** a `retracted-wrong-patient` assertion purges the record from the wrong patient's device and from every organization it was shared with. The authoring node keeps its internal audit trail of the error.
+- **At a receiving organization:** superseded versions stay in the marked history as long as the record's current version is still covered by a grant. An `entered-in-error` version is replaced by a "withdrawn" marker with no content. The marker is shown to care-team members who had accessed that version.
+- **Wrong-patient corrections:** a `retracted-wrong-patient` assertion applies to **every version** of the record. It purges them from the wrong patient's device and from every organization that holds them, whatever the state of the grant. Each holder keeps a minimal **retraction marker**, so a delivery that arrives late can't bring the content back. The authoring node keeps its internal audit trail of the error.
 - **Drafts:** a record is mutable while it is a **draft**. It becomes immutable and enters the patient's feed only when the clinician **signs it off**.
 - **Provenance from day one:** every version carries:
   - record ID and version ID, plus a link to the previous version;

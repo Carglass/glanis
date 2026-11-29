@@ -62,7 +62,7 @@ Grant {                                    // immutable once signed
   sourceRequestId?, patientSignature       // signed with K_B, the patient's key for the grantee (ADR-0002 §6)
 }
 
-Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate signed object
+Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate object, also signed with K_B
 ```
 
 - **Proactive grants:** the patient can also issue a grant without a request, for example "share my allergies with this clinic".
@@ -73,26 +73,33 @@ Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate s
 
 **Evaluation.** The evaluation is made of two pure functions in `packages/domain` ([ADR-0001](./0001-monorepo-layout.md)).
 
-`grantCovers(G, revocations, record, labels, restrictions, now)` holds when all of the following are true. The patient app uses it to filter what it sends, and the receiving node uses it when records arrive and when they are read.
+`grantCovers(G, revocations, replacements, record, labels, restrictions, now)` holds when all of the following are true. The patient app uses it to filter what it sends, and the receiving node uses it when records arrive and when they are read.
 
 1. **Signatures and patient match.** G's signature is valid. The record's signature and subject chain back to `G.patientRef` through the link statement and delivery binding ([ADR-0002](./0002-patient-custody-and-sync.md) §6).
-2. **Still active.** The current time is before `G.expiresAt`, and no valid `Revocation` for G has been durably applied. Expiry depends only on time and needs no acknowledgement.
+2. **Still active.** All three of these hold:
+   - the current time is before `G.expiresAt`;
+   - no valid `Revocation` of G has been applied;
+   - no valid grant with `replaces: G.id` has been applied.
+
+   On the node, "applied" means durably applied. On the patient app, a revocation or replacement counts from the moment it is signed locally. Expiry depends only on time and needs no acknowledgement.
 3. **Category.** The record's category is in `G.categories`.
 4. **Sensitivity.** Every clinician label and patient restriction on the record is covered by `G.includeSensitive`. A per-record `patient-restricted` exclusion is never covered.
-5. **Valid version.** The version is current and valid as of the latest verified state the receiver holds. Superseded, `entered-in-error` and retracted versions are never delivered.
+5. **Valid version (for delivery).** The version is current and valid as of the latest verified state the sender holds. Superseded, `entered-in-error` and retracted versions are never delivered. Versions already held follow [ADR-0002](./0002-patient-custody-and-sync.md) §2.
 
 `canRead(reader, G, …)` adds one rule: the reader must be an authenticated member of `G.grantee.organizationId`'s care team, and must be the named clinician if `G.grantee.clinicianId` is set.
 
 ### 6. Delivery of granted data
 
 - **Patient-mediated sharing:** the **patient app pushes matching records** to the organization from its local copy. Native node-to-node exchange under a grant comes later and will reuse the same grant object.
-- **Check on ingest:** when records arrive, the receiving node **verifies each record's signature chain and re-runs `grantCovers`** ([ADR-0002](./0002-patient-custody-and-sync.md) §2, §6). It rejects new records outside the grant, so it doesn't rely on the app having filtered correctly.
-- **Updates to records already delivered:** the subscription also forwards later changes to records the organization already holds:
-  - status assertions, such as amendments, entered-in-error and retracted-wrong-patient;
+- **First delivery:** a record arrives together with its clinician label assertions and its current patient restrictions. The receiving node **verifies each record's signature chain** ([ADR-0002](./0002-patient-custody-and-sync.md) §2, §6). It then stores the labels and restrictions atomically with the record and **re-runs `grantCovers`**. It rejects records outside the grant, so it doesn't rely on the app having filtered correctly.
+- **New versions (amendments):** these carry new clinical content. They are delivered only while an active grant covers the new version.
+- **Updates that carry no content:** these are forwarded **whenever the organization still holds the version, whether or not a grant is active, sealed copies included**:
+  - supersession assertions;
+  - entered-in-error and retracted-wrong-patient assertions;
   - clinician label assertions;
   - patient restrictions.
 
-  The node accepts these after verifying their signatures, **even when they remove access**, and then re-evaluates the stored copy. A `retracted-wrong-patient` record is purged, even if it is sealed. A record that no active grant covers any more is handled under §7.
+  The node accepts them after verifying their signatures, **even when they remove access**, and then re-evaluates the stored copy. A record that no active grant covers any more is handled under §7.
 - **Received records:** accepted records keep their original provenance. They are stored as received records, separate from records the organization authored.
 - **Two states for the clinician:** the clinician UI tells apart "grant active" and "records delivered", and shows when the records were last synced. Delivery and updates both depend on the patient's device being online, so they can be delayed.
 
@@ -100,7 +107,9 @@ Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate s
 
 When a grant expires or the patient revokes it, ordinary clinical reads through that grant stop. Expiry takes effect when its time is reached. Revocation takes effect when the receiving node durably applies the patient-signed `Revocation`.
 
-The rules below apply to a received record version once **no active grant at the organization covers it**. That can happen through expiry, revocation, a late clinician label or a patient restriction. While any other active grant still covers the version, nothing happens to it. A grant with `replaces` takes over the records already delivered under the grant it replaces.
+The rules below apply to a received record version once **no active grant at the organization covers it**. That can happen through expiry, revocation, a late clinician label or a patient restriction. While any other active grant still covers the version, nothing happens to it.
+
+**Replacement:** applying a grant G′ with `replaces: G` ends G and carries over the records already delivered under it, in one atomic step. Carried-over versions must still satisfy `grantCovers(G′)`, and those that don't are handled under the rules below. A replacement can therefore narrow access, and versions G′ still covers are not deleted and redelivered.
 
 - **Versions never accessed at the organization** are deleted. "Accessed" means the version's content was shown to a member of the care team, as recorded in the audit log. Access under earlier grants counts too.
 - **Versions that were accessed** are **sealed**:
@@ -120,7 +129,9 @@ Each of the following produces an audit event:
 - a delivery, or an update to a delivered record;
 - an access to received records;
 - a seal, a deletion or a purge;
-- a medico-legal access. Each of these events appears in the patient's app.
+- a medico-legal access.
+
+Each of these events appears in the patient's app.
 
 ### 9. Foundation demonstration
 
@@ -153,7 +164,7 @@ The first end-to-end slice must run with **at least two organizations**. They ca
 
 ### Trade-offs & Risks
 - Patient-mediated delivery means granted data only flows while the patient's device is online. This is acceptable for planned care but not for emergencies. Break-glass is a separate ADR.
-- Discovery reveals that a category exists. Even with sensitive categories hidden by default, a patient may not realize what a visible category reveals. The manifest UI needs careful design.
+- Discovery reveals that a category exists. Even with categories hidden by default and sensitive records left out, a patient may not realize what a visible category reveals. The manifest UI needs careful design.
 - Records missing from a partial grant can mislead a clinician. Showing the scope (§5) reduces this risk but doesn't remove it.
 - Some jurisdictions may require consent even for access within an organization, so the rule in §1 may need overrides per jurisdiction. That is a future localization concern.
 - Sealing depends on the receiving node enforcing it and logging every access. The signed audit checkpoints the patient keeps ([ADR-0002](./0002-patient-custody-and-sync.md) §5) let an auditor detect a rewritten log. They can't reveal an access the node never logged.

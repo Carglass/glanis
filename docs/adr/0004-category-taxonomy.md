@@ -62,7 +62,7 @@ A record is one categorized clinical entry: a diagnosis, a prescription, a resul
 - **Clinician labels** are set at sign-off, with suggestions based on codes (for example, a psychiatric diagnosis code suggests `mental-health`). `pregnancy` records get `sexual-reproductive-health` automatically. A label that was missed can be added later through a signed label assertion that doesn't amend the record ([ADR-0002](./0002-patient-custody-and-sync.md) §2).
 - **Patient restrictions** are a separate overlay that the patient controls and signs. They add labels, or exclude a record entirely with `patient-restricted`. They never change the clinical record. They are mirrored only to organizations that already hold the record ([ADR-0002](./0002-patient-custody-and-sync.md) §1). A patient can't remove a label a clinician set.
 - **Enforcement** uses the union of clinician labels and patient restrictions:
-  - the patient app applies all of them before a record's first delivery;
+  - the patient app applies all of them before a record's first delivery, and sends the record's current restrictions with it;
   - the receiving node applies clinician labels when records arrive, plus any restrictions mirrored to it ([ADR-0003](./0003-consent-discovery-and-grants.md) §5–6).
 - **Default discovery rule:** a category is left out of the discovery manifest by default when either of these is true:
   - its `discoverableByDefault` flag is `false`, which is the case for `encounters`;
