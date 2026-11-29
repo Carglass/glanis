@@ -9,6 +9,15 @@ This directory contains Architecture Decision Records for **Glanis**. Each ADR d
 - Valid `status` values: `current`, `deprecated`, `superseded` (any ADR committed to `main` is `current` by default).
 - Do not silently rewrite decisions on `main`—create a new ADR with `supersedes: ADR-XXXX` and update the old ADR's `status: superseded` and `superseded_by: ADR-YYYY` so the project preserves its reasoning history.
 
+## Foundation Use Cases
+
+ADRs refer to these by number:
+
+1. **Clinician captures health data**: authoring and signing off records.
+2. **Clinician requests access to a health data category**: discovery, the request itself, and reading the data once it is granted.
+3. **Patient views their health data**: the synced copy on the patient's device.
+4. **Patient authorizes access**: grants, revocation and transparency.
+
 ## Index
 
 | ID | Title | Status | Date |
