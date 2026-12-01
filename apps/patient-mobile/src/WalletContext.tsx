@@ -36,12 +36,20 @@ export function WalletProvider({ children, fallback }: { children: ReactNode; fa
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` re-runs the open on Retry.
   useEffect(() => {
+    let cancelled = false;
     const { storage, encrypted } = createWalletStorage();
     setError(null);
     PatientWallet.open(storage).then(
-      (wallet) => setState({ wallet, encrypted }),
-      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+      (wallet) => {
+        if (!cancelled) setState({ wallet, encrypted });
+      },
+      (e: unknown) => {
+        if (!cancelled) setError((e instanceof Error ? e.message : String(e)) || "Unknown error");
+      },
     );
+    return () => {
+      cancelled = true;
+    };
   }, [attempt]);
 
   const run = useCallback(
@@ -79,11 +87,15 @@ export function WalletProvider({ children, fallback }: { children: ReactNode; fa
 
   if (!state) {
     // A wallet that can't be opened (locked keychain, unreadable file) is shown, never spun on.
-    if (!error) return <>{fallback}</>;
+    if (error === null) return <>{fallback}</>;
     return (
       <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 16 }}>
         <Text style={{ fontSize: 17, fontWeight: "600", color: colors.text }}>Your wallet could not be opened</Text>
-        <Text style={{ color: colors.muted }}>{error}</Text>
+        <Text style={{ color: colors.text }}>
+          Nothing has been changed or deleted. If your phone was locked, unlock it and try again. If this keeps
+          happening, your records are still held by your clinics, but this device can no longer read its copy.
+        </Text>
+        <Text style={{ color: colors.muted, fontSize: 12 }}>Details: {error}</Text>
         <Button kind="primary" label="Try again" onPress={() => setAttempt((n) => n + 1)} />
       </View>
     );
