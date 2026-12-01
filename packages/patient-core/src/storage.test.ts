@@ -7,7 +7,12 @@ describe("wallet encryption (ADR-0005 §3)", () => {
     let blob: string | null = null;
     const key = newDataKey();
     const storage = new EncryptedStorage(
-      { read: async () => blob, write: async (d) => void (blob = d) },
+      {
+        read: async () => blob,
+        write: async (d) => {
+          blob = d;
+        },
+      },
       async () => key,
     );
     const state = emptyWallet();
