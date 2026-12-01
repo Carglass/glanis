@@ -80,6 +80,26 @@ export function resolveStoredWallet(
       // Not a complete wallet sealed under this key: try the next candidate.
     }
   }
-  if (primary !== null) throw new Error("The stored wallet could not be decrypted; refusing to replace it");
+  // Only a snapshot cut off mid-write (not even a complete envelope) may be treated as nothing: a
+  // complete wallet that won't open under this key is still the patient's wallet.
+  if (primary !== null || (staging !== null && isCompleteEnvelope(staging))) {
+    throw new Error("The stored wallet could not be decrypted; refusing to replace it");
+  }
   return null;
+}
+
+/** A fully written sealed wallet (whatever key it was sealed under), as opposed to a torn write. */
+function isCompleteEnvelope(blob: string): boolean {
+  try {
+    const e = JSON.parse(blob) as { format?: unknown; nonce?: unknown; ciphertext?: unknown };
+    return (
+      e.format === WALLET_FORMAT &&
+      typeof e.nonce === "string" &&
+      /^[0-9a-f]{48}$/.test(e.nonce) &&
+      typeof e.ciphertext === "string" &&
+      /^[0-9a-f]+$/.test(e.ciphertext)
+    );
+  } catch {
+    return false;
+  }
 }

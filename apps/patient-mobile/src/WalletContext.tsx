@@ -1,5 +1,7 @@
 import { PatientWallet } from "@glanis/patient-core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Text, View } from "react-native";
+import { Button, colors } from "./ui";
 import { createWalletStorage } from "./walletStorage";
 
 interface WalletContextValue {
@@ -31,13 +33,16 @@ export function WalletProvider({ children, fallback }: { children: ReactNode; fa
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
 
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` re-runs the open on Retry.
   useEffect(() => {
     const { storage, encrypted } = createWalletStorage();
+    setError(null);
     PatientWallet.open(storage).then(
       (wallet) => setState({ wallet, encrypted }),
       (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     );
-  }, []);
+  }, [attempt]);
 
   const run = useCallback(
     async <T,>(action: (w: PatientWallet) => Promise<T>): Promise<T | undefined> => {
@@ -72,7 +77,17 @@ export function WalletProvider({ children, fallback }: { children: ReactNode; fa
     return () => clearInterval(t);
   }, [state, sync]);
 
-  if (!state) return <>{fallback}</>;
+  if (!state) {
+    // A wallet that can't be opened (locked keychain, unreadable file) is shown, never spun on.
+    if (!error) return <>{fallback}</>;
+    return (
+      <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 16 }}>
+        <Text style={{ fontSize: 17, fontWeight: "600", color: colors.text }}>Your wallet could not be opened</Text>
+        <Text style={{ color: colors.muted }}>{error}</Text>
+        <Button kind="primary" label="Try again" onPress={() => setAttempt((n) => n + 1)} />
+      </View>
+    );
+  }
   return (
     <Ctx.Provider value={{ wallet: state.wallet, encrypted: state.encrypted, revision, syncing, error, sync, run }}>
       {children}

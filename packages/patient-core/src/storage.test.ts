@@ -48,5 +48,7 @@ describe("wallet encryption (ADR-0005 §3)", () => {
     // A wallet exists but nothing opens it (corruption, lost key): an error, not an empty wallet.
     expect(() => resolveStoredWallet(torn, null, key)).toThrow();
     expect(() => resolveStoredWallet(good, null, newDataKey())).toThrow();
+    // The swap was interrupted and the key is unavailable: the complete snapshot is still the wallet.
+    expect(() => resolveStoredWallet(null, good, newDataKey())).toThrow();
   });
 });
