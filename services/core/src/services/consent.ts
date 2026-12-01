@@ -184,12 +184,13 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
     // Checked under the organization lock that feed reads also take: once a signed feed checkpoint
     // is dated at or after a grant's expiry without its acknowledgement, the grant can never apply.
     const at = nowIso(deps);
-    if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
+    // A replay of a grant already applied is idempotent, even if it arrives after expiry.
     const existing = await getGrant(tx, device.organizationId, g.id);
     if (existing) {
-      if (existing.grant.signatures[0]?.sig === grant.signatures[0]?.sig) return { appliedAt: existing.appliedAt };
+      if (hashCanonical(existing.grant.body) === hashCanonical(g)) return { appliedAt: existing.appliedAt };
       throw conflict("A different grant with this id exists");
     }
+    if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
     if (await grantIdExists(tx, g.id)) throw conflict("Grant id is already in use");
     const { ctx } = await nodeEvaluationContext(tx, device.organizationId, device.subject, at, []);
     const problems = verifyGrant(grant, ctx);
