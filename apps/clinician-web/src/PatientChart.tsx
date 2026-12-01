@@ -344,6 +344,9 @@ function Discovery({ subject, chart }: { subject: string; chart: Chart }) {
           e.preventDefault();
           request.mutate();
         }}
+        onChange={() => {
+          if (request.isSuccess) request.reset();
+        }}
       >
         {offered.length > 0 && (
           <fieldset className="chips">
@@ -388,6 +391,7 @@ function Discovery({ subject, chart }: { subject: string; chart: Chart }) {
         </button>
         {request.error && <p className="error">{errorMessage(request.error)}</p>}
       </form>
+      <div role="status">{request.isSuccess && <p className="muted small-text">Request sent to the patient</p>}</div>
       {chart.requests.length > 0 && (
         <>
           <h3>Requests</h3>
