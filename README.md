@@ -22,7 +22,7 @@ The stack and its reasons are in [ADR-0005](docs/adr/0005-language-runtime-and-t
 
 ## Development
 
-Requires Node.js 22+ and pnpm (`corepack enable` or `npm i -g pnpm`).
+Tool versions (Node.js, pnpm) are pinned in [`mise.toml`](mise.toml). Install [mise](https://mise.jdx.dev), then `mise install` in the repository; `mise outdated` shows newer releases and `mise upgrade --bump` moves the pins.
 
 ```sh
 pnpm install
@@ -41,7 +41,7 @@ pnpm dev:patient     # patient app (Expo); press w for web, or open in Expo Go
 To run the persistence and end-to-end tests against a real PostgreSQL as well (CI does both):
 
 ```sh
-pnpm db:up           # PostgreSQL 17 on localhost:55432 via podman or docker
+pnpm db:up           # PostgreSQL 19 on localhost:55432 via podman or docker
 pnpm test:postgres
 ```
 

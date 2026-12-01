@@ -32,7 +32,7 @@ Cryptography uses the audited, dependency-free **`@noble/curves` (Ed25519)** and
 
 | Component | Choice |
 | --------- | ------ |
-| `services/core` | Node.js 22 LTS or later, [Hono](https://hono.dev) HTTP framework on `@hono/node-server` |
+| `services/core` | Node.js 26 LTS, [Hono](https://hono.dev) HTTP framework on `@hono/node-server` |
 | `apps/clinician-web` | React + Vite, TanStack Query for server state |
 | `apps/patient-mobile` | **Expo (React Native)**, SDK 58, Hermes engine |
 | Wire contract (`packages/api-contract`) | [Zod](https://zod.dev) schemas plus a route table; the core validates against it and the typed client is derived from it |
@@ -52,6 +52,7 @@ The web target of the Expo app is a **development convenience** (fast iteration,
 
 ### 4. Tooling
 
+- **mise** pins the toolchain (Node.js, pnpm) in `mise.toml` at the repository root. Developers and CI install exactly those versions; `mise outdated` and `mise upgrade --bump` keep them current.
 - **pnpm** workspaces with an isolated `node_modules` layout, so packages can only import what they declare. Expo SDK 58's Metro resolves the workspace's TypeScript sources and isolated dependencies without hoisting.
 - **TypeScript** for type checking only (`noEmit`); `tsx` runs the core in development; Vite and Metro bundle the apps.
 - **Vitest** for unit, integration and end-to-end tests.
@@ -72,7 +73,7 @@ The web target of the Expo app is a **development convenience** (fast iteration,
 
 ### Positive
 - `grantCovers`, `canRead`, canonical serialization and signature checks are one implementation, tested once, and run identically on every component.
-- A contributor needs one toolchain: Node and pnpm.
+- A contributor needs one toolchain, Node and pnpm, installed at the pinned versions by `mise install`.
 - Self-hosting a node is "run a Node service next to PostgreSQL", well-understood operationally.
 
 ### Trade-offs & Risks

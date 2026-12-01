@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "typecheck": "pnpm -r --parallel typecheck",
@@ -14,11 +14,11 @@
     "dev:clinician": "pnpm --filter @glanis/clinician-web dev",
     "dev:patient": "pnpm --filter @glanis/patient-mobile web",
     "test:postgres": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:glanis@localhost:55432/glanis} vitest run",
-    "db:up": "podman run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 docker.io/library/postgres:17 || docker run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 postgres:17"
+    "db:up": "podman run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 docker.io/library/postgres:19 || docker run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 postgres:19"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
-    "@types/node": "^22.20.7",
+    "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
