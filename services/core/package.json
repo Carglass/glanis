@@ -6,8 +6,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "dev": "tsx watch src/main.ts",
-    "start": "tsx src/main.ts",
-    "demo": "tsx src/demo.ts"
+    "start": "tsx src/main.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",

@@ -13,7 +13,8 @@
     "dev:core": "pnpm --filter @glanis/core dev",
     "dev:clinician": "pnpm --filter @glanis/clinician-web dev",
     "dev:patient": "pnpm --filter @glanis/patient-mobile web",
-    "demo": "pnpm --filter @glanis/core demo"
+    "test:postgres": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:glanis@localhost:55432/glanis} vitest run",
+    "db:up": "podman run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 docker.io/library/postgres:17 || docker run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 postgres:17"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

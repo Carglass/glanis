@@ -162,3 +162,11 @@ export type DenialReason =
   | "record-retracted";
 
 export type { VersionId };
+
+export const PURPOSE_DISPLAY_NAMES: Readonly<Record<PurposeCode, string>> = {
+  "continuity-of-care": "Continuity of care",
+  referral: "Referral",
+  "second-opinion": "Second opinion",
+  "medication-review": "Medication review",
+  other: "Other",
+};

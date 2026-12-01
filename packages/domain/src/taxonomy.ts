@@ -97,3 +97,14 @@ export function labelsAtSignOff(category: CategoryId, chosen: readonly Clinician
   const all = new Set<ClinicianLabel>([...chosen, ...(CATEGORIES[category].automaticLabels as ClinicianLabel[])]);
   return [...all].sort();
 }
+
+/** Default English display names; localization adapters may override. */
+export const LABEL_DISPLAY_NAMES: Readonly<Record<SensitivityLabel, string>> = {
+  "mental-health": "Mental health",
+  "sexual-reproductive-health": "Sexual & reproductive health",
+  "hiv-sti": "HIV / STI",
+  "substance-use": "Substance use",
+  genetic: "Genetic",
+  "violence-abuse": "Violence / abuse",
+  "patient-restricted": "Restricted by you",
+};
