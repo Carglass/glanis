@@ -1,4 +1,4 @@
-import { firstValidWallet, newDataKey, sealWallet, type WalletStorage } from "@glanis/patient-core";
+import { newDataKey, resolveStoredWallet, sealWallet, type WalletStorage } from "@glanis/patient-core";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 
@@ -33,17 +33,12 @@ export function createWalletStorage(): { storage: WalletStorage; encrypted: true
   };
 
   const storage: WalletStorage = {
-    /**
-     * The wallet is the first of the primary file and the staging snapshot that decrypts.
-     * A save interrupted mid-write leaves a staging file that won't decrypt and is ignored; one
-     * interrupted after the old wallet was removed leaves a complete staging file, which is
-     * promoted back to the primary path.
-     */
+    /** See resolveStoredWallet for the recovery rules; an unreadable existing wallet throws. */
     async load() {
       const read = async (f: File) => (f.exists ? f.text() : null);
-      const found = firstValidWallet([await read(primary()), await read(staging())], await dataKey());
-      // Recovered from the staging snapshot: put it back at the primary path.
-      if (found?.index === 1 && !primary().exists) await staging().move(primary());
+      const found = resolveStoredWallet(await read(primary()), await read(staging()), await dataKey());
+      // The staging snapshot won: make it the wallet before any save can overwrite it.
+      if (found?.promoteStaging) await staging().move(primary(), { overwrite: true });
       return found?.state ?? null;
     },
     /** Writes a complete snapshot beside the wallet, then swaps it in. */

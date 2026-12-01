@@ -56,20 +56,30 @@ export class EncryptedStorage implements WalletStorage {
 }
 
 /**
- * Picks the wallet from candidate blobs, in order: the first that decrypts and authenticates wins.
- * Lets platform storage recover from an interrupted save (a half-written snapshot is skipped).
+ * Decides which stored wallet to open, given the primary file and the staging snapshot a save
+ * writes before swapping it in (ADR-0005 §3):
+ * - the first that decrypts and authenticates wins; a torn snapshot never does;
+ * - a winning staging snapshot must be promoted to the primary path before the next save;
+ * - nothing stored at all is a new wallet (`null`), including a first save that was cut short;
+ * - a primary that exists but cannot be opened is an error: starting empty would overwrite the
+ *   patient's keys and records.
  */
-export function firstValidWallet(
-  blobs: readonly (string | null)[],
+export function resolveStoredWallet(
+  primary: string | null,
+  staging: string | null,
   dataKey: string,
-): { state: WalletState; index: number } | null {
-  for (const [index, blob] of blobs.entries()) {
+): { state: WalletState; promoteStaging: boolean } | null {
+  for (const [blob, isStaging] of [
+    [primary, false],
+    [staging, true],
+  ] as const) {
     if (blob === null) continue;
     try {
-      return { state: openWallet(blob, dataKey), index };
+      return { state: openWallet(blob, dataKey), promoteStaging: isStaging };
     } catch {
       // Not a complete wallet sealed under this key: try the next candidate.
     }
   }
+  if (primary !== null) throw new Error("The stored wallet could not be decrypted; refusing to replace it");
   return null;
 }

@@ -287,7 +287,12 @@ export async function revokeGrant(
       reason: "grant-revoked",
     });
     await ack(tx, device, "revocation", stored.grant.body.id, at);
-    return { appliedAt: at, sealed: changes.sealed, deleted: changes.deleted };
+    // Everything this request sealed or deleted, including overdue expiries it processed first.
+    return {
+      appliedAt: at,
+      sealed: [...expiry.sealed, ...changes.sealed],
+      deleted: [...expiry.deleted, ...changes.deleted],
+    };
   });
 }
 

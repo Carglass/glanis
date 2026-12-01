@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyWallet } from "./state";
-import { EncryptedStorage, firstValidWallet, newDataKey, openWallet, sealWallet } from "./storage";
+import { EncryptedStorage, newDataKey, openWallet, resolveStoredWallet, sealWallet } from "./storage";
 
 describe("wallet encryption (ADR-0005 §3)", () => {
   it("round-trips and never stores plaintext", async () => {
@@ -32,13 +32,21 @@ describe("wallet encryption (ADR-0005 §3)", () => {
     expect(() => openWallet(JSON.stringify({ ...parsed, ciphertext: flipped }), key)).toThrow();
   });
 
-  it("recovers from an interrupted save by taking the first snapshot that opens", () => {
+  it("recovers from interrupted saves and never silently replaces an unreadable wallet", () => {
     const key = newDataKey();
     const good = sealWallet(emptyWallet(), key);
     const torn = good.slice(0, Math.floor(good.length / 2));
-    expect(firstValidWallet([null, good], key)?.index).toBe(1);
-    expect(firstValidWallet([torn, good], key)?.index).toBe(1);
-    expect(firstValidWallet([good, torn], key)?.index).toBe(0);
-    expect(firstValidWallet([null, torn], key)).toBeNull();
+    expect(resolveStoredWallet(good, null, key)?.promoteStaging).toBe(false);
+    expect(resolveStoredWallet(good, torn, key)?.promoteStaging).toBe(false);
+    // The old wallet was removed before the snapshot moved in: take the snapshot, promote it.
+    expect(resolveStoredWallet(null, good, key)?.promoteStaging).toBe(true);
+    // A corrupt primary with a good snapshot: the snapshot wins and is promoted.
+    expect(resolveStoredWallet(torn, good, key)?.promoteStaging).toBe(true);
+    // First save cut short, or nothing stored yet: a new wallet.
+    expect(resolveStoredWallet(null, torn, key)).toBeNull();
+    expect(resolveStoredWallet(null, null, key)).toBeNull();
+    // A wallet exists but nothing opens it (corruption, lost key): an error, not an empty wallet.
+    expect(() => resolveStoredWallet(torn, null, key)).toThrow();
+    expect(() => resolveStoredWallet(good, null, newDataKey())).toThrow();
   });
 });
