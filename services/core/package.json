@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "dev": "tsx watch src/main.ts",
+    "dev": "GLANIS_DEV=1 tsx watch src/main.ts",
     "start": "tsx src/main.ts"
   },
   "dependencies": {

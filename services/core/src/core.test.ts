@@ -1,5 +1,5 @@
 import { ApiError, createClient } from "@glanis/api-contract";
-import { type DeliveryBundle, sign } from "@glanis/domain";
+import { type DeliveryBundle, generateKeyPair, sign } from "@glanis/domain";
 import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS } from "./clock";
@@ -205,9 +205,9 @@ describe("linking (ADR-0007)", () => {
     const p = await harbor().call("registerPatient", { body: { displayName: "Lee", birthDate: "1990-01-01" } });
     const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
     const anon = createClient({ baseUrl: t.url });
-    const key = "a".repeat(64);
+    const key = generateKeyPair().publicKey;
     await anon.call("link", { body: { code, patientKey: key } });
-    await expect(anon.call("link", { body: { code, patientKey: "b".repeat(64) } })).rejects.toMatchObject({
+    await expect(anon.call("link", { body: { code, patientKey: generateKeyPair().publicKey } })).rejects.toMatchObject({
       status: 404,
     });
     await expect(harbor().call("issueLinkCode", { params: { subject: p.subject } })).rejects.toMatchObject({
@@ -224,7 +224,7 @@ describe("linking (ADR-0007)", () => {
     const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
     t.clock.advance(16 * 60 * 1000);
     await expect(
-      createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey: "c".repeat(64) } }),
+      createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey: generateKeyPair().publicKey } }),
     ).rejects.toBeInstanceOf(ApiError);
   });
 });
@@ -511,7 +511,9 @@ describe("patient app resilience", () => {
     expect(wallet.grants().find((g) => g.grant.body.id === g3)?.status).toBe("revocation-pending");
     t.clock.advance(DAY_MS + 1000);
     await wallet.sync();
-    expect(wallet.grants().find((g) => g.grant.body.id === g3)?.status).toBe("revoked");
+    // It never existed at the clinic: forgotten, and the request is open again.
+    expect(wallet.grants().find((g) => g.grant.body.id === g3)).toBeUndefined();
+    expect(wallet.snapshot.requests[r3.id]?.state).toBe("pending");
   });
 });
 
@@ -535,5 +537,93 @@ describe("concurrency", () => {
       if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 404 });
     }
     expect(wallet.grants()[0]?.status).toBe("revoked");
+  });
+});
+
+describe("council review fixes", () => {
+  it("hides a named-clinician grant, including its categories, from the rest of the care team", async () => {
+    const { b } = await sharedPatient({ requesterOnly: true });
+    expect((await nurse().call("chart", { params: { subject: b.subject } })).grants).toEqual([]);
+    expect((await northside().call("chart", { params: { subject: b.subject } })).grants).toHaveLength(1);
+  });
+
+  it("keeps labels that arrive with a redelivery, and re-evaluates access", async () => {
+    const { wallet, grantId, device, versions, b } = await sharedPatient();
+    const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
+    const latex = wallet.records().find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
+    const h = latex?.version.header.body;
+    const label = sign(
+      {
+        type: "label-assertion" as const,
+        organizationId: "org-harbor",
+        recordId: h?.recordId as string,
+        versionId: h?.versionId as string,
+        labels: ["mental-health" as const],
+        issuedAt: t.clock.now().toISOString(),
+      },
+      harborOrg.secretKey,
+    );
+    const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
+    const res = await device.call("deliver", {
+      body: {
+        grantId,
+        bundles: [
+          {
+            version: latex?.version,
+            sourceLink: harborConn?.linkStatement,
+            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            labelAssertions: [label],
+            restrictions: [],
+          } as DeliveryBundle,
+        ],
+      },
+    });
+    // The grant doesn't include mental-health: refused, and the held copy no longer qualifies either.
+    expect(res.rejected[0]?.reasons).toEqual(["sensitivity-not-granted"]);
+    const chart = await northside().call("chart", { params: { subject: b.subject } });
+    expect(chart.received.map((r) => r.versionId)).toEqual([versions["Peanut allergy"]]);
+  });
+
+  it("processes an overdue expiry before applying a new grant", async () => {
+    const { wallet } = await sharedPatient({ durationDays: 1 });
+    t.clock.advance(2 * DAY_MS); // the sweeper has not run
+    await wallet.share(
+      "org-northside",
+      { categories: ["allergies"], includeSensitive: [], durationDays: 5 },
+      { code: "other", text: "again" },
+    );
+    const types = (await listAudit(t.node.deps.db, "org-northside")).map((e) => e.type);
+    const expired = types.indexOf("grant-expired");
+    expect(expired).toBeGreaterThan(-1);
+    expect(types.indexOf("record-deleted")).toBeGreaterThan(expired);
+    expect(types.lastIndexOf("grant-applied")).toBeGreaterThan(types.indexOf("record-deleted"));
+  });
+
+  it("records carried-over versions as disclosed under a replacement grant", async () => {
+    const { wallet, b, grantId } = await sharedPatient();
+    const replacement = await wallet.replace(grantId, {
+      categories: ["allergies"],
+      includeSensitive: [],
+      durationDays: 5,
+    });
+    const chart = await northside().call("chart", { params: { subject: b.subject } });
+    expect(chart.grants.find((g) => g.id === replacement)?.deliveredCount).toBe(2);
+  });
+
+  it("refuses small-order patient keys, audits link codes and bounds request bodies", async () => {
+    const p = await harbor().call("registerPatient", { body: { displayName: "Kai", birthDate: "1990-01-01" } });
+    const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
+    const identity = `01${"00".repeat(31)}`;
+    await expect(
+      createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey: identity } }),
+    ).rejects.toMatchObject({ status: 422 });
+    const log = await listAudit(t.node.deps.db, "org-harbor");
+    expect(log.find((e) => e.type === "link-code-issued")?.actor.id).toBe("clin-okafor");
+    const res = await fetch(`${t.url}/v1/patients`, {
+      method: "POST",
+      headers: { authorization: "Bearer dev-okafor", "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "x".repeat(300_000), birthDate: "1990-01-01" }),
+    });
+    expect(res.status).toBe(413);
   });
 });

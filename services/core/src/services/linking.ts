@@ -1,5 +1,5 @@
-import { type LinkStatement, newId, type Signed, sign } from "@glanis/domain";
-import { conflict, DomainError, notFound } from "../errors";
+import { isValidPublicKey, type LinkStatement, newId, type Signed, sign } from "@glanis/domain";
+import { conflict, DomainError, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getHostedOrganization } from "../repos/organizations";
 import {
@@ -26,9 +26,9 @@ export async function registerPatient(
   clinician: ClinicianPrincipal,
   input: { displayName: string; birthDate: string },
 ): Promise<Patient> {
-  const at = nowIso(deps);
   const subject = newId();
   return orgTransaction(deps, clinician.organizationId, async (tx) => {
+    const at = nowIso(deps);
     await insertPatient(tx, { organizationId: clinician.organizationId, subject, ...input, createdAt: at });
     await appendAudit(tx, clinician.organizationId, {
       type: "patient-registered",
@@ -47,21 +47,34 @@ export async function issueLinkCode(deps: NodeDeps, clinician: ClinicianPrincipa
   if (!patient) throw notFound("Patient");
   if (patient.linked) throw conflict("Patient is already linked");
   const code = randomLinkCode();
-  const expiresAt = new Date(deps.clock.now().getTime() + LINK_CODE_TTL_MS).toISOString();
-  await insertLinkCode(deps.db, {
-    codeHash: hashSecret(code),
-    organizationId: clinician.organizationId,
-    subject,
-    expiresAt,
+  // The code is the only identity proof (ADR-0007 §2), so who issued it is audited.
+  return orgTransaction(deps, clinician.organizationId, async (tx) => {
+    const now = deps.clock.now();
+    const expiresAt = new Date(now.getTime() + LINK_CODE_TTL_MS).toISOString();
+    await insertLinkCode(tx, {
+      codeHash: hashSecret(code),
+      organizationId: clinician.organizationId,
+      subject,
+      expiresAt,
+    });
+    await appendAudit(tx, clinician.organizationId, {
+      type: "link-code-issued",
+      at: now.toISOString(),
+      actor: clinicianActor(clinician),
+      subject,
+      details: { expiresAt },
+    });
+    return { code, expiresAt };
   });
-  return { code, expiresAt };
 }
 
 /** The patient app links with a code and a fresh per-organization key (ADR-0002 §6, ADR-0003 §2). */
 export async function linkDevice(deps: NodeDeps, input: { code: string; patientKey: string }) {
-  const at = nowIso(deps);
+  // Small-order or non-canonical keys would let signatures verify without the secret.
+  if (!isValidPublicKey(input.patientKey)) throw invalid("Patient key is not a valid Ed25519 public key");
   const codeHash = hashSecret(input.code.trim().toUpperCase());
   return deps.db.transaction(async (tx) => {
+    const at = nowIso(deps);
     const code = await lockLinkCode(tx, codeHash);
     // One error for unknown, used and expired codes: no oracle for guessing.
     if (!code || code.used_at || new Date(code.expires_at).getTime() <= deps.clock.now().getTime()) {

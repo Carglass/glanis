@@ -10,8 +10,9 @@ import { type DevicePrincipal, type NodeDeps, nowIso, orgTransaction } from "./c
  * audit chain, signed by the organization (ADR-0002 §5).
  */
 export async function pullFeed(deps: NodeDeps, device: DevicePrincipal, after: number) {
-  const at = nowIso(deps);
   return orgTransaction(deps, device.organizationId, async (tx) => {
+    // Read under the organization lock: the checkpoint time orders against every grant application.
+    const at = nowIso(deps);
     const entries = await readFeed(tx, device.organizationId, device.subject, after);
     await appendAudit(tx, device.organizationId, {
       type: "feed-pulled",

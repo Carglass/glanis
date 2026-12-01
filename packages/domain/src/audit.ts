@@ -1,8 +1,9 @@
-import { hashCanonical, type Signed } from "./crypto";
+import { hashCanonical, isSignedBy, type PublicKey, type Signed } from "./crypto";
 import type { OrganizationId, Subject } from "./records";
 
 export const AUDIT_EVENT_TYPES = [
   "patient-registered",
+  "link-code-issued",
   "patient-linked",
   "record-signed-off",
   "chart-viewed",
@@ -96,8 +97,15 @@ export interface AuditCheckpoint {
   at: string;
 }
 
-/** Does `events` agree with a checkpoint the patient kept? */
-export function matchesCheckpoint(events: readonly AuditEvent[], checkpoint: Signed<AuditCheckpoint>): boolean {
-  const e = events.find((x) => x.seq === checkpoint.body.seq);
-  return e !== undefined && e.hash === checkpoint.body.head && findChainBreak(events) === -1;
+/** Does `events` agree with a checkpoint the patient kept, signed by the organization? */
+export function matchesCheckpoint(
+  events: readonly AuditEvent[],
+  checkpoint: Signed<AuditCheckpoint>,
+  organizationKey: PublicKey,
+): boolean {
+  const cp = checkpoint.body;
+  if (!isSignedBy(checkpoint, organizationKey)) return false;
+  if (events.some((e) => e.organizationId !== cp.organizationId) || findChainBreak(events) !== -1) return false;
+  if (cp.seq === 0) return cp.head === GENESIS_HASH;
+  return events.find((x) => x.seq === cp.seq)?.hash === cp.head;
 }

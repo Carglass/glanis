@@ -112,10 +112,6 @@ export async function getGrant(
   return row && toGrant(row);
 }
 
-export async function grantIdExists(q: Queryable, id: string): Promise<boolean> {
-  return (await q.query("SELECT 1 FROM grants WHERE id = $1", [id])).length > 0;
-}
-
 export async function listGrants(q: Queryable, organizationId: string, subject: string): Promise<StoredGrant[]> {
   const rows = await q.query<StoredGrant>(
     `SELECT ${grantCols} FROM grants WHERE organization_id = $1 AND subject = $2 ORDER BY applied_at DESC`,

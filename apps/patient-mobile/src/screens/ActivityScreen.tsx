@@ -5,6 +5,8 @@ import { useWallet } from "../WalletContext";
 
 const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "patient-linked": "You linked your app",
+  "link-code-issued": "A clinician issued a link code for you",
+  "chart-viewed": "A clinician viewed your record at this clinic",
   "record-signed-off": "A clinician signed off a record",
   "record-accessed": "A clinician opened a record you shared",
   "access-denied": "A clinician was refused access to a record",

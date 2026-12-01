@@ -1,7 +1,7 @@
 import { type AuditActor, grantCovers } from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { appendAudit } from "../repos/audit";
-import { deleteReceived, listReceived, setReceivedState } from "../repos/received";
+import { deleteReceived, insertDisclosure, listReceived, setReceivedState } from "../repos/received";
 import { nodeEvaluationContext } from "./evaluation-context";
 
 export interface HoldingChanges {
@@ -39,7 +39,11 @@ export async function reconcileHoldings(
   );
   const active = grants.filter((g) => g.status === "active");
   for (const h of held) {
-    const covered = active.some((g) => grantCovers(g.grant, h.bundle, ctx, "held"));
+    const covering = active.filter((g) => grantCovers(g.grant, h.bundle, ctx, "held"));
+    const covered = covering.length > 0;
+    // The disclosure record names every grant a held version is available under, including
+    // versions carried over to a replacement or unsealed by a new grant (ADR-0003 §7).
+    for (const g of covering) await insertDisclosure(tx, organizationId, g.grant.body.id, h.versionId, now);
     const details = { versionId: h.versionId, recordId: h.recordId, category: h.category, ...cause };
     if (covered && h.state === "sealed") {
       await setReceivedState(tx, organizationId, h.versionId, "active");

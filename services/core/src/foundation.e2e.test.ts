@@ -161,7 +161,8 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
 
     const log = await listAudit(t.node.deps.db, conn?.organizationId as string);
     expect(findChainBreak(log)).toBe(-1);
-    for (const cp of conn?.checkpoints ?? []) expect(matchesCheckpoint(log, cp)).toBe(true);
+    for (const cp of conn?.checkpoints ?? [])
+      expect(matchesCheckpoint(log, cp, conn?.organizationKey as string)).toBe(true);
     // Per-organization logs: none of Harbor's events are in Northside's chain.
     expect(log.every((e) => e.organizationId === conn?.organizationId)).toBe(true);
   });

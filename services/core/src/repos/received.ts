@@ -110,9 +110,23 @@ export async function disclosureStats(
 ): Promise<Map<string, { count: number; last: string | null }>> {
   const rows = await q.query<{ grant_id: string; n: number; last: Date | null }>(
     `SELECT d.grant_id, count(*)::int AS n, max(d.disclosed_at) AS last
-       FROM disclosures d JOIN grants g ON g.id = d.grant_id
+       FROM disclosures d JOIN grants g ON g.organization_id = d.organization_id AND g.id = d.grant_id
       WHERE d.organization_id = $1 AND g.subject = $2 GROUP BY d.grant_id`,
     [organizationId, subject],
   );
   return new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }]));
+}
+
+/** Replaces the stored attachments of a held version (verified labels and restrictions). */
+export async function updateReceivedBundle(
+  tx: Queryable,
+  organizationId: string,
+  versionId: string,
+  bundle: DeliveryBundle,
+): Promise<void> {
+  await tx.query("UPDATE received_versions SET bundle = $3 WHERE organization_id = $1 AND version_id = $2", [
+    organizationId,
+    versionId,
+    json(bundle),
+  ]);
 }

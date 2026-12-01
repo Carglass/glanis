@@ -133,27 +133,29 @@ CREATE TABLE discovery_manifests (
 );
 
 CREATE TABLE access_requests (
-  id              text PRIMARY KEY,
   organization_id text NOT NULL,
+  id              text NOT NULL,
   subject         text NOT NULL,
   request         jsonb NOT NULL,
   status          text NOT NULL CHECK (status IN ('pending', 'declined', 'granted')),
   created_at      timestamptz NOT NULL,
-  decided_at      timestamptz
+  decided_at      timestamptz,
+  PRIMARY KEY (organization_id, id)
 );
 CREATE INDEX access_requests_subject ON access_requests (organization_id, subject);
 
 -- Grants where this node's organization is the grantee.
 CREATE TABLE grants (
-  id              text PRIMARY KEY,
   organization_id text NOT NULL,
+  id              text NOT NULL,
   subject         text NOT NULL,
   grant_object    jsonb NOT NULL,
   status          text NOT NULL CHECK (status IN ('active', 'revoked', 'expired', 'replaced')),
   expires_at      timestamptz NOT NULL,
   applied_at      timestamptz NOT NULL,
   ended_at        timestamptz,
-  revocation      jsonb
+  revocation      jsonb,
+  PRIMARY KEY (organization_id, id)
 );
 CREATE INDEX grants_active_expiry ON grants (expires_at) WHERE status = 'active';
 CREATE INDEX grants_subject ON grants (organization_id, subject);
@@ -177,10 +179,19 @@ CREATE INDEX received_versions_subject ON received_versions (organization_id, su
 -- Disclosure record: exactly which versions were disclosed under each grant (ADR-0003 §7). Immutable.
 CREATE TABLE disclosures (
   organization_id text NOT NULL,
-  grant_id        text NOT NULL REFERENCES grants(id),
+  grant_id        text NOT NULL,
   version_id      text NOT NULL,
   disclosed_at    timestamptz NOT NULL,
-  PRIMARY KEY (organization_id, grant_id, version_id)
+  PRIMARY KEY (organization_id, grant_id, version_id),
+  FOREIGN KEY (organization_id, grant_id) REFERENCES grants(organization_id, id)
 );
 CREATE TRIGGER disclosures_append_only BEFORE UPDATE OR DELETE ON disclosures
   FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
+CREATE TRIGGER record_versions_no_truncate BEFORE TRUNCATE ON record_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
+  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
+CREATE TRIGGER feed_entries_no_truncate BEFORE TRUNCATE ON feed_entries
+  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
+CREATE TRIGGER disclosures_no_truncate BEFORE TRUNCATE ON disclosures
+  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();

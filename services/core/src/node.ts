@@ -29,7 +29,6 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
   const deps: NodeDeps = { db, clock: config.clock ?? systemClock, nodeId: config.nodeId };
   const app = createApp(deps, {
     dev: config.seed ?? false,
-    validateResponses: true,
     corsOrigin: "*",
     ...config.app,
   });

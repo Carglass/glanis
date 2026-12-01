@@ -73,19 +73,48 @@ export function sign<T extends Typed>(body: T, ...secretKeys: SecretKey[]): Sign
   return { body, signatures: secretKeys.map((key) => signatureOver(body, key)) };
 }
 
+/**
+ * A usable Ed25519 public key: canonical encoding of a point that is not of
+ * small order. Small-order keys let anyone forge "valid" signatures, so they are
+ * refused everywhere a key is accepted.
+ */
+export function isValidPublicKey(publicKey: string): boolean {
+  if (!/^[0-9a-f]{64}$/.test(publicKey)) return false;
+  try {
+    const point = ed25519.Point.fromHex(publicKey, false);
+    return !point.isSmallOrder() && bytesToHex(point.toBytes()) === publicKey;
+  } catch {
+    return false;
+  }
+}
+
+/** Verified (signature, key, message) triples. Verification is pure, so results can be reused. */
+const verified = new Map<string, boolean>();
+const VERIFY_CACHE_LIMIT = 50_000;
+
+function verifyStrict(sig: string, message: Uint8Array, publicKey: PublicKey): boolean {
+  const key = `${publicKey}:${sig}:${bytesToHex(sha256(message))}`;
+  const hit = verified.get(key);
+  if (hit !== undefined) return hit;
+  let ok = false;
+  try {
+    // RFC 8032 strict decoding (not ZIP-215), and never a small-order key.
+    ok =
+      isValidPublicKey(publicKey) && ed25519.verify(hexToBytes(sig), message, hexToBytes(publicKey), { zip215: false });
+  } catch {
+    ok = false;
+  }
+  if (verified.size >= VERIFY_CACHE_LIMIT) verified.clear();
+  verified.set(key, ok);
+  return ok;
+}
+
 /** True when `signed` carries a valid signature by `publicKey`. */
 export function isSignedBy<T extends Typed>(signed: Signed<T>, publicKey: PublicKey | undefined): boolean {
   if (!publicKey) return false;
   const message = signingMessage(signed.body);
   // Any signature by this key may be the valid one: never stop at the first with a matching key ID.
-  return signed.signatures.some((signature) => {
-    if (signature.keyId !== publicKey) return false;
-    try {
-      return ed25519.verify(hexToBytes(signature.sig), message, hexToBytes(publicKey));
-    } catch {
-      return false;
-    }
-  });
+  return signed.signatures.some((s) => s.keyId === publicKey && verifyStrict(s.sig, message, publicKey));
 }
 
 /** A random, unguessable identifier (UUID v4 layout). */

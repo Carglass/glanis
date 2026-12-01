@@ -15,6 +15,7 @@ import {
   generateKeyPair,
   hashCanonical,
   isSignedBy,
+  isValidPublicKey,
   type KeyPair,
   labelsAtSignOff,
   manifestCategories,
@@ -168,6 +169,15 @@ describe("signatures", () => {
     const real = sign({ type: "t", v: 1 }, k.secretKey);
     const decoy = sign({ type: "t", v: 2 }, k.secretKey).signatures[0];
     expect(isSignedBy({ ...real, signatures: [decoy, ...real.signatures] } as typeof real, k.publicKey)).toBe(true);
+  });
+  it("refuses small-order and non-canonical public keys", () => {
+    // The identity point: small order, so "signatures" would verify for any message.
+    const identity = "01" + "00".repeat(31);
+    expect(isValidPublicKey(identity)).toBe(false);
+    expect(isValidPublicKey("zz".repeat(32))).toBe(false);
+    expect(isValidPublicKey(generateKeyPair().publicKey)).toBe(true);
+    const forged = { body: { type: "t" }, signatures: [{ keyId: identity, sig: identity + "00".repeat(32) }] };
+    expect(isSignedBy(forged, identity)).toBe(false);
   });
   it("binds the object type, so a signature cannot be replayed as another type", () => {
     const k = generateKeyPair();
@@ -459,7 +469,7 @@ describe("audit chain", () => {
       { type: "audit-checkpoint" as const, organizationId: "org-a", seq: last.seq, head: last.hash, at: NOW },
       org.secretKey,
     );
-    expect(matchesCheckpoint(events, cp)).toBe(true);
+    expect(matchesCheckpoint(events, cp, org.publicKey)).toBe(true);
     // An operator rebuilds the log with event 2 removed: the chain re-verifies but the checkpoint does not match.
     const rebuilt: AuditEvent[] = [];
     for (const e of [events[0], events[2]] as AuditEvent[]) {
@@ -467,6 +477,6 @@ describe("audit chain", () => {
     }
     rebuilt.push(appendAuditEvent("org-a", rebuilt.at(-1) ?? null, events[1] as AuditEvent));
     expect(findChainBreak(rebuilt)).toBe(-1);
-    expect(matchesCheckpoint(rebuilt, cp)).toBe(false);
+    expect(matchesCheckpoint(rebuilt, cp, org.publicKey)).toBe(false);
   });
 });

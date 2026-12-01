@@ -171,8 +171,8 @@ export const deliveryBundle: z.ZodType<DeliveryBundle> = z.object({
   version: recordVersion,
   sourceLink: signed(linkStatement),
   binding: signed(deliveryBinding),
-  labelAssertions: z.array(signed(labelAssertion)),
-  restrictions: z.array(signed(patientRestriction)),
+  labelAssertions: z.array(signed(labelAssertion)).max(16),
+  restrictions: z.array(signed(patientRestriction)).max(16),
 });
 
 export const auditEvent: z.ZodType<AuditEvent> = z.object({

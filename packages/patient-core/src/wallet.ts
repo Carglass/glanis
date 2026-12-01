@@ -55,7 +55,7 @@ export interface WalletOptions {
 }
 
 const DAY_MS = 86_400_000;
-const MAX_CHECKPOINTS = 20;
+const MAX_CHECKPOINTS = 1000;
 const FEED_PAGE = 500;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** The API accepts at most 500 bundles per delivery. */
@@ -235,13 +235,9 @@ export class PatientWallet {
       const nodeTime = readAt.get(g.grant.body.grantee.organizationId);
       const neverApplied =
         !g.appliedAt && nodeTime !== undefined && Date.parse(nodeTime) >= Date.parse(g.grant.body.expiresAt);
-      if (neverApplied) {
-        if (!g.revocation) await this.undoGrant(g);
-        else if (!g.revocationAppliedAt) {
-          g.revocationAppliedAt = this.now();
-          await this.persist();
-        }
-      }
+      // Revoked or not, it never existed at the node: forget it, re-open its request and
+      // restore any grant it was meant to replace.
+      if (neverApplied) await this.undoGrant(g);
     }
     // A grant acknowledged in this pull may have a revocation waiting on it.
     for (const g of Object.values(this.state.grants)) {
@@ -269,7 +265,12 @@ export class PatientWallet {
         throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
       }
       for (const entry of res.entries) this.apply(conn, entry);
-      conn.checkpoints = [...conn.checkpoints, res.checkpoint].slice(-MAX_CHECKPOINTS);
+      // Keep a checkpoint for every batch that brought news, plus the latest: polling alone must
+      // not push older evidence out (ADR-0002 §5).
+      const kept =
+        conn.checkpoints.at(-1)?.body.seq === conn.lastNewsSeq ? conn.checkpoints : conn.checkpoints.slice(0, -1);
+      conn.checkpoints = [...kept, res.checkpoint].slice(-MAX_CHECKPOINTS);
+      if (res.entries.length) conn.lastNewsSeq = res.checkpoint.body.seq;
       if (res.entries.length) conn.cursor = res.entries.at(-1)?.seq ?? conn.cursor;
       conn.lastSyncedAt = this.now();
       await this.persist();
@@ -285,6 +286,9 @@ export class PatientWallet {
         // Only accept records signed by the pinned key, about this patient's subject at that organization.
         if (h.organizationId !== conn.organizationId || h.subject !== conn.subject) return;
         if (!verifyRecordVersion(v, conn.organizationKey)) return;
+        // Version IDs are unique per author: another organization can never replace this one's record.
+        const held = this.state.records[h.versionId];
+        if (held && held.version.header.body.organizationId !== h.organizationId) return;
         this.state.records[h.versionId] = { version: v, sourceOrganizationId: conn.organizationId };
         return;
       }
@@ -304,15 +308,17 @@ export class PatientWallet {
       }
       case "consent-ack": {
         const a = entry.payload;
+        // An organization can only acknowledge its own grants and requests.
+        const g = this.state.grants[a.id];
+        const ownGrant = g?.grant.body.grantee.organizationId === conn.organizationId ? g : undefined;
+        const r = this.state.requests[a.id];
+        const ownRequest = r?.request.body.organizationId === conn.organizationId ? r : undefined;
         if (a.objectType === "grant") {
-          const g = this.state.grants[a.id];
-          if (g) g.appliedAt ??= a.appliedAt;
+          if (ownGrant) ownGrant.appliedAt ??= a.appliedAt;
         } else if (a.objectType === "revocation") {
-          const g = this.state.grants[a.id];
-          if (g?.revocation) g.revocationAppliedAt ??= a.appliedAt;
+          if (ownGrant?.revocation) ownGrant.revocationAppliedAt ??= a.appliedAt;
         } else if (a.objectType === "decline") {
-          const r = this.state.requests[a.id];
-          if (r?.decline) r.declineAppliedAt ??= a.appliedAt;
+          if (ownRequest?.decline) ownRequest.declineAppliedAt ??= a.appliedAt;
         } else if (a.objectType === "manifest" && conn.manifest?.issuedAt === a.id) {
           conn.manifest.acknowledged = true;
         }
@@ -728,7 +734,12 @@ export class PatientWallet {
     }
   };
 
+  private saving: Promise<void> = Promise.resolve();
+
+  /** Saves are serialized: each writes the current state after the previous save finished. */
   private persist(): Promise<void> {
-    return this.storage.save(this.state);
+    const next = this.saving.then(() => this.storage.save(this.state));
+    this.saving = next.catch(() => undefined);
+    return next;
   }
 }

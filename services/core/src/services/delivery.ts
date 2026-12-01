@@ -2,7 +2,8 @@ import { type DeliveryBundle, evaluateGrant, hashCanonical, isSignedBy } from "@
 import { conflict, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getGrant } from "../repos/consent";
-import { getReceived, insertDisclosure, insertReceived, listReceived } from "../repos/received";
+import { getReceived, insertDisclosure, insertReceived, listReceived, updateReceivedBundle } from "../repos/received";
+import { expireDue } from "./consent";
 import { type DevicePrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 import { nodeEvaluationContext } from "./evaluation-context";
 import { reconcileHoldings } from "./retention";
@@ -19,8 +20,10 @@ export async function ingestDelivery(
   grantId: string,
   bundles: DeliveryBundle[],
 ) {
-  const at = nowIso(deps);
   return orgTransaction(deps, device.organizationId, async (tx) => {
+    // Clock read under the organization lock, and overdue expiries processed first (ADR-0003 §7).
+    const at = nowIso(deps);
+    await expireDue(tx, device.organizationId, device.subject, at);
     const stored = await getGrant(tx, device.organizationId, grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") throw conflict(`Grant is ${stored.status}`);
@@ -38,7 +41,7 @@ export async function ingestDelivery(
 
     const accepted: string[] = [];
     const rejected: { versionId: string; reasons: string[] }[] = [];
-    let resealedCandidate = false;
+    let reconcile = false;
     for (const bundle of attachVerified(bundles, device, base.organizationKeys)) {
       const ctx = {
         ...base,
@@ -47,17 +50,27 @@ export async function ingestDelivery(
         restrictions: [...base.restrictions, ...bundle.restrictions],
       };
       const versionId = bundle.version.header.body.versionId;
+      const existing = await getReceived(tx, device.organizationId, versionId);
+      if (existing && existing.subject !== device.subject) {
+        rejected.push({ versionId, reasons: ["version-held-for-another-patient"] });
+        continue;
+      }
+      if (existing) {
+        // Already held: keep every verified label and restriction seen so far, whether or not this
+        // redelivery is accepted, and re-evaluate holdings afterwards.
+        const merged = mergeAttachments(existing.bundle, bundle);
+        if (merged !== existing.bundle) {
+          await updateReceivedBundle(tx, device.organizationId, versionId, merged);
+          reconcile = true;
+        }
+        if (existing.state === "sealed") reconcile = true;
+      }
       const evaluation = evaluateGrant(stored.grant, bundle, ctx, "delivery");
       if (!evaluation.covered) {
         rejected.push({ versionId, reasons: evaluation.reasons });
         continue;
       }
-      const existing = await getReceived(tx, device.organizationId, versionId);
-      if (!existing) {
-        await insertReceived(tx, device.organizationId, device.subject, bundle, at);
-      } else if (existing.state === "sealed") {
-        resealedCandidate = true;
-      }
+      if (!existing) await insertReceived(tx, device.organizationId, device.subject, bundle, at);
       await insertDisclosure(tx, device.organizationId, grantId, versionId, at);
       accepted.push(versionId);
     }
@@ -81,7 +94,7 @@ export async function ingestDelivery(
         details: { grantId, rejected },
       });
     }
-    if (resealedCandidate) {
+    if (reconcile) {
       await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, { grantId, reason: "redelivery" });
     }
     return { accepted, rejected };
@@ -100,10 +113,7 @@ function attachVerified(
 ): DeliveryBundle[] {
   const labels = bundles.flatMap((b) => b.labelAssertions);
   const restrictions = bundles.flatMap((b) => b.restrictions);
-  // De-duplicate by the signed content itself, never by one of possibly several signatures.
-  const unique = <T extends { body: object }>(xs: T[]) => [
-    ...new Map(xs.map((x) => [hashCanonical(x.body), x])).values(),
-  ];
+  // De-duplicated by the signed content itself (see `unique`), never by one of several signatures.
   return bundles.map((bundle) => {
     const h = bundle.version.header.body;
     return {
@@ -128,4 +138,18 @@ function attachVerified(
       ),
     };
   });
+}
+
+const unique = <T extends { body: object }>(xs: T[]) => [
+  ...new Map(xs.map((x) => [hashCanonical(x.body), x])).values(),
+];
+
+/** The stored bundle with any newly verified attachments added; the same object if nothing is new. */
+function mergeAttachments(stored: DeliveryBundle, incoming: DeliveryBundle): DeliveryBundle {
+  const labelAssertions = unique([...stored.labelAssertions, ...incoming.labelAssertions]);
+  const restrictions = unique([...stored.restrictions, ...incoming.restrictions]);
+  if (labelAssertions.length === stored.labelAssertions.length && restrictions.length === stored.restrictions.length) {
+    return stored;
+  }
+  return { ...stored, labelAssertions, restrictions };
 }

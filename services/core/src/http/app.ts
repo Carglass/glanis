@@ -1,5 +1,6 @@
 import { ApiError, type RouteDef, type RouteName, type Routes, routes } from "@glanis/api-contract";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import type { z } from "zod";
 import { DomainError } from "../errors";
@@ -16,8 +17,6 @@ import * as linking from "../services/linking";
 export interface AppOptions {
   /** Exposes development endpoints (the seeded clinician token list). */
   dev: boolean;
-  /** Validates every response against the contract; on in development and tests. */
-  validateResponses: boolean;
   corsOrigin: string | string[];
 }
 
@@ -88,6 +87,13 @@ export function createApp(deps: NodeDeps, options: AppOptions) {
   };
 
   const app = new Hono();
+  // Bound request bodies before parsing: deliveries carry records, everything else is small.
+  const tooLarge = (c: Context) =>
+    c.json({ error: { code: "payload_too_large", message: "Request body too large" } }, 413);
+  app.use("/v1/deliveries", bodyLimit({ maxSize: 32 * 1024 * 1024, onError: tooLarge }));
+  app.use("*", async (c, next) =>
+    c.req.path === "/v1/deliveries" ? next() : bodyLimit({ maxSize: 256 * 1024, onError: tooLarge })(c, next),
+  );
   app.use(
     "*",
     cors({
@@ -127,8 +133,8 @@ export function createApp(deps: NodeDeps, options: AppOptions) {
         query,
         principal,
       } as never);
-      if (options.validateResponses) route.response.parse(result);
-      return c.json(result as object, 200);
+      // Always send the contract's parse of the result: fields the contract doesn't name never leave the node.
+      return c.json(route.response.parse(result) as object, 200);
     });
   }
 

@@ -30,6 +30,8 @@ export interface Connection {
   lastSyncedAt: string | null;
   /** Signed audit checkpoints kept as evidence (ADR-0002 §5); the latest few. */
   checkpoints: Signed<AuditCheckpoint>[];
+  /** Audit sequence of the last checkpoint that came with feed entries (that one is always kept). */
+  lastNewsSeq?: number;
   discovery: { include: CategoryId[]; exclude: CategoryId[] };
   manifest: { categories: CategoryId[]; issuedAt: string; acknowledged: boolean } | null;
 }

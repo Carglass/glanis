@@ -45,4 +45,4 @@ pnpm db:up           # PostgreSQL 19 on localhost:55432 via podman or docker
 pnpm test:postgres
 ```
 
-In production the node needs `DATABASE_URL=postgres://…` and `NODE_ENV=production`.
+`pnpm dev:core` runs the node with `GLANIS_DEV=1`. Without it (in production) the node requires `DATABASE_URL=postgres://…`, never seeds development accounts and does not expose the development endpoints.

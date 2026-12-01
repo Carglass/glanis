@@ -11,17 +11,29 @@ const DATA_KEY = "glanis.wallet.data-key";
  */
 export function createWalletStorage(): { storage: WalletStorage; encrypted: true } {
   const file = new File(Paths.document, "wallet.sealed.json");
-  const dataKey = async () => {
-    const existing = await SecureStore.getItemAsync(DATA_KEY);
-    if (existing) return existing;
-    const key = newDataKey();
-    await SecureStore.setItemAsync(DATA_KEY, key, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+  let key: Promise<string> | null = null;
+  const dataKey = () => {
+    key ??= (async () => {
+      const existing = await SecureStore.getItemAsync(DATA_KEY);
+      if (existing) return existing;
+      const created = newDataKey();
+      await SecureStore.setItemAsync(DATA_KEY, created, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+      return created;
+    })();
     return key;
   };
   const storage = new EncryptedStorage(
     {
       read: async () => (file.exists ? file.text() : null),
-      write: (data) => file.write(data),
+      // Write a complete snapshot beside the wallet, then swap it in: an interrupted save never
+      // leaves a half-written wallet behind.
+      write: async (data) => {
+        const next = new File(Paths.document, "wallet.sealed.json.next");
+        await next.write(data);
+        await next.move(file, { overwrite: true });
+      },
     },
     dataKey,
   );

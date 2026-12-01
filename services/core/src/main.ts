@@ -2,11 +2,12 @@ import { serve } from "@hono/node-server";
 import { createNode } from "./node";
 
 const port = Number(process.env.PORT ?? 4000);
-const dev = process.env.GLANIS_DEV === "1" || process.env.NODE_ENV !== "production";
+// Development mode (seeded tokens, token listing, open CORS, embedded database) is strictly opt-in.
+const dev = process.env.GLANIS_DEV === "1";
 const sweepMs = Number(process.env.GLANIS_EXPIRY_SWEEP_MS ?? 30_000);
 
 if (!dev && !process.env.DATABASE_URL) {
-  console.error("DATABASE_URL is required in production");
+  console.error("DATABASE_URL is required (set GLANIS_DEV=1 for a development node)");
   process.exit(1);
 }
 
@@ -16,7 +17,6 @@ const node = await createNode({
   seed: dev,
   app: {
     dev,
-    validateResponses: dev,
     corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []),
   },
 });

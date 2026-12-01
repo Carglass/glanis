@@ -16,7 +16,7 @@ import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
 import { careTeam, getHostedOrganization, getOrganization, listOrganizations } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
-import { disclosureStats, getReceived, listReceived, markAccessed } from "../repos/received";
+import { disclosureStats, getReceived, insertDisclosure, listReceived, markAccessed } from "../repos/received";
 import {
   type Draft,
   deleteDraft,
@@ -175,17 +175,21 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
         signedOffAt: r.bundle.version.header.body.signedOffAt,
         receivedAt: r.receivedAt,
       })),
-      grants: grants.map((g) => ({
-        id: g.grant.body.id,
-        categories: g.grant.body.categories,
-        includeSensitive: g.grant.body.includeSensitive,
-        clinicianId: g.grant.body.grantee.clinicianId ?? null,
-        status: g.status,
-        issuedAt: g.grant.body.issuedAt,
-        expiresAt: g.grant.body.expiresAt,
-        deliveredCount: stats.get(g.grant.body.id)?.count ?? 0,
-        lastDeliveryAt: stats.get(g.grant.body.id)?.last ?? null,
-      })),
+      // A grant narrowed to one clinician is invisible to the rest of the care team, including its
+      // categories and delivery statistics.
+      grants: grants
+        .filter((g) => (g.grant.body.grantee.clinicianId ?? c.clinicianId) === c.clinicianId)
+        .map((g) => ({
+          id: g.grant.body.id,
+          categories: g.grant.body.categories,
+          includeSensitive: g.grant.body.includeSensitive,
+          clinicianId: g.grant.body.grantee.clinicianId ?? null,
+          status: g.status,
+          issuedAt: g.grant.body.issuedAt,
+          expiresAt: g.grant.body.expiresAt,
+          deliveredCount: stats.get(g.grant.body.id)?.count ?? 0,
+          lastDeliveryAt: stats.get(g.grant.body.id)?.last ?? null,
+        })),
       manifest: manifest ? { categories: manifest.body.categories, issuedAt: manifest.body.issuedAt } : null,
       requests: requests.map((r) => ({
         id: r.request.body.id,
@@ -212,7 +216,15 @@ export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versio
     const r = await getReceived(tx, c.organizationId, versionId, { lock: true });
     // Sealed versions are hidden from every clinical view.
     if (r?.state !== "active") return { kind: "missing" as const };
-    const { ctx, grants } = await nodeEvaluationContext(tx, c.organizationId, r.subject, at, [r.bundle]);
+    // Every held version's attachments count: a restriction is per record, whichever version carried it.
+    const held = await listReceived(tx, c.organizationId, r.subject);
+    const { ctx, grants } = await nodeEvaluationContext(
+      tx,
+      c.organizationId,
+      r.subject,
+      at,
+      held.map((h) => h.bundle),
+    );
     const team = await careTeam(tx, c.organizationId);
     const reader = { organizationId: c.organizationId, clinicianId: c.clinicianId };
     const grant = grants.find((g) => g.status === "active" && canRead(reader, team, g.grant, r.bundle, ctx));
@@ -227,6 +239,7 @@ export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versio
       return { kind: "denied" as const };
     }
     await markAccessed(tx, c.organizationId, versionId, at);
+    await insertDisclosure(tx, c.organizationId, grant.grant.body.id, versionId, at);
     await appendAudit(tx, c.organizationId, {
       type: "record-accessed",
       at,

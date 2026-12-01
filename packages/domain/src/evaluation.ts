@@ -154,8 +154,17 @@ export function evaluateGrant(
   // Rule 3 — category.
   if (!g.categories.includes(h.category)) reasons.push("category-not-granted");
 
-  // Rule 4 — sensitivity. Restrictions count only when signed with K_B.
-  const labels = effectiveLabels(bundle.version, ctx, kB);
+  // Rule 4 — sensitivity. The bundle's own attachments always count (still signature-checked);
+  // restrictions count only when signed with K_B.
+  const labels = effectiveLabels(
+    bundle.version,
+    {
+      ...ctx,
+      labelAssertions: [...ctx.labelAssertions, ...bundle.labelAssertions],
+      restrictions: [...ctx.restrictions, ...bundle.restrictions],
+    },
+    kB,
+  );
   if (labels.has(PATIENT_RESTRICTED)) reasons.push("patient-restricted");
   for (const label of labels) {
     if (label !== PATIENT_RESTRICTED && !(g.includeSensitive as SensitivityLabel[]).includes(label)) {
