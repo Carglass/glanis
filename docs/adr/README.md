@@ -9,8 +9,20 @@ This directory contains Architecture Decision Records for **Glanis**. Each ADR d
 - Valid `status` values: `current`, `deprecated`, `superseded` (any ADR committed to `main` is `current` by default).
 - Do not silently rewrite decisions on `main`—create a new ADR with `supersedes: ADR-XXXX` and update the old ADR's `status: superseded` and `superseded_by: ADR-YYYY` so the project preserves its reasoning history.
 
+## Foundation Use Cases
+
+ADRs refer to these by number:
+
+1. **Clinician captures health data**: authoring and signing off records.
+2. **Clinician requests access to a health data category**: discovery, the request itself, and reading the data once it is granted.
+3. **Patient views their health data**: the synced copy on the patient's device.
+4. **Patient authorizes access**: grants, revocation and transparency.
+
 ## Index
 
 | ID | Title | Status | Date |
 | -- | ----- | ------ | ---- |
-| — | *No ADRs recorded yet* | — | — |
+| [ADR-0001](./0001-monorepo-layout.md) | Monorepo Layout with a Shared Domain Package | current | 2026-11-28 |
+| [ADR-0002](./0002-patient-custody-and-sync.md) | Dual Custody — Node-Authoritative Records, Patient-Held Replica | current | 2026-11-28 |
+| [ADR-0003](./0003-consent-discovery-and-grants.md) | Consent Model — Discovery, Requests and Grants | current | 2026-11-28 |
+| [ADR-0004](./0004-category-taxonomy.md) | Health Data Category Taxonomy and Sensitivity Labels | current | 2026-11-28 |
