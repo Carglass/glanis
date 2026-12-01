@@ -8,6 +8,7 @@ import type {
   KeyPair,
   LinkStatement,
   RecordVersion,
+  RequestDecline,
   Revocation,
   Signed,
 } from "@glanis/domain";
@@ -46,6 +47,9 @@ export interface StoredRequest {
   state: RequestState;
   decidedAt: string | null;
   grantId: string | null;
+  /** A signed decline waits here until the node acknowledges it. */
+  decline: Signed<RequestDecline> | null;
+  declineAppliedAt: string | null;
 }
 
 /**

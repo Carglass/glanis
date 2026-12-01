@@ -1,9 +1,9 @@
-import { type DeliveryBundle, evaluateGrant } from "@glanis/domain";
+import { type DeliveryBundle, evaluateGrant, isSignedBy } from "@glanis/domain";
 import { conflict, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getGrant } from "../repos/consent";
 import { getReceived, insertDisclosure, insertReceived, listReceived } from "../repos/received";
-import { type DevicePrincipal, type NodeDeps, nowIso } from "./context";
+import { type DevicePrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 import { nodeEvaluationContext } from "./evaluation-context";
 import { reconcileHoldings } from "./retention";
 
@@ -20,21 +20,32 @@ export async function ingestDelivery(
   bundles: DeliveryBundle[],
 ) {
   const at = nowIso(deps);
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, device.organizationId, async (tx) => {
     const stored = await getGrant(tx, device.organizationId, grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") throw conflict(`Grant is ${stored.status}`);
 
     const held = await listReceived(tx, device.organizationId, device.subject);
-    const { ctx } = await nodeEvaluationContext(tx, device.organizationId, device.subject, at, [
-      ...held.map((h) => h.bundle),
-      ...bundles,
-    ]);
+    const { ctx: base } = await nodeEvaluationContext(
+      tx,
+      device.organizationId,
+      device.subject,
+      at,
+      held.map((h) => h.bundle),
+    );
+    // Other versions in the batch can show this one is superseded (they are signature-checked).
+    const knownVersions = [...base.knownVersions, ...bundles.map((b) => b.version)];
 
     const accepted: string[] = [];
     const rejected: { versionId: string; reasons: string[] }[] = [];
     let resealedCandidate = false;
-    for (const bundle of bundles) {
+    for (const bundle of attachVerified(bundles, device, base.organizationKeys)) {
+      const ctx = {
+        ...base,
+        knownVersions,
+        labelAssertions: [...base.labelAssertions, ...bundle.labelAssertions],
+        restrictions: [...base.restrictions, ...bundle.restrictions],
+      };
       const versionId = bundle.version.header.body.versionId;
       const evaluation = evaluateGrant(stored.grant, bundle, ctx, "delivery");
       if (!evaluation.covered) {
@@ -74,5 +85,46 @@ export async function ingestDelivery(
       await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, { grantId, reason: "redelivery" });
     }
     return { accepted, rejected };
+  });
+}
+
+/**
+ * Re-attaches every verified assertion in the batch to the version it is about,
+ * so a record is judged with all valid labels and restrictions the node has seen
+ * and exactly those are stored with it. Unverifiable attachments are dropped.
+ */
+function attachVerified(
+  bundles: readonly DeliveryBundle[],
+  device: DevicePrincipal,
+  organizationKeys: Readonly<Record<string, string>>,
+): DeliveryBundle[] {
+  const labels = bundles.flatMap((b) => b.labelAssertions);
+  const restrictions = bundles.flatMap((b) => b.restrictions);
+  const unique = <T extends { signatures: { sig: string }[] }>(xs: T[]) => [
+    ...new Map(xs.map((x) => [x.signatures[0]?.sig, x])).values(),
+  ];
+  return bundles.map((bundle) => {
+    const h = bundle.version.header.body;
+    return {
+      ...bundle,
+      labelAssertions: unique(
+        labels.filter(
+          (a) =>
+            a.body.organizationId === h.organizationId &&
+            a.body.recordId === h.recordId &&
+            a.body.versionId === h.versionId &&
+            isSignedBy(a, organizationKeys[h.organizationId]),
+        ),
+      ),
+      restrictions: unique(
+        restrictions.filter(
+          (r) =>
+            r.body.organizationId === device.organizationId &&
+            r.body.patientRef === device.subject &&
+            r.body.recordId === h.recordId &&
+            isSignedBy(r, device.patientKey),
+        ),
+      ),
+    };
   });
 }

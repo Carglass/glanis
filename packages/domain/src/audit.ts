@@ -5,6 +5,7 @@ export const AUDIT_EVENT_TYPES = [
   "patient-registered",
   "patient-linked",
   "record-signed-off",
+  "chart-viewed",
   "record-accessed",
   "access-denied",
   "manifest-updated",

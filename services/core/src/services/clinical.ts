@@ -27,7 +27,7 @@ import {
   listVersions,
   updateDraft,
 } from "../repos/records";
-import { type ClinicianPrincipal, type NodeDeps, nowIso } from "./context";
+import { type ClinicianPrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 import { nodeEvaluationContext } from "./evaluation-context";
 
 interface DraftInput {
@@ -77,7 +77,7 @@ export async function editDraft(deps: NodeDeps, c: ClinicianPrincipal, draftId: 
  * the patient's feed and audits it, in one transaction (ADR-0002 §2–3).
  */
 export async function signOff(deps: NodeDeps, c: ClinicianPrincipal, draftId: string): Promise<RecordVersion> {
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, c.organizationId, async (tx) => {
     const draft = await getDraft(tx, c.organizationId, draftId, { lock: true });
     if (!draft) throw notFound("Draft");
     const org = await getHostedOrganization(tx, c.organizationId);
@@ -119,30 +119,54 @@ export async function signOff(deps: NodeDeps, c: ClinicianPrincipal, draftId: st
   });
 }
 
-/** The clinician's view of one patient. Received records appear as metadata only (ADR-0003 §7). */
+/**
+ * The clinician's view of one patient. Viewing the organization's own records
+ * is an institutional read and is audited (ADR-0003 §1). Received records are
+ * listed as metadata only (§7), and only those the clinician `canRead`.
+ */
 export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: string) {
-  const q = deps.db;
   const org = c.organizationId;
-  const patient = await getPatient(q, org, subject);
-  if (!patient) throw notFound("Patient");
-  const [records, drafts, received, grants, manifest, requests, stats, orgs] = await Promise.all([
-    listVersions(q, org, subject),
-    listDrafts(q, org, subject),
-    listReceived(q, org, subject),
-    listGrants(q, org, subject),
-    getManifest(q, org, subject),
-    listRequests(q, org, subject),
-    disclosureStats(q, org, subject),
-    listOrganizations(q),
-  ]);
-  const orgName = new Map(orgs.map((o) => [o.id, o.name]));
-  return {
-    patient,
-    records,
-    drafts: drafts.map(draftView),
-    received: received
-      .filter((r) => r.state === "active")
-      .map((r) => ({
+  const at = nowIso(deps);
+  return orgTransaction(deps, org, async (q) => {
+    const patient = await getPatient(q, org, subject);
+    if (!patient) throw notFound("Patient");
+    // Sequential: `q` is a transaction client, which runs one query at a time.
+    const records = await listVersions(q, org, subject);
+    const drafts = await listDrafts(q, org, subject);
+    const received = (await listReceived(q, org, subject)).filter((r) => r.state === "active");
+    const manifest = await getManifest(q, org, subject);
+    const requests = await listRequests(q, org, subject);
+    const stats = await disclosureStats(q, org, subject);
+    const orgs = await listOrganizations(q);
+    const team = await careTeam(q, org);
+    let grants = await listGrants(q, org, subject);
+    let readable = received;
+    if (received.length > 0) {
+      const evaluation = await nodeEvaluationContext(
+        q,
+        org,
+        subject,
+        at,
+        received.map((r) => r.bundle),
+      );
+      grants = evaluation.grants;
+      const reader = { organizationId: org, clinicianId: c.clinicianId };
+      const active = grants.filter((g) => g.status === "active");
+      readable = received.filter((r) => active.some((g) => canRead(reader, team, g.grant, r.bundle, evaluation.ctx)));
+    }
+    await appendAudit(q, org, {
+      type: "chart-viewed",
+      at,
+      actor: actorOf(c),
+      subject,
+      details: { versionIds: records.map((r) => r.header.body.versionId) },
+    });
+    const orgName = new Map(orgs.map((o) => [o.id, o.name]));
+    return {
+      patient,
+      records,
+      drafts: drafts.map(draftView),
+      received: readable.map((r) => ({
         versionId: r.versionId,
         recordId: r.recordId,
         category: r.bundle.version.header.body.category,
@@ -150,29 +174,30 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
         signedOffAt: r.bundle.version.header.body.signedOffAt,
         receivedAt: r.receivedAt,
       })),
-    grants: grants.map((g) => ({
-      id: g.grant.body.id,
-      categories: g.grant.body.categories,
-      includeSensitive: g.grant.body.includeSensitive,
-      clinicianId: g.grant.body.grantee.clinicianId ?? null,
-      status: g.status,
-      issuedAt: g.grant.body.issuedAt,
-      expiresAt: g.grant.body.expiresAt,
-      deliveredCount: stats.get(g.grant.body.id)?.count ?? 0,
-      lastDeliveryAt: stats.get(g.grant.body.id)?.last ?? null,
-    })),
-    manifest: manifest ? { categories: manifest.body.categories, issuedAt: manifest.body.issuedAt } : null,
-    requests: requests.map((r) => ({
-      id: r.request.body.id,
-      categories: r.request.body.categories,
-      sensitivityScopes: r.request.body.sensitivityScopes,
-      purpose: r.request.body.purpose,
-      requestedDurationDays: r.request.body.requestedDurationDays,
-      status: r.status,
-      createdAt: r.request.body.createdAt,
-      requester: r.request.body.requester.displayName,
-    })),
-  };
+      grants: grants.map((g) => ({
+        id: g.grant.body.id,
+        categories: g.grant.body.categories,
+        includeSensitive: g.grant.body.includeSensitive,
+        clinicianId: g.grant.body.grantee.clinicianId ?? null,
+        status: g.status,
+        issuedAt: g.grant.body.issuedAt,
+        expiresAt: g.grant.body.expiresAt,
+        deliveredCount: stats.get(g.grant.body.id)?.count ?? 0,
+        lastDeliveryAt: stats.get(g.grant.body.id)?.last ?? null,
+      })),
+      manifest: manifest ? { categories: manifest.body.categories, issuedAt: manifest.body.issuedAt } : null,
+      requests: requests.map((r) => ({
+        id: r.request.body.id,
+        categories: r.request.body.categories,
+        sensitivityScopes: r.request.body.sensitivityScopes,
+        purpose: r.request.body.purpose,
+        requestedDurationDays: r.request.body.requestedDurationDays,
+        status: r.status,
+        createdAt: r.request.body.createdAt,
+        requester: r.request.body.requester.displayName,
+      })),
+    };
+  });
 }
 
 /**
@@ -182,7 +207,7 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
  */
 export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versionId: string) {
   const at = nowIso(deps);
-  const outcome = await deps.db.transaction(async (tx) => {
+  const outcome = await orgTransaction(deps, c.organizationId, async (tx) => {
     const r = await getReceived(tx, c.organizationId, versionId, { lock: true });
     // Sealed versions are hidden from every clinical view.
     if (r?.state !== "active") return { kind: "missing" as const };

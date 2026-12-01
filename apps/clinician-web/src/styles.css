@@ -372,6 +372,11 @@ button.link {
   background: var(--warn-soft);
   color: var(--warn);
 }
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .link-code {
   display: flex;
   flex-direction: column;

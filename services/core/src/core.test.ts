@@ -4,6 +4,7 @@ import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS } from "./clock";
 import { listAudit } from "./repos/audit";
+import { getHostedOrganization } from "./repos/organizations";
 import { startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;
@@ -246,5 +247,178 @@ describe("persistence invariants (ADR-0006)", () => {
       body: JSON.stringify({ displayName: "" }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("review fixes", () => {
+  it("audits chart views and hides received records from clinicians a grant doesn't name", async () => {
+    const { b, versions } = await sharedPatient({ requesterOnly: true });
+    const nurseChart = await nurse().call("chart", { params: { subject: b.subject } });
+    expect(nurseChart.received).toEqual([]);
+    const brandtChart = await northside().call("chart", { params: { subject: b.subject } });
+    expect(brandtChart.received.map((r) => r.versionId).sort()).toEqual(
+      [versions["Latex allergy"], versions["Peanut allergy"]].sort(),
+    );
+    const log = await listAudit(t.node.deps.db, "org-northside");
+    expect(log.filter((e) => e.type === "chart-viewed").map((e) => e.actor.id)).toEqual(["clin-moreau", "clin-brandt"]);
+  });
+
+  it("ignores a manifest older than the one applied", async () => {
+    const { wallet, b, device } = await sharedPatient();
+    const conn = wallet.connections().find((c) => c.organizationId === "org-northside");
+    const manifest = (categories: ("allergies" | "medications")[], issuedAt: string) =>
+      sign(
+        {
+          type: "discovery-manifest" as const,
+          organizationId: "org-northside",
+          patientRef: b.subject,
+          taxonomyVersion: "1.0.0",
+          categories,
+          issuedAt,
+        },
+        conn?.keys.secretKey as string,
+      );
+    await device.call("putManifest", { body: { manifest: manifest([], "2026-06-01T10:00:00.000Z") } });
+    await device.call("putManifest", { body: { manifest: manifest(["medications"], "2026-06-01T09:30:00.000Z") } });
+    expect((await northside().call("chart", { params: { subject: b.subject } })).manifest?.categories).toEqual([]);
+  });
+
+  it("only accepts requested categories from the manifest, and grants that don't widen the request", async () => {
+    const { wallet, b } = await sharedPatient();
+    await expect(
+      northside().call("createAccessRequest", {
+        params: { subject: b.subject },
+        body: { categories: ["imaging"], purpose: { code: "other", text: "x" }, requestedDurationDays: 7 },
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    const r = await northside().call("createAccessRequest", {
+      params: { subject: b.subject },
+      body: { categories: ["medications"], purpose: { code: "other", text: "x" }, requestedDurationDays: 7 },
+    });
+    await wallet.sync();
+    await expect(
+      wallet.approve(r.id, { categories: ["medications"], includeSensitive: [], durationDays: 90 }),
+    ).rejects.toThrow(/7 days/);
+    // A modified app that skips its own check is refused by the node.
+    const conn = wallet.connections().find((c) => c.organizationId === "org-northside");
+    const device = createClient({ baseUrl: t.url, token: conn?.deviceToken });
+    const now = t.clock.now();
+    const widened = sign(
+      {
+        type: "grant" as const,
+        id: "widened",
+        patientRef: b.subject,
+        grantee: { organizationId: "org-northside" },
+        categories: ["medications" as const],
+        taxonomyVersion: "1.0.0",
+        includeSensitive: [],
+        purpose: { code: "other" as const, text: "x" },
+        issuedAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + 90 * DAY_MS).toISOString(),
+        sourceRequestId: r.id,
+      },
+      conn?.keys.secretKey as string,
+    );
+    await expect(device.call("submitGrant", { body: { grant: widened } })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("judges each record with every verified label the batch carries for it", async () => {
+    const { wallet, grantId, device, versions } = await sharedPatient();
+    const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
+    const records = wallet.records();
+    const latex = records.find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
+    const peanut = records.find((r) => r.version.header.body.versionId === versions["Peanut allergy"]);
+    const h = peanut?.version.header.body;
+    const label = sign(
+      {
+        type: "label-assertion" as const,
+        organizationId: "org-harbor",
+        recordId: h?.recordId as string,
+        versionId: h?.versionId as string,
+        labels: ["mental-health" as const],
+        issuedAt: t.clock.now().toISOString(),
+      },
+      harborOrg.secretKey,
+    );
+    const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
+    const base = {
+      sourceLink: harborConn?.linkStatement,
+      binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+      restrictions: [],
+    };
+    // The assertion about the peanut record rides on the latex bundle.
+    const bundles = [
+      { ...base, version: latex?.version, labelAssertions: [label] },
+      { ...base, version: peanut?.version, labelAssertions: [] },
+    ] as DeliveryBundle[];
+    const res = await device.call("deliver", { body: { grantId, bundles } });
+    expect(res.rejected).toEqual([{ versionId: versions["Peanut allergy"], reasons: ["sensitivity-not-granted"] }]);
+  });
+});
+
+describe("patient app resilience", () => {
+  it("retries an approval made offline, and revokes at an online clinic while another is down", async () => {
+    let down = (_token: string | undefined) => false;
+    const flaky: typeof fetch = async (input, init) => {
+      const auth = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "");
+      if (down(auth)) throw new TypeError("network unreachable");
+      return fetch(input, init);
+    };
+    const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: flaky });
+    const a = await harbor().call("registerPatient", { body: { displayName: "Ana", birthDate: "1980-01-01" } });
+    await wallet.link(t.url, (await harbor().call("issueLinkCode", { params: { subject: a.subject } })).code);
+    const d = await harbor().call("createDraft", {
+      params: { subject: a.subject },
+      body: { category: "allergies", labels: [], content: { title: "Latex" } },
+    });
+    await harbor().call("signOffDraft", { params: { draftId: d.id } });
+    const b = await northside().call("registerPatient", { body: { displayName: "Ana", birthDate: "1980-01-01" } });
+    await wallet.link(t.url, (await northside().call("issueLinkCode", { params: { subject: b.subject } })).code);
+    const r = await northside().call("createAccessRequest", {
+      params: { subject: b.subject },
+      body: { categories: ["allergies"], purpose: { code: "other", text: "x" }, requestedDurationDays: 7 },
+    });
+    await wallet.sync();
+
+    down = () => true;
+    const grantId = await wallet.approve(r.id, wallet.defaultChoices(r.id));
+    expect(wallet.grants()[0]?.status).toBe("pending");
+    expect(wallet.snapshot.requests[r.id]?.state).toBe("approved");
+
+    down = () => false;
+    await wallet.sync();
+    expect(wallet.grants()[0]?.status).toBe("active");
+    expect((await northside().call("chart", { params: { subject: b.subject } })).received).toHaveLength(1);
+
+    const harborToken = wallet.connections().find((c) => c.organizationId === "org-harbor")?.deviceToken;
+    down = () => true;
+    expect((await wallet.revoke(grantId)).applied).toBe(false);
+    expect(wallet.grants()[0]?.status).toBe("revocation-pending");
+    down = (token) => token === harborToken;
+    await expect(wallet.sync()).rejects.toThrow(/network unreachable/);
+    expect(wallet.grants()[0]?.status).toBe("revoked");
+  });
+});
+
+describe("concurrency", () => {
+  it("reads, sign-offs and a revocation running together all complete", async () => {
+    const { wallet, a, b, versions, grantId } = await sharedPatient();
+    const draft = await harbor().call("createDraft", {
+      params: { subject: a.subject },
+      body: { category: "vitals", labels: [], content: { title: "BP 120/80" } },
+    });
+    const results = await Promise.allSettled([
+      ...Array.from({ length: 4 }, () =>
+        northside().call("openReceived", { params: { versionId: versions["Latex allergy"] as string } }),
+      ),
+      ...Array.from({ length: 3 }, () => northside().call("chart", { params: { subject: b.subject } })),
+      harbor().call("signOffDraft", { params: { draftId: draft.id } }),
+      wallet.revoke(grantId),
+    ]);
+    // Reads racing the revocation may legitimately find the record gone (404); nothing may fail otherwise.
+    for (const r of results) {
+      if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 404 });
+    }
+    expect(wallet.grants()[0]?.status).toBe("revoked");
   });
 });

@@ -1,4 +1,4 @@
-import { type Client, createClient, type FeedEntry } from "@glanis/api-contract";
+import { ApiError, type Client, createClient, type FeedEntry } from "@glanis/api-contract";
 import {
   type AuditEvent,
   type CategoryId,
@@ -27,7 +27,14 @@ import {
   type WithheldWarning,
   withheldWarnings,
 } from "@glanis/domain";
-import { type Connection, emptyWallet, type HoldingState, type StoredGrant, type WalletState } from "./state";
+import {
+  type Connection,
+  emptyWallet,
+  type HoldingState,
+  type StoredGrant,
+  type StoredRequest,
+  type WalletState,
+} from "./state";
 import type { WalletStorage } from "./storage";
 
 export type GrantStatus = "pending" | "active" | "revocation-pending" | "revoked" | "replaced" | "expired";
@@ -48,6 +55,13 @@ export interface WalletOptions {
 const DAY_MS = 86_400_000;
 const MAX_CHECKPOINTS = 20;
 const FEED_PAGE = 500;
+/** The API accepts at most 500 bundles per delivery. */
+const DELIVERY_BATCH = 500;
+
+/** The node answered and refused (4xx): retrying the same object will not help. */
+function isRejection(e: unknown): boolean {
+  return e instanceof ApiError && e.status >= 400 && e.status < 500;
+}
 
 /**
  * The patient's side of Glanis (ADR-0002, ADR-0003): a local replica of every
@@ -186,14 +200,32 @@ export class PatientWallet {
    * delivering to active grants (a grant is a subscription for its lifetime).
    */
   async sync(): Promise<void> {
-    for (const conn of this.connections()) await this.pull(conn);
+    // Each step is attempted independently: one unreachable organization must
+    // not hold back another's revocation or deliveries.
+    const errors: string[] = [];
+    const attempt = async (fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+      } catch (e) {
+        errors.push(e instanceof Error ? e.message : String(e));
+      }
+    };
+    // Revocations first: they stop sharing and don't depend on a fresh feed.
     for (const g of Object.values(this.state.grants)) {
-      if (g.revocation && !g.revocationAppliedAt) await this.submitRevocation(g);
+      if (g.revocation && !g.revocationAppliedAt) await attempt(() => this.submitRevocation(g));
     }
-    for (const conn of this.connections()) await this.refreshManifest(conn.organizationId);
+    for (const conn of this.connections()) await attempt(() => this.pull(conn));
+    for (const g of Object.values(this.state.grants)) {
+      if (this.grantStatus(g) === "pending") await attempt(() => this.submitGrant(g));
+    }
+    for (const r of Object.values(this.state.requests)) {
+      if (r.decline && !r.declineAppliedAt) await attempt(() => this.submitDecline(r));
+    }
+    for (const conn of this.connections()) await attempt(() => this.refreshManifest(conn.organizationId));
     for (const g of this.grants()) {
-      if (g.status === "active") await this.deliver(g.grant.body.id);
+      if (g.status === "active") await attempt(() => this.deliver(g.grant.body.id));
     }
+    if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }
 
   private async pull(conn: Connection): Promise<void> {
@@ -230,7 +262,14 @@ export class PatientWallet {
         const r = entry.payload;
         if (r.body.organizationId !== conn.organizationId || r.body.patientRef !== conn.subject) return;
         if (!isSignedBy(r, conn.organizationKey)) return;
-        this.state.requests[r.body.id] ??= { request: r, state: "pending", decidedAt: null, grantId: null };
+        this.state.requests[r.body.id] ??= {
+          request: r,
+          state: "pending",
+          decidedAt: null,
+          grantId: null,
+          decline: null,
+          declineAppliedAt: null,
+        };
         return;
       }
       case "consent-ack": {
@@ -304,15 +343,20 @@ export class PatientWallet {
     const stored = this.request(requestId);
     if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
     const r = stored.request.body;
-    const grantId = await this.issueGrant(r.organizationId, choices, r.purpose, {
+    // An approval can narrow a request, never widen it (§5 "partially approve").
+    if (choices.durationDays > r.requestedDurationDays) {
+      throw new Error(`The clinic asked for ${r.requestedDurationDays} days at most`);
+    }
+    if (r.categories.length > 0 && choices.categories.some((c) => !r.categories.includes(c))) {
+      throw new Error("Only categories the clinic asked for can be shared in answer to this request");
+    }
+    if (choices.includeSensitive.some((l) => !r.sensitivityScopes.includes(l))) {
+      throw new Error("Only sensitive scopes the clinic asked for can be included");
+    }
+    return this.issueGrant(r.organizationId, choices, r.purpose, {
       sourceRequestId: r.id,
       clinicianId: choices.requesterOnly ? r.requester.clinicianId : undefined,
     });
-    stored.state = "approved";
-    stored.decidedAt = this.now();
-    stored.grantId = grantId;
-    await this.persist();
-    return grantId;
   }
 
   /** A grant without a request, e.g. "share my allergies with this clinic". */
@@ -324,13 +368,10 @@ export class PatientWallet {
   async replace(grantId: string, choices: ApprovalChoices): Promise<string> {
     const old = this.grant(grantId);
     const g = old.grant.body;
-    const newId_ = await this.issueGrant(g.grantee.organizationId, choices, g.purpose, {
+    return this.issueGrant(g.grantee.organizationId, choices, g.purpose, {
       replaces: g.id,
       clinicianId: choices.requesterOnly ? g.grantee.clinicianId : undefined,
     });
-    old.replacedBy = newId_;
-    await this.persist();
-    return newId_;
   }
 
   private async issueGrant(
@@ -360,7 +401,7 @@ export class PatientWallet {
       },
       conn.keys.secretKey,
     );
-    this.state.grants[grant.body.id] = {
+    const stored: StoredGrant = {
       grant,
       appliedAt: null,
       revocation: null,
@@ -368,13 +409,46 @@ export class PatientWallet {
       replacedBy: null,
       delivered: [],
     };
+    // The decision is made once signed: record it before talking to the node, so it
+    // survives being offline and is retried on sync.
+    this.state.grants[grant.body.id] = stored;
+    if (extra.sourceRequestId) {
+      const request = this.request(extra.sourceRequestId);
+      request.state = "approved";
+      request.decidedAt = issuedAt;
+      request.grantId = grant.body.id;
+    }
+    // A replacement counts locally from the moment it is signed (ADR-0003 §5 rule 2).
+    if (extra.replaces) this.grant(extra.replaces).replacedBy = grant.body.id;
     await this.persist();
-    const res = await this.deviceClient(conn).call("submitGrant", { body: { grant } });
-    const stored = this.grant(grant.body.id);
-    stored.appliedAt = res.appliedAt;
-    await this.persist();
-    await this.deliver(grant.body.id);
+    try {
+      await this.submitGrant(stored);
+      await this.deliver(grant.body.id);
+    } catch (e) {
+      if (isRejection(e)) throw e;
+      // Unreachable node: the grant stays pending and is retried on the next sync.
+    }
     return grant.body.id;
+  }
+
+  /** Submits a signed grant. If the node refuses it outright, the local decision is undone. */
+  private async submitGrant(g: StoredGrant): Promise<void> {
+    const conn = this.connection(g.grant.body.grantee.organizationId);
+    try {
+      const res = await this.deviceClient(conn).call("submitGrant", { body: { grant: g.grant } });
+      g.appliedAt = res.appliedAt;
+    } catch (e) {
+      if (!isRejection(e)) throw e;
+      const id = g.grant.body.id;
+      delete this.state.grants[id];
+      const request = g.grant.body.sourceRequestId ? this.state.requests[g.grant.body.sourceRequestId] : undefined;
+      if (request?.grantId === id) Object.assign(request, { state: "pending", decidedAt: null, grantId: null });
+      const replaced = g.grant.body.replaces ? this.state.grants[g.grant.body.replaces] : undefined;
+      if (replaced?.replacedBy === id) replaced.replacedBy = null;
+      await this.persist();
+      throw e;
+    }
+    await this.persist();
   }
 
   async decline(requestId: string): Promise<void> {
@@ -392,9 +466,29 @@ export class PatientWallet {
       },
       conn.keys.secretKey,
     );
-    await this.deviceClient(conn).call("submitDecline", { body: { decline } });
     stored.state = "declined";
-    stored.decidedAt = this.now();
+    stored.decidedAt = decline.body.issuedAt;
+    stored.decline = decline;
+    await this.persist();
+    try {
+      await this.submitDecline(stored);
+    } catch (e) {
+      if (isRejection(e)) throw e;
+      // Offline: retried on the next sync.
+    }
+  }
+
+  private async submitDecline(r: StoredRequest): Promise<void> {
+    if (!r.decline) return;
+    const conn = this.connection(r.request.body.organizationId);
+    try {
+      const res = await this.deviceClient(conn).call("submitDecline", { body: { decline: r.decline } });
+      r.declineAppliedAt = res.appliedAt;
+    } catch (e) {
+      // Already decided at the node: nothing left to send.
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+      r.declineAppliedAt = this.now();
+    }
     await this.persist();
   }
 
@@ -500,14 +594,22 @@ export class PatientWallet {
       };
       if (evaluateGrant(g.grant, bundle, ctx, "delivery").covered) bundles.push(bundle);
     }
-    if (bundles.length === 0) return { accepted: [], rejected: [] };
+    const result = { accepted: [] as string[], rejected: [] as { versionId: string; reasons: string[] }[] };
+    if (bundles.length === 0) return result;
     await this.persist();
-    const res = await this.deviceClient(target).call("deliver", { body: { grantId, bundles } });
-    g.delivered = [...new Set([...g.delivered, ...res.accepted])];
-    const held = this.holdingsAt(target.organizationId);
-    for (const v of res.accepted) held[v] = "held";
-    await this.persist();
-    return res;
+    for (let i = 0; i < bundles.length; i += DELIVERY_BATCH) {
+      // Re-check right before sending: a revocation may have been signed meanwhile.
+      if (this.grantStatus(g) !== "active") break;
+      const batch = bundles.slice(i, i + DELIVERY_BATCH);
+      const res = await this.deviceClient(target).call("deliver", { body: { grantId, bundles: batch } });
+      g.delivered = [...new Set([...g.delivered, ...res.accepted])];
+      const held = this.holdingsAt(target.organizationId);
+      for (const v of res.accepted) held[v] = "held";
+      await this.persist();
+      result.accepted.push(...res.accepted);
+      result.rejected.push(...res.rejected);
+    }
+    return result;
   }
 
   // ── Internals ─────────────────────────────────────────────────────────

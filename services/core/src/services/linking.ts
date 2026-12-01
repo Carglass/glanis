@@ -14,7 +14,7 @@ import {
   patientKeyInUse,
 } from "../repos/patients";
 import { hashSecret, randomLinkCode, randomToken } from "../tokens";
-import { type ClinicianPrincipal, type NodeDeps, nowIso } from "./context";
+import { type ClinicianPrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
 
@@ -28,7 +28,7 @@ export async function registerPatient(
 ): Promise<Patient> {
   const at = nowIso(deps);
   const subject = newId();
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, clinician.organizationId, async (tx) => {
     await insertPatient(tx, { organizationId: clinician.organizationId, subject, ...input, createdAt: at });
     await appendAudit(tx, clinician.organizationId, {
       type: "patient-registered",
@@ -69,6 +69,8 @@ export async function linkDevice(deps: NodeDeps, input: { code: string; patientK
     }
     const organizationId = code.organization_id;
     const subject = code.subject;
+    // Same lock order as every other organization write (see orgTransaction).
+    await tx.query("SELECT 1 FROM audit_heads WHERE organization_id = $1 FOR UPDATE", [organizationId]);
     if (await getLink(tx, organizationId, subject)) throw conflict("Patient is already linked");
     if (await patientKeyInUse(tx, input.patientKey)) throw conflict("Patient keys are never reused across links");
     const org = await getHostedOrganization(tx, organizationId);

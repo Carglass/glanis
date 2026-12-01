@@ -2,7 +2,7 @@ import { type AuditCheckpoint, type Signed, sign } from "@glanis/domain";
 import { appendAudit, auditHead } from "../repos/audit";
 import { readFeed } from "../repos/feed";
 import { getHostedOrganization } from "../repos/organizations";
-import { type DevicePrincipal, type NodeDeps, nowIso } from "./context";
+import { type DevicePrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 
 /**
  * A device pulls its feed from a cursor. The pull itself is audited (kept on
@@ -11,7 +11,7 @@ import { type DevicePrincipal, type NodeDeps, nowIso } from "./context";
  */
 export async function pullFeed(deps: NodeDeps, device: DevicePrincipal, after: number) {
   const at = nowIso(deps);
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, device.organizationId, async (tx) => {
     const entries = await readFeed(tx, device.organizationId, device.subject, after);
     await appendAudit(tx, device.organizationId, {
       type: "feed-pulled",

@@ -139,21 +139,17 @@ function Approval({ requestId, onDone }: { requestId: string; onDone: () => void
           />
         </View>
         <View style={s.chips}>
-          {[7, 30, 90].map((d) => (
-            <Chip
-              key={d}
-              label={`${d} days`}
-              on={choices.durationDays === d}
-              onPress={() => setChoices({ ...choices, durationDays: d })}
-            />
-          ))}
-          {![7, 30, 90].includes(r.requestedDurationDays) && (
-            <Chip
-              label={`${r.requestedDurationDays} days`}
-              on={choices.durationDays === r.requestedDurationDays}
-              onPress={() => setChoices({ ...choices, durationDays: r.requestedDurationDays })}
-            />
-          )}
+          {[...new Set([7, 30, 90, r.requestedDurationDays])]
+            .filter((d) => d <= r.requestedDurationDays)
+            .sort((x, y) => x - y)
+            .map((d) => (
+              <Chip
+                key={d}
+                label={`${d} days`}
+                on={choices.durationDays === d}
+                onPress={() => setChoices({ ...choices, durationDays: d })}
+              />
+            ))}
         </View>
         <Muted>
           Readable by {audience} for {choices.durationDays} days. Records added later in these categories are shared

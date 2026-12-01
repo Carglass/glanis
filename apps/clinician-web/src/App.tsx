@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ClientContext, clinicianClient, publicClient } from "./api";
 import { PatientChart } from "./PatientChart";
@@ -23,12 +23,24 @@ export function App() {
     } catch {}
     setToken(t);
   };
-  const client = useMemo(() => (token ? clinicianClient(token) : null), [token]);
-  if (!client) return <SignIn onSignIn={signIn} />;
+  // One query cache per signed-in session: nothing cached for one clinician is ever shown to the next.
+  const session = useMemo(
+    () => ({
+      client: token ? clinicianClient(token) : null,
+      queries: new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: false } } }),
+    }),
+    [token],
+  );
   return (
-    <ClientContext.Provider value={client}>
-      <Workspace onSignOut={() => signIn(null)} />
-    </ClientContext.Provider>
+    <QueryClientProvider client={session.queries}>
+      {session.client ? (
+        <ClientContext.Provider value={session.client}>
+          <Workspace onSignOut={() => signIn(null)} />
+        </ClientContext.Provider>
+      ) : (
+        <SignIn onSignIn={signIn} />
+      )}
+    </QueryClientProvider>
   );
 }
 
@@ -84,7 +96,8 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
       <PatientList selected={subject} onSelect={setSubject} onSignOut={onSignOut} />
       <main className="main">
         {subject ? (
-          <PatientChart subject={subject} />
+          // Keyed by patient: drafts, link codes and opened content never carry over to another chart.
+          <PatientChart key={subject} subject={subject} />
         ) : (
           <div className="empty">Select a patient, or register a new one.</div>
         )}

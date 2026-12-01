@@ -14,6 +14,7 @@ import {
   TAXONOMY_VERSION,
   verifyGrant,
 } from "@glanis/domain";
+import { DAY_MS } from "../clock";
 import type { Queryable } from "../db/database";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
@@ -21,6 +22,7 @@ import {
   dueForExpiry,
   endGrant,
   getGrant,
+  getManifest,
   getRequest,
   grantIdExists,
   insertGrant,
@@ -31,7 +33,7 @@ import {
 import { appendFeed } from "../repos/feed";
 import { careTeam, getHostedOrganization } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
-import { type ClinicianPrincipal, type DevicePrincipal, type NodeDeps, nowIso } from "./context";
+import { type ClinicianPrincipal, type DevicePrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 import { nodeEvaluationContext } from "./evaluation-context";
 import { type HoldingChanges, reconcileHoldings } from "./retention";
 
@@ -59,8 +61,9 @@ export async function putManifest(deps: NodeDeps, device: DevicePrincipal, manif
   checkPatientSigned(device, manifest, manifest.body.organizationId);
   if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
   const at = nowIso(deps);
-  await deps.db.transaction(async (tx) => {
-    await upsertManifest(tx, manifest);
+  await orgTransaction(deps, device.organizationId, async (tx) => {
+    // Manifests apply in issue order: a replayed or older manifest is a no-op.
+    if (!(await upsertManifest(tx, manifest))) return;
     await appendAudit(tx, device.organizationId, {
       type: "manifest-updated",
       at,
@@ -89,7 +92,15 @@ export async function createAccessRequest(
   // A care relationship (link) is a prerequisite for discovery and requests (ADR-0003 §2).
   if (!patient.linked) throw conflict("The patient has not linked their app to this organization yet");
   const at = nowIso(deps);
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, c.organizationId, async (tx) => {
+    // Named categories must come from the patient's current manifest; an empty list is an open request (§4).
+    if (input.categories.length > 0) {
+      const manifest = await getManifest(tx, c.organizationId, subject);
+      const offered = new Set(manifest?.body.categories ?? []);
+      const unknown = input.categories.filter((cat) => !offered.has(cat));
+      if (unknown.length)
+        throw invalid("Categories are not in the patient's discovery manifest", { categories: unknown });
+    }
     const org = await getHostedOrganization(tx, c.organizationId);
     const request: Signed<AccessRequest> = sign(
       {
@@ -132,7 +143,7 @@ export async function createAccessRequest(
 export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, decline: Signed<RequestDecline>) {
   checkPatientSigned(device, decline, decline.body.organizationId);
   const at = nowIso(deps);
-  await deps.db.transaction(async (tx) => {
+  await orgTransaction(deps, device.organizationId, async (tx) => {
     const r = await getRequest(tx, device.organizationId, decline.body.requestId, { lock: true });
     if (!r || r.request.body.patientRef !== device.subject) throw notFound("Request");
     if (r.status !== "pending") throw conflict(`Request is already ${r.status}`);
@@ -162,7 +173,7 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
   if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
   if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt)) throw invalid("Grant must expire after it is issued");
 
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, device.organizationId, async (tx) => {
     const existing = await getGrant(tx, device.organizationId, g.id);
     if (existing) {
       if (existing.grant.signatures[0]?.sig === grant.signatures[0]?.sig) return { appliedAt: existing.appliedAt };
@@ -194,6 +205,14 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
       const r = await getRequest(tx, device.organizationId, g.sourceRequestId, { lock: true });
       if (!r || r.request.body.patientRef !== device.subject) throw notFound("Request");
       if (r.status !== "pending") throw conflict(`Request is already ${r.status}`);
+      // An approval may narrow a request, never widen it (§5 "partially approve").
+      const req = r.request.body;
+      const widened =
+        Date.parse(g.expiresAt) - Date.parse(g.issuedAt) > req.requestedDurationDays * DAY_MS ||
+        (req.categories.length > 0 && g.categories.some((cat) => !req.categories.includes(cat))) ||
+        g.includeSensitive.some((l) => !req.sensitivityScopes.includes(l)) ||
+        (g.grantee.clinicianId !== undefined && g.grantee.clinicianId !== req.requester.clinicianId);
+      if (widened) throw invalid("A grant answering a request cannot go beyond what was requested");
       await setRequestStatus(tx, device.organizationId, g.sourceRequestId, "granted", at);
     }
     await insertGrant(tx, grant, at);
@@ -231,7 +250,7 @@ export async function revokeGrant(
 ): Promise<{ appliedAt: string } & Pick<HoldingChanges, "sealed" | "deleted">> {
   checkPatientSigned(device, revocation);
   const at = nowIso(deps);
-  return deps.db.transaction(async (tx) => {
+  return orgTransaction(deps, device.organizationId, async (tx) => {
     const stored = await getGrant(tx, device.organizationId, revocation.body.grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") {
@@ -265,7 +284,7 @@ export async function sweepExpiredGrants(deps: NodeDeps): Promise<string[]> {
   const due = await dueForExpiry(deps.db, at);
   const expired: string[] = [];
   for (const { organizationId, id } of due) {
-    const done = await deps.db.transaction(async (tx) => {
+    const done = await orgTransaction(deps, organizationId, async (tx) => {
       const g = await getGrant(tx, organizationId, id, { lock: true });
       if (g?.status !== "active" || Date.parse(g.grant.body.expiresAt) > Date.parse(at)) return false;
       const subject = g.grant.body.patientRef;

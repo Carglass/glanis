@@ -16,7 +16,8 @@ export function PatientChart({ subject }: { subject: string }) {
   const chart = useQuery({
     queryKey: ["chart", subject],
     queryFn: () => client.call("chart", { params: { subject } }),
-    refetchInterval: 5_000,
+    // Every chart view is an audited access (ADR-0003 §1): refresh on demand, not on a timer.
+    refetchOnWindowFocus: false,
   });
   if (chart.isPending) return <div className="empty">Loading…</div>;
   if (chart.error) return <div className="empty error">{errorMessage(chart.error)}</div>;
@@ -28,7 +29,12 @@ export function PatientChart({ subject }: { subject: string }) {
           <h1>{c.patient.displayName}</h1>
           <p className="muted">Born {formatDate(c.patient.birthDate)}</p>
         </div>
-        <LinkStatus subject={subject} linked={c.patient.linked} />
+        <div className="head-actions">
+          <button type="button" className="small" onClick={() => chart.refetch()} disabled={chart.isFetching}>
+            {chart.isFetching ? "Refreshing…" : "Refresh"}
+          </button>
+          <LinkStatus subject={subject} linked={c.patient.linked} />
+        </div>
       </header>
       <div className="columns">
         <div className="col">

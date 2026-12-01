@@ -5,12 +5,16 @@ import { iso, isoOrNull, json } from "./rows";
 export type RequestStatus = "pending" | "declined" | "granted";
 export type GrantStatus = "active" | "revoked" | "expired" | "replaced";
 
-export async function upsertManifest(tx: Queryable, m: Signed<DiscoveryManifest>): Promise<void> {
-  await tx.query(
+/** Stores a manifest unless a newer one is already applied; returns whether it was applied. */
+export async function upsertManifest(tx: Queryable, m: Signed<DiscoveryManifest>): Promise<boolean> {
+  const rows = await tx.query(
     `INSERT INTO discovery_manifests (organization_id, subject, manifest, issued_at) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (organization_id, subject) DO UPDATE SET manifest = EXCLUDED.manifest, issued_at = EXCLUDED.issued_at`,
+     ON CONFLICT (organization_id, subject) DO UPDATE SET manifest = EXCLUDED.manifest, issued_at = EXCLUDED.issued_at
+       WHERE discovery_manifests.issued_at < EXCLUDED.issued_at
+     RETURNING 1`,
     [m.body.organizationId, m.body.patientRef, json(m), m.body.issuedAt],
   );
+  return rows.length > 0;
 }
 
 export async function getManifest(
