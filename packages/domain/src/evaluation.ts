@@ -1,0 +1,204 @@
+import type { DeliveryBundle, DenialReason, EvaluationContext, EvaluationMode, Grant } from "./consent";
+import { isSignedBy, type PublicKey, type Signed } from "./crypto";
+import { verifyDeliveryBinding, verifyLinkStatement } from "./identity";
+import { type ClinicianId, type OrganizationId, type RecordVersion, verifyRecordVersion } from "./records";
+import { PATIENT_RESTRICTED, type SensitivityLabel } from "./taxonomy";
+
+export interface Evaluation {
+  covered: boolean;
+  reasons: DenialReason[];
+}
+
+const before = (a: string, b: string) => Date.parse(a) < Date.parse(b);
+
+/** K_B: the patient's key for the grantee organization, if the grantee link checks out. */
+function granteeKey(grant: Signed<Grant>, ctx: EvaluationContext): PublicKey | undefined {
+  const org = grant.body.grantee.organizationId;
+  const ok = verifyLinkStatement(ctx.granteeLink, ctx.organizationKeys[org], {
+    organizationId: org,
+    subject: grant.body.patientRef,
+  });
+  return ok ? ctx.granteeLink.body.patientKey : undefined;
+}
+
+/** Rule 2: the grant is not expired, revoked or replaced (ADR-0003 §5). */
+export function grantActivity(grant: Signed<Grant>, ctx: EvaluationContext): DenialReason[] {
+  const reasons: DenialReason[] = [];
+  const key = granteeKey(grant, ctx);
+  const g = grant.body;
+  if (!before(ctx.now, g.expiresAt)) reasons.push("grant-expired");
+  if (
+    ctx.revocations.some((r) => r.body.grantId === g.id && r.body.patientRef === g.patientRef && isSignedBy(r, key))
+  ) {
+    reasons.push("grant-revoked");
+  }
+  if (
+    ctx.replacements.some(
+      (r) =>
+        r.body.replaces === g.id &&
+        r.body.patientRef === g.patientRef &&
+        r.body.grantee.organizationId === g.grantee.organizationId &&
+        isSignedBy(r, key),
+    )
+  ) {
+    reasons.push("grant-replaced");
+  }
+  return reasons;
+}
+
+/** The grant itself is authentic: signed with K_B, which the grantee organization bound to G.patientRef. */
+export function verifyGrant(grant: Signed<Grant>, ctx: EvaluationContext): DenialReason[] {
+  const key = granteeKey(grant, ctx);
+  if (!key) return ["grantee-link-invalid"];
+  return isSignedBy(grant, key) ? [] : ["grant-signature-invalid"];
+}
+
+/** Labels in force on a version: clinician labels, later label assertions and active patient restrictions. */
+export function effectiveLabels(
+  version: RecordVersion,
+  ctx: Pick<EvaluationContext, "organizationKeys" | "labelAssertions" | "restrictions" | "restrictionLifts">,
+  restrictionKey: PublicKey | undefined,
+): Set<SensitivityLabel> {
+  const h = version.header.body;
+  const orgKey = ctx.organizationKeys[h.organizationId];
+  const labels = new Set<SensitivityLabel>(h.labels);
+  for (const a of ctx.labelAssertions) {
+    if (a.body.versionId === h.versionId && a.body.organizationId === h.organizationId && isSignedBy(a, orgKey)) {
+      for (const l of a.body.labels) labels.add(l);
+    }
+  }
+  const lifted = new Set(
+    ctx.restrictionLifts.filter((l) => isSignedBy(l, restrictionKey)).map((l) => l.body.restrictionId),
+  );
+  for (const r of ctx.restrictions) {
+    if (r.body.recordId === h.recordId && !lifted.has(r.body.id) && isSignedBy(r, restrictionKey)) {
+      for (const l of r.body.labels) labels.add(l);
+    }
+  }
+  return labels;
+}
+
+/** Rule 5 (delivery only): the version is current and valid as of what the evaluator holds. */
+export function versionValidity(version: RecordVersion, ctx: EvaluationContext): DenialReason[] {
+  const h = version.header.body;
+  const orgKey = ctx.organizationKeys[h.organizationId];
+  const reasons: DenialReason[] = [];
+  const fromAuthor = <T extends { organizationId: OrganizationId }>(s: Signed<T & { type: string }>) =>
+    s.body.organizationId === h.organizationId && isSignedBy(s, orgKey);
+
+  if (
+    ctx.retractedRecordIds.has(h.recordId) ||
+    ctx.statusAssertions.some(
+      (s) => s.body.status === "retracted-wrong-patient" && s.body.recordId === h.recordId && fromAuthor(s),
+    )
+  ) {
+    reasons.push("record-retracted");
+  }
+  if (
+    ctx.statusAssertions.some(
+      (s) => s.body.status === "entered-in-error" && s.body.versionId === h.versionId && fromAuthor(s),
+    )
+  ) {
+    reasons.push("version-entered-in-error");
+  }
+  const superseded =
+    ctx.supersessions.some((s) => s.body.versionId === h.versionId && fromAuthor(s)) ||
+    ctx.knownVersions.some(
+      (v) =>
+        v.header.body.previousVersionId === h.versionId &&
+        v.header.body.recordId === h.recordId &&
+        verifyRecordVersion(v, orgKey),
+    );
+  if (superseded) reasons.push("version-superseded");
+  return reasons;
+}
+
+/**
+ * `grantCovers(G, record, ctx, mode)` with the reasons it fails (ADR-0003 §5 rules 1–5).
+ * Pure: the patient app runs it before sending, the node again on ingest and on every read.
+ */
+export function evaluateGrant(
+  grant: Signed<Grant>,
+  bundle: DeliveryBundle,
+  ctx: EvaluationContext,
+  mode: EvaluationMode,
+): Evaluation {
+  const g = grant.body;
+  const h = bundle.version.header.body;
+  const reasons: DenialReason[] = [];
+
+  // Rule 1 — signatures and patient match.
+  reasons.push(...verifyGrant(grant, ctx));
+  const kB = granteeKey(grant, ctx);
+  if (h.organizationId === g.grantee.organizationId) reasons.push("own-record");
+  if (!verifyRecordVersion(bundle.version, ctx.organizationKeys[h.organizationId])) {
+    reasons.push("record-signature-invalid");
+  }
+  const sourceLinkOk = verifyLinkStatement(bundle.sourceLink, ctx.organizationKeys[h.organizationId], {
+    organizationId: h.organizationId,
+    subject: h.subject,
+  });
+  const chainOk =
+    sourceLinkOk &&
+    kB !== undefined &&
+    verifyDeliveryBinding(
+      bundle.binding,
+      { organizationId: h.organizationId, subject: h.subject, patientKey: bundle.sourceLink.body.patientKey },
+      { organizationId: g.grantee.organizationId, subject: g.patientRef, patientKey: kB },
+    );
+  if (!chainOk) reasons.push("subject-chain-invalid");
+
+  // Rule 2 — still active.
+  reasons.push(...grantActivity(grant, ctx));
+
+  // Rule 3 — category.
+  if (!g.categories.includes(h.category)) reasons.push("category-not-granted");
+
+  // Rule 4 — sensitivity. Restrictions count only when signed with K_B.
+  const labels = effectiveLabels(bundle.version, ctx, kB);
+  if (labels.has(PATIENT_RESTRICTED)) reasons.push("patient-restricted");
+  for (const label of labels) {
+    if (label !== PATIENT_RESTRICTED && !(g.includeSensitive as SensitivityLabel[]).includes(label)) {
+      reasons.push("sensitivity-not-granted");
+      break;
+    }
+  }
+
+  // Rule 5 — valid version, delivery only.
+  if (mode === "delivery") reasons.push(...versionValidity(bundle.version, ctx));
+
+  return { covered: reasons.length === 0, reasons };
+}
+
+export function grantCovers(
+  grant: Signed<Grant>,
+  bundle: DeliveryBundle,
+  ctx: EvaluationContext,
+  mode: EvaluationMode,
+): boolean {
+  return evaluateGrant(grant, bundle, ctx, mode).covered;
+}
+
+export interface Reader {
+  organizationId: OrganizationId;
+  clinicianId: ClinicianId;
+}
+
+/**
+ * `canRead(reader, G, …)`: grantCovers in `held` mode, plus the reader is an
+ * authenticated member of the grantee's care team (and the named clinician, if any).
+ * The caller is responsible for authentication; `careTeam` is the grantee organization's members.
+ */
+export function canRead(
+  reader: Reader,
+  careTeam: readonly ClinicianId[],
+  grant: Signed<Grant>,
+  bundle: DeliveryBundle,
+  ctx: EvaluationContext,
+): boolean {
+  const g = grant.body.grantee;
+  if (reader.organizationId !== g.organizationId) return false;
+  if (!careTeam.includes(reader.clinicianId)) return false;
+  if (g.clinicianId !== undefined && g.clinicianId !== reader.clinicianId) return false;
+  return grantCovers(grant, bundle, ctx, "held");
+}

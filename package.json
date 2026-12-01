@@ -1,0 +1,25 @@
+{
+  "name": "glanis",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "dev:core": "pnpm --filter @glanis/core dev",
+    "dev:clinician": "pnpm --filter @glanis/clinician-web dev",
+    "dev:patient": "pnpm --filter @glanis/patient-mobile web",
+    "demo": "pnpm --filter @glanis/core demo"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.25.1"
+}
