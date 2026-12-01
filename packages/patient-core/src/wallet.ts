@@ -1,0 +1,554 @@
+import { type Client, createClient, type FeedEntry } from "@glanis/api-contract";
+import {
+  type AuditEvent,
+  type CategoryId,
+  type ClinicianLabel,
+  type DeliveryBinding,
+  type DeliveryBundle,
+  type DiscoveryManifest,
+  discoverableCategories,
+  type EvaluationContext,
+  evaluateGrant,
+  type Grant,
+  generateKeyPair,
+  type HeldRecordSummary,
+  isSignedBy,
+  manifestCategories,
+  newId,
+  type Purpose,
+  preselectedCategories,
+  type RequestDecline,
+  type Revocation,
+  type Signed,
+  sign,
+  TAXONOMY_VERSION,
+  verifyLinkStatement,
+  verifyRecordVersion,
+  type WithheldWarning,
+  withheldWarnings,
+} from "@glanis/domain";
+import { type Connection, emptyWallet, type HoldingState, type StoredGrant, type WalletState } from "./state";
+import type { WalletStorage } from "./storage";
+
+export type GrantStatus = "pending" | "active" | "revocation-pending" | "revoked" | "replaced" | "expired";
+
+export interface ApprovalChoices {
+  categories: CategoryId[];
+  includeSensitive: ClinicianLabel[];
+  durationDays: number;
+  /** Narrow the grant to the requesting clinician instead of the whole care team. */
+  requesterOnly?: boolean;
+}
+
+export interface WalletOptions {
+  fetch?: typeof fetch;
+  now?: () => Date;
+}
+
+const DAY_MS = 86_400_000;
+const MAX_CHECKPOINTS = 20;
+const FEED_PAGE = 500;
+
+/**
+ * The patient's side of Glanis (ADR-0002, ADR-0003): a local replica of every
+ * linked organization's records, the patient's keys, and every consent decision.
+ * Platform-agnostic: the app supplies storage and fetch.
+ */
+export class PatientWallet {
+  private constructor(
+    private state: WalletState,
+    private readonly storage: WalletStorage,
+    private readonly options: WalletOptions,
+  ) {}
+
+  static async open(storage: WalletStorage, options: WalletOptions = {}): Promise<PatientWallet> {
+    return new PatientWallet((await storage.load()) ?? emptyWallet(), storage, options);
+  }
+
+  // ── Reading ───────────────────────────────────────────────────────────
+
+  get snapshot(): Readonly<WalletState> {
+    return this.state;
+  }
+
+  private now(): string {
+    return (this.options.now?.() ?? new Date()).toISOString();
+  }
+
+  connections(): Connection[] {
+    return Object.values(this.state.connections);
+  }
+
+  records() {
+    return Object.values(this.state.records).sort((a, b) =>
+      b.version.header.body.signedOffAt.localeCompare(a.version.header.body.signedOffAt),
+    );
+  }
+
+  pendingRequests() {
+    return Object.values(this.state.requests).filter((r) => r.state === "pending");
+  }
+
+  grantStatus(g: StoredGrant): GrantStatus {
+    if (g.revocation) return g.revocationAppliedAt ? "revoked" : "revocation-pending";
+    if (g.replacedBy) return "replaced";
+    if (Date.parse(this.now()) >= Date.parse(g.grant.body.expiresAt)) return "expired";
+    return g.appliedAt ? "active" : "pending";
+  }
+
+  grants() {
+    return Object.values(this.state.grants).map((g) => ({ ...g, status: this.grantStatus(g) }));
+  }
+
+  activity(organizationId?: string) {
+    const all = organizationId
+      ? (this.state.activity[organizationId] ?? [])
+      : Object.values(this.state.activity).flat();
+    return [...all].sort((a, b) => b.at.localeCompare(a.at));
+  }
+
+  /** What discovery and approval screens need about each record. */
+  heldSummaries(): HeldRecordSummary[] {
+    return this.records().map((r) => ({
+      organizationId: r.version.header.body.organizationId,
+      category: r.version.header.body.category,
+      labels: r.version.header.body.labels,
+    }));
+  }
+
+  discoveryPreview(organizationId: string) {
+    const conn = this.connection(organizationId);
+    return {
+      categories: discoverableCategories(this.heldSummaries(), organizationId),
+      shared: manifestCategories(this.heldSummaries(), organizationId, conn.discovery),
+      preferences: conn.discovery,
+    };
+  }
+
+  /** Warnings for the approval screen (ADR-0003 §5). */
+  approvalWarnings(
+    organizationId: string,
+    choices: Pick<ApprovalChoices, "categories" | "includeSensitive">,
+  ): WithheldWarning[] {
+    return withheldWarnings({ ...choices, grantee: { organizationId } }, this.heldSummaries());
+  }
+
+  /** Default choices for answering a request: never `encounters`, no sensitive scopes unless asked. */
+  defaultChoices(requestId: string): ApprovalChoices {
+    const r = this.request(requestId).request.body;
+    return {
+      categories: preselectedCategories(r.categories),
+      includeSensitive: [],
+      durationDays: r.requestedDurationDays,
+      requesterOnly: false,
+    };
+  }
+
+  // ── Linking and sync ──────────────────────────────────────────────────
+
+  /** Links to an organization with a one-time code (ADR-0007), creating a fresh key K_O. */
+  async link(nodeUrl: string, code: string): Promise<Connection> {
+    const keys = generateKeyPair();
+    const res = await this.client(nodeUrl).call("link", {
+      body: { code: code.trim().toUpperCase(), patientKey: keys.publicKey },
+    });
+    const org = res.organization;
+    if (this.state.connections[org.id]) throw new Error(`Already linked to ${org.name}`);
+    const ok =
+      verifyLinkStatement(res.linkStatement, org.publicKey, { organizationId: org.id, subject: res.subject }) &&
+      res.linkStatement.body.patientKey === keys.publicKey;
+    if (!ok) throw new Error("The organization's link statement does not verify");
+    const conn: Connection = {
+      organizationId: org.id,
+      organizationName: org.name,
+      organizationKey: org.publicKey,
+      nodeUrl,
+      nodeId: res.nodeId,
+      subject: res.subject,
+      keys,
+      linkStatement: res.linkStatement,
+      deviceToken: res.deviceToken,
+      cursor: 0,
+      lastSyncedAt: null,
+      checkpoints: [],
+      discovery: { include: [], exclude: [] },
+      manifest: null,
+    };
+    this.state.connections[org.id] = conn;
+    await this.persist();
+    await this.sync();
+    return conn;
+  }
+
+  /**
+   * Pulls every feed, then does the follow-up work the patient app owns:
+   * retrying unacknowledged revocations, refreshing discovery manifests, and
+   * delivering to active grants (a grant is a subscription for its lifetime).
+   */
+  async sync(): Promise<void> {
+    for (const conn of this.connections()) await this.pull(conn);
+    for (const g of Object.values(this.state.grants)) {
+      if (g.revocation && !g.revocationAppliedAt) await this.submitRevocation(g);
+    }
+    for (const conn of this.connections()) await this.refreshManifest(conn.organizationId);
+    for (const g of this.grants()) {
+      if (g.status === "active") await this.deliver(g.grant.body.id);
+    }
+  }
+
+  private async pull(conn: Connection): Promise<void> {
+    const client = this.deviceClient(conn);
+    for (;;) {
+      const res = await client.call("feed", { query: { after: conn.cursor } });
+      if (
+        !isSignedBy(res.checkpoint, conn.organizationKey) ||
+        res.checkpoint.body.organizationId !== conn.organizationId
+      ) {
+        throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+      }
+      for (const entry of res.entries) this.apply(conn, entry);
+      conn.checkpoints = [...conn.checkpoints, res.checkpoint].slice(-MAX_CHECKPOINTS);
+      if (res.entries.length) conn.cursor = res.entries.at(-1)?.seq ?? conn.cursor;
+      conn.lastSyncedAt = this.now();
+      await this.persist();
+      if (res.entries.length < FEED_PAGE) return;
+    }
+  }
+
+  private apply(conn: Connection, entry: FeedEntry): void {
+    switch (entry.kind) {
+      case "record-version": {
+        const v = entry.payload;
+        const h = v.header.body;
+        // Only accept records signed by the pinned key, about this patient's subject at that organization.
+        if (h.organizationId !== conn.organizationId || h.subject !== conn.subject) return;
+        if (!verifyRecordVersion(v, conn.organizationKey)) return;
+        this.state.records[h.versionId] = { version: v, sourceOrganizationId: conn.organizationId };
+        return;
+      }
+      case "access-request": {
+        const r = entry.payload;
+        if (r.body.organizationId !== conn.organizationId || r.body.patientRef !== conn.subject) return;
+        if (!isSignedBy(r, conn.organizationKey)) return;
+        this.state.requests[r.body.id] ??= { request: r, state: "pending", decidedAt: null, grantId: null };
+        return;
+      }
+      case "consent-ack": {
+        const a = entry.payload;
+        if (a.objectType === "grant") {
+          const g = this.state.grants[a.id];
+          if (g) g.appliedAt ??= a.appliedAt;
+        } else if (a.objectType === "revocation") {
+          const g = this.state.grants[a.id];
+          if (g?.revocation) g.revocationAppliedAt ??= a.appliedAt;
+        } else if (a.objectType === "manifest" && conn.manifest?.issuedAt === a.id) {
+          conn.manifest.acknowledged = true;
+        }
+        return;
+      }
+      case "audit-event": {
+        const e = entry.payload;
+        if (e.organizationId !== conn.organizationId) return;
+        const log = this.activityLog(conn.organizationId);
+        if (!log.some((x) => x.seq === e.seq)) log.push(e);
+        const versionId = typeof e.details.versionId === "string" ? e.details.versionId : null;
+        const holdings = this.holdingsAt(conn.organizationId);
+        if (e.type === "records-delivered" && Array.isArray(e.details.versionIds)) {
+          for (const v of e.details.versionIds as string[]) holdings[v] = "held";
+        } else if (versionId && e.type === "record-sealed") holdings[versionId] = "sealed";
+        else if (versionId && e.type === "record-deleted") holdings[versionId] = "deleted";
+        else if (versionId && e.type === "record-unsealed") holdings[versionId] = "held";
+        return;
+      }
+    }
+  }
+
+  // ── Discovery ─────────────────────────────────────────────────────────
+
+  async setDiscoveryPreferences(organizationId: string, prefs: { include: CategoryId[]; exclude: CategoryId[] }) {
+    this.connection(organizationId).discovery = prefs;
+    await this.persist();
+    await this.refreshManifest(organizationId, true);
+  }
+
+  /** Publishes the manifest if its categories changed (ADR-0003 §3). */
+  private async refreshManifest(organizationId: string, force = false): Promise<void> {
+    const conn = this.connection(organizationId);
+    const categories = manifestCategories(this.heldSummaries(), organizationId, conn.discovery);
+    const same =
+      conn.manifest?.acknowledged &&
+      conn.manifest.categories.length === categories.length &&
+      conn.manifest.categories.every((c, i) => c === categories[i]);
+    if (same && !force) return;
+    const issuedAt = this.now();
+    const manifest: Signed<DiscoveryManifest> = sign(
+      {
+        type: "discovery-manifest",
+        organizationId,
+        patientRef: conn.subject,
+        taxonomyVersion: TAXONOMY_VERSION,
+        categories,
+        issuedAt,
+      },
+      conn.keys.secretKey,
+    );
+    await this.deviceClient(conn).call("putManifest", { body: { manifest } });
+    conn.manifest = { categories, issuedAt, acknowledged: true };
+    await this.persist();
+  }
+
+  // ── Consent ───────────────────────────────────────────────────────────
+
+  /** Approves (fully or partially) a request: signs a grant with K_B and submits it (ADR-0003 §5). */
+  async approve(requestId: string, choices: ApprovalChoices): Promise<string> {
+    const stored = this.request(requestId);
+    if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
+    const r = stored.request.body;
+    const grantId = await this.issueGrant(r.organizationId, choices, r.purpose, {
+      sourceRequestId: r.id,
+      clinicianId: choices.requesterOnly ? r.requester.clinicianId : undefined,
+    });
+    stored.state = "approved";
+    stored.decidedAt = this.now();
+    stored.grantId = grantId;
+    await this.persist();
+    return grantId;
+  }
+
+  /** A grant without a request, e.g. "share my allergies with this clinic". */
+  async share(organizationId: string, choices: ApprovalChoices, purpose: Purpose): Promise<string> {
+    return this.issueGrant(organizationId, choices, purpose, {});
+  }
+
+  /** Changes a grant by replacing it (ADR-0003 §5 `replaces`). */
+  async replace(grantId: string, choices: ApprovalChoices): Promise<string> {
+    const old = this.grant(grantId);
+    const g = old.grant.body;
+    const newId_ = await this.issueGrant(g.grantee.organizationId, choices, g.purpose, {
+      replaces: g.id,
+      clinicianId: choices.requesterOnly ? g.grantee.clinicianId : undefined,
+    });
+    old.replacedBy = newId_;
+    await this.persist();
+    return newId_;
+  }
+
+  private async issueGrant(
+    organizationId: string,
+    choices: ApprovalChoices,
+    purpose: Purpose,
+    extra: { sourceRequestId?: string; replaces?: string; clinicianId?: string },
+  ): Promise<string> {
+    if (choices.categories.length === 0) throw new Error("Choose at least one category");
+    if (!(choices.durationDays > 0)) throw new Error("A grant must expire");
+    const conn = this.connection(organizationId);
+    const issuedAt = this.now();
+    const grant: Signed<Grant> = sign(
+      {
+        type: "grant",
+        id: newId(),
+        patientRef: conn.subject,
+        grantee: extra.clinicianId ? { organizationId, clinicianId: extra.clinicianId } : { organizationId },
+        categories: [...new Set(choices.categories)],
+        taxonomyVersion: TAXONOMY_VERSION,
+        includeSensitive: [...new Set(choices.includeSensitive)],
+        purpose,
+        issuedAt,
+        expiresAt: new Date(Date.parse(issuedAt) + choices.durationDays * DAY_MS).toISOString(),
+        ...(extra.replaces ? { replaces: extra.replaces } : {}),
+        ...(extra.sourceRequestId ? { sourceRequestId: extra.sourceRequestId } : {}),
+      },
+      conn.keys.secretKey,
+    );
+    this.state.grants[grant.body.id] = {
+      grant,
+      appliedAt: null,
+      revocation: null,
+      revocationAppliedAt: null,
+      replacedBy: null,
+      delivered: [],
+    };
+    await this.persist();
+    const res = await this.deviceClient(conn).call("submitGrant", { body: { grant } });
+    const stored = this.grant(grant.body.id);
+    stored.appliedAt = res.appliedAt;
+    await this.persist();
+    await this.deliver(grant.body.id);
+    return grant.body.id;
+  }
+
+  async decline(requestId: string): Promise<void> {
+    const stored = this.request(requestId);
+    if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
+    const r = stored.request.body;
+    const conn = this.connection(r.organizationId);
+    const decline: Signed<RequestDecline> = sign(
+      {
+        type: "request-decline",
+        requestId: r.id,
+        organizationId: r.organizationId,
+        patientRef: conn.subject,
+        issuedAt: this.now(),
+      },
+      conn.keys.secretKey,
+    );
+    await this.deviceClient(conn).call("submitDecline", { body: { decline } });
+    stored.state = "declined";
+    stored.decidedAt = this.now();
+    await this.persist();
+  }
+
+  /**
+   * Revokes a grant. Sharing stops the moment the revocation is signed here;
+   * the node enforces it once it has durably applied it (ADR-0002 §3). If the
+   * node can't be reached, the revocation stays pending and is retried on sync.
+   */
+  async revoke(grantId: string): Promise<{ applied: boolean; sealed: string[]; deleted: string[] }> {
+    const g = this.grant(grantId);
+    if (!g.revocation) {
+      const conn = this.connection(g.grant.body.grantee.organizationId);
+      const revocation: Signed<Revocation> = sign(
+        { type: "revocation", grantId, patientRef: conn.subject, issuedAt: this.now() },
+        conn.keys.secretKey,
+      );
+      g.revocation = revocation;
+      await this.persist();
+    }
+    try {
+      return { applied: true, ...(await this.submitRevocation(g)) };
+    } catch {
+      return { applied: false, sealed: [], deleted: [] };
+    }
+  }
+
+  private async submitRevocation(g: StoredGrant) {
+    if (!g.revocation) throw new Error("No revocation to submit");
+    const conn = this.connection(g.grant.body.grantee.organizationId);
+    const res = await this.deviceClient(conn).call("submitRevocation", { body: { revocation: g.revocation } });
+    g.revocationAppliedAt = res.appliedAt;
+    const holdings = this.holdingsAt(conn.organizationId);
+    for (const v of res.sealed) holdings[v] = "sealed";
+    for (const v of res.deleted) holdings[v] = "deleted";
+    await this.persist();
+    return { sealed: res.sealed, deleted: res.deleted };
+  }
+
+  // ── Delivery ──────────────────────────────────────────────────────────
+
+  /** The evaluation context as the app sees it: its local copy is the latest verified state (ADR-0003 §5). */
+  private context(granteeOrganizationId: string): EvaluationContext {
+    const conn = this.connection(granteeOrganizationId);
+    const grants = Object.values(this.state.grants);
+    return {
+      now: this.now(),
+      organizationKeys: Object.fromEntries(this.connections().map((c) => [c.organizationId, c.organizationKey])),
+      granteeLink: conn.linkStatement,
+      revocations: grants.flatMap((g) => (g.revocation ? [g.revocation] : [])),
+      replacements: grants.map((g) => g.grant).filter((g) => g.body.replaces !== undefined),
+      labelAssertions: [],
+      restrictions: [],
+      restrictionLifts: [],
+      supersessions: [],
+      statusAssertions: [],
+      retractedRecordIds: new Set(),
+      knownVersions: this.records().map((r) => r.version),
+    };
+  }
+
+  private binding(source: Connection, target: Connection): Signed<DeliveryBinding> {
+    const key = `${source.organizationId}→${target.organizationId}`;
+    const existing = this.state.bindings[key];
+    if (existing) return existing;
+    const binding = sign(
+      {
+        type: "delivery-binding" as const,
+        source: { organizationId: source.organizationId, subject: source.subject, patientKey: source.keys.publicKey },
+        target: { organizationId: target.organizationId, subject: target.subject, patientKey: target.keys.publicKey },
+        issuedAt: this.now(),
+      },
+      source.keys.secretKey,
+      target.keys.secretKey,
+    );
+    this.state.bindings[key] = binding;
+    return binding;
+  }
+
+  /**
+   * Pushes every record the grant covers that the organization doesn't hold
+   * yet (ADR-0003 §6). The app filters with `grantCovers`; the node checks again.
+   */
+  async deliver(
+    grantId: string,
+  ): Promise<{ accepted: string[]; rejected: { versionId: string; reasons: string[] }[] }> {
+    const g = this.grant(grantId);
+    if (this.grantStatus(g) !== "active") return { accepted: [], rejected: [] };
+    const target = this.connection(g.grant.body.grantee.organizationId);
+    const ctx = this.context(target.organizationId);
+    const holdings = this.state.holdings[target.organizationId] ?? {};
+    const bundles: DeliveryBundle[] = [];
+    for (const r of this.records()) {
+      const h = r.version.header.body;
+      if (g.delivered.includes(h.versionId) || holdings[h.versionId] === "held") continue;
+      const source = this.state.connections[h.organizationId];
+      if (!source || source.organizationId === target.organizationId) continue;
+      const bundle: DeliveryBundle = {
+        version: r.version,
+        sourceLink: source.linkStatement,
+        binding: this.binding(source, target),
+        labelAssertions: [],
+        restrictions: [],
+      };
+      if (evaluateGrant(g.grant, bundle, ctx, "delivery").covered) bundles.push(bundle);
+    }
+    if (bundles.length === 0) return { accepted: [], rejected: [] };
+    await this.persist();
+    const res = await this.deviceClient(target).call("deliver", { body: { grantId, bundles } });
+    g.delivered = [...new Set([...g.delivered, ...res.accepted])];
+    const held = this.holdingsAt(target.organizationId);
+    for (const v of res.accepted) held[v] = "held";
+    await this.persist();
+    return res;
+  }
+
+  // ── Internals ─────────────────────────────────────────────────────────
+
+  private holdingsAt(organizationId: string): Record<string, HoldingState> {
+    this.state.holdings[organizationId] ??= {};
+    return this.state.holdings[organizationId];
+  }
+
+  private activityLog(organizationId: string): AuditEvent[] {
+    this.state.activity[organizationId] ??= [];
+    return this.state.activity[organizationId];
+  }
+
+  private connection(organizationId: string): Connection {
+    const c = this.state.connections[organizationId];
+    if (!c) throw new Error(`Not linked to organization ${organizationId}`);
+    return c;
+  }
+
+  private request(id: string) {
+    const r = this.state.requests[id];
+    if (!r) throw new Error(`Unknown request ${id}`);
+    return r;
+  }
+
+  private grant(id: string) {
+    const g = this.state.grants[id];
+    if (!g) throw new Error(`Unknown grant ${id}`);
+    return g;
+  }
+
+  private client(baseUrl: string): Client {
+    return createClient({ baseUrl, fetch: this.options.fetch });
+  }
+
+  private deviceClient(conn: Connection): Client {
+    return createClient({ baseUrl: conn.nodeUrl, token: conn.deviceToken, fetch: this.options.fetch });
+  }
+
+  private persist(): Promise<void> {
+    return this.storage.save(this.state);
+  }
+}
