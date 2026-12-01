@@ -35,12 +35,19 @@ validate_run_id() {
 }
 
 # Resolve a run-id or instance.env path strictly within $repo_root/.verify-artifacts/<valid-run-id>.
+# Rejects symlinks on .verify-artifacts, <run-id>, and instance.env.
 # Sets RESOLVED_RUN_ID, RESOLVED_RUN_DIR, RESOLVED_INSTANCE_ENV.
 resolve_run_target() {
   local repo_root="$1"
   local arg="$2"
   local artifacts_root="$repo_root/.verify-artifacts"
 
+  if [[ -L "$artifacts_root" ]]; then
+    echo "ERROR: Refusing to use symlinked artifacts directory: $artifacts_root" >&2
+    return 1
+  fi
+
+  local run_id run_dir env_file
   if [[ "$arg" == *"/"* || "$arg" == *".env" ]]; then
     if [[ -L "$arg" || ! -f "$arg" ]]; then
       echo "ERROR: instance.env not found or is a symlink: $arg" >&2
@@ -50,23 +57,48 @@ resolve_run_target() {
       echo "ERROR: Path argument must point to an instance.env file inside $artifacts_root/<run-id>/" >&2
       return 1
     fi
-    local parent_dir run_id
-    parent_dir="$(cd "$(dirname "$arg")" && pwd -P)"
+    local raw_parent parent_dir
+    raw_parent="$(dirname "$arg")"
+    if [[ -L "$raw_parent" ]]; then
+      echo "ERROR: Refusing to use symlinked run directory: $raw_parent" >&2
+      return 1
+    fi
+    parent_dir="$(cd "$raw_parent" && pwd -P)"
     run_id="$(basename "$parent_dir")"
     validate_run_id "$repo_root" "$run_id" || return 1
     if [[ "$parent_dir" != "$artifacts_root/$run_id" ]]; then
       echo "ERROR: Refusing to load instance.env outside this checkout's .verify-artifacts/: $arg" >&2
       return 1
     fi
-    RESOLVED_RUN_ID="$run_id"
-    RESOLVED_RUN_DIR="$parent_dir"
-    RESOLVED_INSTANCE_ENV="$parent_dir/instance.env"
+    run_dir="$artifacts_root/$run_id"
+    env_file="$run_dir/instance.env"
   else
     validate_run_id "$repo_root" "$arg" || return 1
-    RESOLVED_RUN_ID="$arg"
-    RESOLVED_RUN_DIR="$artifacts_root/$arg"
-    RESOLVED_INSTANCE_ENV="$RESOLVED_RUN_DIR/instance.env"
+    run_id="$arg"
+    run_dir="$artifacts_root/$run_id"
+    env_file="$run_dir/instance.env"
   fi
+
+  if [[ -L "$run_dir" ]]; then
+    echo "ERROR: Refusing to use symlinked run directory: $run_dir" >&2
+    return 1
+  fi
+  if [[ -L "$env_file" ]]; then
+    echo "ERROR: Refusing to load symlinked instance.env: $env_file" >&2
+    return 1
+  fi
+  if [[ -d "$run_dir" ]]; then
+    local canonical_run_dir
+    canonical_run_dir="$(cd "$run_dir" && pwd -P)"
+    if [[ "$canonical_run_dir" != "$run_dir" ]]; then
+      echo "ERROR: Run directory resolved outside checkout artifacts root: $run_dir -> $canonical_run_dir" >&2
+      return 1
+    fi
+  fi
+
+  RESOLVED_RUN_ID="$run_id"
+  RESOLVED_RUN_DIR="$run_dir"
+  RESOLVED_INSTANCE_ENV="$env_file"
 }
 
 sha256_stdin() {
@@ -84,14 +116,50 @@ sha256_stdin() {
   fi
 }
 
-# Digest of uncommitted tracked + untracked changes in app/package/service source trees.
+# Digest of uncommitted tracked + untracked source file contents in app/package/service trees.
 compute_worktree_digest() {
   local repo_root="$1"
   {
     git -C "$repo_root" diff HEAD -- apps packages services package.json pnpm-lock.yaml 2>/dev/null || true
     printf '\n---UNTRACKED---\n'
-    git -C "$repo_root" ls-files --others --exclude-standard -- apps packages services 2>/dev/null | sort || true
+    local rel
+    while IFS= read -r rel; do
+      [[ -n "$rel" ]] || continue
+      printf 'FILE:%s\n' "$rel"
+      if [[ -L "$repo_root/$rel" ]]; then
+        printf 'SYMLINK:'
+        readlink "$repo_root/$rel" 2>/dev/null || true
+        printf '\n'
+      elif [[ -f "$repo_root/$rel" ]]; then
+        wc -c <"$repo_root/$rel" 2>/dev/null || true
+        cat "$repo_root/$rel" 2>/dev/null || true
+        printf '\n'
+      fi
+    done < <(git -C "$repo_root" ls-files --others --exclude-standard -- apps packages services 2>/dev/null | LC_ALL=C sort)
   } | sha256_stdin
+}
+
+# Stable process incarnation token (start time) to detect PID reuse across runs.
+get_pid_start_token() {
+  local pid="$1"
+  if [[ -r "/proc/$pid/stat" ]]; then
+    local stat_line after_comm
+    stat_line="$(cat "/proc/$pid/stat" 2>/dev/null || true)"
+    if [[ "$stat_line" == *") "* ]]; then
+      after_comm="${stat_line##*) }"
+      awk '{print "linux:" $20}' <<<"$after_comm"
+      return 0
+    fi
+  fi
+  if command -v ps >/dev/null 2>&1; then
+    local lstart
+    lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
+    if [[ -n "$lstart" ]]; then
+      printf 'ps:%s\n' "$lstart"
+      return 0
+    fi
+  fi
+  echo ""
 }
 
 get_pid_cwd() {
@@ -138,6 +206,8 @@ port_owned_by_pid() {
   fi
 }
 
+# Returns 0 if stopped gracefully (or already dead), 2 if force-killed and confirmed dead,
+# or 1 if the process is still alive after SIGKILL.
 stop_pid_gracefully() {
   local pid="$1"
   if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
@@ -152,10 +222,13 @@ stop_pid_gracefully() {
   if kill -0 "$pid" 2>/dev/null; then
     kill -KILL "$pid" 2>/dev/null || true
     local j=0
-    while kill -0 "$pid" 2>/dev/null && [[ "$j" -lt 10 ]]; do
+    while kill -0 "$pid" 2>/dev/null && [[ "$j" -lt 15 ]]; do
       sleep 0.1
       j=$((j + 1))
     done
+    if kill -0 "$pid" 2>/dev/null; then
+      return 1
+    fi
     return 2
   fi
   return 0

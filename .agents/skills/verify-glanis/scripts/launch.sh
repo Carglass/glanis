@@ -59,11 +59,14 @@ elif [[ -x "/opt/homebrew/bin/mise" ]]; then
 fi
 
 if [[ -n "$MISE_BIN" ]]; then
-  if ! MISE_ENV_OUT="$("$MISE_BIN" env -s bash 2>&1)"; then
+  MISE_ERR_FILE="$(mktemp)"
+  if ! MISE_ENV_OUT="$("$MISE_BIN" env -s bash 2>"$MISE_ERR_FILE")"; then
     echo "ERROR: 'mise env -s bash' failed. If this worktree is untrusted, run 'mise trust' first." >&2
-    echo "$MISE_ENV_OUT" >&2
+    cat "$MISE_ERR_FILE" >&2 || true
+    rm -f "$MISE_ERR_FILE"
     exit 1
   fi
+  rm -f "$MISE_ERR_FILE"
   eval "$MISE_ENV_OUT"
 fi
 
@@ -101,6 +104,10 @@ READY_FILE="$RUN_DIR/ready"
 FAILED_FILE="$RUN_DIR/launch.failed"
 LOCK_DIR="$ARTIFACTS_ROOT/.launch.lock"
 
+if [[ -L "$ARTIFACTS_ROOT" ]]; then
+  echo "ERROR: Refusing to launch with symlinked artifacts directory: $ARTIFACTS_ROOT" >&2
+  exit 1
+fi
 mkdir -p "$ARTIFACTS_ROOT"
 
 # Claim the run directory atomically so two launches can never share one run-id.
@@ -116,16 +123,21 @@ GIT_WORKTREE_DIGEST="$(compute_worktree_digest "$REPO_ROOT")"
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 NODE_ID="verify-$RUN_ID"
 LAUNCHER_PID=""
+LAUNCHER_START=""
 if [[ "$DETACH" -eq 0 ]]; then
   LAUNCHER_PID="$$"
+  LAUNCHER_START="$(get_pid_start_token "$$")"
 fi
 
 CORE_PORT=""
 CLINICIAN_PORT=""
 PATIENT_PORT=""
 CORE_PID=""
+CORE_START=""
 CLINICIAN_PID=""
+CLINICIAN_START=""
 PATIENT_PID=""
+PATIENT_START=""
 LOCK_HELD=0
 READY=0
 
@@ -141,12 +153,16 @@ write_instance_env() {
     printf 'DATA_DIR=%q\n' "$DATA_DIR"
     printf 'LOG_DIR=%q\n' "$LOG_DIR"
     printf 'LAUNCHER_PID=%q\n' "$LAUNCHER_PID"
+    printf 'LAUNCHER_START=%q\n' "$LAUNCHER_START"
     printf 'CORE_PORT=%q\n' "$CORE_PORT"
     printf 'CORE_PID=%q\n' "$CORE_PID"
+    printf 'CORE_START=%q\n' "$CORE_START"
     printf 'CLINICIAN_PORT=%q\n' "$CLINICIAN_PORT"
     printf 'CLINICIAN_PID=%q\n' "$CLINICIAN_PID"
+    printf 'CLINICIAN_START=%q\n' "$CLINICIAN_START"
     printf 'PATIENT_PORT=%q\n' "$PATIENT_PORT"
     printf 'PATIENT_PID=%q\n' "$PATIENT_PID"
+    printf 'PATIENT_START=%q\n' "$PATIENT_START"
   } >"$tmp"
   mv "$tmp" "$INSTANCE_ENV"
 }
@@ -159,7 +175,7 @@ release_lock() {
 }
 
 acquire_lock() {
-  local deadline=$(( $(date +%s) + 30 ))
+  local deadline=$(( $(date +%s) + 120 ))
   while ! mkdir "$LOCK_DIR" 2>/dev/null; do
     if [[ -f "$LOCK_DIR/pid" ]]; then
       local owner
@@ -180,10 +196,15 @@ acquire_lock() {
 }
 
 stop_all_children() {
-  local pid
+  local pid rc=0 stop_rc
   for pid in "$PATIENT_PID" "$CLINICIAN_PID" "$CORE_PID"; do
-    stop_pid_gracefully "$pid" || true
+    stop_rc=0
+    stop_pid_gracefully "$pid" || stop_rc=$?
+    if [[ "$stop_rc" -eq 1 ]]; then
+      rc=1
+    fi
   done
+  return "$rc"
 }
 
 on_startup_failure() {
@@ -192,9 +213,12 @@ on_startup_failure() {
   if [[ "$READY" -eq 0 && "$code" -ne 0 ]]; then
     printf 'exit=%s\n' "$code" >"$FAILED_FILE" 2>/dev/null || true
     echo "Startup failed (exit $code); stopping processes started in this attempt..." >&2
-    stop_all_children
-    if [[ -n "$DATA_DIR" && ! -L "$DATA_DIR" && -d "$DATA_DIR" ]]; then
-      rm -rf "$DATA_DIR"
+    if stop_all_children; then
+      if [[ -n "$DATA_DIR" && ! -L "$RUN_DIR" && ! -L "$DATA_DIR" && -d "$DATA_DIR" ]]; then
+        rm -rf "$DATA_DIR"
+      fi
+    else
+      echo "WARNING: One or more child processes failed to terminate; keeping $DATA_DIR intact." >&2
     fi
   fi
 }
@@ -296,6 +320,7 @@ wait_until() {
     node --import tsx src/main.ts
 ) </dev/null >"$LOG_DIR/core.log" 2>&1 &
 CORE_PID=$!
+CORE_START="$(get_pid_start_token "$CORE_PID")"
 write_instance_env
 
 core_ready() {
@@ -317,6 +342,7 @@ wait_until "core API" "$CORE_PID" "$LOG_DIR/core.log" 30 core_ready
     ./node_modules/.bin/vite --host 127.0.0.1 --port "$CLINICIAN_PORT" --strictPort
 ) </dev/null >"$LOG_DIR/clinician.log" 2>&1 &
 CLINICIAN_PID=$!
+CLINICIAN_START="$(get_pid_start_token "$CLINICIAN_PID")"
 write_instance_env
 
 clinician_ready() {
@@ -336,6 +362,7 @@ if [[ "$START_PATIENT" -eq 1 ]]; then
       ./node_modules/.bin/expo start --web --localhost --port "$PATIENT_PORT"
   ) </dev/null >"$LOG_DIR/patient.log" 2>&1 &
   PATIENT_PID=$!
+  PATIENT_START="$(get_pid_start_token "$PATIENT_PID")"
   write_instance_env
 
   patient_ready() {

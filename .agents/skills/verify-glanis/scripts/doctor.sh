@@ -36,6 +36,7 @@ check_service() {
   local name="$1"
   local pid="${2:-}"
   local port="${3:-}"
+  local expected_start="${4:-}"
 
   if [[ -z "$pid" || -z "$port" ]]; then
     fail "$name: missing PID or port in instance.env"
@@ -45,6 +46,15 @@ check_service() {
   if ! kill -0 "$pid" 2>/dev/null; then
     fail "$name: PID $pid is not running"
     return
+  fi
+
+  if [[ -n "$expected_start" ]]; then
+    local actual_start
+    actual_start="$(get_pid_start_token "$pid")"
+    if [[ "$actual_start" != "$expected_start" ]]; then
+      fail "$name: PID $pid start token ('$actual_start') differs from launch ('$expected_start'); PID was reused"
+      return
+    fi
   fi
 
   local cwd
@@ -91,10 +101,10 @@ else
 fi
 
 # 2. Processes, ports, and checkout ownership
-check_service "core" "${CORE_PID:-}" "${CORE_PORT:-}"
-check_service "clinician-web" "${CLINICIAN_PID:-}" "${CLINICIAN_PORT:-}"
+check_service "core" "${CORE_PID:-}" "${CORE_PORT:-}" "${CORE_START:-}"
+check_service "clinician-web" "${CLINICIAN_PID:-}" "${CLINICIAN_PORT:-}" "${CLINICIAN_START:-}"
 if [[ -n "${PATIENT_PID:-}" || -n "${PATIENT_PORT:-}" ]]; then
-  check_service "patient-mobile" "${PATIENT_PID:-}" "${PATIENT_PORT:-}"
+  check_service "patient-mobile" "${PATIENT_PID:-}" "${PATIENT_PORT:-}" "${PATIENT_START:-}"
 fi
 
 # 3. Disposable data directory check

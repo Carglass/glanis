@@ -2,14 +2,15 @@
 set -euo pipefail
 
 # Tear down only the processes and disposable PGlite data started by one verification run.
-# Verifies checkout ownership before signaling any PID, records a stopped marker to prevent
-# PID-reuse kills on repeated calls, and never removes proof artifacts in .verify-artifacts/.
+# Verifies process identity (start-time token + checkout cwd) before signaling any PID,
+# confirms shutdown before deleting data/ or writing the stopped marker, and never removes
+# proof artifacts in .verify-artifacts/.
 #
 # Usage:
 #   .agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>
 
 if [[ $# -ne 1 || "$1" == "-h" || "$1" == "--help" ]]; then
-  sed -n '3,9p' "$0" >&2
+  sed -n '3,10p' "$0" >&2
   exit 2
 fi
 
@@ -22,6 +23,7 @@ resolve_run_target "$CURRENT_ROOT" "$1"
 
 STOPPED_FILE="$RESOLVED_RUN_DIR/stopped"
 EXPECTED_DATA_DIR="$RESOLVED_RUN_DIR/data"
+CLEANUP_INCOMPLETE=0
 
 if [[ ! -f "$RESOLVED_INSTANCE_ENV" ]]; then
   echo "No instance.env found at $RESOLVED_INSTANCE_ENV; nothing to stop." >&2
@@ -35,6 +37,7 @@ else
     stop_verified_pid() {
       local name="$1"
       local pid="${2:-}"
+      local expected_start="${3:-}"
       if [[ -z "$pid" ]]; then
         return
       fi
@@ -42,31 +45,53 @@ else
         echo "Already stopped: $name (PID $pid)"
         return
       fi
+      if [[ -n "$expected_start" ]]; then
+        local actual_start
+        actual_start="$(get_pid_start_token "$pid")"
+        if [[ -z "$actual_start" ]]; then
+          echo "ERROR: Could not read start-time token for live PID $pid ($name); refusing to signal or delete data." >&2
+          CLEANUP_INCOMPLETE=1
+          return
+        fi
+        if [[ "$actual_start" != "$expected_start" ]]; then
+          echo "Already exited (PID $pid was reused by another process): skipping $name"
+          return
+        fi
+      fi
       if ! pid_in_checkout "$pid" "$CURRENT_ROOT"; then
-        echo "SKIPPED: $name (PID $pid) cwd is not inside this checkout ($CURRENT_ROOT); refusing to signal." >&2
+        echo "ERROR: $name (PID $pid) cwd is not inside this checkout ($CURRENT_ROOT); refusing to signal." >&2
+        CLEANUP_INCOMPLETE=1
         return
       fi
       local rc=0
       stop_pid_gracefully "$pid" || rc=$?
-      if [[ "$rc" -eq 2 ]]; then
+      if [[ "$rc" -eq 0 ]]; then
+        echo "Stopped: $name (PID $pid)"
+      elif [[ "$rc" -eq 2 ]]; then
         echo "Force-killed: $name (PID $pid)"
       else
-        echo "Stopped: $name (PID $pid)"
+        echo "ERROR: $name (PID $pid) is still running after SIGKILL." >&2
+        CLEANUP_INCOMPLETE=1
       fi
     }
 
     # Stop launcher first so a mid-startup run stops spawning new services before verifying children.
-    stop_verified_pid "launcher" "${LAUNCHER_PID:-}"
-    stop_verified_pid "patient-mobile" "${PATIENT_PID:-}"
-    stop_verified_pid "clinician-web" "${CLINICIAN_PID:-}"
-    stop_verified_pid "core" "${CORE_PID:-}"
+    stop_verified_pid "launcher" "${LAUNCHER_PID:-}" "${LAUNCHER_START:-}"
+    stop_verified_pid "patient-mobile" "${PATIENT_PID:-}" "${PATIENT_START:-}"
+    stop_verified_pid "clinician-web" "${CLINICIAN_PID:-}" "${CLINICIAN_START:-}"
+    stop_verified_pid "core" "${CORE_PID:-}" "${CORE_START:-}"
+
+    if [[ "$CLEANUP_INCOMPLETE" -ne 0 ]]; then
+      echo "ERROR: Cleanup incomplete for run $RESOLVED_RUN_ID; leaving data directory intact and not writing stopped marker." >&2
+      exit 1
+    fi
 
     printf 'stopped=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$STOPPED_FILE"
   fi
 fi
 
-# Derive deletion target strictly from the validated run directory; never follow symlinks.
-if [[ -d "$EXPECTED_DATA_DIR" && ! -L "$EXPECTED_DATA_DIR" ]]; then
+# Derive deletion target strictly from the validated non-symlink run directory; never follow symlinks.
+if [[ ! -L "$RESOLVED_RUN_DIR" && -d "$EXPECTED_DATA_DIR" && ! -L "$EXPECTED_DATA_DIR" ]]; then
   rm -rf "$EXPECTED_DATA_DIR"
   echo "Removed disposable data directory: $EXPECTED_DATA_DIR"
 fi

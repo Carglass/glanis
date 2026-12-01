@@ -29,11 +29,11 @@ Start the launch helper **in the background** from the repository root with an e
 
 How to background it by T3 Code provider:
 
-- **Claude Code:** Bash tool with `run_in_background: true` (pass a generous `timeout` such as `600000` ms or longer when chaining all 5 features).
+- **Claude Code:** Bash tool with `run_in_background: true` (omit `timeout` to keep the 30-minute default, or pass a larger value such as `3600000` ms for long multi-feature runs).
 - **Antigravity:** `run_command` with `IsDaemon: true` and `WaitMsBeforeAsync: 5000`.
-- **Codex / Pi:** run in a persistent background shell session; if your shell runner kills backgrounded jobs on exit, use a detached fallback: `nohup .agents/skills/verify-glanis/scripts/launch.sh --detach <run-id> </dev/null >.verify-artifacts/<run-id>.launcher.log 2>&1 &` (on Linux, prefix with `setsid`).
+- **Codex / Pi:** run in a persistent background shell session; if your shell runner kills backgrounded jobs on exit, use a detached fallback: `mkdir -p .verify-artifacts && nohup .agents/skills/verify-glanis/scripts/launch.sh --detach <run-id> </dev/null >.verify-artifacts/<run-id>.launcher.log 2>&1 &` (on Linux, prefix `nohup` with `setsid`).
 
-Then wait until all services pass readiness checks and `doctor.sh` succeeds (no fixed sleep; default timeout 150s, fails fast if launch crashes):
+Then wait until all services pass readiness checks and `doctor.sh` succeeds (no fixed sleep; default timeout 150s, fails fast if launch crashes; if your foreground shell tool defaults to a 120s timeout, pass `timeout >= 180000` ms):
 
 ```bash
 .agents/skills/verify-glanis/scripts/wait-ready.sh <run-id>
@@ -139,16 +139,16 @@ Tear down after every run — including failed or interrupted startups — so no
 .agents/skills/verify-glanis/scripts/cleanup.sh <run-id>
 ```
 
-3. Confirm proof artifacts remain intact under `.verify-artifacts/<feature>/<run-id>/`. `cleanup.sh` checks each PID's working directory before signaling, records a `stopped` sentinel so repeated calls never hit a reused PID, deletes only `.verify-artifacts/<run-id>/data/`, and never kills processes by name or deletes screenshots/transcripts.
+3. Confirm proof artifacts remain intact under `.verify-artifacts/<feature>/<run-id>/`. `cleanup.sh` rejects symlinked run paths, verifies each PID's start-time token and checkout working directory before signaling, confirms shutdown before deleting `.verify-artifacts/<run-id>/data/` or writing the `stopped` sentinel, and never kills processes by name or deletes screenshots/transcripts.
 
 ## Helpers
 
 All runnable scripts live in `.agents/skills/verify-glanis/scripts/` and are executable (they share internal helpers in `_lib.sh`):
 
-- **Launch:** `.agents/skills/verify-glanis/scripts/launch.sh [--no-patient] [--detach] <run-id>` — atomically claims `.verify-artifacts/<run-id>/`, allocates checkout-isolated free ports under a lock, starts Core + Clinician Web (+ Patient Web unless `--no-patient`), writes PIDs incrementally into `instance.env`, writes `ready` once healthy, and supervises children until stopped.
+- **Launch:** `.agents/skills/verify-glanis/scripts/launch.sh [--no-patient] [--detach] <run-id>` — atomically claims `.verify-artifacts/<run-id>/`, allocates checkout-isolated free ports under a lock, starts Core + Clinician Web (+ Patient Web unless `--no-patient`), writes PIDs and start-time tokens incrementally into `instance.env`, writes `ready` once healthy, and supervises children until stopped.
 - **Wait ready:** `.agents/skills/verify-glanis/scripts/wait-ready.sh <run-id> [timeout-seconds]` — polls for `ready` (default 150s, failing fast on `launch.failed` or launcher exit) and runs `doctor.sh`.
-- **Doctor:** `.agents/skills/verify-glanis/scripts/doctor.sh <run-id|path/to/instance.env>` — read-only check of process liveness, git HEAD + worktree diff digest, PID/port/checkout ownership, seeded auth, and Vite proxy `nodeId` match.
-- **Cleanup:** `.agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>` — verifies checkout ownership of recorded PIDs, stops launcher + servers once (`stopped` sentinel), and removes `.verify-artifacts/<run-id>/data/` while preserving proof artifacts and logs.
+- **Doctor:** `.agents/skills/verify-glanis/scripts/doctor.sh <run-id|path/to/instance.env>` — read-only check of process liveness, start-time identity, git HEAD + worktree/untracked content digest, PID/port/checkout ownership, seeded auth, and Vite proxy `nodeId` match.
+- **Cleanup:** `.agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>` — verifies start-time identity and checkout ownership of recorded PIDs, confirms launcher + servers exit before writing the `stopped` sentinel and removing `.verify-artifacts/<run-id>/data/`, and preserves proof artifacts and logs.
 
 ## Gotchas
 
@@ -160,7 +160,7 @@ All runnable scripts live in `.agents/skills/verify-glanis/scripts/` and are exe
 - **Clinician charts do not auto-refetch on focus.** Every `GET /v1/patients/:subject/chart` is an audited `chart-viewed` event (`refetchOnWindowFocus: false`). After Patient App actions (linking, granting, delivering, revoking), click `Refresh` in the chart header — `Refresh` updates both the chart and the sidebar patient list.
 - **Opened received records auto-hide after 5 minutes** (`OPENED_TTL_MS`) and clear on row unmount/navigation; re-opening triggers a fresh audited `GET /v1/received/:versionId`.
 - **Clinician session persists in `sessionStorage` (`glanis.clinician.token`).** Click `Sign out` in the sidebar to switch clinicians cleanly; each sign-in gets a fresh React Query cache.
-- **First load of Patient App web compiles the Metro bundle.** `launch.sh` confirms Expo answers `/`, and the first browser open compiles the bundle on demand; wait with `preview_wait_for` (`text: "Link a clinic"`), never a fixed sleep.
+- **First load of Patient App web compiles the Metro bundle.** `launch.sh` confirms Expo answers `/`, and the first browser open compiles the bundle on demand; wait for the shell to mount with `preview_wait_for` (`selector: '[role="tablist"]'`), clear any stale `glanis.wallet.dev` wallet in `localStorage` and reload if needed, then wait for `text: "Link a clinic"` — never a fixed sleep.
 - **Discovery works per category, not per individual record:** a category is discoverable by default only if `discoverableByDefault` is true (`Encounter notes` is false) **and** the patient holds at least one record in that category with no sensitivity labels (`Pregnancy` records automatically receive `sexual-reproductive-health` at sign-off). Patients can override visibility per clinic in `Settings`.
 - **Dev server network binding:** `services/core` listens on all interfaces (`serve({ port })`) with `GLANIS_DEV=1` and `CORS *` so local web/mobile dev clients work; run verification only on trusted local/dev networks.
 - **Date inputs (`<input type="date">`)** in Clinician Workspace expect `YYYY-MM-DD` format (e.g. `1988-04-12`), while rendered birth dates (`Born ...`) follow the browser's locale.
