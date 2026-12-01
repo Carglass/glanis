@@ -410,6 +410,16 @@ describe("review fixes, round 2", () => {
   });
 });
 
+describe("grant replay", () => {
+  it("re-submitting an applied grant after it expired returns the original application", async () => {
+    const { wallet, device, grantId } = await sharedPatient({ durationDays: 1 });
+    const stored = wallet.snapshot.grants[grantId];
+    t.clock.advance(2 * DAY_MS);
+    const res = await device.call("submitGrant", { body: { grant: stored?.grant as never } });
+    expect(res.appliedAt).toBe(stored?.appliedAt);
+  });
+});
+
 describe("patient app resilience", () => {
   it("retries an approval made offline, and revokes at an online clinic while another is down", async () => {
     let down = (_token: string | undefined) => false;
