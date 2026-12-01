@@ -177,12 +177,14 @@ export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, de
 export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant: Signed<Grant>) {
   const g = grant.body;
   checkPatientSigned(device, grant, g.grantee.organizationId);
-  const at = nowIso(deps);
   if (g.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
-  if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
   if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt)) throw invalid("Grant must expire after it is issued");
 
   return orgTransaction(deps, device.organizationId, async (tx) => {
+    // Checked under the organization lock that feed reads also take: once a signed feed checkpoint
+    // is dated at or after a grant's expiry without its acknowledgement, the grant can never apply.
+    const at = nowIso(deps);
+    if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
     const existing = await getGrant(tx, device.organizationId, g.id);
     if (existing) {
       if (existing.grant.signatures[0]?.sig === grant.signatures[0]?.sig) return { appliedAt: existing.appliedAt };

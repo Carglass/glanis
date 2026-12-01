@@ -217,11 +217,11 @@ export class PatientWallet {
     for (const g of Object.values(this.state.grants)) {
       if (g.revocation && !g.revocationAppliedAt) await attempt(() => this.submitRevocation(g));
     }
-    const pulled = new Set<string>();
+    // Per organization: the node's signed time at which its whole feed was read.
+    const readAt = new Map<string, string>();
     for (const conn of this.connections()) {
       await attempt(async () => {
-        await this.pull(conn);
-        pulled.add(conn.organizationId);
+        readAt.set(conn.organizationId, await this.pull(conn));
       });
     }
     for (const g of Object.values(this.state.grants)) {
@@ -229,11 +229,13 @@ export class PatientWallet {
         await attempt(() => this.submitGrant(g));
         continue;
       }
-      // Expired and never acknowledged in a feed we just read in full: the node refuses expired
-      // grants and acks in the same transaction it applies one, so it never took effect.
-      const settled = pulled.has(g.grant.body.grantee.organizationId);
-      const expiredUnacked = !g.appliedAt && Date.parse(this.now()) >= Date.parse(g.grant.body.expiresAt);
-      if (settled && expiredUnacked) {
+      // Never acknowledged in a feed the node read for us at or after the grant's expiry: the node
+      // acks in the same transaction it applies a grant, refuses expired ones, and serializes both
+      // with feed reads, so this grant never took effect and never can.
+      const nodeTime = readAt.get(g.grant.body.grantee.organizationId);
+      const neverApplied =
+        !g.appliedAt && nodeTime !== undefined && Date.parse(nodeTime) >= Date.parse(g.grant.body.expiresAt);
+      if (neverApplied) {
         if (!g.revocation) await this.undoGrant(g);
         else if (!g.revocationAppliedAt) {
           g.revocationAppliedAt = this.now();
@@ -255,7 +257,8 @@ export class PatientWallet {
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }
 
-  private async pull(conn: Connection): Promise<void> {
+  /** Reads the whole feed; returns the node's signed time for the final page. */
+  private async pull(conn: Connection): Promise<string> {
     const client = this.deviceClient(conn);
     for (;;) {
       const res = await client.call("feed", { query: { after: conn.cursor } });
@@ -270,7 +273,7 @@ export class PatientWallet {
       if (res.entries.length) conn.cursor = res.entries.at(-1)?.seq ?? conn.cursor;
       conn.lastSyncedAt = this.now();
       await this.persist();
-      if (res.entries.length < FEED_PAGE) return;
+      if (res.entries.length < FEED_PAGE) return res.checkpoint.body.at;
     }
   }
 

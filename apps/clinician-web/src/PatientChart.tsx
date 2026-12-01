@@ -213,36 +213,6 @@ function OwnRecords({ records }: { records: Chart["records"] }) {
 }
 
 function SharedWithUs({ chart }: { chart: Chart }) {
-  const client = useClient();
-  const qc = useQueryClient();
-  const [opened, setOpened] = useState<Record<string, { title: string; text?: string; at: number }>>({});
-  const open = useMutation({
-    mutationFn: (versionId: string) => client.call("openReceived", { params: { versionId } }),
-    onSuccess: (r) =>
-      setOpened((o) => ({ ...o, [r.version.header.body.versionId]: { ...r.version.content, at: Date.now() } })),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["chart"] }),
-  });
-  // Opened content is never kept on screen past OPENED_TTL_MS: seeing it again is a new, audited read
-  // that is re-authorized against the grants in force at that moment (ADR-0003 §7).
-  useEffect(() => {
-    const t = setInterval(() => {
-      const cutoff = Date.now() - OPENED_TTL_MS;
-      setOpened((o) => {
-        const kept = Object.fromEntries(Object.entries(o).filter(([, v]) => v.at > cutoff));
-        return Object.keys(kept).length === Object.keys(o).length ? o : kept;
-      });
-    }, 15_000);
-    return () => clearInterval(t);
-  }, []);
-  // A record that leaves the list loses its opened content: if access returns, it must be opened
-  // (and audited) again.
-  useEffect(() => {
-    const listed = new Set(chart.received.map((r) => r.versionId));
-    setOpened((o) => {
-      const kept = Object.fromEntries(Object.entries(o).filter(([id]) => listed.has(id)));
-      return Object.keys(kept).length === Object.keys(o).length ? o : kept;
-    });
-  }, [chart.received]);
   const active = chart.grants.filter((g) => g.status === "active");
   return (
     <section className="card">
@@ -275,33 +245,58 @@ function SharedWithUs({ chart }: { chart: Chart }) {
           <h3>Received records</h3>
           <ul className="rows">
             {chart.received.map((r) => (
-              <li key={r.versionId} className="record">
-                <div>
-                  <span className="cat">{categoryName(r.category)}</span>
-                  {opened[r.versionId] ? (
-                    <>
-                      <strong>{opened[r.versionId]?.title}</strong>
-                      {opened[r.versionId]?.text && <p>{opened[r.versionId]?.text}</p>}
-                    </>
-                  ) : (
-                    <span className="muted">Content not opened</span>
-                  )}
-                  <small className="muted">
-                    From {r.sourceOrganization.name} · signed off {formatDate(r.signedOffAt)}
-                  </small>
-                </div>
-                {!opened[r.versionId] && (
-                  <button type="button" className="small" onClick={() => open.mutate(r.versionId)}>
-                    Open
-                  </button>
-                )}
-              </li>
+              // Keyed by version: a row that leaves the list takes its opened content with it.
+              <ReceivedRow key={r.versionId} record={r} />
             ))}
           </ul>
-          {open.error && <p className="error">{errorMessage(open.error)}</p>}
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * One received record. Its opened content lives only in this mounted row and never longer than
+ * OPENED_TTL_MS: showing it again is a new, audited read, re-authorized against current grants
+ * (ADR-0003 §7). A response arriving after the row unmounted has nowhere to go.
+ */
+function ReceivedRow({ record: r }: { record: Chart["received"][number] }) {
+  const client = useClient();
+  const qc = useQueryClient();
+  const [content, setContent] = useState<{ title: string; text?: string } | null>(null);
+  const open = useMutation({
+    mutationFn: () => client.call("openReceived", { params: { versionId: r.versionId } }),
+    onSuccess: (res) => setContent(res.version.content),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["chart"] }),
+  });
+  useEffect(() => {
+    if (!content) return;
+    const t = setTimeout(() => setContent(null), OPENED_TTL_MS);
+    return () => clearTimeout(t);
+  }, [content]);
+  return (
+    <li className="record">
+      <div>
+        <span className="cat">{categoryName(r.category)}</span>
+        {content ? (
+          <>
+            <strong>{content.title}</strong>
+            {content.text && <p>{content.text}</p>}
+          </>
+        ) : (
+          <span className="muted">Content not opened</span>
+        )}
+        <small className="muted">
+          From {r.sourceOrganization.name} · signed off {formatDate(r.signedOffAt)}
+        </small>
+        {open.error && <span className="error">{errorMessage(open.error)}</span>}
+      </div>
+      {!content && (
+        <button type="button" className="small" onClick={() => open.mutate()} disabled={open.isPending}>
+          Open
+        </button>
+      )}
+    </li>
   );
 }
 
