@@ -26,3 +26,6 @@ ADRs refer to these by number:
 | [ADR-0002](./0002-patient-custody-and-sync.md) | Dual Custody — Node-Authoritative Records, Patient-Held Replica | current | 2026-11-28 |
 | [ADR-0003](./0003-consent-discovery-and-grants.md) | Consent Model — Discovery, Requests and Grants | current | 2026-11-28 |
 | [ADR-0004](./0004-category-taxonomy.md) | Health Data Category Taxonomy and Sensitivity Labels | current | 2026-11-28 |
+| [ADR-0005](./0005-language-runtime-and-tooling.md) | TypeScript End to End — Language, Runtimes and Tooling | current | 2026-11-30 |
+| [ADR-0006](./0006-node-persistence.md) | Provider Node Persistence — PostgreSQL with Append-Only Tables | current | 2026-11-30 |
+| [ADR-0007](./0007-interim-linking-and-key-directory.md) | Interim Patient Linking and Organization Key Directory | current | 2026-11-30 |

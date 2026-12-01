@@ -1,0 +1,25 @@
+{
+  "name": "@glanis/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "dev": "GLANIS_DEV=1 tsx watch src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@glanis/api-contract": "workspace:*",
+    "@glanis/domain": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "@noble/hashes": "^2.4.0",
+    "hono": "^4.13.23",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@glanis/patient-core": "workspace:*",
+    "@types/pg": "^8.23.1"
+  }
+}
