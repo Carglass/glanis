@@ -491,11 +491,15 @@ describe("patient app resilience", () => {
     await wallet.sync();
     expect(wallet.snapshot.requests[r2.id]?.state).toBe("pending");
 
-    // Revoking a grant the clinic never received settles locally instead of retrying forever.
+    // Revoking a grant the clinic never acknowledged: it stays pending while a submission could
+    // still land, and settles once the grant has expired unacknowledged in a fully read feed.
     offline = true;
     const g3 = await wallet.approve(r3.id, { categories: ["allergies"], includeSensitive: [], durationDays: 1 });
     await wallet.revoke(g3);
     offline = false;
+    await wallet.sync();
+    expect(wallet.grants().find((g) => g.grant.body.id === g3)?.status).toBe("revocation-pending");
+    t.clock.advance(DAY_MS + 1000);
     await wallet.sync();
     expect(wallet.grants().find((g) => g.grant.body.id === g3)?.status).toBe("revoked");
   });

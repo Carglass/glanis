@@ -234,6 +234,15 @@ function SharedWithUs({ chart }: { chart: Chart }) {
     }, 15_000);
     return () => clearInterval(t);
   }, []);
+  // A record that leaves the list loses its opened content: if access returns, it must be opened
+  // (and audited) again.
+  useEffect(() => {
+    const listed = new Set(chart.received.map((r) => r.versionId));
+    setOpened((o) => {
+      const kept = Object.fromEntries(Object.entries(o).filter(([id]) => listed.has(id)));
+      return Object.keys(kept).length === Object.keys(o).length ? o : kept;
+    });
+  }, [chart.received]);
   const active = chart.grants.filter((g) => g.status === "active");
   return (
     <section className="card">

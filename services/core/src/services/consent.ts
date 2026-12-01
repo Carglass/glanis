@@ -4,6 +4,7 @@ import {
   type ClinicianLabel,
   type DiscoveryManifest,
   type Grant,
+  hashCanonical,
   isSignedBy,
   newId,
   type Purpose,
@@ -66,7 +67,7 @@ export async function putManifest(deps: NodeDeps, device: DevicePrincipal, manif
     // so the app never believes a stale manifest is in force.
     if (!(await upsertManifest(tx, manifest))) {
       const current = await getManifest(tx, device.organizationId, device.subject);
-      if (current?.signatures[0]?.sig === manifest.signatures[0]?.sig) return;
+      if (current && hashCanonical(current.body) === hashCanonical(manifest.body)) return;
       throw conflict("A newer discovery manifest is already applied");
     }
     await appendAudit(tx, device.organizationId, {

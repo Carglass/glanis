@@ -217,12 +217,33 @@ export class PatientWallet {
     for (const g of Object.values(this.state.grants)) {
       if (g.revocation && !g.revocationAppliedAt) await attempt(() => this.submitRevocation(g));
     }
-    for (const conn of this.connections()) await attempt(() => this.pull(conn));
+    const pulled = new Set<string>();
+    for (const conn of this.connections()) {
+      await attempt(async () => {
+        await this.pull(conn);
+        pulled.add(conn.organizationId);
+      });
+    }
     for (const g of Object.values(this.state.grants)) {
-      if (this.grantStatus(g) === "pending") await attempt(() => this.submitGrant(g));
-      // Expired before the node ever acknowledged it (the feed would have carried the ack):
-      // it never took effect, so the request is open again.
-      else if (!g.appliedAt && !g.revocation && this.grantStatus(g) === "expired") await this.undoGrant(g);
+      if (this.grantStatus(g) === "pending") {
+        await attempt(() => this.submitGrant(g));
+        continue;
+      }
+      // Expired and never acknowledged in a feed we just read in full: the node refuses expired
+      // grants and acks in the same transaction it applies one, so it never took effect.
+      const settled = pulled.has(g.grant.body.grantee.organizationId);
+      const expiredUnacked = !g.appliedAt && Date.parse(this.now()) >= Date.parse(g.grant.body.expiresAt);
+      if (settled && expiredUnacked) {
+        if (!g.revocation) await this.undoGrant(g);
+        else if (!g.revocationAppliedAt) {
+          g.revocationAppliedAt = this.now();
+          await this.persist();
+        }
+      }
+    }
+    // A grant acknowledged in this pull may have a revocation waiting on it.
+    for (const g of Object.values(this.state.grants)) {
+      if (g.revocation && !g.revocationAppliedAt && g.appliedAt) await attempt(() => this.submitRevocation(g));
     }
     for (const r of Object.values(this.state.requests)) {
       if (r.decline && !r.declineAppliedAt) await attempt(() => this.submitDecline(r));
@@ -342,8 +363,12 @@ export class PatientWallet {
       },
       conn.keys.secretKey,
     );
+    // Reserve this issue time before sending, so an overlapping refresh can't reuse it.
+    conn.manifest = { categories, issuedAt, acknowledged: false };
+    await this.persist();
     await this.deviceClient(conn).call("putManifest", { body: { manifest } });
-    conn.manifest = { categories, issuedAt, acknowledged: true };
+    // A late response must not mark a newer manifest as acknowledged.
+    if (conn.manifest?.issuedAt === issuedAt) conn.manifest.acknowledged = true;
     await this.persist();
   }
 
@@ -534,7 +559,8 @@ export class PatientWallet {
       await this.persist();
     }
     try {
-      return { applied: true, ...(await this.submitRevocation(g)) };
+      const res = await this.submitRevocation(g);
+      return { applied: g.revocationAppliedAt !== null, ...res };
     } catch {
       return { applied: false, sealed: [], deleted: [] };
     }
@@ -547,9 +573,11 @@ export class PatientWallet {
     try {
       res = await this.deviceClient(conn).call("submitRevocation", { body: { revocation: g.revocation } });
     } catch (e) {
-      // The node never received the grant: there is nothing to revoke there.
-      if (!(e instanceof ApiError && e.status === 404 && !g.appliedAt)) throw e;
-      res = { appliedAt: this.now(), sealed: [], deleted: [] };
+      // 404 for a grant never acknowledged: a submission may still land, so the revocation stays
+      // pending. It is re-sent once the grant's acknowledgement arrives, or settles once the
+      // grant has expired unacknowledged (see sync).
+      if (e instanceof ApiError && e.status === 404 && !g.appliedAt) return { sealed: [], deleted: [] };
+      throw e;
     }
     g.revocationAppliedAt = res.appliedAt;
     const holdings = this.holdingsAt(conn.organizationId);
@@ -688,7 +716,10 @@ export class PatientWallet {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
     try {
-      return await base(input, { ...init, signal: controller.signal });
+      // The deadline covers the whole exchange, body included.
+      const res = await base(input, { ...init, signal: controller.signal });
+      const body = await res.text();
+      return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
     } finally {
       clearTimeout(timer);
     }
