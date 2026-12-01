@@ -1,0 +1,168 @@
+import { ApiError } from "@glanis/api-contract";
+import { findChainBreak, matchesCheckpoint, verifyRecordVersion } from "@glanis/domain";
+import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { listAudit } from "./repos/audit";
+import { startTestNode, type TestNode } from "./testing";
+
+/**
+ * ADR-0003 §9 — the Foundation demonstration, end to end over HTTP:
+ * two organizations, a real patient wallet, real signatures and a real database.
+ */
+describe("Foundation demonstration (ADR-0003 §9)", () => {
+  let t: TestNode;
+  let wallet: PatientWallet;
+  const harbor = () => t.clinician("dev-okafor");
+  const northside = () => t.clinician("dev-brandt");
+  const ids: Record<string, string> = {};
+
+  beforeAll(async () => {
+    t = await startTestNode();
+    wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now() });
+  });
+  afterAll(() => t.close());
+
+  it("1. organization A captures and signs off records", async () => {
+    const p = await harbor().call("registerPatient", {
+      body: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
+    });
+    ids.harborSubject = p.subject;
+    const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
+    await wallet.link(t.url, code);
+
+    const capture = async (category: string, title: string, labels: string[] = []) => {
+      const d = await harbor().call("createDraft", {
+        params: { subject: p.subject },
+        body: { category: category as never, labels: labels as never, content: { title } },
+      });
+      const v = await harbor().call("signOffDraft", { params: { draftId: d.id } });
+      ids[category] = v.header.body.versionId;
+      return v;
+    };
+    const allergy = await capture("allergies", "Penicillin — anaphylaxis");
+    await capture("medications", "Sertraline 50 mg daily");
+    await capture("conditions", "Generalized anxiety disorder", ["mental-health"]);
+    await capture("encounters", "Follow-up visit note");
+    const pregnancy = await capture("pregnancy", "Pregnant, 12 weeks");
+
+    expect(allergy.header.body.labels).toEqual([]);
+    // Pregnancy records are labeled automatically (ADR-0004 §4).
+    expect(pregnancy.header.body.labels).toEqual(["sexual-reproductive-health"]);
+  });
+
+  it("2. the patient's app syncs and verifies them", async () => {
+    await wallet.sync();
+    const records = wallet.records();
+    expect(records).toHaveLength(5);
+    const harborKey = wallet.connections()[0]?.organizationKey;
+    for (const r of records) expect(verifyRecordVersion(r.version, harborKey)).toBe(true);
+  });
+
+  it("3. organization B links and sees only the discovery manifest", async () => {
+    const p = await northside().call("registerPatient", {
+      body: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
+    });
+    ids.northsideSubject = p.subject;
+    // Pseudonymous per organization: nothing to correlate (ADR-0002 §6).
+    expect(p.subject).not.toBe(ids.harborSubject);
+    const { code } = await northside().call("issueLinkCode", { params: { subject: p.subject } });
+    await wallet.link(t.url, code);
+
+    const keys = wallet.connections().map((c) => c.keys.publicKey);
+    expect(new Set(keys).size).toBe(2);
+
+    const chart = await northside().call("chart", { params: { subject: p.subject } });
+    // Sensitive conditions, encounter notes and pregnancy are hidden by default (ADR-0004 §4).
+    expect(chart.manifest?.categories).toEqual(["allergies", "medications"]);
+    expect(chart.records).toEqual([]);
+    expect(chart.received).toEqual([]);
+  });
+
+  it("4. organization B requests categories", async () => {
+    const r = await northside().call("createAccessRequest", {
+      params: { subject: ids.northsideSubject as string },
+      body: {
+        categories: ["allergies", "medications"],
+        purpose: { code: "medication-review", text: "Pre-operative medication review" },
+        requestedDurationDays: 30,
+      },
+    });
+    expect(r.status).toBe("pending");
+    ids.request = r.id;
+  });
+
+  it("5. the patient approves, warned about what stays withheld", async () => {
+    await wallet.sync();
+    const [request] = wallet.pendingRequests();
+    expect(request?.request.body.requester.displayName).toBe("Dr. Lucas Brandt");
+    const choices = wallet.defaultChoices(ids.request as string);
+    const org = request?.request.body.organizationId as string;
+    expect(wallet.approvalWarnings(org, choices)).toEqual([
+      { kind: "category-not-shared", category: "pregnancy", because: "medications" },
+    ]);
+    ids.grant = await wallet.approve(ids.request as string, choices);
+    expect(wallet.grants()[0]?.status).toBe("active");
+  });
+
+  it("6. the app delivers, and a clinician at B reads them", async () => {
+    const chart = await northside().call("chart", { params: { subject: ids.northsideSubject as string } });
+    expect(chart.grants[0]).toMatchObject({ status: "active", deliveredCount: 2 });
+    expect(chart.requests[0]?.status).toBe("granted");
+    expect(chart.received.map((r) => r.category).sort()).toEqual(["allergies", "medications"]);
+    // Listing shows metadata only: no clinical content.
+    expect(JSON.stringify(chart.received)).not.toContain("Penicillin");
+
+    const opened = await northside().call("openReceived", { params: { versionId: ids.allergies as string } });
+    expect(opened.version.content.title).toBe("Penicillin — anaphylaxis");
+    expect(opened.sourceOrganization.name).toBe("Harbor Family Clinic");
+
+    // The other organization cannot read B's received copy.
+    await expect(harbor().call("openReceived", { params: { versionId: ids.allergies as string } })).rejects.toThrow(
+      ApiError,
+    );
+  });
+
+  it("7. the patient revokes: accessed records are sealed, the rest deleted", async () => {
+    const result = await wallet.revoke(ids.grant as string);
+    expect(result).toEqual({ applied: true, sealed: [ids.allergies], deleted: [ids.medications] });
+
+    const chart = await northside().call("chart", { params: { subject: ids.northsideSubject as string } });
+    expect(chart.received).toEqual([]);
+    expect(chart.grants[0]?.status).toBe("revoked");
+    await expect(
+      northside().call("openReceived", { params: { versionId: ids.allergies as string } }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await wallet.sync();
+    expect(wallet.grants()[0]?.status).toBe("revoked");
+    const northsideId = wallet.connections()[1]?.organizationId as string;
+    expect(wallet.snapshot.holdings[northsideId]).toMatchObject({
+      [ids.allergies as string]: "sealed",
+      [ids.medications as string]: "deleted",
+    });
+  });
+
+  it("the patient sees every access, and holds checkpoints that match the audit log", async () => {
+    const conn = wallet.connections()[1];
+    const types = wallet.activity(conn?.organizationId).map((e) => e.type);
+    for (const t of [
+      "patient-linked",
+      "request-created",
+      "grant-applied",
+      "records-delivered",
+      "record-accessed",
+      "grant-revoked",
+      "record-sealed",
+      "record-deleted",
+    ]) {
+      expect(types).toContain(t);
+    }
+    expect(types).not.toContain("feed-pulled");
+
+    const log = await listAudit(t.node.deps.db, conn?.organizationId as string);
+    expect(findChainBreak(log)).toBe(-1);
+    for (const cp of conn?.checkpoints ?? []) expect(matchesCheckpoint(log, cp)).toBe(true);
+    // Per-organization logs: none of Harbor's events are in Northside's chain.
+    expect(log.every((e) => e.organizationId === conn?.organizationId)).toBe(true);
+  });
+});
