@@ -8,19 +8,33 @@ import {
 } from "@glanis/domain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { type Chart, errorMessage, useClient } from "./api";
+import { type Chart, errorMessage, type Output, useClient } from "./api";
 import { categoryName, formatDate, formatDateTime, LABEL_NAMES, PURPOSE_NAMES } from "./labels";
 
 const OPENED_TTL_MS = 5 * 60 * 1000;
 
 export function PatientChart({ subject }: { subject: string }) {
   const client = useClient();
+  const qc = useQueryClient();
   const chart = useQuery({
     queryKey: ["chart", subject],
-    queryFn: () => client.call("chart", { params: { subject } }),
+    queryFn: async () => {
+      const response = await client.call("chart", { params: { subject } });
+      const { linked } = response.patient;
+      qc.setQueryData<Output<"listPatients">>(["patients"], (list) => {
+        const patient = list?.patients.find((p) => p.subject === subject);
+        if (!list || !patient || patient.linked === linked) return undefined;
+        return { ...list, patients: list.patients.map((p) => (p === patient ? { ...p, linked } : p)) };
+      });
+      return response;
+    },
     // Every chart view is an audited access (ADR-0003 §1): refresh on demand, not on a timer.
     refetchOnWindowFocus: false,
   });
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: ["chart", subject] });
+    await qc.invalidateQueries({ queryKey: ["patients"] });
+  };
   if (chart.isPending) return <div className="empty">Loading…</div>;
   if (chart.error) return <div className="empty error">{errorMessage(chart.error)}</div>;
   const c = chart.data;
@@ -32,7 +46,7 @@ export function PatientChart({ subject }: { subject: string }) {
           <p className="muted">Born {formatDate(c.patient.birthDate)}</p>
         </div>
         <div className="head-actions">
-          <button type="button" className="small" onClick={() => chart.refetch()} disabled={chart.isFetching}>
+          <button type="button" className="small" onClick={refresh} disabled={chart.isFetching}>
             {chart.isFetching ? "Refreshing…" : "Refresh"}
           </button>
           <LinkStatus subject={subject} linked={c.patient.linked} />
@@ -344,6 +358,9 @@ function Discovery({ subject, chart }: { subject: string; chart: Chart }) {
           e.preventDefault();
           request.mutate();
         }}
+        onChange={() => {
+          if (request.isSuccess) request.reset();
+        }}
       >
         {offered.length > 0 && (
           <fieldset className="chips">
@@ -388,6 +405,7 @@ function Discovery({ subject, chart }: { subject: string; chart: Chart }) {
         </button>
         {request.error && <p className="error">{errorMessage(request.error)}</p>}
       </form>
+      <div role="status">{request.isSuccess && <p className="muted small-text">Request sent to the patient</p>}</div>
       {chart.requests.length > 0 && (
         <>
           <h3>Requests</h3>
