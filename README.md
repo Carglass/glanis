@@ -6,3 +6,43 @@ An open-source, decentralized, patient-centered Electronic Health Record (EHR) s
 
 - [Vision & Founding Intent](docs/vision.md)
 - [Documentation & ADRs](docs/README.md)
+
+## Repository layout
+
+| Path | What it is |
+| ---- | ---------- |
+| [`packages/domain`](packages/domain) | Record, taxonomy, identity and consent model; `grantCovers` / `canRead`; canonical JSON, signatures and the audit chain. No I/O. |
+| [`packages/api-contract`](packages/api-contract) | Zod wire schemas, the route table and a typed client derived from it. |
+| [`packages/patient-core`](packages/patient-core) | The patient wallet engine: linking, verified sync, consent decisions, deliveries, encrypted storage format. |
+| [`services/core`](services/core) | The provider node (Medical Data Core): PostgreSQL persistence, feeds, consent enforcement, retention, audit. |
+| [`apps/clinician-web`](apps/clinician-web) | Clinician workspace (React + Vite). |
+| [`apps/patient-mobile`](apps/patient-mobile) | Patient app (Expo / React Native). |
+
+The stack and its reasons are in [ADR-0005](docs/adr/0005-language-runtime-and-tooling.md), persistence in [ADR-0006](docs/adr/0006-node-persistence.md), and the interim linking and key-trust stand-ins in [ADR-0007](docs/adr/0007-interim-linking-and-key-directory.md). Glanis is pre-production: see ADR-0007 for what is not production-ready.
+
+## Development
+
+Requires Node.js 22+ and pnpm (`corepack enable` or `npm i -g pnpm`).
+
+```sh
+pnpm install
+pnpm test            # unit, integration and end-to-end tests on in-process PGlite
+pnpm lint && pnpm typecheck
+```
+
+Run the whole system locally. The node uses an embedded PGlite database under `services/core/.data` and seeds two organizations with development clinicians:
+
+```sh
+pnpm dev:core        # provider node on http://localhost:4000
+pnpm dev:clinician   # clinician workspace on http://localhost:5173
+pnpm dev:patient     # patient app (Expo); press w for web, or open in Expo Go
+```
+
+To run the persistence and end-to-end tests against a real PostgreSQL as well (CI does both):
+
+```sh
+pnpm db:up           # PostgreSQL 17 on localhost:55432 via podman or docker
+pnpm test:postgres
+```
+
+In production the node needs `DATABASE_URL=postgres://…` and `NODE_ENV=production`.
