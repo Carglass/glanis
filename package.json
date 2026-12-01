@@ -1,0 +1,34 @@
+{
+  "name": "glanis",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @glanis/domain && npm run build -w @glanis/api-contract && npm run build -w @glanis/core && npm run build -w @glanis/clinician-web && npm run build -w @glanis/patient-mobile",
+    "test": "vitest run",
+    "test:unit": "vitest run packages/domain services/core",
+    "demo": "vitest run services/core/src/e2e-demo.test.ts",
+    "demo:script": "tsx services/core/src/run-demo.ts",
+    "dev:core": "npm run dev -w @glanis/core",
+    "dev:clinician": "npm run dev -w @glanis/clinician-web",
+    "dev:patient": "npm run dev -w @glanis/patient-mobile",
+    "typecheck": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}
