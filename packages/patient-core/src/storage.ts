@@ -54,3 +54,22 @@ export class EncryptedStorage implements WalletStorage {
     await this.blobs.write(sealWallet(state, await this.dataKey()));
   }
 }
+
+/**
+ * Picks the wallet from candidate blobs, in order: the first that decrypts and authenticates wins.
+ * Lets platform storage recover from an interrupted save (a half-written snapshot is skipped).
+ */
+export function firstValidWallet(
+  blobs: readonly (string | null)[],
+  dataKey: string,
+): { state: WalletState; index: number } | null {
+  for (const [index, blob] of blobs.entries()) {
+    if (blob === null) continue;
+    try {
+      return { state: openWallet(blob, dataKey), index };
+    } catch {
+      // Not a complete wallet sealed under this key: try the next candidate.
+    }
+  }
+  return null;
+}

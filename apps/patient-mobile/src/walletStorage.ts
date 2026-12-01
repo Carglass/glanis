@@ -1,4 +1,4 @@
-import { EncryptedStorage, newDataKey, type WalletStorage } from "@glanis/patient-core";
+import { firstValidWallet, newDataKey, sealWallet, type WalletStorage } from "@glanis/patient-core";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 
@@ -10,8 +10,10 @@ const DATA_KEY = "glanis.wallet.data-key";
  * ciphertext lives in the app's private document directory.
  */
 export function createWalletStorage(): { storage: WalletStorage; encrypted: true } {
-  const file = new File(Paths.document, "wallet.sealed.json");
-  const next = new File(Paths.document, "wallet.sealed.json.next");
+  // Fresh File objects every time: expo-file-system's move() re-points the source object at its
+  // destination, so a reused object would end up aliasing the wallet itself.
+  const primary = () => new File(Paths.document, "wallet.sealed.json");
+  const staging = () => new File(Paths.document, "wallet.sealed.json.next");
   let key: Promise<string> | null = null;
   const dataKey = () => {
     key ??= (async () => {
@@ -29,19 +31,27 @@ export function createWalletStorage(): { storage: WalletStorage; encrypted: true
     });
     return key;
   };
-  const storage = new EncryptedStorage(
-    {
-      // A save writes `.next` before replacing the wallet; if it was interrupted after the old wallet
-      // was removed, the complete `.next` snapshot is the wallet (decryption authenticates it).
-      read: async () => (file.exists ? file.text() : next.exists ? next.text() : null),
-      // Write a complete snapshot beside the wallet, then swap it in: an interrupted save never
-      // leaves a half-written wallet behind.
-      write: async (data) => {
-        await next.write(data);
-        await next.move(file, { overwrite: true });
-      },
+
+  const storage: WalletStorage = {
+    /**
+     * The wallet is the first of the primary file and the staging snapshot that decrypts.
+     * A save interrupted mid-write leaves a staging file that won't decrypt and is ignored; one
+     * interrupted after the old wallet was removed leaves a complete staging file, which is
+     * promoted back to the primary path.
+     */
+    async load() {
+      const read = async (f: File) => (f.exists ? f.text() : null);
+      const found = firstValidWallet([await read(primary()), await read(staging())], await dataKey());
+      // Recovered from the staging snapshot: put it back at the primary path.
+      if (found?.index === 1 && !primary().exists) await staging().move(primary());
+      return found?.state ?? null;
     },
-    dataKey,
-  );
+    /** Writes a complete snapshot beside the wallet, then swaps it in. */
+    async save(state) {
+      const next = staging();
+      await next.write(sealWallet(state, await dataKey()));
+      await next.move(primary(), { overwrite: true });
+    },
+  };
   return { storage, encrypted: true };
 }

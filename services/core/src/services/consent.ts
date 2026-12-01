@@ -265,12 +265,13 @@ export async function revokeGrant(
   checkPatientSigned(device, revocation);
   return orgTransaction(deps, device.organizationId, async (tx) => {
     const at = nowIso(deps);
-    // An overdue grant is recorded as expired, not revoked.
-    await expireDue(tx, device.organizationId, device.subject, at);
+    // An overdue grant is recorded as expired, not revoked; what that expiry sealed or deleted is
+    // still reported to the app.
+    const expiry = await expireDue(tx, device.organizationId, device.subject, at);
     const stored = await getGrant(tx, device.organizationId, revocation.body.grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") {
-      return { appliedAt: stored.endedAt ?? at, sealed: [], deleted: [] };
+      return { appliedAt: stored.endedAt ?? at, sealed: expiry.sealed, deleted: expiry.deleted };
     }
     await endGrant(tx, device.organizationId, stored.grant.body.id, "revoked", at, revocation);
     const actor = patientActor(device);
@@ -291,24 +292,40 @@ export async function revokeGrant(
 }
 
 /** Ends one grant at expiry and seals or deletes what it covered. Runs under the organization lock. */
-async function expireGrant(tx: Queryable, organizationId: string, id: string, at: string): Promise<boolean> {
+async function expireGrant(
+  tx: Queryable,
+  organizationId: string,
+  id: string,
+  at: string,
+): Promise<HoldingChanges | null> {
   const g = await getGrant(tx, organizationId, id, { lock: true });
-  if (g?.status !== "active" || Date.parse(g.grant.body.expiresAt) > Date.parse(at)) return false;
+  if (g?.status !== "active" || Date.parse(g.grant.body.expiresAt) > Date.parse(at)) return null;
   const subject = g.grant.body.patientRef;
   const actor = { kind: "system" as const, id: "expiry" };
   await endGrant(tx, organizationId, id, "expired", at);
   await appendAudit(tx, organizationId, { type: "grant-expired", at, actor, subject, details: { grantId: id } });
-  await reconcileHoldings(tx, organizationId, subject, at, actor, { grantId: id, reason: "grant-expired" });
-  return true;
+  return reconcileHoldings(tx, organizationId, subject, at, actor, { grantId: id, reason: "grant-expired" });
 }
 
 /** Processes every overdue expiry for one patient, inside the caller's organization transaction. */
-export async function expireDue(tx: Queryable, organizationId: string, subject: string, at: string): Promise<void> {
+export async function expireDue(
+  tx: Queryable,
+  organizationId: string,
+  subject: string,
+  at: string,
+): Promise<HoldingChanges> {
+  const all: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
   for (const g of await listGrants(tx, organizationId, subject)) {
     if (g.status === "active" && Date.parse(g.grant.body.expiresAt) <= Date.parse(at)) {
-      await expireGrant(tx, organizationId, g.grant.body.id, at);
+      const changes = await expireGrant(tx, organizationId, g.grant.body.id, at);
+      if (changes) {
+        all.sealed.push(...changes.sealed);
+        all.deleted.push(...changes.deleted);
+        all.unsealed.push(...changes.unsealed);
+      }
     }
   }
+  return all;
 }
 
 /**

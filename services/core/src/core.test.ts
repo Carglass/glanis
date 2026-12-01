@@ -633,6 +633,17 @@ describe("council review fixes", () => {
     expect(types.lastIndexOf("grant-applied")).toBeGreaterThan(types.indexOf("record-deleted"));
   });
 
+  it("reports what expiry sealed or deleted when a revocation finds the grant overdue", async () => {
+    const { wallet, grantId, versions } = await sharedPatient({ durationDays: 1 });
+    await northside().call("openReceived", { params: { versionId: versions["Latex allergy"] as string } });
+    t.clock.advance(2 * DAY_MS); // the sweeper has not run
+    expect(await wallet.revoke(grantId)).toEqual({
+      applied: true,
+      sealed: [versions["Latex allergy"]],
+      deleted: [versions["Peanut allergy"]],
+    });
+  });
+
   it("records carried-over versions as disclosed under a replacement grant", async () => {
     const { wallet, b, grantId } = await sharedPatient();
     const replacement = await wallet.replace(grantId, {

@@ -195,21 +195,3 @@ CREATE TRIGGER feed_entries_no_truncate BEFORE TRUNCATE ON feed_entries
   FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 CREATE TRIGGER disclosures_no_truncate BEFORE TRUNCATE ON disclosures
   FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
-
--- Verified labels and restrictions about received records (ADR-0003 §6), kept apart from the copies
--- they protect: deleting a copy must never erase the reason it was withheld. Immutable.
-CREATE TABLE received_attachments (
-  organization_id text NOT NULL,
-  subject         text NOT NULL,
-  record_id       text NOT NULL,
-  kind            text NOT NULL CHECK (kind IN ('label-assertion', 'patient-restriction')),
-  object          jsonb NOT NULL,
-  body_hash       text NOT NULL,
-  received_at     timestamptz NOT NULL,
-  PRIMARY KEY (organization_id, body_hash)
-);
-CREATE INDEX received_attachments_subject ON received_attachments (organization_id, subject);
-CREATE TRIGGER received_attachments_append_only BEFORE UPDATE OR DELETE ON received_attachments
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER received_attachments_no_truncate BEFORE TRUNCATE ON received_attachments
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();

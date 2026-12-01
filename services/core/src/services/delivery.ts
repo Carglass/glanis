@@ -99,7 +99,7 @@ export async function ingestDelivery(
       });
     }
     if (reconcile) {
-      await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, { grantId, reason: "redelivery" });
+      await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, { grantId, reason: "delivery" });
     }
     return { accepted, rejected };
   });
