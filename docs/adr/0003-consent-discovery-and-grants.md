@@ -32,7 +32,7 @@ An organization can only discover, request or receive data for a patient after t
 
 ### 3. Discovery manifest
 
-- After linking, the patient app publishes a **discovery manifest** to the organization. The manifest lists the categories ([ADR-0004](./0004-category-taxonomy.md)) for which the patient holds records **authored elsewhere**, with no content, counts or dates.
+- After linking, the patient app publishes a **discovery manifest** to the organization, signed with the patient's key for that organization. The manifest lists the categories ([ADR-0004](./0004-category-taxonomy.md)) for which the patient holds records **authored elsewhere**, with no content, counts or dates.
 - Categories hidden by default, and records with a label or a patient restriction ([ADR-0004](./0004-category-taxonomy.md) §4), are **left out by default**. The patient can include them, and can leave out any other category. A hidden category isn't flagged as hidden. The clinician simply doesn't see it.
 - The patient app builds and sends the manifest, because only the app holds the full record across organizations. The patient can update or withdraw it at any time.
 
@@ -49,7 +49,7 @@ An organization can only discover, request or receive data for a patient after t
 
 ### 5. Grant
 
-The patient can **approve**, **partially approve** (fewer categories, fewer sensitivity scopes, or a shorter duration) or **decline**. An approval creates a **grant, signed by the patient**:
+The patient can **approve**, **partially approve** (fewer categories, fewer sensitivity scopes, or a shorter duration) or **decline**. A decline is a small object signed by the patient that refers to the request, and it carries no reason. An approval creates a **grant, signed by the patient**:
 
 ```
 Grant {                                    // immutable once signed
@@ -73,7 +73,18 @@ Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate o
 
 **Evaluation.** The evaluation is made of two pure functions in `packages/domain` ([ADR-0001](./0001-monorepo-layout.md)).
 
-`grantCovers(G, revocations, replacements, record, labels, restrictions, now)` holds when all of the following are true. The patient app uses it to filter what it sends, and the receiving node uses it when records arrive and when they are read.
+`grantCovers(G, record, ctx, mode)` holds when all of the following are true.
+
+- `mode` is either `delivery` or `held`.
+- `ctx` is the evaluation context. It contains:
+  - the organization public keys;
+  - the link statements and delivery binding for the record;
+  - revocations and replacements;
+  - labels and restrictions;
+  - the supersession, status and retraction assertions the evaluator holds;
+  - the current time.
+
+`grantCovers` doesn't need the care team. Only `canRead` does. The patient app uses it to filter what it sends, and the receiving node uses it when records arrive and when they are read.
 
 1. **Signatures and patient match.** G's signature is valid. The record's signature and subject chain back to `G.patientRef` through the link statement and delivery binding ([ADR-0002](./0002-patient-custody-and-sync.md) §6).
 2. **Still active.** All three of these hold:
@@ -84,7 +95,7 @@ Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate o
    On the node, "applied" means durably applied. On the patient app, a revocation or replacement counts from the moment it is signed locally. Expiry depends only on time and needs no acknowledgement.
 3. **Category.** The record's category is in `G.categories`.
 4. **Sensitivity.** Every clinician label and patient restriction on the record is covered by `G.includeSensitive`. A per-record `patient-restricted` exclusion is never covered.
-5. **Valid version (for delivery).** The version is current and valid as of the latest verified state the **evaluator** holds. For the app, that is its local copy. For the node on ingest, that includes its retraction markers and the supersession assertions it holds. Superseded, `entered-in-error` and retracted versions are never delivered. Versions already held follow [ADR-0002](./0002-patient-custody-and-sync.md) §2.
+5. **Valid version (in `delivery` mode).** The version is current and valid as of the latest verified state the **evaluator** holds. For the app, that is its local copy. For the node on ingest, that includes its retraction markers and the supersession assertions it holds. Superseded, `entered-in-error` and retracted versions are never delivered. Versions already held follow [ADR-0002](./0002-patient-custody-and-sync.md) §2.
 
 `canRead(reader, G, …)` adds one rule: the reader must be an authenticated member of `G.grantee.organizationId`'s care team, and must be the named clinician if `G.grantee.clinicianId` is set.
 
@@ -107,13 +118,14 @@ Revocation { grantId, patientRef, issuedAt, patientSignature }   // a separate o
 
 ### 7. Revocation, expiry and retention
 
-When a grant expires or the patient revokes it, ordinary clinical reads through that grant stop. Expiry takes effect when its time is reached. Revocation takes effect when the receiving node durably applies the patient-signed `Revocation`.
+When a grant expires or the patient revokes it, ordinary clinical reads through that grant stop. Expiry takes effect when its time is reached. The node processes it **at that time**, rather than the next time someone reads the record. The resulting seal or delete events go into the patient's feed straight away, so the patient app always knows which organizations still hold which versions. Revocation takes effect when the receiving node durably applies the patient-signed `Revocation`.
 
 The rules below apply to a received record version once **no active grant at the organization covers it**. That can happen through expiry, revocation, a late clinician label or a patient restriction. While any other active grant still covers the version, nothing happens to it.
 
 **Replacement:** applying a grant G′ with `replaces: G` ends G and carries over the records already delivered under it, in one atomic step. Carried-over versions must still satisfy `grantCovers(G′)`. Those that no active grant covers any more are handled under the rules below. A replacement can therefore narrow access, and versions G′ still covers are not deleted and redelivered.
 
-- **Versions never accessed at the organization** are deleted. "Accessed" means the version's content was shown to a member of the care team, as recorded in the audit log. Access under earlier grants counts too.
+- **Versions never accessed at the organization** are deleted. "Accessed" means a member of the care team opened the version's **content**, as recorded in the audit log. Access under earlier grants counts too.
+- **List views don't count as access.** A list of received records shows only metadata: category, authoring organization and date. It shows no clinical title or content, so it doesn't count as access. Opening a record does. This keeps the seal-or-delete rule meaningful, at the cost of one click per received record. Received records are the minority of a chart, and the organization's own records are unaffected.
 - **Versions that were accessed** are **sealed**:
   - they are hidden from all clinical views;
   - they can be read only through an explicit **medico-legal access**, such as defending a complaint or reviewing the care given. A medico-legal access requires a stated justification, is audited, and notifies the patient. It uses the same mechanism that break-glass access will use;

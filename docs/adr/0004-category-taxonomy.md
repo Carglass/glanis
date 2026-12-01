@@ -26,7 +26,7 @@ Some information is sensitive whatever its clinical category: a mental health di
 - **Category (exactly one per record):** *what kind of clinical information* this is. It drives discovery, grants and how the clinician UI groups records.
 - **Sensitivity labels (zero or more per record):** *why the record needs extra protection*. They drive what is hidden from discovery by default, and the explicit opt-in a grant needs to include them.
 
-No category is sensitive in itself. Sensitivity is carried only by labels, so the two axes stay independent. Separately, each category has a `discoverableByDefault` flag. It is `false` only for `encounters` (§4), because free text can contain anything. The flag controls only the default discovery setting, not grant evaluation.
+No category is sensitive in itself. Sensitivity is carried only by labels, so the two axes stay independent. Separately, each category has a `discoverableByDefault` flag. It is `false` only for `encounters` (§4), because free text can contain anything. The flag controls only the default discovery setting, not grant evaluation. A category can also be hidden by default because of its labels (§4). This is deliberately the case for `pregnancy`.
 
 ### 2. Records and encounters
 
@@ -66,7 +66,7 @@ A record is one categorized clinical entry: a diagnosis, a prescription, a resul
   - the receiving node applies clinician labels when records arrive, plus any restrictions mirrored to it ([ADR-0003](./0003-consent-discovery-and-grants.md) §5–6).
 - **Default discovery rule:** a category is left out of the discovery manifest by default when either of these is true:
   - its `discoverableByDefault` flag is `false`, which is the case for `encounters`;
-  - every record the patient holds in it carries a label or a restriction.
+  - every record the patient holds in it carries a label or a restriction. Because every `pregnancy` record is labeled `sexual-reproductive-health`, `pregnancy` is **always hidden by default**. This is intended: the patient decides whether a clinic learns about a pregnancy. Pregnancy matters for drug safety, so when the patient approves `medications` while `pregnancy` stays hidden, the approval screen shows a warning about withheld records ([ADR-0003](./0003-consent-discovery-and-grants.md) §5).
 
   Otherwise the category appears, and only its unlabeled, unrestricted records are covered by an ordinary grant. The patient must select `encounters` themselves before it is included in a grant ([ADR-0003](./0003-consent-discovery-and-grants.md) §5).
 

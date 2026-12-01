@@ -38,6 +38,9 @@ The patient device holds a **replica of clinical records but can never edit them
 
 - **Annotations:** notes the patient adds to a record.
 - **Restrictions:** extra sensitivity labels, or a per-record `patient-restricted` exclusion ([ADR-0004](./0004-category-taxonomy.md) §4).
+  - **Signing:** each copy of a restriction is signed with the patient key for the organization that receives it: K_A for organization A, K_B for organization B.
+  - **Lifting:** the patient can lift a restriction with a signed **restriction lift** that refers to it. A lift is sent to the same organizations as the restriction.
+  - **What a lift does not do:** a lift never re-delivers a record that was deleted or sealed. The record is simply re-evaluated against active grants.
 
 ### 2. Records: immutable, versioned, signed
 
@@ -82,7 +85,7 @@ The patient device holds a **replica of clinical records but can never edit them
 
 ### 5. Audit trail is part of the core
 
-- **What is logged:** each node keeps an **append-only, hash-chained audit log** of:
+- **What is logged:** each node keeps one **append-only, hash-chained audit log per organization** it hosts. It does not keep a single log for the whole node, so organizations on the same node can't see each other's activity, and the log follows the consent boundary in [ADR-0003](./0003-consent-discovery-and-grants.md) §1. Each log records:
   - data-access events (who, which records or scope, under which grant or role);
   - denied accesses;
   - consent lifecycle events;
