@@ -45,18 +45,21 @@ else
         echo "Already stopped: $name (PID $pid)"
         return
       fi
-      if [[ -n "$expected_start" ]]; then
-        local actual_start
-        actual_start="$(get_pid_start_token "$pid")"
-        if [[ -z "$actual_start" ]]; then
-          echo "ERROR: Could not read start-time token for live PID $pid ($name); refusing to signal or delete data." >&2
-          CLEANUP_INCOMPLETE=1
-          return
-        fi
-        if [[ "$actual_start" != "$expected_start" ]]; then
-          echo "Already exited (PID $pid was reused by another process): skipping $name"
-          return
-        fi
+      if [[ -z "$expected_start" ]]; then
+        echo "ERROR: Missing recorded start-time token for live PID $pid ($name); refusing to signal or delete data." >&2
+        CLEANUP_INCOMPLETE=1
+        return
+      fi
+      local actual_start
+      actual_start="$(get_pid_start_token "$pid")"
+      if [[ -z "$actual_start" ]]; then
+        echo "ERROR: Could not read start-time token for live PID $pid ($name); refusing to signal or delete data." >&2
+        CLEANUP_INCOMPLETE=1
+        return
+      fi
+      if [[ "$actual_start" != "$expected_start" ]]; then
+        echo "Already exited (PID $pid was reused by another process): skipping $name"
+        return
       fi
       if ! pid_in_checkout "$pid" "$CURRENT_ROOT"; then
         echo "ERROR: $name (PID $pid) cwd is not inside this checkout ($CURRENT_ROOT); refusing to signal." >&2
@@ -64,7 +67,7 @@ else
         return
       fi
       local rc=0
-      stop_pid_gracefully "$pid" || rc=$?
+      stop_pid_gracefully "$pid" "$expected_start" || rc=$?
       if [[ "$rc" -eq 0 ]]; then
         echo "Stopped: $name (PID $pid)"
       elif [[ "$rc" -eq 2 ]]; then
@@ -77,6 +80,11 @@ else
 
     # Stop launcher first so a mid-startup run stops spawning new services before verifying children.
     stop_verified_pid "launcher" "${LAUNCHER_PID:-}" "${LAUNCHER_START:-}"
+    # Re-read instance.env after launcher exits in case it recorded another child before stopping.
+    if [[ -f "$RESOLVED_INSTANCE_ENV" && ! -L "$RESOLVED_INSTANCE_ENV" ]]; then
+      # shellcheck disable=SC1090
+      source "$RESOLVED_INSTANCE_ENV"
+    fi
     stop_verified_pid "patient-mobile" "${PATIENT_PID:-}" "${PATIENT_START:-}"
     stop_verified_pid "clinician-web" "${CLINICIAN_PID:-}" "${CLINICIAN_START:-}"
     stop_verified_pid "core" "${CORE_PID:-}" "${CORE_START:-}"

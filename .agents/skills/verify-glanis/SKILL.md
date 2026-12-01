@@ -31,7 +31,7 @@ How to background it by T3 Code provider:
 
 - **Claude Code:** Bash tool with `run_in_background: true` (omit `timeout` to keep the 30-minute default, or pass a larger value such as `3600000` ms for long multi-feature runs).
 - **Antigravity:** `run_command` with `IsDaemon: true` and `WaitMsBeforeAsync: 5000`.
-- **Codex / Pi:** run in a persistent background shell session; if your shell runner kills backgrounded jobs on exit, use a detached fallback: `mkdir -p .verify-artifacts && nohup .agents/skills/verify-glanis/scripts/launch.sh --detach <run-id> </dev/null >.verify-artifacts/<run-id>.launcher.log 2>&1 &` (on Linux, prefix `nohup` with `setsid`).
+- **Codex / Pi:** run in a persistent background shell session; if your shell runner kills backgrounded jobs on exit, use a detached fallback: `test ! -L .verify-artifacts && mkdir -p .verify-artifacts && nohup .agents/skills/verify-glanis/scripts/launch.sh --detach <run-id> </dev/null >.verify-artifacts/<run-id>.launcher.log 2>&1 &` (on Linux, prefix `nohup` with `setsid`).
 
 Then wait until all services pass readiness checks and `doctor.sh` succeeds (no fixed sleep; default timeout 150s, fails fast if launch crashes; if your foreground shell tool defaults to a 120s timeout, pass `timeout >= 180000` ms):
 

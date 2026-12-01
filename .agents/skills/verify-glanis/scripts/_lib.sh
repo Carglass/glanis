@@ -135,7 +135,7 @@ compute_worktree_digest() {
         cat "$repo_root/$rel" 2>/dev/null || true
         printf '\n'
       fi
-    done < <(git -C "$repo_root" ls-files --others --exclude-standard -- apps packages services 2>/dev/null | LC_ALL=C sort)
+    done < <(git -C "$repo_root" -c core.quotePath=false ls-files --others --exclude-standard -- apps packages services 2>/dev/null | LC_ALL=C sort)
   } | sha256_stdin
 }
 
@@ -153,7 +153,7 @@ get_pid_start_token() {
   fi
   if command -v ps >/dev/null 2>&1; then
     local lstart
-    lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
+    lstart="$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//' || true)"
     if [[ -n "$lstart" ]]; then
       printf 'ps:%s\n' "$lstart"
       return 0
@@ -206,30 +206,80 @@ port_owned_by_pid() {
   fi
 }
 
-# Returns 0 if stopped gracefully (or already dead), 2 if force-killed and confirmed dead,
-# or 1 if the process is still alive after SIGKILL.
+# Stop a PID while verifying its start-time token before both SIGTERM and SIGKILL so PID reuse
+# during the grace period can never hit an unrelated process.
+# Returns:
+#   0: stopped gracefully (or already dead / PID reused)
+#   2: force-killed with SIGKILL and confirmed dead
+#   1: still alive after SIGKILL (or start token unreadable while alive)
 stop_pid_gracefully() {
   local pid="$1"
+  local expected_start="${2:-}"
   if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
     return 0
   fi
+
+  pid_still_matches() {
+    kill -0 "$pid" 2>/dev/null || return 1
+    if [[ -n "$expected_start" ]]; then
+      local current_start
+      current_start="$(get_pid_start_token "$pid")"
+      if [[ -z "$current_start" ]]; then
+        return 2
+      fi
+      [[ "$current_start" == "$expected_start" ]] || return 1
+    fi
+    return 0
+  }
+
+  local match_rc=0
+  pid_still_matches || match_rc=$?
+  if [[ "$match_rc" -eq 1 ]]; then
+    return 0
+  elif [[ "$match_rc" -eq 2 ]]; then
+    return 1
+  fi
+
   kill -TERM "$pid" 2>/dev/null || true
   local i=0
-  while kill -0 "$pid" 2>/dev/null && [[ "$i" -lt 25 ]]; do
+  while [[ "$i" -lt 25 ]]; do
+    match_rc=0
+    pid_still_matches || match_rc=$?
+    if [[ "$match_rc" -eq 1 ]]; then
+      return 0
+    elif [[ "$match_rc" -eq 2 ]]; then
+      return 1
+    fi
     sleep 0.2
     i=$((i + 1))
   done
-  if kill -0 "$pid" 2>/dev/null; then
-    kill -KILL "$pid" 2>/dev/null || true
-    local j=0
-    while kill -0 "$pid" 2>/dev/null && [[ "$j" -lt 15 ]]; do
-      sleep 0.1
-      j=$((j + 1))
-    done
-    if kill -0 "$pid" 2>/dev/null; then
+
+  match_rc=0
+  pid_still_matches || match_rc=$?
+  if [[ "$match_rc" -eq 1 ]]; then
+    return 0
+  elif [[ "$match_rc" -eq 2 ]]; then
+    return 1
+  fi
+
+  kill -KILL "$pid" 2>/dev/null || true
+  local j=0
+  while [[ "$j" -lt 15 ]]; do
+    match_rc=0
+    pid_still_matches || match_rc=$?
+    if [[ "$match_rc" -eq 1 ]]; then
+      return 2
+    elif [[ "$match_rc" -eq 2 ]]; then
       return 1
     fi
+    sleep 0.1
+    j=$((j + 1))
+  done
+
+  match_rc=0
+  pid_still_matches || match_rc=$?
+  if [[ "$match_rc" -eq 1 ]]; then
     return 2
   fi
-  return 0
+  return 1
 }

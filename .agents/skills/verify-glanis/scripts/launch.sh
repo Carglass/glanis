@@ -122,12 +122,8 @@ GIT_REV="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 GIT_WORKTREE_DIGEST="$(compute_worktree_digest "$REPO_ROOT")"
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 NODE_ID="verify-$RUN_ID"
-LAUNCHER_PID=""
-LAUNCHER_START=""
-if [[ "$DETACH" -eq 0 ]]; then
-  LAUNCHER_PID="$$"
-  LAUNCHER_START="$(get_pid_start_token "$$")"
-fi
+LAUNCHER_PID="$$"
+LAUNCHER_START="$(get_pid_start_token "$$")"
 
 CORE_PORT=""
 CLINICIAN_PORT=""
@@ -196,10 +192,19 @@ acquire_lock() {
 }
 
 stop_all_children() {
-  local pid rc=0 stop_rc
-  for pid in "$PATIENT_PID" "$CLINICIAN_PID" "$CORE_PID"; do
+  local rc=0 stop_rc
+  local -a pairs=(
+    "${PATIENT_PID:-}|${PATIENT_START:-}"
+    "${CLINICIAN_PID:-}|${CLINICIAN_START:-}"
+    "${CORE_PID:-}|${CORE_START:-}"
+  )
+  local pair pid start_token
+  for pair in "${pairs[@]}"; do
+    pid="${pair%%|*}"
+    start_token="${pair#*|}"
+    [[ -n "$pid" ]] || continue
     stop_rc=0
-    stop_pid_gracefully "$pid" || stop_rc=$?
+    stop_pid_gracefully "$pid" "$start_token" || stop_rc=$?
     if [[ "$stop_rc" -eq 1 ]]; then
       rc=1
     fi

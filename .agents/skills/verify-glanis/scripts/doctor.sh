@@ -51,7 +51,10 @@ check_service() {
   if [[ -n "$expected_start" ]]; then
     local actual_start
     actual_start="$(get_pid_start_token "$pid")"
-    if [[ "$actual_start" != "$expected_start" ]]; then
+    if [[ -z "$actual_start" ]]; then
+      fail "$name: could not read start-time token for PID $pid"
+      return
+    elif [[ "$actual_start" != "$expected_start" ]]; then
       fail "$name: PID $pid start token ('$actual_start') differs from launch ('$expected_start'); PID was reused"
       return
     fi
