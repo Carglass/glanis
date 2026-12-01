@@ -206,12 +206,34 @@ port_owned_by_pid() {
   fi
 }
 
-# Stop a PID while verifying its start-time token before both SIGTERM and SIGKILL so PID reuse
-# during the grace period can never hit an unrelated process.
+# Check whether a PID is still alive AND matches expected_start.
+# Returns:
+#   0: alive and verified to match expected_start
+#   1: no longer running, or running with a different start token (PID reused)
+#   2: alive, but expected_start is empty or start token could not be read
+_pid_still_matches() {
+  local pid="$1"
+  local expected_start="${2:-}"
+  kill -0 "$pid" 2>/dev/null || return 1
+  if [[ -z "$expected_start" ]]; then
+    return 2
+  fi
+  local current_start
+  current_start="$(get_pid_start_token "$pid")"
+  if [[ -z "$current_start" ]]; then
+    kill -0 "$pid" 2>/dev/null || return 1
+    return 2
+  fi
+  [[ "$current_start" == "$expected_start" ]] || return 1
+  return 0
+}
+
+# Stop a PID while verifying its non-empty start-time token before both SIGTERM and SIGKILL
+# so PID reuse during the grace period (or a missing token) can never hit an unrelated process.
 # Returns:
 #   0: stopped gracefully (or already dead / PID reused)
 #   2: force-killed with SIGKILL and confirmed dead
-#   1: still alive after SIGKILL (or start token unreadable while alive)
+#   1: still alive after SIGKILL, or missing/unreadable start token while alive
 stop_pid_gracefully() {
   local pid="$1"
   local expected_start="${2:-}"
@@ -219,21 +241,8 @@ stop_pid_gracefully() {
     return 0
   fi
 
-  pid_still_matches() {
-    kill -0 "$pid" 2>/dev/null || return 1
-    if [[ -n "$expected_start" ]]; then
-      local current_start
-      current_start="$(get_pid_start_token "$pid")"
-      if [[ -z "$current_start" ]]; then
-        return 2
-      fi
-      [[ "$current_start" == "$expected_start" ]] || return 1
-    fi
-    return 0
-  }
-
   local match_rc=0
-  pid_still_matches || match_rc=$?
+  _pid_still_matches "$pid" "$expected_start" || match_rc=$?
   if [[ "$match_rc" -eq 1 ]]; then
     return 0
   elif [[ "$match_rc" -eq 2 ]]; then
@@ -244,7 +253,7 @@ stop_pid_gracefully() {
   local i=0
   while [[ "$i" -lt 25 ]]; do
     match_rc=0
-    pid_still_matches || match_rc=$?
+    _pid_still_matches "$pid" "$expected_start" || match_rc=$?
     if [[ "$match_rc" -eq 1 ]]; then
       return 0
     elif [[ "$match_rc" -eq 2 ]]; then
@@ -255,7 +264,7 @@ stop_pid_gracefully() {
   done
 
   match_rc=0
-  pid_still_matches || match_rc=$?
+  _pid_still_matches "$pid" "$expected_start" || match_rc=$?
   if [[ "$match_rc" -eq 1 ]]; then
     return 0
   elif [[ "$match_rc" -eq 2 ]]; then
@@ -266,7 +275,7 @@ stop_pid_gracefully() {
   local j=0
   while [[ "$j" -lt 15 ]]; do
     match_rc=0
-    pid_still_matches || match_rc=$?
+    _pid_still_matches "$pid" "$expected_start" || match_rc=$?
     if [[ "$match_rc" -eq 1 ]]; then
       return 2
     elif [[ "$match_rc" -eq 2 ]]; then
@@ -277,7 +286,7 @@ stop_pid_gracefully() {
   done
 
   match_rc=0
-  pid_still_matches || match_rc=$?
+  _pid_still_matches "$pid" "$expected_start" || match_rc=$?
   if [[ "$match_rc" -eq 1 ]]; then
     return 2
   fi

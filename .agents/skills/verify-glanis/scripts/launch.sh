@@ -115,9 +115,8 @@ if ! mkdir "$RUN_DIR" 2>/dev/null; then
   echo "ERROR: Run directory already exists at $RUN_DIR. Pick a new run-id." >&2
   exit 1
 fi
-mkdir -p "$DATA_DIR" "$LOG_DIR"
 
-# Record build identity BEFORE spawning servers.
+# Record build identity BEFORE creating data/ or spawning servers.
 GIT_REV="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 GIT_WORKTREE_DIGEST="$(compute_worktree_digest "$REPO_ROOT")"
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -134,6 +133,8 @@ CLINICIAN_PID=""
 CLINICIAN_START=""
 PATIENT_PID=""
 PATIENT_START=""
+PENDING_BG_PID=""
+PENDING_BG_START=""
 LOCK_HELD=0
 READY=0
 
@@ -194,6 +195,7 @@ acquire_lock() {
 stop_all_children() {
   local rc=0 stop_rc
   local -a pairs=(
+    "${PENDING_BG_PID:-}|${PENDING_BG_START:-}"
     "${PATIENT_PID:-}|${PATIENT_START:-}"
     "${CLINICIAN_PID:-}|${CLINICIAN_START:-}"
     "${CORE_PID:-}|${CORE_START:-}"
@@ -229,6 +231,25 @@ on_startup_failure() {
 }
 
 on_startup_signal() {
+  # Capture $! in case the signal arrived right after spawning a background child
+  # before Bash assigned its named *_PID / *_START variables.
+  local last_bg="${!:-}"
+  if [[ -n "$last_bg" ]]; then
+    if [[ "$last_bg" == "$CORE_PID" && -z "$CORE_START" ]]; then
+      CORE_START="$(get_pid_start_token "$last_bg")"
+    elif [[ "$last_bg" == "$CLINICIAN_PID" && -z "$CLINICIAN_START" ]]; then
+      CLINICIAN_START="$(get_pid_start_token "$last_bg")"
+    elif [[ "$last_bg" == "$PATIENT_PID" && -z "$PATIENT_START" ]]; then
+      PATIENT_START="$(get_pid_start_token "$last_bg")"
+    elif [[ "$last_bg" != "$CORE_PID" && "$last_bg" != "$CLINICIAN_PID" && "$last_bg" != "$PATIENT_PID" ]]; then
+      local bg_ppid
+      bg_ppid="$(ps -o ppid= -p "$last_bg" 2>/dev/null | tr -d ' ' || true)"
+      if [[ "$bg_ppid" == "$$" ]]; then
+        PENDING_BG_PID="$last_bg"
+        PENDING_BG_START="$(get_pid_start_token "$last_bg")"
+      fi
+    fi
+  fi
   echo "Launch interrupted during startup; cleaning up..." >&2
   exit 143
 }
@@ -236,8 +257,9 @@ on_startup_signal() {
 trap on_startup_failure EXIT
 trap on_startup_signal TERM INT
 
-# Write initial instance.env immediately so cleanup.sh / wait-ready.sh know about this run.
+# Publish initial instance.env BEFORE creating data/ or logs/ so cleanup.sh always sees LAUNCHER_PID.
 write_instance_env
+mkdir -p "$DATA_DIR" "$LOG_DIR"
 
 # Serialize port allocation + bind within this checkout so parallel runs never pick identical ports.
 acquire_lock
