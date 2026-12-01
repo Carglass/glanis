@@ -265,6 +265,8 @@ export async function revokeGrant(
   checkPatientSigned(device, revocation);
   return orgTransaction(deps, device.organizationId, async (tx) => {
     const at = nowIso(deps);
+    // An overdue grant is recorded as expired, not revoked.
+    await expireDue(tx, device.organizationId, device.subject, at);
     const stored = await getGrant(tx, device.organizationId, revocation.body.grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") {

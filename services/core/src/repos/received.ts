@@ -1,4 +1,10 @@
-import type { DeliveryBundle } from "@glanis/domain";
+import {
+  type DeliveryBundle,
+  hashCanonical,
+  type LabelAssertion,
+  type PatientRestriction,
+  type Signed,
+} from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { iso, isoOrNull, json } from "./rows";
 
@@ -117,16 +123,39 @@ export async function disclosureStats(
   return new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }]));
 }
 
-/** Replaces the stored attachments of a held version (verified labels and restrictions). */
-export async function updateReceivedBundle(
+/** Stores verified attachments; returns how many were new. */
+export async function insertAttachments(
   tx: Queryable,
   organizationId: string,
-  versionId: string,
-  bundle: DeliveryBundle,
-): Promise<void> {
-  await tx.query("UPDATE received_versions SET bundle = $3 WHERE organization_id = $1 AND version_id = $2", [
-    organizationId,
-    versionId,
-    json(bundle),
-  ]);
+  subject: string,
+  attachments: { labelAssertions: Signed<LabelAssertion>[]; restrictions: Signed<PatientRestriction>[] },
+  at: string,
+): Promise<number> {
+  let added = 0;
+  const rows = [
+    ...attachments.labelAssertions.map((a) => ({ kind: "label-assertion", recordId: a.body.recordId, object: a })),
+    ...attachments.restrictions.map((r) => ({ kind: "patient-restriction", recordId: r.body.recordId, object: r })),
+  ];
+  for (const row of rows) {
+    const inserted = await tx.query(
+      `INSERT INTO received_attachments (organization_id, subject, record_id, kind, object, body_hash, received_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING 1`,
+      [organizationId, subject, row.recordId, row.kind, json(row.object), hashCanonical(row.object.body), at],
+    );
+    added += inserted.length;
+  }
+  return added;
+}
+
+export async function listAttachments(q: Queryable, organizationId: string, subject: string) {
+  const rows = await q.query<{ kind: string; object: unknown }>(
+    "SELECT kind, object FROM received_attachments WHERE organization_id = $1 AND subject = $2",
+    [organizationId, subject],
+  );
+  return {
+    labelAssertions: rows.filter((r) => r.kind === "label-assertion").map((r) => r.object as Signed<LabelAssertion>),
+    restrictions: rows
+      .filter((r) => r.kind === "patient-restriction")
+      .map((r) => r.object as Signed<PatientRestriction>),
+  };
 }

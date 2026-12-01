@@ -74,7 +74,6 @@ export async function linkDevice(deps: NodeDeps, input: { code: string; patientK
   if (!isValidPublicKey(input.patientKey)) throw invalid("Patient key is not a valid Ed25519 public key");
   const codeHash = hashSecret(input.code.trim().toUpperCase());
   return deps.db.transaction(async (tx) => {
-    const at = nowIso(deps);
     const code = await lockLinkCode(tx, codeHash);
     // One error for unknown, used and expired codes: no oracle for guessing.
     if (!code || code.used_at || new Date(code.expires_at).getTime() <= deps.clock.now().getTime()) {
@@ -84,6 +83,7 @@ export async function linkDevice(deps: NodeDeps, input: { code: string; patientK
     const subject = code.subject;
     // Same lock order as every other organization write (see orgTransaction).
     await tx.query("SELECT 1 FROM audit_heads WHERE organization_id = $1 FOR UPDATE", [organizationId]);
+    const at = nowIso(deps);
     if (await getLink(tx, organizationId, subject)) throw conflict("Patient is already linked");
     if (await patientKeyInUse(tx, input.patientKey)) throw conflict("Patient keys are never reused across links");
     const org = await getHostedOrganization(tx, organizationId);

@@ -87,13 +87,6 @@ export function createApp(deps: NodeDeps, options: AppOptions) {
   };
 
   const app = new Hono();
-  // Bound request bodies before parsing: deliveries carry records, everything else is small.
-  const tooLarge = (c: Context) =>
-    c.json({ error: { code: "payload_too_large", message: "Request body too large" } }, 413);
-  app.use("/v1/deliveries", bodyLimit({ maxSize: 32 * 1024 * 1024, onError: tooLarge }));
-  app.use("*", async (c, next) =>
-    c.req.path === "/v1/deliveries" ? next() : bodyLimit({ maxSize: 256 * 1024, onError: tooLarge })(c, next),
-  );
   app.use(
     "*",
     cors({
@@ -102,6 +95,12 @@ export function createApp(deps: NodeDeps, options: AppOptions) {
       allowMethods: ["GET", "POST", "PUT", "PATCH", "OPTIONS"],
       maxAge: 600,
     }),
+  ); // Bound request bodies before parsing: deliveries carry records, everything else is small.
+  const tooLarge = (c: Context) =>
+    c.json({ error: { code: "payload_too_large", message: "Request body too large" } }, 413);
+  app.use("/v1/deliveries", bodyLimit({ maxSize: 32 * 1024 * 1024, onError: tooLarge }));
+  app.use("*", async (c, next) =>
+    c.req.path === "/v1/deliveries" ? next() : bodyLimit({ maxSize: 256 * 1024, onError: tooLarge })(c, next),
   );
 
   for (const name of Object.keys(routes) as RouteName[]) {

@@ -11,6 +11,7 @@ const DATA_KEY = "glanis.wallet.data-key";
  */
 export function createWalletStorage(): { storage: WalletStorage; encrypted: true } {
   const file = new File(Paths.document, "wallet.sealed.json");
+  const next = new File(Paths.document, "wallet.sealed.json.next");
   let key: Promise<string> | null = null;
   const dataKey = () => {
     key ??= (async () => {
@@ -21,16 +22,21 @@ export function createWalletStorage(): { storage: WalletStorage; encrypted: true
         keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
       });
       return created;
-    })();
+    })().catch((error: unknown) => {
+      // A locked keychain is transient: try again on the next call instead of failing forever.
+      key = null;
+      throw error;
+    });
     return key;
   };
   const storage = new EncryptedStorage(
     {
-      read: async () => (file.exists ? file.text() : null),
+      // A save writes `.next` before replacing the wallet; if it was interrupted after the old wallet
+      // was removed, the complete `.next` snapshot is the wallet (decryption authenticates it).
+      read: async () => (file.exists ? file.text() : next.exists ? next.text() : null),
       // Write a complete snapshot beside the wallet, then swap it in: an interrupted save never
       // leaves a half-written wallet behind.
       write: async (data) => {
-        const next = new File(Paths.document, "wallet.sealed.json.next");
         await next.write(data);
         await next.move(file, { overwrite: true });
       },

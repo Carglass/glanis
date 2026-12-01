@@ -582,6 +582,40 @@ describe("council review fixes", () => {
     expect(res.rejected[0]?.reasons).toEqual(["sensitivity-not-granted"]);
     const chart = await northside().call("chart", { params: { subject: b.subject } });
     expect(chart.received.map((r) => r.versionId)).toEqual([versions["Peanut allergy"]]);
+    // The unread copy was deleted, but the label outlives it: replaying the record without it fails.
+    const replay = await device.call("deliver", {
+      body: {
+        grantId,
+        bundles: [
+          {
+            version: latex?.version,
+            sourceLink: harborConn?.linkStatement,
+            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            labelAssertions: [],
+            restrictions: [],
+          } as DeliveryBundle,
+        ],
+      },
+    });
+    expect(replay.rejected[0]?.reasons).toEqual(["sensitivity-not-granted"]);
+  });
+
+  it("records a first delivery as disclosed under every grant that covers it", async () => {
+    const { wallet, a, b } = await sharedPatient();
+    const second = await wallet.share(
+      "org-northside",
+      { categories: ["allergies"], includeSensitive: [], durationDays: 5 },
+      { code: "other", text: "second" },
+    );
+    const d = await harbor().call("createDraft", {
+      params: { subject: a.subject },
+      body: { category: "allergies", labels: [], content: { title: "Bee sting allergy" } },
+    });
+    await harbor().call("signOffDraft", { params: { draftId: d.id } });
+    await wallet.sync();
+    const chart = await northside().call("chart", { params: { subject: b.subject } });
+    expect(chart.grants.find((g) => g.id === second)?.deliveredCount).toBe(3);
+    expect(chart.grants.filter((g) => g.status === "active").every((g) => g.deliveredCount === 3)).toBe(true);
   });
 
   it("processes an overdue expiry before applying a new grant", async () => {

@@ -134,7 +134,8 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
     // Sequential: `q` is a transaction client, which runs one query at a time.
     const records = await listVersions(q, org, subject);
     const drafts = await listDrafts(q, org, subject);
-    const received = (await listReceived(q, org, subject)).filter((r) => r.state === "active");
+    const held = await listReceived(q, org, subject);
+    const received = held.filter((r) => r.state === "active");
     const manifest = await getManifest(q, org, subject);
     const requests = await listRequests(q, org, subject);
     const stats = await disclosureStats(q, org, subject);
@@ -148,7 +149,7 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
         org,
         subject,
         at,
-        received.map((r) => r.bundle),
+        held.map((r) => r.bundle),
       );
       grants = evaluation.grants;
       const reader = { organizationId: org, clinicianId: c.clinicianId };

@@ -3,6 +3,7 @@ import type { Queryable } from "../db/database";
 import { listGrants, type StoredGrant } from "../repos/consent";
 import { organizationKeys } from "../repos/organizations";
 import { getLink } from "../repos/patients";
+import { listAttachments } from "../repos/received";
 
 /**
  * Gathers what `grantCovers` needs on the node for one patient at one
@@ -20,6 +21,8 @@ export async function nodeEvaluationContext(
   const keys = await organizationKeys(q);
   const link = await getLink(q, organizationId, subject);
   const grants = await listGrants(q, organizationId, subject);
+  // Every verified label and restriction ever received for this patient, held copy or not.
+  const stored = await listAttachments(q, organizationId, subject);
   if (!link) throw new Error("patient is not linked");
   const knownVersions: RecordVersion[] = bundles.map((b) => b.version);
   const ctx: EvaluationContext = {
@@ -28,8 +31,8 @@ export async function nodeEvaluationContext(
     granteeLink: link.linkStatement,
     revocations: grants.flatMap((g) => (g.revocation ? [g.revocation] : [])),
     replacements: grants.map((g) => g.grant).filter((g) => g.body.replaces !== undefined),
-    labelAssertions: bundles.flatMap((b) => b.labelAssertions),
-    restrictions: bundles.flatMap((b) => b.restrictions),
+    labelAssertions: [...stored.labelAssertions, ...bundles.flatMap((b) => b.labelAssertions)],
+    restrictions: [...stored.restrictions, ...bundles.flatMap((b) => b.restrictions)],
     restrictionLifts: [],
     supersessions: [],
     statusAssertions: [],
