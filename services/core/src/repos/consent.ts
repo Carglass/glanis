@@ -32,6 +32,7 @@ export async function getManifest(
 export interface StoredRequest {
   request: Signed<AccessRequest>;
   status: RequestStatus;
+  decidedAt: string | null;
 }
 
 export async function insertRequest(tx: Queryable, r: Signed<AccessRequest>): Promise<void> {
@@ -49,17 +50,19 @@ export async function getRequest(
   opts: { lock?: boolean } = {},
 ): Promise<StoredRequest | undefined> {
   const [row] = await q.query<StoredRequest>(
-    `SELECT request, status FROM access_requests WHERE organization_id = $1 AND id = $2${opts.lock ? " FOR UPDATE" : ""}`,
+    `SELECT request, status, decided_at AS "decidedAt" FROM access_requests WHERE organization_id = $1 AND id = $2${opts.lock ? " FOR UPDATE" : ""}`,
     [organizationId, id],
   );
-  return row;
+  return row && { ...row, decidedAt: isoOrNull(row.decidedAt) };
 }
 
 export async function listRequests(q: Queryable, organizationId: string, subject: string): Promise<StoredRequest[]> {
-  return q.query<StoredRequest>(
-    "SELECT request, status FROM access_requests WHERE organization_id = $1 AND subject = $2 ORDER BY created_at DESC",
+  const rows = await q.query<StoredRequest>(
+    `SELECT request, status, decided_at AS "decidedAt" FROM access_requests
+      WHERE organization_id = $1 AND subject = $2 ORDER BY created_at DESC`,
     [organizationId, subject],
   );
+  return rows.map((r) => ({ ...r, decidedAt: isoOrNull(r.decidedAt) }));
 }
 
 export async function setRequestStatus(

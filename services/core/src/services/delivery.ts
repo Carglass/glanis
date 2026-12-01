@@ -1,4 +1,4 @@
-import { type DeliveryBundle, evaluateGrant, isSignedBy } from "@glanis/domain";
+import { type DeliveryBundle, evaluateGrant, hashCanonical, isSignedBy } from "@glanis/domain";
 import { conflict, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getGrant } from "../repos/consent";
@@ -100,8 +100,9 @@ function attachVerified(
 ): DeliveryBundle[] {
   const labels = bundles.flatMap((b) => b.labelAssertions);
   const restrictions = bundles.flatMap((b) => b.restrictions);
-  const unique = <T extends { signatures: { sig: string }[] }>(xs: T[]) => [
-    ...new Map(xs.map((x) => [x.signatures[0]?.sig, x])).values(),
+  // De-duplicate by the signed content itself, never by one of possibly several signatures.
+  const unique = <T extends { body: object }>(xs: T[]) => [
+    ...new Map(xs.map((x) => [hashCanonical(x.body), x])).values(),
   ];
   return bundles.map((bundle) => {
     const h = bundle.version.header.body;

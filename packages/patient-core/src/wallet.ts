@@ -50,11 +50,14 @@ export interface ApprovalChoices {
 export interface WalletOptions {
   fetch?: typeof fetch;
   now?: () => Date;
+  /** Per-request deadline in milliseconds (default 15 s). */
+  requestTimeoutMs?: number;
 }
 
 const DAY_MS = 86_400_000;
 const MAX_CHECKPOINTS = 20;
 const FEED_PAGE = 500;
+const REQUEST_TIMEOUT_MS = 15_000;
 /** The API accepts at most 500 bundles per delivery. */
 const DELIVERY_BATCH = 500;
 
@@ -217,6 +220,9 @@ export class PatientWallet {
     for (const conn of this.connections()) await attempt(() => this.pull(conn));
     for (const g of Object.values(this.state.grants)) {
       if (this.grantStatus(g) === "pending") await attempt(() => this.submitGrant(g));
+      // Expired before the node ever acknowledged it (the feed would have carried the ack):
+      // it never took effect, so the request is open again.
+      else if (!g.appliedAt && !g.revocation && this.grantStatus(g) === "expired") await this.undoGrant(g);
     }
     for (const r of Object.values(this.state.requests)) {
       if (r.decline && !r.declineAppliedAt) await attempt(() => this.submitDecline(r));
@@ -280,6 +286,9 @@ export class PatientWallet {
         } else if (a.objectType === "revocation") {
           const g = this.state.grants[a.id];
           if (g?.revocation) g.revocationAppliedAt ??= a.appliedAt;
+        } else if (a.objectType === "decline") {
+          const r = this.state.requests[a.id];
+          if (r?.decline) r.declineAppliedAt ??= a.appliedAt;
         } else if (a.objectType === "manifest" && conn.manifest?.issuedAt === a.id) {
           conn.manifest.acknowledged = true;
         }
@@ -319,7 +328,9 @@ export class PatientWallet {
       conn.manifest.categories.length === categories.length &&
       conn.manifest.categories.every((c, i) => c === categories[i]);
     if (same && !force) return;
-    const issuedAt = this.now();
+    // Strictly increasing per organization: the node applies manifests in issue order.
+    const previous = conn.manifest ? Date.parse(conn.manifest.issuedAt) : 0;
+    const issuedAt = new Date(Math.max(Date.parse(this.now()), previous + 1)).toISOString();
     const manifest: Signed<DiscoveryManifest> = sign(
       {
         type: "discovery-manifest",
@@ -433,21 +444,32 @@ export class PatientWallet {
 
   /** Submits a signed grant. If the node refuses it outright, the local decision is undone. */
   private async submitGrant(g: StoredGrant): Promise<void> {
+    if (g.revocation) return; // Cancelled before it reached the node.
     const conn = this.connection(g.grant.body.grantee.organizationId);
     try {
       const res = await this.deviceClient(conn).call("submitGrant", { body: { grant: g.grant } });
       g.appliedAt = res.appliedAt;
     } catch (e) {
       if (!isRejection(e)) throw e;
-      const id = g.grant.body.id;
-      delete this.state.grants[id];
-      const request = g.grant.body.sourceRequestId ? this.state.requests[g.grant.body.sourceRequestId] : undefined;
-      if (request?.grantId === id) Object.assign(request, { state: "pending", decidedAt: null, grantId: null });
-      const replaced = g.grant.body.replaces ? this.state.grants[g.grant.body.replaces] : undefined;
-      if (replaced?.replacedBy === id) replaced.replacedBy = null;
-      await this.persist();
+      await this.undoGrant(g);
       throw e;
     }
+    await this.persist();
+    // Revoked while this submission was in flight: make sure the node hears about it.
+    if (g.revocation) {
+      g.revocationAppliedAt = null;
+      await this.submitRevocation(g);
+    }
+  }
+
+  /** Forgets a grant that never took effect at the node, re-opening what it answered. */
+  private async undoGrant(g: StoredGrant): Promise<void> {
+    const id = g.grant.body.id;
+    delete this.state.grants[id];
+    const request = g.grant.body.sourceRequestId ? this.state.requests[g.grant.body.sourceRequestId] : undefined;
+    if (request?.grantId === id) Object.assign(request, { state: "pending", decidedAt: null, grantId: null });
+    const replaced = g.grant.body.replaces ? this.state.grants[g.grant.body.replaces] : undefined;
+    if (replaced?.replacedBy === id) replaced.replacedBy = null;
     await this.persist();
   }
 
@@ -482,12 +504,15 @@ export class PatientWallet {
     if (!r.decline) return;
     const conn = this.connection(r.request.body.organizationId);
     try {
+      // Replays are idempotent at the node, so a lost response is safe to retry.
       const res = await this.deviceClient(conn).call("submitDecline", { body: { decline: r.decline } });
       r.declineAppliedAt = res.appliedAt;
     } catch (e) {
-      // Already decided at the node: nothing left to send.
-      if (!(e instanceof ApiError && e.status === 409)) throw e;
-      r.declineAppliedAt = this.now();
+      if (!isRejection(e)) throw e;
+      // The node refused (e.g. the request was decided otherwise): the decline never took effect.
+      Object.assign(r, { state: "pending", decidedAt: null, decline: null });
+      await this.persist();
+      throw e;
     }
     await this.persist();
   }
@@ -518,7 +543,14 @@ export class PatientWallet {
   private async submitRevocation(g: StoredGrant) {
     if (!g.revocation) throw new Error("No revocation to submit");
     const conn = this.connection(g.grant.body.grantee.organizationId);
-    const res = await this.deviceClient(conn).call("submitRevocation", { body: { revocation: g.revocation } });
+    let res: { appliedAt: string; sealed: string[]; deleted: string[] };
+    try {
+      res = await this.deviceClient(conn).call("submitRevocation", { body: { revocation: g.revocation } });
+    } catch (e) {
+      // The node never received the grant: there is nothing to revoke there.
+      if (!(e instanceof ApiError && e.status === 404 && !g.appliedAt)) throw e;
+      res = { appliedAt: this.now(), sealed: [], deleted: [] };
+    }
     g.revocationAppliedAt = res.appliedAt;
     const holdings = this.holdingsAt(conn.organizationId);
     for (const v of res.sealed) holdings[v] = "sealed";
@@ -643,12 +675,24 @@ export class PatientWallet {
   }
 
   private client(baseUrl: string): Client {
-    return createClient({ baseUrl, fetch: this.options.fetch });
+    return createClient({ baseUrl, fetch: this.fetchWithTimeout });
   }
 
   private deviceClient(conn: Connection): Client {
-    return createClient({ baseUrl: conn.nodeUrl, token: conn.deviceToken, fetch: this.options.fetch });
+    return createClient({ baseUrl: conn.nodeUrl, token: conn.deviceToken, fetch: this.fetchWithTimeout });
   }
+
+  /** Every request has a deadline, so one stalled clinic cannot hold up the others. */
+  private readonly fetchWithTimeout: typeof fetch = async (input, init) => {
+    const base = this.options.fetch ?? globalThis.fetch.bind(globalThis);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
+    try {
+      return await base(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   private persist(): Promise<void> {
     return this.storage.save(this.state);

@@ -163,6 +163,12 @@ describe("signatures", () => {
     expect(isSignedBy(signed, other.publicKey)).toBe(false);
     expect(isSignedBy({ ...signed, body: { type: "t", v: 2 } }, k.publicKey)).toBe(false);
   });
+  it("finds a valid signature behind a decoy with the same key ID", () => {
+    const k = generateKeyPair();
+    const real = sign({ type: "t", v: 1 }, k.secretKey);
+    const decoy = sign({ type: "t", v: 2 }, k.secretKey).signatures[0];
+    expect(isSignedBy({ ...real, signatures: [decoy, ...real.signatures] } as typeof real, k.publicKey)).toBe(true);
+  });
   it("binds the object type, so a signature cannot be replayed as another type", () => {
     const k = generateKeyPair();
     const signed = sign({ type: "grant", v: 1 }, k.secretKey);

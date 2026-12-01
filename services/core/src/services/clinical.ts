@@ -126,8 +126,9 @@ export async function signOff(deps: NodeDeps, c: ClinicianPrincipal, draftId: st
  */
 export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: string) {
   const org = c.organizationId;
-  const at = nowIso(deps);
   return orgTransaction(deps, org, async (q) => {
+    // Read the clock once the organization lock is held, right before access is evaluated.
+    const at = nowIso(deps);
     const patient = await getPatient(q, org, subject);
     if (!patient) throw notFound("Patient");
     // Sequential: `q` is a transaction client, which runs one query at a time.
@@ -206,8 +207,8 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
  * decision later sees it (ADR-0003 §7). A refused read is audited too.
  */
 export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versionId: string) {
-  const at = nowIso(deps);
   const outcome = await orgTransaction(deps, c.organizationId, async (tx) => {
+    const at = nowIso(deps);
     const r = await getReceived(tx, c.organizationId, versionId, { lock: true });
     // Sealed versions are hidden from every clinical view.
     if (r?.state !== "active") return { kind: "missing" as const };

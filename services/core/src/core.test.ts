@@ -278,8 +278,13 @@ describe("review fixes", () => {
         },
         conn?.keys.secretKey as string,
       );
-    await device.call("putManifest", { body: { manifest: manifest([], "2026-06-01T10:00:00.000Z") } });
-    await device.call("putManifest", { body: { manifest: manifest(["medications"], "2026-06-01T09:30:00.000Z") } });
+    const current = manifest([], "2026-06-01T10:00:00.000Z");
+    await device.call("putManifest", { body: { manifest: current } });
+    // Re-sending the current manifest is a no-op; an older one is refused, not silently "accepted".
+    await device.call("putManifest", { body: { manifest: current } });
+    await expect(
+      device.call("putManifest", { body: { manifest: manifest(["medications"], "2026-06-01T09:30:00.000Z") } }),
+    ).rejects.toMatchObject({ status: 409 });
     expect((await northside().call("chart", { params: { subject: b.subject } })).manifest?.categories).toEqual([]);
   });
 
@@ -356,6 +361,55 @@ describe("review fixes", () => {
   });
 });
 
+describe("review fixes, round 2", () => {
+  it("never collapses distinct assertions that share a signature value", async () => {
+    const { wallet, device, versions } = await sharedPatient();
+    const grantId = await wallet.share(
+      "org-northside",
+      { categories: ["allergies"], includeSensitive: ["hiv-sti"], durationDays: 10 },
+      { code: "other", text: "x" },
+    );
+    const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
+    const peanut = wallet.records().find((r) => r.version.header.body.versionId === versions["Peanut allergy"]);
+    const h = peanut?.version.header.body;
+    const assertion = (label: "hiv-sti" | "mental-health") =>
+      sign(
+        {
+          type: "label-assertion" as const,
+          organizationId: "org-harbor",
+          recordId: h?.recordId as string,
+          versionId: h?.versionId as string,
+          labels: [label],
+          issuedAt: t.clock.now().toISOString(),
+        },
+        harborOrg.secretKey,
+      );
+    const covered = assertion("hiv-sti");
+    const uncovered = assertion("mental-health");
+    // A decoy first signature copied from the other assertion; the real one comes second.
+    const disguised = {
+      ...uncovered,
+      signatures: [covered.signatures[0], ...uncovered.signatures],
+    } as typeof uncovered;
+    const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
+    const res = await device.call("deliver", {
+      body: {
+        grantId,
+        bundles: [
+          {
+            version: peanut?.version,
+            sourceLink: harborConn?.linkStatement,
+            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            labelAssertions: [disguised, covered],
+            restrictions: [],
+          } as DeliveryBundle,
+        ],
+      },
+    });
+    expect(res.rejected[0]?.reasons).toEqual(["sensitivity-not-granted"]);
+  });
+});
+
 describe("patient app resilience", () => {
   it("retries an approval made offline, and revokes at an online clinic while another is down", async () => {
     let down = (_token: string | undefined) => false;
@@ -397,6 +451,53 @@ describe("patient app resilience", () => {
     down = (token) => token === harborToken;
     await expect(wallet.sync()).rejects.toThrow(/network unreachable/);
     expect(wallet.grants()[0]?.status).toBe("revoked");
+  });
+
+  it("settles decisions that never reached the clinic", async () => {
+    let offline = false;
+    const flaky: typeof fetch = async (input, init) => {
+      if (offline) throw new TypeError("network unreachable");
+      return fetch(input, init);
+    };
+    const { b } = await sharedPatient();
+    const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: flaky });
+    const p = await northside().call("registerPatient", { body: { displayName: "Bo", birthDate: "1990-01-01" } });
+    await wallet.link(t.url, (await northside().call("issueLinkCode", { params: { subject: p.subject } })).code);
+    const ask = () =>
+      northside().call("createAccessRequest", {
+        params: { subject: p.subject },
+        body: { categories: [], purpose: { code: "other", text: "x" }, requestedDurationDays: 1 },
+      });
+    const [r1, r2, r3] = [await ask(), await ask(), await ask()];
+    await wallet.sync();
+    void b;
+
+    // A decline made offline is retried, and the node's acknowledgement settles it.
+    offline = true;
+    await wallet.decline(r1.id);
+    offline = false;
+    await wallet.sync();
+    expect(wallet.snapshot.requests[r1.id]?.declineAppliedAt).not.toBeNull();
+    expect(
+      (await northside().call("chart", { params: { subject: p.subject } })).requests.find((r) => r.id === r1.id)
+        ?.status,
+    ).toBe("declined");
+
+    // An approval that expires before reaching the clinic re-opens the request.
+    offline = true;
+    await wallet.approve(r2.id, { categories: ["allergies"], includeSensitive: [], durationDays: 1 });
+    t.clock.advance(DAY_MS + 1000);
+    offline = false;
+    await wallet.sync();
+    expect(wallet.snapshot.requests[r2.id]?.state).toBe("pending");
+
+    // Revoking a grant the clinic never received settles locally instead of retrying forever.
+    offline = true;
+    const g3 = await wallet.approve(r3.id, { categories: ["allergies"], includeSensitive: [], durationDays: 1 });
+    await wallet.revoke(g3);
+    offline = false;
+    await wallet.sync();
+    expect(wallet.grants().find((g) => g.grant.body.id === g3)?.status).toBe("revoked");
   });
 });
 

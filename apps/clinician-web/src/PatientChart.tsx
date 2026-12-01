@@ -7,9 +7,11 @@ import {
   type PurposeCode,
 } from "@glanis/domain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type Chart, errorMessage, useClient } from "./api";
 import { categoryName, formatDate, formatDateTime, LABEL_NAMES, PURPOSE_NAMES } from "./labels";
+
+const OPENED_TTL_MS = 5 * 60 * 1000;
 
 export function PatientChart({ subject }: { subject: string }) {
   const client = useClient();
@@ -213,12 +215,25 @@ function OwnRecords({ records }: { records: Chart["records"] }) {
 function SharedWithUs({ chart }: { chart: Chart }) {
   const client = useClient();
   const qc = useQueryClient();
-  const [opened, setOpened] = useState<Record<string, { title: string; text?: string }>>({});
+  const [opened, setOpened] = useState<Record<string, { title: string; text?: string; at: number }>>({});
   const open = useMutation({
     mutationFn: (versionId: string) => client.call("openReceived", { params: { versionId } }),
-    onSuccess: (r) => setOpened((o) => ({ ...o, [r.version.header.body.versionId]: r.version.content })),
+    onSuccess: (r) =>
+      setOpened((o) => ({ ...o, [r.version.header.body.versionId]: { ...r.version.content, at: Date.now() } })),
     onSettled: () => qc.invalidateQueries({ queryKey: ["chart"] }),
   });
+  // Opened content is never kept on screen past OPENED_TTL_MS: seeing it again is a new, audited read
+  // that is re-authorized against the grants in force at that moment (ADR-0003 §7).
+  useEffect(() => {
+    const t = setInterval(() => {
+      const cutoff = Date.now() - OPENED_TTL_MS;
+      setOpened((o) => {
+        const kept = Object.fromEntries(Object.entries(o).filter(([, v]) => v.at > cutoff));
+        return Object.keys(kept).length === Object.keys(o).length ? o : kept;
+      });
+    }, 15_000);
+    return () => clearInterval(t);
+  }, []);
   const active = chart.grants.filter((g) => g.status === "active");
   return (
     <section className="card">

@@ -76,13 +76,16 @@ export function sign<T extends Typed>(body: T, ...secretKeys: SecretKey[]): Sign
 /** True when `signed` carries a valid signature by `publicKey`. */
 export function isSignedBy<T extends Typed>(signed: Signed<T>, publicKey: PublicKey | undefined): boolean {
   if (!publicKey) return false;
-  const signature = signed.signatures.find((s) => s.keyId === publicKey);
-  if (!signature) return false;
-  try {
-    return ed25519.verify(hexToBytes(signature.sig), signingMessage(signed.body), hexToBytes(publicKey));
-  } catch {
-    return false;
-  }
+  const message = signingMessage(signed.body);
+  // Any signature by this key may be the valid one: never stop at the first with a matching key ID.
+  return signed.signatures.some((signature) => {
+    if (signature.keyId !== publicKey) return false;
+    try {
+      return ed25519.verify(hexToBytes(signature.sig), message, hexToBytes(publicKey));
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** A random, unguessable identifier (UUID v4 layout). */

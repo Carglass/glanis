@@ -62,8 +62,13 @@ export async function putManifest(deps: NodeDeps, device: DevicePrincipal, manif
   if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
   const at = nowIso(deps);
   await orgTransaction(deps, device.organizationId, async (tx) => {
-    // Manifests apply in issue order: a replayed or older manifest is a no-op.
-    if (!(await upsertManifest(tx, manifest))) return;
+    // Manifests apply in issue order. Re-sending the current one is a no-op; an older one is refused,
+    // so the app never believes a stale manifest is in force.
+    if (!(await upsertManifest(tx, manifest))) {
+      const current = await getManifest(tx, device.organizationId, device.subject);
+      if (current?.signatures[0]?.sig === manifest.signatures[0]?.sig) return;
+      throw conflict("A newer discovery manifest is already applied");
+    }
     await appendAudit(tx, device.organizationId, {
       type: "manifest-updated",
       at,
@@ -143,9 +148,11 @@ export async function createAccessRequest(
 export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, decline: Signed<RequestDecline>) {
   checkPatientSigned(device, decline, decline.body.organizationId);
   const at = nowIso(deps);
-  await orgTransaction(deps, device.organizationId, async (tx) => {
+  const appliedAt = await orgTransaction(deps, device.organizationId, async (tx): Promise<string> => {
     const r = await getRequest(tx, device.organizationId, decline.body.requestId, { lock: true });
     if (!r || r.request.body.patientRef !== device.subject) throw notFound("Request");
+    // Replaying a decline is idempotent; a request decided otherwise is a conflict.
+    if (r.status === "declined") return r.decidedAt ?? at;
     if (r.status !== "pending") throw conflict(`Request is already ${r.status}`);
     await setRequestStatus(tx, device.organizationId, r.request.body.id, "declined", at);
     await appendAudit(tx, device.organizationId, {
@@ -156,8 +163,9 @@ export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, de
       details: { requestId: r.request.body.id },
     });
     await ack(tx, device, "decline", r.request.body.id, at);
+    return at;
   });
-  return { appliedAt: at };
+  return { appliedAt };
 }
 
 /**
