@@ -19,6 +19,12 @@ export async function createPgliteDatabase(dataDir?: string): Promise<Database> 
   const { PGlite } = await import("@electric-sql/pglite");
   // Same type behavior as the pg driver below: `date` stays text.
   const parsers = { 1082: (v: string) => v };
+  // PGlite creates only the last path segment; make sure its parents exist (fresh checkout).
+  if (dataDir) {
+    const { mkdirSync } = await import("node:fs");
+    const { dirname } = await import("node:path");
+    mkdirSync(dirname(dataDir), { recursive: true });
+  }
   const db: PGlite = dataDir ? await PGlite.create(dataDir, { parsers }) : await PGlite.create({ parsers });
   const wrap = (q: Pick<PGlite, "query" | "exec">): Queryable => ({
     async query<T>(sql: string, params: readonly unknown[] = []) {
