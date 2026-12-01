@@ -5,11 +5,15 @@ set -euo pipefail
 # with checkout-derived free ports and a disposable PGlite database.
 #
 # By default, stays in the foreground supervising the child servers until stopped
-# (intended to be started with your agent harness's background command runner, e.g.
-# Bash run_in_background / IsDaemon: true). Pass --detach only in an interactive shell.
+# (intended for agent background runners: Claude run_in_background, Antigravity IsDaemon,
+# or persistent shells). Pass --detach only when starting with nohup/setsid or interactively.
 #
 # Usage:
 #   .agents/skills/verify-glanis/scripts/launch.sh [--no-patient] [--detach] <run-id>
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=_lib.sh
+source "$SCRIPT_DIR/_lib.sh"
 
 START_PATIENT=1
 DETACH=0
@@ -41,11 +45,26 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
+REPO_ROOT="$(canonical_repo_root)"
 cd "$REPO_ROOT"
 
+# Activate mise Node 26 toolchain (check common non-interactive install locations too).
+MISE_BIN=""
 if command -v mise >/dev/null 2>&1; then
-  eval "$(mise env -s bash)"
+  MISE_BIN="$(command -v mise)"
+elif [[ -x "$HOME/.local/bin/mise" ]]; then
+  MISE_BIN="$HOME/.local/bin/mise"
+elif [[ -x "/opt/homebrew/bin/mise" ]]; then
+  MISE_BIN="/opt/homebrew/bin/mise"
+fi
+
+if [[ -n "$MISE_BIN" ]]; then
+  if ! MISE_ENV_OUT="$("$MISE_BIN" env -s bash 2>&1)"; then
+    echo "ERROR: 'mise env -s bash' failed. If this worktree is untrusted, run 'mise trust' first." >&2
+    echo "$MISE_ENV_OUT" >&2
+    exit 1
+  fi
+  eval "$MISE_ENV_OUT"
 fi
 
 if ! command -v node >/dev/null 2>&1; then
@@ -55,7 +74,7 @@ fi
 
 NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
 if [[ "$NODE_MAJOR" -lt 26 ]]; then
-  echo "ERROR: Node >= 26 is required (found $(node -v)). Run with 'mise exec -- ...'." >&2
+  echo "ERROR: Node >= 26 is required (found $(node -v)). Run with 'mise exec -- ...' or trust mise.toml." >&2
   exit 1
 fi
 
@@ -63,26 +82,138 @@ if [[ ! -d "$REPO_ROOT/node_modules" || ! -x "$REPO_ROOT/apps/clinician-web/node
   echo "ERROR: Dependencies are not installed. Run 'mise exec -- pnpm install' first." >&2
   exit 1
 fi
+if [[ "$START_PATIENT" -eq 1 && ! -x "$REPO_ROOT/apps/patient-mobile/node_modules/.bin/expo" ]]; then
+  echo "ERROR: Patient App dependencies are missing (expo binary not found). Run 'mise exec -- pnpm install' first." >&2
+  exit 1
+fi
 
 if [[ -z "$RUN_ID" ]]; then
   RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 fi
+validate_run_id "$REPO_ROOT" "$RUN_ID"
 
-RUN_DIR="$REPO_ROOT/.verify-artifacts/$RUN_ID"
+ARTIFACTS_ROOT="$REPO_ROOT/.verify-artifacts"
+RUN_DIR="$ARTIFACTS_ROOT/$RUN_ID"
 DATA_DIR="$RUN_DIR/data"
 LOG_DIR="$RUN_DIR/logs"
 INSTANCE_ENV="$RUN_DIR/instance.env"
+READY_FILE="$RUN_DIR/ready"
+FAILED_FILE="$RUN_DIR/launch.failed"
+LOCK_DIR="$ARTIFACTS_ROOT/.launch.lock"
 
-if [[ -e "$INSTANCE_ENV" ]]; then
-  echo "ERROR: Run '$RUN_ID' already exists at $INSTANCE_ENV. Pick a new run-id." >&2
+mkdir -p "$ARTIFACTS_ROOT"
+
+# Claim the run directory atomically so two launches can never share one run-id.
+if ! mkdir "$RUN_DIR" 2>/dev/null; then
+  echo "ERROR: Run directory already exists at $RUN_DIR. Pick a new run-id." >&2
   exit 1
 fi
-
 mkdir -p "$DATA_DIR" "$LOG_DIR"
 
-# Pick 3 distinct free localhost ports starting from a deterministic checkout-hashed base
-# so parallel git worktrees never collide.
-read -r CORE_PORT CLINICIAN_PORT PATIENT_PORT < <(
+# Record build identity BEFORE spawning servers.
+GIT_REV="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+GIT_WORKTREE_DIGEST="$(compute_worktree_digest "$REPO_ROOT")"
+STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+NODE_ID="verify-$RUN_ID"
+LAUNCHER_PID=""
+if [[ "$DETACH" -eq 0 ]]; then
+  LAUNCHER_PID="$$"
+fi
+
+CORE_PORT=""
+CLINICIAN_PORT=""
+PATIENT_PORT=""
+CORE_PID=""
+CLINICIAN_PID=""
+PATIENT_PID=""
+LOCK_HELD=0
+READY=0
+
+write_instance_env() {
+  local tmp="${INSTANCE_ENV}.tmp.$$"
+  {
+    printf 'RUN_ID=%q\n' "$RUN_ID"
+    printf 'REPO_ROOT=%q\n' "$REPO_ROOT"
+    printf 'GIT_REV=%q\n' "$GIT_REV"
+    printf 'GIT_WORKTREE_DIGEST=%q\n' "$GIT_WORKTREE_DIGEST"
+    printf 'STARTED_AT=%q\n' "$STARTED_AT"
+    printf 'NODE_ID=%q\n' "$NODE_ID"
+    printf 'DATA_DIR=%q\n' "$DATA_DIR"
+    printf 'LOG_DIR=%q\n' "$LOG_DIR"
+    printf 'LAUNCHER_PID=%q\n' "$LAUNCHER_PID"
+    printf 'CORE_PORT=%q\n' "$CORE_PORT"
+    printf 'CORE_PID=%q\n' "$CORE_PID"
+    printf 'CLINICIAN_PORT=%q\n' "$CLINICIAN_PORT"
+    printf 'CLINICIAN_PID=%q\n' "$CLINICIAN_PID"
+    printf 'PATIENT_PORT=%q\n' "$PATIENT_PORT"
+    printf 'PATIENT_PID=%q\n' "$PATIENT_PID"
+  } >"$tmp"
+  mv "$tmp" "$INSTANCE_ENV"
+}
+
+release_lock() {
+  if [[ "$LOCK_HELD" -eq 1 ]]; then
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+    LOCK_HELD=0
+  fi
+}
+
+acquire_lock() {
+  local deadline=$(( $(date +%s) + 30 ))
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    if [[ -f "$LOCK_DIR/pid" ]]; then
+      local owner
+      owner="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+      if [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then
+        rm -rf "$LOCK_DIR" 2>/dev/null || true
+        continue
+      fi
+    fi
+    if [[ "$(date +%s)" -ge "$deadline" ]]; then
+      echo "ERROR: Timed out waiting for checkout launch lock at $LOCK_DIR" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+  printf '%s\n' "$$" >"$LOCK_DIR/pid"
+  LOCK_HELD=1
+}
+
+stop_all_children() {
+  local pid
+  for pid in "$PATIENT_PID" "$CLINICIAN_PID" "$CORE_PID"; do
+    stop_pid_gracefully "$pid" || true
+  done
+}
+
+on_startup_failure() {
+  local code=$?
+  release_lock
+  if [[ "$READY" -eq 0 && "$code" -ne 0 ]]; then
+    printf 'exit=%s\n' "$code" >"$FAILED_FILE" 2>/dev/null || true
+    echo "Startup failed (exit $code); stopping processes started in this attempt..." >&2
+    stop_all_children
+    if [[ -n "$DATA_DIR" && ! -L "$DATA_DIR" && -d "$DATA_DIR" ]]; then
+      rm -rf "$DATA_DIR"
+    fi
+  fi
+}
+
+on_startup_signal() {
+  echo "Launch interrupted during startup; cleaning up..." >&2
+  exit 143
+}
+
+trap on_startup_failure EXIT
+trap on_startup_signal TERM INT
+
+# Write initial instance.env immediately so cleanup.sh / wait-ready.sh know about this run.
+write_instance_env
+
+# Serialize port allocation + bind within this checkout so parallel runs never pick identical ports.
+acquire_lock
+
+PORTS_RAW="$(
   node - "$REPO_ROOT" <<'EOF'
 const crypto = require("node:crypto");
 const net = require("node:net");
@@ -91,13 +222,26 @@ const repoRoot = process.argv[2];
 const hash = crypto.createHash("sha256").update(repoRoot).digest();
 const basePort = 14000 + (hash.readUInt16BE(0) % 2500) * 10;
 
-function isFree(port) {
+function canBind(port, host) {
   return new Promise((resolve) => {
     const srv = net.createServer();
     srv.unref();
-    srv.on("error", () => resolve(false));
-    srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)));
+    srv.on("error", (err) => {
+      // Allow IPv6 probe to pass on IPv4-only hosts.
+      if (host === "::" && (err.code === "EAFNOSUPPORT" || err.code === "EADDRNOTAVAIL")) {
+        resolve(true);
+        return;
+      }
+      resolve(false);
+    });
+    srv.listen({ port, host, ipv6Only: host === "::" ? true : undefined }, () => {
+      srv.close(() => resolve(true));
+    });
   });
+}
+
+async function isFree(port) {
+  return (await canBind(port, "127.0.0.1")) && (await canBind(port, "::"));
 }
 
 (async () => {
@@ -112,33 +256,16 @@ function isFree(port) {
   console.log(found.join(" "));
 })();
 EOF
-)
-
+)"
+read -r CORE_PORT CLINICIAN_PORT PATIENT_PORT <<<"$PORTS_RAW"
+if [[ -z "$CORE_PORT" || -z "$CLINICIAN_PORT" || -z "$PATIENT_PORT" ]]; then
+  echo "ERROR: Port allocator returned empty ports." >&2
+  exit 1
+fi
 if [[ "$START_PATIENT" -eq 0 ]]; then
   PATIENT_PORT=""
 fi
-
-CORE_PID=""
-CLINICIAN_PID=""
-PATIENT_PID=""
-
-stop_children() {
-  for pid in "$PATIENT_PID" "$CLINICIAN_PID" "$CORE_PID"; do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill -TERM "$pid" 2>/dev/null || true
-    fi
-  done
-}
-
-cleanup_on_failure() {
-  local code=$?
-  if [[ "$code" -ne 0 ]]; then
-    echo "Startup failed (exit $code); stopping processes started in this attempt..." >&2
-    stop_children
-    rm -rf "$DATA_DIR"
-  fi
-}
-trap cleanup_on_failure EXIT
+write_instance_env
 
 wait_until() {
   local name="$1"
@@ -162,31 +289,42 @@ wait_until() {
   done
 }
 
-# 1. Start Provider Node API (services/core) with isolated PGlite DB and seeded dev clinicians
+# 1. Start Provider Node API (services/core) with isolated PGlite DB, unique nodeId, and seeded dev clinicians
 (
   cd "$REPO_ROOT/services/core"
-  exec env GLANIS_DEV=1 PORT="$CORE_PORT" DATABASE_URL="pglite://$DATA_DIR/node" \
+  exec env GLANIS_DEV=1 PORT="$CORE_PORT" GLANIS_NODE_ID="$NODE_ID" DATABASE_URL="pglite://$DATA_DIR/node" \
     node --import tsx src/main.ts
 ) </dev/null >"$LOG_DIR/core.log" 2>&1 &
 CORE_PID=$!
+write_instance_env
 
 core_ready() {
-  curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/health" 2>/dev/null | grep -q '"ok":true' \
-    && curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicians" 2>/dev/null | grep -q '"dev-okafor"'
+  local health clinicians dir
+  health="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/health" 2>/dev/null)" || return 1
+  [[ "$health" == *'"ok":true'* ]] || return 1
+  dir="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/directory" 2>/dev/null)" || return 1
+  [[ "$dir" == *"\"nodeId\":\"$NODE_ID\""* ]] || return 1
+  clinicians="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicians" 2>/dev/null)" || return 1
+  [[ "$clinicians" == *'"dev-okafor"'* ]]
 }
 wait_until "core API" "$CORE_PID" "$LOG_DIR/core.log" 30 core_ready
 
-# 2. Start Clinician Workspace (apps/clinician-web) proxied to this core instance
+# 2. Start Clinician Workspace (apps/clinician-web) proxied to this exact core instance
 (
   cd "$REPO_ROOT/apps/clinician-web"
+  unset VITE_GLANIS_NODE_URL
   exec env GLANIS_NODE_URL="http://127.0.0.1:$CORE_PORT" \
     ./node_modules/.bin/vite --host 127.0.0.1 --port "$CLINICIAN_PORT" --strictPort
 ) </dev/null >"$LOG_DIR/clinician.log" 2>&1 &
 CLINICIAN_PID=$!
+write_instance_env
 
 clinician_ready() {
-  curl -fsS --max-time 1 "http://127.0.0.1:$CLINICIAN_PORT/" 2>/dev/null | grep -q "Glanis" \
-    && curl -fsS --max-time 1 "http://127.0.0.1:$CLINICIAN_PORT/v1/health" 2>/dev/null | grep -q '"ok":true'
+  local html dir
+  html="$(curl -fsS --max-time 1 "http://127.0.0.1:$CLINICIAN_PORT/" 2>/dev/null)" || return 1
+  [[ "$html" == *"Glanis"* ]] || return 1
+  dir="$(curl -fsS --max-time 1 "http://127.0.0.1:$CLINICIAN_PORT/v1/directory" 2>/dev/null)" || return 1
+  [[ "$dir" == *"\"nodeId\":\"$NODE_ID\""* ]]
 }
 wait_until "clinician-web" "$CLINICIAN_PID" "$LOG_DIR/clinician.log" 30 clinician_ready
 
@@ -198,42 +336,27 @@ if [[ "$START_PATIENT" -eq 1 ]]; then
       ./node_modules/.bin/expo start --web --localhost --port "$PATIENT_PORT"
   ) </dev/null >"$LOG_DIR/patient.log" 2>&1 &
   PATIENT_PID=$!
+  write_instance_env
 
   patient_ready() {
-    curl -fsS --max-time 1 "http://127.0.0.1:$PATIENT_PORT/" 2>/dev/null | grep -q "<title>Glanis</title>"
+    local html
+    html="$(curl -fsS --max-time 1 "http://127.0.0.1:$PATIENT_PORT/" 2>/dev/null)" || return 1
+    [[ "$html" == *"<title>Glanis</title>"* ]]
   }
   wait_until "patient-mobile (web)" "$PATIENT_PID" "$LOG_DIR/patient.log" 60 patient_ready
 fi
 
-GIT_REV="$(git rev-parse HEAD)"
-STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-LAUNCHER_PID=""
-if [[ "$DETACH" -eq 0 ]]; then
-  LAUNCHER_PID="$$"
-fi
+# Release port-allocation lock now that all servers are bound and listening.
+release_lock
 
-# Atomic write so wait-ready.sh only sees instance.env once all services are ready.
-cat >"${INSTANCE_ENV}.tmp" <<EOF
-RUN_ID=$RUN_ID
-REPO_ROOT=$REPO_ROOT
-GIT_REV=$GIT_REV
-STARTED_AT=$STARTED_AT
-DATA_DIR=$DATA_DIR
-LOG_DIR=$LOG_DIR
-LAUNCHER_PID=$LAUNCHER_PID
-CORE_PORT=$CORE_PORT
-CORE_PID=$CORE_PID
-CLINICIAN_PORT=$CLINICIAN_PORT
-CLINICIAN_PID=$CLINICIAN_PID
-PATIENT_PORT=$PATIENT_PORT
-PATIENT_PID=$PATIENT_PID
-EOF
-mv "${INSTANCE_ENV}.tmp" "$INSTANCE_ENV"
-
+READY=1
+printf 'ready=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"${READY_FILE}.tmp.$$"
+mv "${READY_FILE}.tmp.$$" "$READY_FILE"
 trap - EXIT
 
 echo "READY Glanis verification stack:"
 echo "  RUN_ID=$RUN_ID"
+echo "  NODE_ID=$NODE_ID"
 echo "  INSTANCE_ENV=$INSTANCE_ENV"
 echo "  CORE_URL=http://localhost:$CORE_PORT (PID $CORE_PID)"
 echo "  CLINICIAN_URL=http://localhost:$CLINICIAN_PORT (PID $CLINICIAN_PID)"
@@ -247,5 +370,5 @@ if [[ "$DETACH" -eq 1 ]]; then
 fi
 
 # Supervise children in foreground so background-command harnesses keep the process group alive.
-trap 'stop_children; wait 2>/dev/null || true; exit 0' TERM INT
+trap 'stop_all_children; wait 2>/dev/null || true; exit 0' TERM INT
 wait

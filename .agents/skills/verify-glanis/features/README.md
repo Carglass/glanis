@@ -4,25 +4,26 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Launch an isolated stack in the background with `.agents/skills/verify-glanis/scripts/launch.sh <run-id>` (using `run_in_background` / `IsDaemon: true`), then wait for readiness with `.agents/skills/verify-glanis/scripts/wait-ready.sh <run-id>`. It picks three checkout-isolated free ports (`CORE_PORT`, `CLINICIAN_PORT`, `PATIENT_PORT`), points PGlite at `.verify-artifacts/<run-id>/data/node`, seeds Harbor Family Clinic (`dev-okafor`) and Northside Hospital (`dev-brandt`, `dev-moreau`), and writes `.verify-artifacts/<run-id>/instance.env`.
-- Verify `.agents/skills/verify-glanis/scripts/doctor.sh <run-id>` passes (already run by `wait-ready.sh`). It must report matching git revision, live PIDs whose cwd is inside this checkout, port ownership by those exact PIDs, valid seeded clinician auth, and a working Clinician Workspace `/v1` proxy.
-- Load T3 preview tools via ToolSearch if your harness defers them (see `SKILL.md` Drive section).
+- Launch an isolated stack in the background with `.agents/skills/verify-glanis/scripts/launch.sh <run-id>` (see `SKILL.md` for provider-specific backgrounding), then wait for readiness with `.agents/skills/verify-glanis/scripts/wait-ready.sh <run-id>`. It allocates three checkout-isolated free ports (`CORE_PORT`, `CLINICIAN_PORT`, `PATIENT_PORT`), points PGlite at `.verify-artifacts/<run-id>/data/node`, sets `GLANIS_NODE_ID=verify-<run-id>`, seeds Harbor Family Clinic (`dev-okafor`) and Northside Hospital (`dev-brandt`, `dev-moreau`), and writes `.verify-artifacts/<run-id>/instance.env`.
+- Confirm `.agents/skills/verify-glanis/scripts/doctor.sh <run-id>` passes (already run by `wait-ready.sh`). It verifies matching git HEAD + uncommitted source digest, live PIDs whose cwd is inside this checkout, port ownership by those exact PIDs, valid seeded clinician auth, and a Vite proxy pointing to this exact `nodeId`.
+- Call `preview_status`, and load T3 preview tools via ToolSearch if your harness defers them (see `SKILL.md` Drive section).
 - Never drive an instance that was not started by this verification run. Other T3 worktrees may be running their own Glanis stacks.
 
 ## Driving conventions
 
-- Start every recipe from the clean seeded baseline unless its preconditions build on an earlier feature in the same run.
+- Start every recipe from its stated preconditions (when chaining features 1 → 5 in a single run, each recipe's preconditions and steps connect cleanly without hidden setup).
 - Drive Clinician Workspace (`$CLINICIAN_PORT`) and Patient App web (`$PATIENT_PORT`) in separate T3 preview tabs opened with `reuseExistingTab: false`. Keep `clinicianTabId` and `patientTabId` separate and pass the right `tabId` on every call.
+- Before a fresh Patient App journey, confirm `localStorage.getItem("glanis.wallet.dev") === null` via `preview_evaluate` (clear and reload if non-null, since consecutive runs in the same checkout reuse the same deterministic `PATIENT_PORT`).
 - Recipes name UI elements by ARIA role + accessible name. Before every `preview_act`, take a fresh `preview_snapshot` and resolve the `aria-ref` for that role + name. Refs from earlier snapshots are dead.
-- Wait with `preview_wait_for`, never a fixed sleep.
+- Wait with `preview_wait_for` on text or selectors that only appear **after** the action completes — never on persistent labels, and never use a fixed sleep.
 - Click `Refresh` in the Clinician Workspace chart header after Patient App actions (linking, granting, delivering, revoking); chart views are audited and do not refetch on focus.
-- Treat every quoted label, token, category name, and URL as literal.
+- Treat every quoted label, token, category name, and URL as literal (noting that locale-formatted dates vary by browser locale).
 - Keep proof artifacts in `.verify-artifacts/<feature>/<run-id>/`; never delete them during cleanup.
 
 ## Proof and skip reporting
 
 - Capture both the user action and the resulting state, not only the final screen.
-- UI proof is `preview_snapshot` with `save: true` (screenshot copied into `.verify-artifacts/<feature>/<run-id>/`) plus the relevant `accessibilityTree` excerpt saved as `.aria.txt`, with Glanis identity and organization/patient context visible.
+- UI proof is a `preview_snapshot` (without `save`) for the `accessibilityTree` excerpt saved as `.aria.txt`, plus `preview_snapshot` with `save: true` (screenshot copied into `.verify-artifacts/<feature>/<run-id>/`), with Glanis identity and organization/patient context visible.
 - API side-effect proof includes the `curl` command, response body, and HTTP status code (e.g. `GET /v1/patients` or `GET /v1/received/:versionId` returning 404 after revocation).
 - Mutation proof includes a second read-only view (page reload, cross-tab view, or API read) confirming persistence.
 - Record the feature ID and entry point used with every artifact.
@@ -42,7 +43,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Clinician sign-in and patient registration](./clinician-sign-in-and-patient-registration.md) covers seeded clinician sign-in, API token sign-in, patient registration, reload persistence, and per-organization isolation.
-- [Clinical records and sign-off](./clinical-records-and-sign-off.md) covers composing drafts across categories, automatic and manual sensitivity labels, signing off into the immutable chart record, and persistence verification.
-- [Patient app linking and sync](./patient-app-linking-and-sync.md) covers issuing a one-time link code, linking a clinic in the Patient App, syncing signed-off records to `Records`, and verifying link status in the Clinician Workspace.
-- [Cross-clinic discovery and consent grant](./cross-clinic-discovery-and-consent-grant.md) covers linking a second clinic, verifying default discovery filtering, requesting access, reviewing safety warnings and approving a grant in the Patient App, and opening delivered records at the receiving clinic.
-- [Grant revocation and audit trail](./grant-revocation-and-audit-trail.md) covers revoking an active grant from `Sharing`, verifying sealed vs. deleted retention semantics, confirming access refusal at the clinic, and checking the patient's `Activity` log and signed audit checkpoint.
+- [Clinical records and sign-off](./clinical-records-and-sign-off.md) covers composing drafts across categories (allergies, medications, sensitive conditions, encounter notes, and pregnancy), manual and automatic sensitivity labels, signing off into the immutable chart record, and persistence verification.
+- [Patient app linking and sync](./patient-app-linking-and-sync.md) covers issuing a one-time link code, linking a clinic in the Patient App on a clean wallet, syncing signed-off records to `Records`, and verifying both header and sidebar link status in Clinician Workspace.
+- [Cross-clinic discovery and consent grant](./cross-clinic-discovery-and-consent-grant.md) covers linking a second clinic, verifying default discovery filtering (hiding sensitive conditions, encounter notes, and pregnancy), requesting access with confirmation status, reviewing pregnancy safety warnings and approving a grant in the Patient App, and opening delivered records at the receiving clinic.
+- [Grant revocation and audit trail](./grant-revocation-and-audit-trail.md) covers revoking an active grant from `Sharing`, verifying sealed vs. deleted retention semantics, confirming access refusal (UI + API 404) at the clinic, and checking the patient's `Activity` log and signed audit checkpoint.
