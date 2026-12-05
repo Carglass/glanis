@@ -46,3 +46,7 @@ pnpm test:postgres
 ```
 
 `pnpm dev:core` runs the node with `GLANIS_DEV=1`. Without it (in production) the node requires `DATABASE_URL=postgres://…`, never seeds development accounts and does not expose the development endpoints.
+
+## License
+
+Glanis is licensed under the [Apache License 2.0](LICENSE).
