@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit AI review. It is free for public repositories. Install the GitHub App to turn it on.
+language: en-US
+reviews:
+  profile: chill
+  poem: false
+  in_progress_fortune: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!pnpm-lock.yaml"
+    - "!**/dist/**"
+    - "!**/.expo/**"
+  path_instructions:
+    - path: "packages/domain/**"
+      instructions: >-
+        Pure domain model: no I/O. Consent checks (grantCovers / canRead), canonical JSON,
+        signatures and the audit chain are security-critical. Flag any change that could
+        widen access, break signature or hash determinism, or weaken the audit chain.
+    - path: "services/core/**"
+      instructions: >-
+        Provider node. Check that every read path enforces consent, that append-only tables
+        stay append-only (ADR-0006), and that no health data or secrets reach logs.
+    - path: "packages/patient-core/**"
+      instructions: >-
+        Patient wallet engine. Check that sync verifies signatures before trusting data and
+        that encrypted storage never persists plaintext health data.
+    - path: "docs/adr/**"
+      instructions: >-
+        ADRs on main are not rewritten. A changed decision needs a new ADR that supersedes
+        the old one (see docs/adr/README.md).
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - "docs/adr/*.md"
