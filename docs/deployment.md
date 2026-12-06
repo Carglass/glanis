@@ -15,9 +15,11 @@ Build the non-root Node 26 OCI image from the repository root:
 
 ```sh
 docker build -f services/core/Dockerfile -t glanis-core:latest .
-# or with podman (`--format docker` keeps the HEALTHCHECK, which the OCI format drops):
-podman build --format docker -f services/core/Dockerfile -t glanis-core:latest .
+# or with podman:
+podman build -f services/core/Dockerfile -t glanis-core:latest .
 ```
+
+The image has no `HEALTHCHECK`: a fixed probe cannot reach the built-in TLS listener, least of all under mutual TLS. Point the orchestrator's probe at `GET /v1/health` on the configured listener (or a TCP check on the port for the node-to-node profile).
 
 The runtime stage runs as the unprivileged `node` user (UID 1000) and invokes `node dist/main.mjs`. It holds only `dist/` and the runtime dependencies of `@glanis/core`; the workspace packages are bundled into `dist/main.mjs`.
 
@@ -87,7 +89,7 @@ GLANIS_TLS_PROFILE=client \        # or "node-to-node" for SecP384r1MLKEM1024 on
 node dist/main.mjs
 ```
 
-With `GLANIS_TLS_PROFILE=node-to-node` and `GLANIS_TLS_CA=/etc/glanis/tls/private-ca.pem`, the listener also requires a client certificate issued by that CA (mutual TLS). Both profiles allow TLS 1.3 with `TLS_AES_256_GCM_SHA384` only, and offer no classical-only group.
+The `node-to-node` profile requires `GLANIS_TLS_CA=/etc/glanis/tls/private-ca.pem` and a client certificate issued by that CA (mutual TLS). The node refuses to start with a partial TLS configuration (a certificate without its key, or a profile without a certificate) rather than fall back to plaintext. Both profiles allow TLS 1.3 with `TLS_AES_256_GCM_SHA384` only, and offer no classical-only group.
 
 ## 3. PostgreSQL 19 Role Separation & Row-Level Security (ADR-0008 §8)
 
@@ -127,7 +129,7 @@ MIGRATION_DATABASE_URL="postgres://glanis_owner:<pw>@db:5432/glanis?sslmode=veri
 DATABASE_URL="postgres://glanis_app:<pw>@db:5432/glanis?sslmode=verify-full"
 ```
 
-Migrations run over a dedicated owner connection that is closed before the node serves; the runtime pool connects only as `glanis_app`, which owns no tables. The test suite runs the same layout: with `TEST_DATABASE_URL` set, every test node is migrated by a non-superuser owner and served by a non-owner `NOBYPASSRLS` role.
+Migrations run over a dedicated owner connection that is closed before the node serves; the runtime pool connects only as `glanis_app`, which owns no tables. A production node refuses to start without `MIGRATION_DATABASE_URL` (or `GLANIS_SKIP_MIGRATIONS=1` when migrations run as a release step), and refuses to serve as a superuser, a `BYPASSRLS` role or a role that owns tables. The lookup functions are not executable by `PUBLIC`; `glanis_app` gets `EXECUTE` through the default privileges above. The test suite runs the same layout: with `TEST_DATABASE_URL` set, every test node is migrated by a non-superuser owner and served by a non-owner `NOBYPASSRLS` role.
 
 ## 4. Organization Signing-Key Custody (ADR-0010 §1)
 

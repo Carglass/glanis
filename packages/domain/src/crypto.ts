@@ -360,23 +360,6 @@ export function verifySignedBytesWithKeys(
 }
 
 /**
- * Verifies `signed` against a candidate list of non-revoked public keys and returns the matched `KeyId`.
- */
-export function isSignedByAny<T extends Typed>(
-  crypto: CryptoShape,
-  signed: Signed<T>,
-  publicKeys: readonly PublicKey[],
-): KeyId | undefined {
-  let bytes: Uint8Array;
-  try {
-    bytes = signingInput(signed.body);
-  } catch {
-    return undefined;
-  }
-  return verifySignedBytesWithKeys(crypto, bytes, signed.signatures, publicKeys);
-}
-
-/**
  * Parses the body JSON out of exact stored `signedBytes` (`glanis/v2/<type>\n` ‖ JCS(body)).
  * Fails if the domain prefix is missing or the JSON is not strict I-JSON.
  */

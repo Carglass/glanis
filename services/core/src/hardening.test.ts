@@ -1,14 +1,18 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createClient } from "@glanis/api-contract";
 import {
+  type AuditEvent,
   auditEventPreimage,
   bytesEqual,
   Crypto,
   type CryptoShape,
   canonicalBytes,
   type DeliveryBundle,
-  findStoredAuditChainBreak,
   OrganizationId,
   signingInput,
+  type Typed,
   type VersionId,
   verifyOrgKeyRotation,
 } from "@glanis/domain";
@@ -19,14 +23,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, describe, expect, it } from "vitest";
 import { coreCrypto } from "./crypto/node";
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
+import { OrgSignerSealedFileLive } from "./crypto/org-signer-sealed-file";
 import { makeSqlLayer } from "./db/database";
 import { createNode } from "./node";
-import { listStoredAuditRows } from "./repos/audit";
-import { listGrants, listRequests } from "./repos/consent";
+import { listGrants } from "./repos/consent";
 import { listOrganizationKeyRotations, listOrganizationKeys } from "./repos/organizations";
-import { getLink, revokeDeviceToken } from "./repos/patients";
+import { revokeDeviceToken } from "./repos/patients";
 import { listAttachments, listReceived } from "./repos/received";
-import { listStoredVersions } from "./repos/records";
 import { orgRead, orgTransaction, setOrgContext } from "./services/context";
 import { ingestDelivery } from "./services/delivery";
 import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "./services/org-keys";
@@ -131,48 +134,120 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
       invalidAttachments: 0,
     });
 
-    // 2. Repository check: every row's jsonb projection canonicalizes byte-for-byte back to the stored BYTEA (ADR-0009 §8).
-    const harborVersions = await t.node.runEffect(orgRead("org-harbor", listStoredVersions("org-harbor", a.subject)));
-    expect(harborVersions).toHaveLength(1);
-    const hv = must(harborVersions[0], "harbor version");
-    expect(bytesEqual(hv.headerSignedBytes, signingInput(hv.version.header.body))).toBe(true);
-    expect(bytesEqual(hv.contentCanonicalBytes, canonicalBytes(hv.version.content))).toBe(true);
-
-    const northsideAudit = await t.node.runEffect(orgRead("org-northside", listStoredAuditRows("org-northside")));
-    expect(northsideAudit.length).toBeGreaterThan(0);
-    expect(findStoredAuditChainBreak(t.node.crypto, northsideAudit)).toBe(-1);
-    for (const row of northsideAudit) {
-      const { hash: _h, ...unhashed } = row.event;
-      expect(bytesEqual(row.preimageBytes, auditEventPreimage(unhashed))).toBe(true);
-      expect(row.hashBytes.length).toBe(48);
+    // 2. Every jsonb projection canonicalizes byte-for-byte to the stored BYTEA written with it (ADR-0009 §8).
+    //    Read with direct SQL: the repositories rebuild objects from the bytes and never return the projection.
+    type ProjectionRow = { projection: unknown; bytes: Uint8Array };
+    const projections: { org: string; kind: "signed" | "canonical" | "audit"; select: string }[] = [
+      {
+        org: "org-harbor",
+        kind: "signed",
+        select: "SELECT header AS projection, header_signed_bytes AS bytes FROM record_versions",
+      },
+      {
+        org: "org-harbor",
+        kind: "canonical",
+        select: "SELECT content AS projection, content_canonical_bytes AS bytes FROM record_versions",
+      },
+      {
+        org: "org-northside",
+        kind: "audit",
+        select: "SELECT event AS projection, preimage_bytes AS bytes FROM audit_events",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT link_statement AS projection, link_statement_signed_bytes AS bytes FROM patient_links",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT request AS projection, request_signed_bytes AS bytes FROM access_requests",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT manifest AS projection, manifest_signed_bytes AS bytes FROM discovery_manifests",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT grant_object AS projection, grant_signed_bytes AS bytes FROM grants",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select:
+          "SELECT revocation AS projection, revocation_signed_bytes AS bytes FROM grants WHERE revocation IS NOT NULL",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT bundle->'version'->'header' AS projection, header_signed_bytes AS bytes FROM received_versions",
+      },
+      {
+        org: "org-northside",
+        kind: "canonical",
+        select:
+          "SELECT bundle->'version'->'content' AS projection, content_canonical_bytes AS bytes FROM received_versions",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT bundle->'sourceLink' AS projection, source_link_signed_bytes AS bytes FROM received_versions",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT bundle->'binding' AS projection, binding_signed_bytes AS bytes FROM received_versions",
+      },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT object AS projection, signed_bytes AS bytes FROM received_attachments",
+      },
+    ];
+    for (const { org, kind, select } of projections) {
+      const rows = await t.node.runEffect(
+        orgRead(
+          org,
+          Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<ProjectionRow>(select).unprepared),
+        ),
+      );
+      if (!select.includes("received_attachments")) expect(rows.length, select).toBeGreaterThan(0);
+      for (const row of rows) {
+        const projection = row.projection as { body: Typed } & Record<string, unknown>;
+        const expected =
+          kind === "signed"
+            ? signingInput(projection.body)
+            : kind === "canonical"
+              ? canonicalBytes(projection)
+              : (() => {
+                  const { hash: _hash, ...unhashed } = row.projection as AuditEvent;
+                  return auditEventPreimage(unhashed);
+                })();
+        expect(bytesEqual(new Uint8Array(row.bytes), expected), select).toBe(true);
+      }
     }
 
-    const link = must(
-      await t.node.runEffect(orgRead("org-northside", getLink("org-northside", b.subject))),
-      "northside link",
+    // A projection that diverges from its bytes changes nothing the node evaluates or returns.
+    await t.node.runEffect(
+      orgTransaction(
+        "org-northside",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            UPDATE grants SET grant_object = jsonb_set(grant_object, '{body,categories}', '["mental-health"]')`,
+        ),
+      ),
     );
-    expect(bytesEqual(link.linkStatementSignedBytes, signingInput(link.linkStatement.body))).toBe(true);
-
-    const reqs = await t.node.runEffect(orgRead("org-northside", listRequests("org-northside", b.subject)));
-    const req0 = must(reqs[0], "access request");
-    expect(bytesEqual(req0.requestSignedBytes, signingInput(req0.request.body))).toBe(true);
-
     const grants = await t.node.runEffect(orgRead("org-northside", listGrants("org-northside", b.subject)));
     const g0 = must(grants[0], "grant");
+    expect(g0.grant.body.categories).toEqual(["allergies"]);
     expect(bytesEqual(g0.grantSignedBytes, signingInput(g0.grant.body))).toBe(true);
-    expect(
-      bytesEqual(
-        must(g0.revocationSignedBytes, "revocation bytes"),
-        signingInput(must(g0.revocation, "revocation").body),
-      ),
-    ).toBe(true);
-
     const received = await t.node.runEffect(orgRead("org-northside", listReceived("org-northside", b.subject)));
     const r0 = must(received[0], "received version");
     expect(bytesEqual(r0.headerSignedBytes, signingInput(r0.bundle.version.header.body))).toBe(true);
     expect(bytesEqual(r0.contentCanonicalBytes, canonicalBytes(r0.bundle.version.content))).toBe(true);
-    expect(bytesEqual(r0.sourceLinkSignedBytes, signingInput(r0.bundle.sourceLink.body))).toBe(true);
-    expect(bytesEqual(r0.bindingSignedBytes, signingInput(r0.bundle.binding.body))).toBe(true);
 
     // 3. Column-level immutability triggers on mutable tables refuse modifying signed bytes once set.
     const tamperChecks = [
@@ -206,6 +281,94 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
   afterEach(async () => {
     await t?.close();
     t = undefined;
+  });
+
+  it("follows the database's committed key after a rotation that stopped before its database commit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "glanis-rotation-"));
+    const kek = new Uint8Array(32).fill(7);
+    const open = () =>
+      createNode({
+        nodeId: "node-rotation-restart",
+        databaseUrl: `pglite://${join(dir, "db")}`,
+        clock: new ManualEffectClock("2026-06-01T09:00:00.000Z"),
+        seed: true,
+        orgSignerLayer: OrgSignerSealedFileLive({
+          path: join(dir, "org-keys.sealed.json"),
+          kekSource: { mode: "raw-kek", kek },
+        }),
+      });
+    const harbor = OrganizationId.make("org-harbor");
+    try {
+      const first = await open();
+      const before = must(
+        (await first.runEffect(first.orgSigner.keys(harbor))).find((k) => k.status === "active"),
+        "active key",
+      );
+      // The process stops after custody switched to the successor, before the database commit.
+      const staged = await first.runEffect(first.orgSigner.rotate(harbor, before.keyId, "2026-06-01T09:00:00.000Z"));
+      await first.runEffect(staged.commit());
+      await first.close();
+
+      const second = await open();
+      try {
+        const active = (await second.runEffect(second.orgSigner.keys(harbor))).find((k) => k.status === "active");
+        expect(active?.keyId).toBe(before.keyId);
+        const fetchFn: typeof globalThis.fetch = (input, init) => second.fetch(new Request(input, init));
+        const client = createClient({ baseUrl: "http://node.test", token: "dev-okafor", fetch: fetchFn });
+        const p = await client.clinician.registerPatient({
+          payload: { displayName: "Restart", birthDate: "1980-01-01" },
+        });
+        const d = await client.clinician.createDraft({
+          params: { subject: p.subject },
+          payload: { category: "allergies", labels: [], content: { title: "After restart" } },
+        });
+        const v = await client.clinician.signOffDraft({ params: { draftId: d.id } });
+        expect(v.header.signatures[0]?.keyId).toBe(before.keyId);
+      } finally {
+        await second.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns custody to the previous key when the rotation's database commit fails", async () => {
+    t = await startTestNode();
+    const node = t.node;
+    const harbor = OrganizationId.make("org-harbor");
+    // A deferred constraint trigger fails the transaction at COMMIT, after custody has switched.
+    // Creating it needs the schema owner: the admin connection on PostgreSQL, the node itself on PGlite.
+    const q = t.schema ? `${t.schema}.` : "";
+    const statements = [
+      `CREATE FUNCTION ${q}glanis_test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'simulated commit failure'; END $$`,
+      `CREATE CONSTRAINT TRIGGER glanis_test_fail_rotation AFTER INSERT ON ${q}organization_key_rotations
+       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${q}glanis_test_fail_commit()`,
+    ];
+    const base = process.env.TEST_DATABASE_URL;
+    if (t.schema && base) {
+      await runAdminPostgresSql(base, statements);
+    } else {
+      await node.runEffect(
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+        ),
+      );
+    }
+    const before = must(
+      (await node.runEffect(node.orgSigner.keys(harbor))).find((k) => k.status === "active"),
+      "active key",
+    );
+    const failed = await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch((e: unknown) => e);
+    expect(errorDetail(failed)).toMatch(/simulated commit failure/);
+
+    const custody = await node.runEffect(node.orgSigner.keys(harbor));
+    expect(custody.find((k) => k.status === "active")?.keyId).toBe(before.keyId);
+    expect(custody).toHaveLength(1);
+    const directory = await node.runEffect(orgRead("org-harbor", listOrganizationKeys));
+    expect(directory.filter((k) => k.organizationId === harbor).map((k) => [k.keyId, k.status])).toEqual([
+      [before.keyId, "active"],
+    ]);
   });
 
   it("stores zero private key material in PostgreSQL, rotates dual-signed, keeps retired keys valid, and rejects revoked keys", async () => {
@@ -495,6 +658,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
       // Separate migration-owner role vs non-owner runtime app role (ADR-0008 §8)!
       migrationDatabaseUrl: roleUrl(base, ownerRole, schema, pw),
       databaseUrl: roleUrl(base, appRole, schema, pw),
+      requireIsolatedRuntimeRole: true,
       clock,
       seed: true,
       orgSignerLayer: OrgSignerMemoryLive({ allowInMemory: true }),
@@ -666,6 +830,45 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT * FROM glanis_lookup_device('no-such-hash')`),
       );
       expect(unknownDevice).toEqual([]);
+      const definers = await asRole(
+        roleUrl(base, ownerRole, schema, pw),
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ name: string; owner: string; config: string[]; publicExec: boolean; appExec: boolean }>`
+            SELECT p.proname AS name, p.proowner::regrole::text AS owner, p.proconfig AS config,
+                   EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS "publicExec",
+                   has_function_privilege(${appRole}, p.oid, 'EXECUTE') AS "appExec"
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = current_schema() AND p.prosecdef`,
+        ),
+      );
+      expect(definers.length).toBeGreaterThan(0);
+      for (const fn of definers) {
+        expect(fn, fn.name).toMatchObject({ owner: "glanis_lookup", publicExec: false, appExec: true });
+        expect(fn.config, fn.name).toEqual([`search_path=pg_catalog, ${schema}, pg_temp`]);
+      }
+
+      // 6. A node refuses to serve as the table owner or as a superuser: neither is held to the policies.
+      for (const servingUrl of [
+        roleUrl(base, ownerRole, schema, pw),
+        roleUrl(base, new URL(base).username, schema, new URL(base).password),
+      ]) {
+        const refused = await createNode({
+          nodeId: "node-rls-refused",
+          databaseUrl: servingUrl,
+          skipMigrations: true,
+          requireIsolatedRuntimeRole: true,
+          clock,
+          orgSignerLayer: OrgSignerMemoryLive({ allowInMemory: true }),
+        }).then(
+          async (n) => {
+            await n.close();
+            return undefined;
+          },
+          (e: unknown) => e,
+        );
+        expect(String(refused), servingUrl).toMatch(/not subject to row-level security/);
+      }
     } finally {
       await node.close();
       await runAdminPostgresSql(base, [

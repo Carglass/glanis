@@ -62,6 +62,7 @@ export const rotateOrganizationKey = (
     }
     const at = yield* nowIso;
     const staged = yield* signer.rotate(organizationId, targetOldKeyId, at);
+    let committed = false;
 
     // Sanity check dual-signed statement before committing to DB.
     if (!verifyOrgKeyRotation(crypto, staged.statement, active.publicKey)) {
@@ -88,11 +89,21 @@ export const rotateOrganizationKey = (
           subject: null,
           details: { oldKeyId: locked.keyId, newKeyId: staged.newKey.keyId },
         });
+        // Custody switches while the organization lock is held. Every organization signature is made
+        // under that lock, so none is made with a key the committed database state does not name.
+        yield* staged.commit();
+        committed = true;
         return { statement: staged.statement, oldKeyId: locked.keyId, newKey: staged.newKey };
       }),
-    ).pipe(Effect.onError(() => staged.abort().pipe(Effect.catch(() => Effect.void))));
-
-    yield* staged.commit();
+    ).pipe(
+      Effect.onError(() =>
+        Effect.gen(function* () {
+          // The database kept the old key: custody returns to it, and the successor is discarded.
+          if (committed) yield* signer.activate(organizationId, targetOldKeyId, at);
+          yield* staged.abort();
+        }).pipe(Effect.catch(() => Effect.void)),
+      ),
+    );
     return result;
   });
 
@@ -127,12 +138,16 @@ export const revokeOrganizationKey = (
           subject: null,
           details: { keyId, previousStatus: row.status },
         });
+        // Custody revokes under the organization lock, before the commit: if the commit then fails,
+        // custody stays revoked and the node fails closed rather than signing with the key.
+        yield* signer
+          .revoke(organizationId, keyId, at)
+          .pipe(
+            Effect.catchTag("OrgSignerError", (e) => (e.reason === "key-not-found" ? Effect.void : Effect.fail(e))),
+          );
         return { keyId, revokedAt: at };
       }),
     );
-    yield* signer
-      .revoke(organizationId, keyId, revoked.revokedAt)
-      .pipe(Effect.catchTag("OrgSignerError", (e) => (e.reason === "key-not-found" ? Effect.void : Effect.fail(e))));
     return revoked;
   });
 

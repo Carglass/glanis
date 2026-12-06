@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { initFeedHead } from "./feed";
-import { iso, isoOrNull, json, toUint8Array } from "./rows";
+import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface Patient {
   readonly subject: Subject;
@@ -208,7 +208,6 @@ const toLink = (r: {
   patientKey: PublicKey;
   patientKeyId: KeyId;
   linkGeneration: number;
-  linkStatement: Signed<LinkStatement>;
   linkStatementSignedBytes: Uint8Array;
   linkStatementSignatures: Signed<LinkStatement>["signatures"];
   deviceTokenHash: string;
@@ -219,7 +218,12 @@ const toLink = (r: {
   patientKey: r.patientKey,
   patientKeyId: r.patientKeyId,
   linkGeneration: Number(r.linkGeneration),
-  linkStatement: r.linkStatement,
+  // Rebuilt from the stored signed bytes; the jsonb column is a query projection only (ADR-0009 §8).
+  linkStatement: fromSignedBytes<LinkStatement>(
+    r.linkStatementSignedBytes,
+    r.linkStatementSignatures,
+    "link-statement",
+  ),
   linkStatementSignedBytes: toUint8Array(r.linkStatementSignedBytes),
   linkStatementSignatures: r.linkStatementSignatures,
   deviceTokenHash: r.deviceTokenHash,
@@ -240,7 +244,6 @@ export const getLink = (
       patientKey: PublicKey;
       patientKeyId: KeyId;
       linkGeneration: number;
-      linkStatement: Signed<LinkStatement>;
       linkStatementSignedBytes: Uint8Array;
       linkStatementSignatures: Signed<LinkStatement>["signatures"];
       deviceTokenHash: string;
@@ -248,7 +251,6 @@ export const getLink = (
     }>(
       `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
               patient_key_id AS "patientKeyId", link_generation AS "linkGeneration",
-              link_statement AS "linkStatement",
               link_statement_signed_bytes AS "linkStatementSignedBytes",
               link_statement_signatures AS "linkStatementSignatures",
               device_token_hash AS "deviceTokenHash",

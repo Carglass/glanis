@@ -34,7 +34,10 @@ export interface StagedOrgKeyRotation {
   readonly oldKeyId: KeyId;
   /** Activates the successor key and retires the previous active key after DB commit coordination. */
   readonly commit: () => Effect.Effect<void, OrgSignerError>;
-  /** Discards the staged successor key if the rotation transaction fails or is aborted. */
+  /**
+   * Discards the successor key if the rotation transaction fails. After `commit`, call
+   * `activate(organizationId, oldKeyId)` first so custody returns to the previous key.
+   */
   readonly abort: () => Effect.Effect<void, OrgSignerError>;
 }
 
@@ -84,6 +87,16 @@ export interface OrgSignerShape {
     expectedActiveKeyId: KeyId,
     validFrom: string,
   ) => Effect.Effect<StagedOrgKeyRotation, OrgSignerError>;
+  /**
+   * Makes a held, unrevoked key the active one and retires the key that was active. Brings custody back
+   * in line with the database's committed active key, after a rotation whose transaction failed or
+   * whose process stopped between the custody change and the database commit.
+   */
+  readonly activate: (
+    organizationId: OrganizationId,
+    keyId: KeyId,
+    at: string,
+  ) => Effect.Effect<OrgKeyInfo, OrgSignerError>;
   /** Marks a key as revoked in custody so it can never sign again. */
   readonly revoke: (
     organizationId: OrganizationId,

@@ -13,7 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { iso, isoOrNull, json, toUint8Array } from "./rows";
+import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export type RequestStatus = "pending" | "declined" | "granted";
 export type GrantStatus = "active" | "revoked" | "expired" | "replaced";
@@ -46,11 +46,12 @@ export const getManifest = (
 ): Effect.Effect<Signed<DiscoveryManifest> | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ manifest: Signed<DiscoveryManifest> }>`
-      SELECT manifest FROM discovery_manifests
+    const rows = yield* sql<{ signedBytes: Uint8Array; signatures: Signed<DiscoveryManifest>["signatures"] }>`
+      SELECT manifest_signed_bytes AS "signedBytes", manifest_signatures AS signatures FROM discovery_manifests
        WHERE organization_id = ${organizationId} AND subject = ${subject}
     `;
-    return rows[0]?.manifest;
+    const row = rows[0];
+    return row ? fromSignedBytes<DiscoveryManifest>(row.signedBytes, row.signatures, "discovery-manifest") : undefined;
   });
 
 export interface StoredRequest {
@@ -74,14 +75,14 @@ export const insertRequest = (r: Signed<AccessRequest>): Effect.Effect<void, Sql
     `;
   });
 
+// Signed objects are rebuilt from their stored signed bytes; the jsonb columns are query projections only (ADR-0009 §8).
 const toRequest = (r: {
-  request: Signed<AccessRequest>;
   requestSignedBytes: Uint8Array;
   requestSignatures: Signed<AccessRequest>["signatures"];
   status: RequestStatus;
   decidedAt: Date | string | null;
 }): StoredRequest => ({
-  request: r.request,
+  request: fromSignedBytes<AccessRequest>(r.requestSignedBytes, r.requestSignatures, "access-request"),
   requestSignedBytes: toUint8Array(r.requestSignedBytes),
   requestSignatures: r.requestSignatures,
   status: r.status,
@@ -96,13 +97,12 @@ export const getRequest = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql.unsafe<{
-      request: Signed<AccessRequest>;
       requestSignedBytes: Uint8Array;
       requestSignatures: Signed<AccessRequest>["signatures"];
       status: RequestStatus;
       decidedAt: Date | string | null;
     }>(
-      `SELECT request, request_signed_bytes AS "requestSignedBytes", request_signatures AS "requestSignatures",
+      `SELECT request_signed_bytes AS "requestSignedBytes", request_signatures AS "requestSignatures",
               status, decided_at AS "decidedAt"
          FROM access_requests
         WHERE organization_id = $1 AND id = $2${opts.lock ? " FOR UPDATE" : ""}`,
@@ -118,13 +118,12 @@ export const listRequests = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
-      request: Signed<AccessRequest>;
       requestSignedBytes: Uint8Array;
       requestSignatures: Signed<AccessRequest>["signatures"];
       status: RequestStatus;
       decidedAt: Date | string | null;
     }>`
-      SELECT request, request_signed_bytes AS "requestSignedBytes", request_signatures AS "requestSignatures",
+      SELECT request_signed_bytes AS "requestSignedBytes", request_signatures AS "requestSignatures",
              status, decided_at AS "decidedAt"
         FROM access_requests
        WHERE organization_id = ${organizationId} AND subject = ${subject}
@@ -163,26 +162,27 @@ export interface StoredGrant {
 }
 
 const toGrant = (r: {
-  grant: Signed<Grant>;
   grantSignedBytes: Uint8Array;
   grantSignatures: Signed<Grant>["signatures"];
   status: GrantStatus;
   appliedAt: Date | string;
   endedAt: Date | string | null;
-  revocation: Signed<Revocation> | null;
   revocationSignedBytes: Uint8Array | null;
   revocationSignatures: Signed<Revocation>["signatures"] | null;
   acceptedSignerKey: PublicKey;
   acceptedSignerKeyId: KeyId;
   acceptedLinkGeneration: number;
 }): StoredGrant => ({
-  grant: r.grant,
+  grant: fromSignedBytes<Grant>(r.grantSignedBytes, r.grantSignatures, "grant"),
   grantSignedBytes: toUint8Array(r.grantSignedBytes),
   grantSignatures: r.grantSignatures,
   status: r.status,
   appliedAt: iso(r.appliedAt),
   endedAt: isoOrNull(r.endedAt),
-  revocation: r.revocation,
+  revocation:
+    r.revocationSignedBytes && r.revocationSignatures
+      ? fromSignedBytes<Revocation>(r.revocationSignedBytes, r.revocationSignatures, "revocation")
+      : null,
   revocationSignedBytes: r.revocationSignedBytes ? toUint8Array(r.revocationSignedBytes) : null,
   revocationSignatures: r.revocationSignatures,
   acceptedSignerKey: r.acceptedSignerKey,
@@ -218,22 +218,20 @@ export const getGrant = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql.unsafe<{
-      grant: Signed<Grant>;
       grantSignedBytes: Uint8Array;
       grantSignatures: Signed<Grant>["signatures"];
       status: GrantStatus;
       appliedAt: Date | string;
       endedAt: Date | string | null;
-      revocation: Signed<Revocation> | null;
       revocationSignedBytes: Uint8Array | null;
       revocationSignatures: Signed<Revocation>["signatures"] | null;
       acceptedSignerKey: PublicKey;
       acceptedSignerKeyId: KeyId;
       acceptedLinkGeneration: number;
     }>(
-      `SELECT grant_object AS "grant", grant_signed_bytes AS "grantSignedBytes", grant_signatures AS "grantSignatures",
+      `SELECT grant_signed_bytes AS "grantSignedBytes", grant_signatures AS "grantSignatures",
               status, applied_at AS "appliedAt", ended_at AS "endedAt",
-              revocation, revocation_signed_bytes AS "revocationSignedBytes", revocation_signatures AS "revocationSignatures",
+              revocation_signed_bytes AS "revocationSignedBytes", revocation_signatures AS "revocationSignatures",
               accepted_signer_key AS "acceptedSignerKey", accepted_signer_key_id AS "acceptedSignerKeyId",
               accepted_link_generation AS "acceptedLinkGeneration"
          FROM grants
@@ -250,22 +248,20 @@ export const listGrants = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
-      grant: Signed<Grant>;
       grantSignedBytes: Uint8Array;
       grantSignatures: Signed<Grant>["signatures"];
       status: GrantStatus;
       appliedAt: Date | string;
       endedAt: Date | string | null;
-      revocation: Signed<Revocation> | null;
       revocationSignedBytes: Uint8Array | null;
       revocationSignatures: Signed<Revocation>["signatures"] | null;
       acceptedSignerKey: PublicKey;
       acceptedSignerKeyId: KeyId;
       acceptedLinkGeneration: number;
     }>`
-      SELECT grant_object AS "grant", grant_signed_bytes AS "grantSignedBytes", grant_signatures AS "grantSignatures",
+      SELECT grant_signed_bytes AS "grantSignedBytes", grant_signatures AS "grantSignatures",
              status, applied_at AS "appliedAt", ended_at AS "endedAt",
-             revocation, revocation_signed_bytes AS "revocationSignedBytes", revocation_signatures AS "revocationSignatures",
+             revocation_signed_bytes AS "revocationSignedBytes", revocation_signatures AS "revocationSignatures",
              accepted_signer_key AS "acceptedSignerKey", accepted_signer_key_id AS "acceptedSignerKeyId",
              accepted_link_generation AS "acceptedLinkGeneration"
         FROM grants

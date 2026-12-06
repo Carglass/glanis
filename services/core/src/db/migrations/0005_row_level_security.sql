@@ -280,9 +280,12 @@ BEGIN
   -- ALTER FUNCTION ... OWNER TO when executed by a non-superuser schema owner; revoke CREATE immediately after.
   EXECUTE format('GRANT CREATE ON SCHEMA %I TO glanis_lookup', current_schema());
   FOREACH fn IN ARRAY fns LOOP
-    -- search_path first: once glanis_lookup owns the function, the migration owner (a non-inheriting
-    -- member of glanis_lookup) can no longer alter it.
-    EXECUTE format('ALTER FUNCTION %I.%s SET search_path = %I, pg_catalog', current_schema(), fn, current_schema());
+    -- Before the ownership change: once glanis_lookup owns the function, the migration owner (a
+    -- non-inheriting member of glanis_lookup) can no longer alter it. pg_temp goes last so a caller's
+    -- temporary objects never shadow the tables, and only roles granted EXECUTE (the runtime role, via
+    -- default privileges) may call the functions.
+    EXECUTE format('ALTER FUNCTION %I.%s SET search_path = pg_catalog, %I, pg_temp', current_schema(), fn, current_schema());
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %I.%s FROM PUBLIC', current_schema(), fn);
     EXECUTE format('ALTER FUNCTION %I.%s OWNER TO glanis_lookup', current_schema(), fn);
   END LOOP;
   EXECUTE format('REVOKE CREATE ON SCHEMA %I FROM glanis_lookup', current_schema());

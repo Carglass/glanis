@@ -991,19 +991,16 @@ describe("HTTP API contract invariants (ADR-0008 §4)", () => {
 
     // Seeded dev node exposes /v1/dev/clinicians; non-dev node answers 404 and denies unconfigured CORS origins.
     expect((await t.client().public.devClinicians()).clinicians.length).toBeGreaterThan(0);
-    const { createNode } = await import("./node");
-    const prod = await createNode({
+    const prod = await startTestNode(undefined, {
       nodeId: "node-prod",
       seed: false,
       orgSignerLayer: OrgSignerMemoryLive({ allowInMemory: true }),
       app: { dev: false, corsOrigin: [] },
     });
     try {
-      const devRes = await prod.fetch(new Request("http://node.prod/v1/dev/clinicians"));
+      const devRes = await prod.fetch("http://node.prod/v1/dev/clinicians");
       expect(devRes.status).toBe(404);
-      const corsRes = await prod.fetch(
-        new Request("http://node.prod/v1/health", { headers: { origin: "https://evil.example" } }),
-      );
+      const corsRes = await prod.fetch("http://node.prod/v1/health", { headers: { origin: "https://evil.example" } });
       expect(corsRes.status).toBe(200);
       expect(corsRes.headers.get("access-control-allow-origin")).toBeNull();
     } finally {

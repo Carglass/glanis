@@ -17,7 +17,7 @@ import { type AppOptions, type CoreServices, createAppRoutes } from "./http/app"
 import { assertPostQuantumKeys, listOrganizations } from "./repos/organizations";
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";
-import { NodeIdentity } from "./services/context";
+import { NodeIdentity, nowIso } from "./services/context";
 
 export interface NodeConfig {
   readonly nodeId: string;
@@ -31,6 +31,11 @@ export interface NodeConfig {
   readonly migrationDatabaseUrl?: string;
   /** Skip running migrations on boot (e.g. when migrations were already run by an owner role). */
   readonly skipMigrations?: boolean;
+  /**
+   * Refuse to serve on PostgreSQL unless the runtime role is subject to row-level security: not a
+   * superuser, without `BYPASSRLS`, and owning no table in its schema (ADR-0008 §8). On in production.
+   */
+  readonly requireIsolatedRuntimeRole?: boolean;
   /** Optional Effect `Clock` override (e.g. deterministic clock in tests). */
   readonly clock?: Clock.Clock;
   /** Optional `Crypto` layer override (defaults to `CryptoNodeLive`). */
@@ -88,22 +93,32 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
           yield* migrate;
         }
       }
+      if (config.requireIsolatedRuntimeRole) yield* assertIsolatedRuntimeRole;
       yield* assertPostQuantumKeys;
       if (config.seed) yield* seedDevelopmentData;
-      // Fail fast on startup if any hosted organization in PostgreSQL has no matching active key in OrgSigner.
+      // Custody follows the database's committed active key for every hosted organization. A rotation
+      // stopped between its custody change and its database commit is rolled back here; a custody layer
+      // that does not hold the key (another keyfile or KMS, or a revoked key) stops the node.
       const signer = yield* OrgSigner;
+      const crypto = yield* Crypto;
+      const at = yield* nowIso;
       const hosted = (yield* listOrganizations).filter((o) => o.hosted);
       for (const org of hosted) {
         const keys = yield* signer.keys(org.id);
-        const active = keys.find((k) => k.status === "active");
-        if (!active || active.publicKey !== org.publicKey) {
-          return yield* Effect.die(
-            new Error(
-              `OrgSigner active key for hosted organization ${org.id} does not match database public_key ` +
-                "(ensure the configured keyfile/KMS matches this database, or reset the development data directory).",
+        if (keys.find((k) => k.status === "active")?.publicKey === org.publicKey) continue;
+        yield* signer
+          .activate(org.id, crypto.keyIdOf(org.publicKey), at)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.die(
+                new Error(
+                  `OrgSigner does not hold the active key of hosted organization ${org.id} ` +
+                    "(ensure the configured keyfile/KMS matches this database, or reset the development data directory).",
+                  { cause },
+                ),
+              ),
             ),
           );
-        }
       }
     }),
   );
@@ -113,6 +128,25 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
   const full = Layer.merge(withClock, bootstrap.pipe(Layer.provide(withClock)));
   return config.clock ? Layer.provide(full, Layer.succeed(Clock.Clock, config.clock)) : full;
 }
+
+/** Fails unless the runtime PostgreSQL role is held to the row-level security policies (ADR-0008 §8). */
+const assertIsolatedRuntimeRole = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  if (driverOf(sql) !== "postgres") return;
+  const [role] = yield* sql<{ name: string; superuser: boolean; bypassrls: boolean; owned: number }>`
+    SELECT r.rolname AS name, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
+           (SELECT count(*)::int FROM pg_tables t WHERE t.schemaname = current_schema() AND t.tableowner = current_user) AS owned
+      FROM pg_roles r WHERE r.rolname = current_user`;
+  if (!role || role.superuser || role.bypassrls || role.owned > 0) {
+    return yield* Effect.die(
+      new Error(
+        `The runtime database role ${role?.name ?? "(unknown)"} is not subject to row-level security ` +
+          "(it is a superuser, has BYPASSRLS, or owns tables). Serve as the application role and migrate through " +
+          "MIGRATION_DATABASE_URL (docs/deployment.md).",
+      ),
+    );
+  }
+});
 
 /** Builds a running node backed by an Effect `ManagedRuntime` and scoped graceful shutdown. */
 export async function createNode(config: NodeConfig): Promise<GlanisNode> {

@@ -258,9 +258,33 @@ export function makeExternalOrgSigner(
               list.push(successor);
               byOrg.set(organizationId, list);
             }),
-          abort: () => (backend.disableKey ? backend.disableKey(handle) : Effect.void),
+          abort: () =>
+            Effect.gen(function* () {
+              byOrg.set(
+                organizationId,
+                (byOrg.get(organizationId) ?? []).filter((e) => e.info.keyId !== successor.info.keyId),
+              );
+              if (backend.disableKey) yield* backend.disableKey(handle);
+            }),
         };
         return staged;
+      }),
+
+    activate: (organizationId, keyId, at) =>
+      Effect.gen(function* () {
+        const entries = byOrg.get(organizationId) ?? [];
+        const target = entries.find((e) => e.info.keyId === keyId);
+        if (!target || target.info.status === "revoked") {
+          return yield* new OrgSignerError({
+            reason: "key-not-found",
+            message: `No unrevoked key ${keyId} held for organization ${organizationId}`,
+          });
+        }
+        for (const e of entries) {
+          if (e === target) e.info = { ...e.info, status: "active", retiredAt: null };
+          else if (e.info.status === "active") e.info = { ...e.info, status: "retired", retiredAt: at };
+        }
+        return target.info;
       }),
 
     revoke: (organizationId, keyId, revokedAt) =>

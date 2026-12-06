@@ -1,14 +1,18 @@
 import {
   type CategoryId,
   canonicalBytes,
+  type DeliveryBinding,
   type DeliveryBundle,
   type Digest,
   type KeyId,
   type LabelAssertion,
+  type LinkStatement,
   type OrganizationId,
   type PatientRestriction,
   type PublicKey,
+  type RecordContent,
   type RecordId,
+  type RecordVersionHeader,
   type Signed,
   type Subject,
   signingInput,
@@ -17,7 +21,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { iso, isoOrNull, json, toUint8Array } from "./rows";
+import { fromCanonicalBytes, fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface ReceivedVersion {
   readonly organizationId: OrganizationId;
@@ -60,14 +64,13 @@ export interface StoredAttachment<T extends LabelAssertion | PatientRestriction>
   readonly acceptedLinkGeneration: number;
 }
 
-const toReceived = (r: {
+type ReceivedRow = {
   organizationId: OrganizationId;
   versionId: VersionId;
   recordId: RecordId;
   subject: Subject;
   sourceOrgId: OrganizationId;
   category: CategoryId;
-  bundle: DeliveryBundle;
   headerSignedBytes: Uint8Array;
   headerSignatures: DeliveryBundle["version"]["header"]["signatures"];
   contentCanonicalBytes: Uint8Array;
@@ -79,14 +82,45 @@ const toReceived = (r: {
   state: "active" | "sealed";
   firstAccessedAt: Date | string | null;
   receivedAt: Date | string;
-}): ReceivedVersion => ({
+};
+
+/**
+ * Rebuilds a held delivery bundle from its stored signed and canonical bytes, never from the `bundle`
+ * jsonb projection (ADR-0009 §8). Its labels and restrictions are the accepted attachments about the
+ * same record, each rebuilt from its own stored bytes.
+ */
+const toReceived = (
+  r: ReceivedRow,
+  attachments: {
+    readonly labelAssertions: readonly Signed<LabelAssertion>[];
+    readonly restrictions: readonly Signed<PatientRestriction>[];
+  },
+): ReceivedVersion => {
+  const header = fromSignedBytes<RecordVersionHeader>(r.headerSignedBytes, r.headerSignatures, "record-version");
+  const h = header.body;
+  const bundle: DeliveryBundle = {
+    version: { header, content: fromCanonicalBytes<RecordContent>(r.contentCanonicalBytes) },
+    sourceLink: fromSignedBytes<LinkStatement>(r.sourceLinkSignedBytes, r.sourceLinkSignatures, "link-statement"),
+    binding: fromSignedBytes<DeliveryBinding>(r.bindingSignedBytes, r.bindingSignatures, "delivery-binding"),
+    labelAssertions: attachments.labelAssertions.filter(
+      (a) =>
+        a.body.organizationId === h.organizationId &&
+        a.body.recordId === h.recordId &&
+        a.body.versionId === h.versionId,
+    ),
+    restrictions: attachments.restrictions.filter((x) => x.body.recordId === h.recordId),
+  };
+  return toReceivedVersion(r, bundle);
+};
+
+const toReceivedVersion = (r: ReceivedRow, bundle: DeliveryBundle): ReceivedVersion => ({
   organizationId: r.organizationId,
   versionId: r.versionId,
   recordId: r.recordId,
   subject: r.subject,
   sourceOrgId: r.sourceOrgId,
   category: r.category,
-  bundle: r.bundle,
+  bundle,
   headerSignedBytes: toUint8Array(r.headerSignedBytes),
   headerSignatures: r.headerSignatures,
   contentCanonicalBytes: toUint8Array(r.contentCanonicalBytes),
@@ -140,7 +174,7 @@ export const insertReceived = (
   });
 
 const RECEIVED_COLS = `organization_id AS "organizationId", version_id AS "versionId", record_id AS "recordId", subject,
-  source_org_id AS "sourceOrgId", category, bundle,
+  source_org_id AS "sourceOrgId", category,
   header_signed_bytes AS "headerSignedBytes", header_signatures AS "headerSignatures",
   content_canonical_bytes AS "contentCanonicalBytes",
   source_link_signed_bytes AS "sourceLinkSignedBytes", source_link_signatures AS "sourceLinkSignatures",
@@ -155,12 +189,14 @@ export const getReceived = (
 ): Effect.Effect<ReceivedVersion | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<Parameters<typeof toReceived>[0]>(
+    const rows = yield* sql.unsafe<ReceivedRow>(
       `SELECT ${RECEIVED_COLS} FROM received_versions
         WHERE organization_id = $1 AND version_id = $2${opts.lock ? " FOR UPDATE" : ""}`,
       [organizationId, versionId],
     );
-    return rows[0] ? toReceived(rows[0]) : undefined;
+    const row = rows[0];
+    if (!row) return undefined;
+    return toReceived(row, yield* listAttachments(organizationId, row.subject));
   });
 
 export const listReceived = (
@@ -169,13 +205,15 @@ export const listReceived = (
 ): Effect.Effect<ReceivedVersion[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<Parameters<typeof toReceived>[0]>(
+    const rows = yield* sql.unsafe<ReceivedRow>(
       `SELECT ${RECEIVED_COLS} FROM received_versions
         WHERE organization_id = $1 AND subject = $2
         ORDER BY received_at DESC`,
       [organizationId, subject],
     );
-    return rows.map(toReceived);
+    if (rows.length === 0) return [];
+    const attachments = yield* listAttachments(organizationId, subject);
+    return rows.map((r) => toReceived(r, attachments));
   });
 
 export const markAccessed = (
@@ -289,14 +327,13 @@ export const listAttachments = (
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
       kind: string;
-      object: unknown;
       signed_bytes: Uint8Array;
       signatures: unknown;
       accepted_signer_key: PublicKey;
       accepted_signer_key_id: KeyId;
       accepted_link_generation: number;
     }>`
-      SELECT kind, object, signed_bytes, signatures,
+      SELECT kind, signed_bytes, signatures,
              accepted_signer_key, accepted_signer_key_id, accepted_link_generation
         FROM received_attachments
        WHERE organization_id = ${organizationId} AND subject = ${subject}
@@ -306,7 +343,11 @@ export const listAttachments = (
     for (const r of rows) {
       if (r.kind === "label-assertion") {
         storedLabelAssertions.push({
-          object: r.object as Signed<LabelAssertion>,
+          object: fromSignedBytes<LabelAssertion>(
+            r.signed_bytes,
+            r.signatures as Signed<LabelAssertion>["signatures"],
+            "label-assertion",
+          ),
           signedBytes: toUint8Array(r.signed_bytes),
           signatures: r.signatures as Signed<LabelAssertion>["signatures"],
           acceptedSignerKey: r.accepted_signer_key,
@@ -315,7 +356,11 @@ export const listAttachments = (
         });
       } else if (r.kind === "patient-restriction") {
         storedRestrictions.push({
-          object: r.object as Signed<PatientRestriction>,
+          object: fromSignedBytes<PatientRestriction>(
+            r.signed_bytes,
+            r.signatures as Signed<PatientRestriction>["signatures"],
+            "patient-restriction",
+          ),
           signedBytes: toUint8Array(r.signed_bytes),
           signatures: r.signatures as Signed<PatientRestriction>["signatures"],
           acceptedSignerKey: r.accepted_signer_key,

@@ -32,7 +32,6 @@ COPY --from=builder --chown=node:node /workspace/services/core/dist ./dist
 USER node
 EXPOSE 4000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4000) + '/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-
+# No image HEALTHCHECK: with the built-in TLS listener (and mutual TLS for node-to-node) a fixed probe
+# cannot reach the port. Orchestrators probe GET /v1/health on the configured listener (docs/deployment.md).
 CMD ["node", "dist/main.mjs"]

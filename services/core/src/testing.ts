@@ -136,6 +136,7 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z", override
     nodeId: "node-test",
     clock,
     seed: true,
+    requireIsolatedRuntimeRole: base !== undefined && overrides.databaseUrl === undefined,
     ...overrides,
     databaseUrl,
     migrationDatabaseUrl,

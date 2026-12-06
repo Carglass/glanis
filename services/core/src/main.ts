@@ -30,6 +30,13 @@ if (!dev && !databaseUrl) {
   console.error("DATABASE_URL is required (set GLANIS_DEV=1 for a development node)");
   process.exit(1);
 }
+// Production migrates as the owner role over its own connection, never as the serving role (ADR-0008 §8).
+if (!dev && !process.env.MIGRATION_DATABASE_URL && process.env.GLANIS_SKIP_MIGRATIONS !== "1") {
+  console.error(
+    "Set MIGRATION_DATABASE_URL (owner role), or GLANIS_SKIP_MIGRATIONS=1 when migrations run as a release step",
+  );
+  process.exit(1);
+}
 
 function buildOrgSignerLayer() {
   const keyfilePath = process.env.GLANIS_KEYFILE_PATH;
@@ -71,33 +78,37 @@ function buildOrgSignerLayer() {
 function buildServerLayer() {
   const certPath = process.env.GLANIS_TLS_CERT;
   const keyPath = process.env.GLANIS_TLS_KEY;
-  if (certPath && keyPath) {
-    const profile = process.env.GLANIS_TLS_PROFILE === "node-to-node" ? "node-to-node" : "client";
-    const ecdhCurve = profile === "node-to-node" ? "SecP384r1MLKEM1024" : "SecP384r1MLKEM1024:X25519MLKEM768";
-    const tlsOptions = {
-      cert: readFileSync(certPath),
-      key: readFileSync(keyPath),
-      // Node-to-node and adapter peers authenticate with certificates from the private CA (mutual TLS).
-      ...(process.env.GLANIS_TLS_CA
-        ? {
-            ca: readFileSync(process.env.GLANIS_TLS_CA),
-            ...(profile === "node-to-node" ? { requestCert: true, rejectUnauthorized: true } : {}),
-          }
-        : {}),
-      minVersion: "TLSv1.3" as const,
-      maxVersion: "TLSv1.3" as const,
-      ciphers: "TLS_AES_256_GCM_SHA384",
-      ecdhCurve,
-    };
-    return {
-      scheme: "https",
-      layer: NodeHttpServer.layer(() => createHttpsServer(tlsOptions), { port }),
-    };
+  const caPath = process.env.GLANIS_TLS_CA;
+  const profileName = process.env.GLANIS_TLS_PROFILE;
+  if (!certPath && !keyPath && !caPath && !profileName) {
+    return { scheme: "http", layer: NodeHttpServer.layer(createHttpServer, { port }) };
   }
-  return {
-    scheme: "http",
-    layer: NodeHttpServer.layer(createHttpServer, { port }),
+  // A partial TLS configuration never falls back to plaintext.
+  if (!certPath || !keyPath) {
+    console.error("TLS needs both GLANIS_TLS_CERT and GLANIS_TLS_KEY");
+    process.exit(1);
+  }
+  if (profileName !== undefined && profileName !== "client" && profileName !== "node-to-node") {
+    console.error('GLANIS_TLS_PROFILE must be "client" or "node-to-node"');
+    process.exit(1);
+  }
+  const profile = profileName ?? "client";
+  // Node-to-node and adapter peers authenticate with certificates from the private CA (mutual TLS).
+  if (profile === "node-to-node" && !caPath) {
+    console.error("The node-to-node TLS profile needs GLANIS_TLS_CA, the private CA its peers' certificates chain to");
+    process.exit(1);
+  }
+  const tlsOptions = {
+    cert: readFileSync(certPath),
+    key: readFileSync(keyPath),
+    ...(caPath ? { ca: readFileSync(caPath) } : {}),
+    ...(profile === "node-to-node" ? { requestCert: true, rejectUnauthorized: true } : {}),
+    minVersion: "TLSv1.3" as const,
+    maxVersion: "TLSv1.3" as const,
+    ciphers: "TLS_AES_256_GCM_SHA384",
+    ecdhCurve: profile === "node-to-node" ? "SecP384r1MLKEM1024" : "SecP384r1MLKEM1024:X25519MLKEM768",
   };
+  return { scheme: "https", layer: NodeHttpServer.layer(() => createHttpsServer(tlsOptions), { port }) };
 }
 
 const coreLayer = makeCoreLayer({
@@ -105,6 +116,7 @@ const coreLayer = makeCoreLayer({
   databaseUrl,
   migrationDatabaseUrl: process.env.MIGRATION_DATABASE_URL,
   skipMigrations: process.env.GLANIS_SKIP_MIGRATIONS === "1",
+  requireIsolatedRuntimeRole: !dev,
   orgSignerLayer: buildOrgSignerLayer(),
   seed: dev,
   app: { dev, corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []) },

@@ -506,6 +506,28 @@ export function makeOrgSignerSealedFile(
             };
           }),
 
+        activate: (organizationId, keyId, at) =>
+          runSync(() => {
+            const target = doc.keys.find((k) => k.organizationId === organizationId && k.keyId === keyId);
+            if (!target || target.status === "revoked") {
+              throw new OrgSignerError({
+                reason: "key-not-found",
+                message: `No unrevoked key ${keyId} held for organization ${organizationId}`,
+              });
+            }
+            doc = {
+              ...doc,
+              keys: doc.keys.map((k) => {
+                if (k.organizationId !== organizationId) return k;
+                if (k.keyId === keyId) return { ...k, status: "active", retiredAt: null };
+                if (k.status === "active") return { ...k, status: "retired", retiredAt: at };
+                return k;
+              }),
+            };
+            persist();
+            return toKeyInfo(doc.keys.find((k) => k.keyId === keyId) as SealedKeyRecord);
+          }),
+
         revoke: (organizationId, keyId, revokedAt) =>
           runSync(() => {
             const idx = doc.keys.findIndex(

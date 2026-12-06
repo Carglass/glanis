@@ -193,9 +193,30 @@ export function makeOrgSignerMemory(
           abort: () =>
             Effect.sync(() => {
               staged.delete(stageKey);
+              byOrg.set(
+                organizationId,
+                getEntries(organizationId).filter((e) => e.info.keyId !== successor.info.keyId),
+              );
             }),
         };
         return stagedRotation;
+      }),
+
+    activate: (organizationId, keyId, at) =>
+      Effect.gen(function* () {
+        const entries = getEntries(organizationId);
+        const target = entries.find((e) => e.info.keyId === keyId);
+        if (!target || target.info.status === "revoked") {
+          return yield* new OrgSignerError({
+            reason: "key-not-found",
+            message: `No unrevoked key ${keyId} held for organization ${organizationId}`,
+          });
+        }
+        for (const e of entries) {
+          if (e === target) e.info = { ...e.info, status: "active", retiredAt: null };
+          else if (e.info.status === "active") e.info = { ...e.info, status: "retired", retiredAt: at };
+        }
+        return target.info;
       }),
 
     revoke: (organizationId, keyId, revokedAt) =>
