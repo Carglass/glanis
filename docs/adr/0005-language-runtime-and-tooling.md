@@ -1,11 +1,11 @@
 ---
 id: ADR-0005
 title: TypeScript End to End — Language, Runtimes and Tooling
-status: current
+status: superseded
 date: 2026-11-30
 deciders: []
 supersedes: null
-superseded_by: null
+superseded_by: ADR-0008
 tags: [stack, tooling, mobile, repository]
 ---
 

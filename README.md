@@ -18,7 +18,7 @@ An open-source, decentralized, patient-centered Electronic Health Record (EHR) s
 | [`apps/clinician-web`](apps/clinician-web) | Clinician workspace (React + Vite). |
 | [`apps/patient-mobile`](apps/patient-mobile) | Patient app (Expo / React Native). |
 
-The stack and its reasons are in [ADR-0005](docs/adr/0005-language-runtime-and-tooling.md), persistence in [ADR-0006](docs/adr/0006-node-persistence.md), and the interim linking and key-trust stand-ins in [ADR-0007](docs/adr/0007-interim-linking-and-key-directory.md). Glanis is pre-production: see ADR-0007 for what is not production-ready.
+The stack and its reasons are in [ADR-0008](docs/adr/0008-effect-architecture-and-polyglot-boundary.md), which supersedes [ADR-0005](docs/adr/0005-language-runtime-and-tooling.md). The code above still follows ADR-0005 (Hono, Zod, Ed25519) until the ADR-0008 phases land. Post-quantum cryptography and canonicalization are in [ADR-0009](docs/adr/0009-post-quantum-cryptography-and-canonicalization.md), key custody and patient recovery in [ADR-0010](docs/adr/0010-key-custody-and-patient-recovery.md), persistence in [ADR-0006](docs/adr/0006-node-persistence.md), and the interim linking and key-trust stand-ins in [ADR-0007](docs/adr/0007-interim-linking-and-key-directory.md). Glanis is pre-production: see ADR-0007 for what is not production-ready.
 
 ## Development
 
