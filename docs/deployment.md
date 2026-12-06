@@ -154,12 +154,15 @@ Keep the sealed keyfile **outside** PostgreSQL's data directory (e.g. `/var/lib/
 - **Without a TPM:** set `GLANIS_KEYFILE_PATH` and provide `GLANIS_KEYFILE_PASSPHRASE` (Argon2id `t=3, m=64 MiB, p=4`).
 - **Operator recovery on replacement hardware:** generate a 256-bit offline recovery secret `R_op` (`openssl rand 32`, printed or split between two custodians) and point `GLANIS_RECOVERY_SECRET_FILE` at it for the **first** start. That start creates the keyfile with a `glanis-kek-envelope/v1` recovery envelope (`ML-KEM-1024 + AES-256-GCM + Argon2id`). The secret is read only when the keyfile is created, so remove it from the host afterwards. Before relying on a keyfile backup, check that the saved `R_op` recovers it, without changing the file: `node dist/recover-keyfile.mjs --check <backup>/org-keys.sealed.json <r_op-file>` (in the image, as below). This works for TPM and passphrase keyfiles alike.
 
-  To restore on a replacement host, put the keyfile backup in place and run the recovery command from the same image, with `R_op` on removable media:
+  To restore on a replacement host, put the keyfile backup in place and run the recovery command from the same image. The image runs as `node` (UID 1000), which must be able to rewrite the keyfile directory and read `R_op`; `/run` is a tmpfs, so neither `R_op` nor the KEK touches the disk:
   ```sh
-  podman run --rm -v /var/lib/glanis/keys:/keys -v /media/r_op:/r_op:ro -v /run/glanis:/out \
-    glanis-core node dist/recover-keyfile.mjs /keys/org-keys.sealed.json /r_op/r_op.bin /out/kek.bin
+  install -d -m 0700 -o 1000 -g 1000 /var/lib/glanis/keys /run/glanis
+  chown 1000:1000 /var/lib/glanis/keys/org-keys.sealed.json && chmod 0600 /var/lib/glanis/keys/org-keys.sealed.json
+  install -m 0400 -o 1000 -g 1000 /media/r_op/r_op.bin /run/glanis/r_op.bin   # from the offline media
+  podman run --rm -v /var/lib/glanis/keys:/keys -v /run/glanis:/work glanis-core \
+    node dist/recover-keyfile.mjs /keys/org-keys.sealed.json /work/r_op.bin /work/kek.bin
   systemd-creds encrypt --with-key=tpm2 --name=kek /run/glanis/kek.bin /etc/glanis/kek.cred
-  shred -u /run/glanis/kek.bin
+  shred -u /run/glanis/kek.bin /run/glanis/r_op.bin
   ```
   The command checks that the recovered KEK opens every key that is not revoked before it writes `kek.bin`. It then rewrites the keyfile for an external KEK, so the node starts with `GLANIS_KEK_FILE` as above and signs with the same organization keys.
 

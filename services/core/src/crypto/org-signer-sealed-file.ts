@@ -265,7 +265,7 @@ function openKeyfileRecovery(
 }
 
 /** Writes the sealed keyfile atomically with mode 0600 (temp file + fsync + rename). */
-function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument): void {
+function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument, onReplaced?: () => void): void {
   mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
   const payload = Buffer.from(`${JSON.stringify(doc, null, 2)}\n`, "utf8");
@@ -297,8 +297,9 @@ function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument): void 
     }
     throw new OrgSignerError({ reason: "io-error", message: `Failed to write sealed keyfile ${filePath}`, cause });
   }
-  // The rename is durable only once the directory is synced. If that fails the file on disk may already
-  // be the new one: the caller's state stays unchanged and the database decides at the next start-up.
+  // The file at `filePath` is now the new one: the caller's state follows it before the directory sync, so
+  // a failed sync (reported below) never leaves the running signer behind the file, e.g. a revocation.
+  onReplaced?.();
   let dirFd: number | undefined;
   try {
     dirFd = openSync(dirname(filePath), "r");
@@ -406,10 +407,12 @@ export function makeOrgSignerSealedFile(
         writeKeyfileAtomic(options.path, doc);
       }
 
-      // The keyfile on disk changes first: a failed write leaves the in-memory state untouched.
+      // The keyfile on disk changes first: a write that fails before the rename leaves the in-memory state
+      // untouched; once the rename lands, memory follows the file even if the directory sync then fails.
       const commitDoc = (next: SealedKeyfileDocument) => {
-        writeKeyfileAtomic(options.path, next);
-        doc = next;
+        writeKeyfileAtomic(options.path, next, () => {
+          doc = next;
+        });
       };
 
       const sealNewKey = (
