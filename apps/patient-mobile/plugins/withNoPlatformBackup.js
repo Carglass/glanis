@@ -74,16 +74,19 @@ function withNoPlatformBackup(config) {
   config = withAppDelegate(config, (cfg) => {
     if (cfg.modResults.language === "swift" && !cfg.modResults.contents.includes("excludeGlanisWalletFromBackup")) {
       const launchMarker = "return super.application(application, didFinishLaunchingWithOptions: launchOptions)";
-      if (cfg.modResults.contents.includes(launchMarker)) {
-        cfg.modResults.contents = cfg.modResults.contents.replace(
-          launchMarker,
-          `excludeGlanisWalletFromBackup()\n    ${launchMarker}`,
-        );
-      }
-      const lastBrace = cfg.modResults.contents.lastIndexOf("}");
-      if (lastBrace !== -1) {
-        cfg.modResults.contents =
-          cfg.modResults.contents.slice(0, lastBrace) + IOS_EXCLUDE_SWIFT + cfg.modResults.contents.slice(lastBrace);
+      const markerIndex = cfg.modResults.contents.indexOf(launchMarker);
+      if (markerIndex !== -1) {
+        // Insert the call right before return, and place the private helper inside AppDelegate right after application(...).
+        const methodEnd = cfg.modResults.contents.indexOf("\n  }", markerIndex);
+        if (methodEnd !== -1) {
+          const insertPos = methodEnd + "\n  }".length;
+          cfg.modResults.contents =
+            cfg.modResults.contents.slice(0, markerIndex) +
+            `excludeGlanisWalletFromBackup()\n    ` +
+            cfg.modResults.contents.slice(markerIndex, insertPos) +
+            `\n${IOS_EXCLUDE_SWIFT}` +
+            cfg.modResults.contents.slice(insertPos);
+        }
       }
     }
     return cfg;
