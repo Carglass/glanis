@@ -52,11 +52,21 @@ export interface VaultStore {
   putRecovery(recovery: SealedRecovery): Promise<void>;
 }
 
-export function memoryVaultStore(): VaultStore & { readonly entries: Map<string, SealedVaultKey> } {
+export function memoryVaultStore(): VaultStore & {
+  readonly entries: Map<string, SealedVaultKey>;
+  getRecoverySync(): SealedRecovery | null;
+  replaceAll(entries: Map<string, SealedVaultKey>, recovery: SealedRecovery | null): void;
+} {
   const entries = new Map<string, SealedVaultKey>();
   let recovery: SealedRecovery | null = null;
   return {
     entries,
+    getRecoverySync: () => recovery,
+    replaceAll: (nextEntries, nextRecovery) => {
+      entries.clear();
+      for (const [k, v] of nextEntries) entries.set(k, v);
+      recovery = nextRecovery;
+    },
     listKeys: async () => [...entries.values()],
     putKeys: async (keys, remove = []) => {
       for (const k of remove) entries.delete(`${k.organizationId}\u0000${k.keyId}`);

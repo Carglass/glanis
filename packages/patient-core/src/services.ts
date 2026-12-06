@@ -100,7 +100,7 @@ export class AttachmentError extends Data.TaggedError("AttachmentError")<{
 
 /** Encrypted binary attachments, one random AES-256-GCM key per file. The key stays in the wallet row. */
 export interface AttachmentStoreShape {
-  readonly put: (bytes: Uint8Array) => Effect.Effect<{ id: string; key: Uint8Array }, AttachmentError>;
+  readonly put: (bytes: Uint8Array, id?: string) => Effect.Effect<{ id: string; key: Uint8Array }, AttachmentError>;
   readonly get: (id: string, key: Uint8Array) => Effect.Effect<Uint8Array, AttachmentError>;
   readonly remove: (id: string) => Effect.Effect<void, AttachmentError>;
 }

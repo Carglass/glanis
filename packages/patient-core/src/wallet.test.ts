@@ -1,5 +1,26 @@
+import {
+  type AuditCheckpoint,
+  bytesEqual,
+  Digest,
+  followOrgKeyChain,
+  makeCryptoNoble,
+  OrganizationId,
+  OrgKeyChainError,
+  type OrgKeyRotation,
+  type Signed,
+  Subject,
+  sign,
+  trustedOrgKeys,
+  utf8Encode,
+} from "@glanis/domain";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { deliveryBatches } from "./wallet";
+import { makeAttachmentStore, memoryBlobStore } from "./attachments";
+import { makeMemoryWalletBackend } from "./memory";
+import { makeKeyVault } from "./vault";
+import { deliveryBatches, PatientWallet, WalletLockedError } from "./wallet";
+
+const crypto = makeCryptoNoble();
 
 describe("delivery batches", () => {
   it("bounds each request by record count and by serialized size", () => {
@@ -14,5 +35,213 @@ describe("delivery batches", () => {
     expect(deliveryBatches([{ a: 1 }, { text: "x".repeat(5000) }, { b: 2 }], 2000).map((b) => b.length)).toEqual([
       1, 1, 1,
     ]);
+  });
+});
+
+describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0010 §2)", () => {
+  it("writes zero rows on empty sync polls and writes only changed rows on updates", async () => {
+    const backend = makeMemoryWalletBackend({ crypto });
+    const orgId = OrganizationId.make("org-harbor");
+    const orgKey = crypto.generateSigningKeyPair();
+    const patientKey = await Effect.runPromise(backend.vault.generate(orgId, "active"));
+    const subject = Subject.make("subj-1");
+    const linkStatement = sign(
+      crypto,
+      {
+        type: "link-statement",
+        organizationId: orgId,
+        subject,
+        patientKey: patientKey.publicKey,
+        issuedAt: "2026-12-06T10:00:00.000Z",
+      },
+      orgKey.seed,
+    );
+    await Effect.runPromise(
+      backend.repo.commit([
+        {
+          table: "connections",
+          key: orgId,
+          value: {
+            organizationId: orgId,
+            organizationName: "Harbor Clinic",
+            organizationKey: orgKey.publicKey,
+            nodeUrl: "https://harbor.test",
+            nodeId: "node-harbor",
+            subject,
+            keyId: patientKey.keyId,
+            publicKey: patientKey.publicKey,
+            linkGeneration: 1,
+            linkStatement,
+            deviceToken: "tok-1",
+            status: "active",
+            lastSyncedAt: "2026-12-06T10:00:00.000Z",
+            discovery: { include: [], exclude: [] },
+            manifest: { categories: [], issuedAt: "2026-12-06T10:00:00.000Z", acknowledged: true },
+          },
+        },
+        { table: "cursors", key: orgId, value: { organizationId: orgId, cursor: 5, lastNewsSeq: 5 } },
+      ]),
+    );
+
+    const checkpoint: Signed<AuditCheckpoint> = sign(
+      crypto,
+      {
+        type: "audit-checkpoint",
+        organizationId: orgId,
+        seq: 5,
+        head: Digest.make("A".repeat(64)),
+        at: "2026-12-06T10:05:00.000Z",
+      },
+      orgKey.seed,
+    );
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/keys")) {
+        return new Response(
+          JSON.stringify({
+            organizationId: orgId,
+            keys: [
+              {
+                keyId: crypto.keyIdOf(orgKey.publicKey),
+                publicKey: orgKey.publicKey,
+                status: "active",
+                validFrom: "2026-12-06T00:00:00.000Z",
+                retiredAt: null,
+                revokedAt: null,
+              },
+            ],
+            rotations: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ entries: [], checkpoint }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const wallet = await PatientWallet.open(backend, {
+      crypto,
+      fetch: mockFetch,
+      now: () => new Date("2026-12-06T10:05:00.000Z"),
+    });
+    // First sync caches the pinned org key chain (1 row write), then subsequent idle polls MUST write ZERO rows.
+    await wallet.sync();
+    const commitsAfterFirst = backend.repo.stats.commits;
+    const writesAfterFirst = backend.repo.stats.writes;
+
+    await wallet.sync();
+    await wallet.sync();
+    expect(backend.repo.stats.commits).toBe(commitsAfterFirst);
+    expect(backend.repo.stats.writes).toBe(writesAfterFirst);
+    // In-memory checkpoint and poll time are still updated without touching storage.
+    expect(wallet.lastSyncedAt(orgId)).toBe("2026-12-06T10:05:00.000Z");
+    expect(wallet.checkpoints(orgId).at(-1)?.body.seq).toBe(5);
+
+    // Updating metadata writes only the single `meta` row in one commit.
+    await wallet.updateMeta({ lastBackupAt: "2026-12-06T10:06:00.000Z" });
+    expect(backend.repo.stats.commits).toBe(commitsAfterFirst + 1);
+    expect(backend.repo.stats.writes).toBe(writesAfterFirst + 1);
+
+    // Closing the wallet prevents any later mutation.
+    await wallet.close();
+    await expect(wallet.updateMeta({ lastBackupAt: "2026-12-06T10:07:00.000Z" })).rejects.toBeInstanceOf(
+      WalletLockedError,
+    );
+  });
+
+  it("enforces KeyVault AAD binding, key-status restrictions, and AttachmentStore tamper detection", async () => {
+    const backend = makeMemoryWalletBackend({ crypto });
+    const orgA = OrganizationId.make("org-a");
+    const orgB = OrganizationId.make("org-b");
+    const keyA = await Effect.runPromise(backend.vault.generate(orgA, "active"));
+
+    // Tampering with AAD (moving sealed ciphertext to another organizationId) fails authentication.
+    const stored = backend.vaultStore.entries.get(`${orgA}\u0000${keyA.keyId}`);
+    expect(stored).toBeDefined();
+    await backend.vaultStore.putKeys([{ ...(stored as NonNullable<typeof stored>), organizationId: orgB }]);
+    await expect(Effect.runPromise(backend.vault.sign(orgB, keyA.keyId, { type: "grant" }))).rejects.toMatchObject({
+      reason: "corrupt",
+    });
+
+    // Opening with a different vault key fails with corrupt.
+    const wrongVault = makeKeyVault(backend.vaultStore, crypto.randomBytes(32), crypto);
+    await expect(Effect.runPromise(wrongVault.sign(orgA, keyA.keyId, { type: "grant" }))).rejects.toMatchObject({
+      reason: "corrupt",
+    });
+
+    // AttachmentStore encrypts each file under a random key and authenticates its ID.
+    const blobs = memoryBlobStore();
+    const store = makeAttachmentStore(blobs, crypto);
+    const payload = utf8Encode("ECG trace bytes");
+    const a1 = await Effect.runPromise(store.put(payload));
+    const a2 = await Effect.runPromise(store.put(payload));
+    expect(bytesEqual(a1.key, a2.key)).toBe(false);
+    expect(bytesEqual(await Effect.runPromise(store.get(a1.id, a1.key)), payload)).toBe(true);
+    await expect(Effect.runPromise(store.get(a1.id, a2.key))).rejects.toMatchObject({ reason: "corrupt" });
+    // Tamper with a ciphertext byte on disk.
+    const raw = blobs.files.get(a1.id) as Uint8Array;
+    raw[raw.length - 1] = (raw[raw.length - 1] ?? 0) ^ 1;
+    await expect(Effect.runPromise(store.get(a1.id, a1.key))).rejects.toMatchObject({ reason: "corrupt" });
+    await Effect.runPromise(store.remove(a1.id));
+    await expect(Effect.runPromise(store.get(a1.id, a1.key))).rejects.toMatchObject({ reason: "not-found" });
+  });
+
+  it("follows dual-signed org key chains (active, retired, revoked) and fails closed on forks or unchained keys", () => {
+    const orgId = OrganizationId.make("org-harbor");
+    const k1 = crypto.generateSigningKeyPair();
+    const k2 = crypto.generateSigningKeyPair();
+    const k3 = crypto.generateSigningKeyPair();
+    const rogue = crypto.generateSigningKeyPair();
+
+    const makeRotation = (
+      from: ReturnType<typeof crypto.generateSigningKeyPair>,
+      to: ReturnType<typeof crypto.generateSigningKeyPair>,
+      validFrom: string,
+    ): Signed<OrgKeyRotation> => {
+      const body: OrgKeyRotation = {
+        type: "org-key-rotation",
+        organizationId: orgId,
+        newKeyId: crypto.keyIdOf(to.publicKey),
+        newPublicKey: to.publicKey,
+        validFrom,
+      };
+      return {
+        body,
+        signatures: [crypto.sign(body, from.seed), crypto.sign(body, to.seed)],
+      };
+    };
+
+    const r12 = makeRotation(k1, k2, "2026-12-06T10:00:00.000Z");
+    const r23 = makeRotation(k2, k3, "2026-12-06T11:00:00.000Z");
+    const rogueRot = makeRotation(rogue, k3, "2026-12-06T11:00:00.000Z");
+
+    // Normal chain: k1 retired, k2 retired, k3 active; all three trusted; unchained rogue ignored.
+    const chain = followOrgKeyChain(crypto, orgId, k1.publicKey, [r23, r12, rogueRot]);
+    expect(chain.map((k) => [k.publicKey, k.status])).toEqual([
+      [k1.publicKey, "retired"],
+      [k2.publicKey, "retired"],
+      [k3.publicKey, "active"],
+    ]);
+    expect(trustedOrgKeys(chain)).toEqual([k1.publicKey, k2.publicKey, k3.publicKey]);
+
+    // Revoking k2 stops the chain at k2 (never follows past a compromised key) and excludes k2 from trusted keys.
+    const revokedChain = followOrgKeyChain(
+      crypto,
+      orgId,
+      k1.publicKey,
+      [r12, r23],
+      new Set([crypto.keyIdOf(k2.publicKey)]),
+    );
+    expect(revokedChain.map((k) => [k.publicKey, k.status])).toEqual([
+      [k1.publicKey, "retired"],
+      [k2.publicKey, "revoked"],
+    ]);
+    expect(trustedOrgKeys(revokedChain)).toEqual([k1.publicKey]);
+
+    // Fork: two distinct successors from k1 fail closed.
+    const forkRot = makeRotation(k1, rogue, "2026-12-06T10:05:00.000Z");
+    expect(() => followOrgKeyChain(crypto, orgId, k1.publicKey, [r12, forkRot])).toThrow(OrgKeyChainError);
   });
 });

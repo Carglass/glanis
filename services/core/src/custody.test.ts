@@ -1,14 +1,22 @@
 import {
+  type Argon2idShape,
   type DeviceRevocation,
   OrganizationId,
   type PatientKeyRotation,
   type SigningSeed,
   type Subject,
   sign,
+  utf8Encode,
   type VersionId,
   verifyLinkStatement,
 } from "@glanis/domain";
-import type { PatientWallet } from "@glanis/patient-core";
+import {
+  exportBackupToBytes,
+  makeMemoryWalletBackend,
+  PatientWallet,
+  restoreBackup,
+  setupRecoveryCode,
+} from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -479,5 +487,63 @@ describe("organization key directory (ADR-0010 §1)", () => {
     // A re-link after the rotation: the link statement is signed by the new key, which chains to the pin.
     await wallet.relink(t.url, await relinkCode(b.subject));
     expect(conn(wallet, "org-northside").linkStatement.signatures[0]?.keyId).toBe(rotated.newKey.keyId);
+  });
+});
+
+describe("end-to-end backup -> staged restore -> remote kill -> re-link (ADR-0010 §3, §4)", () => {
+  it("restores a wallet onto a new device, kills the lost device, re-links with historical evidence, and keeps grants valid", async () => {
+    const fastArgon2: Argon2idShape = {
+      name: "test-fast",
+      derive: async (password, salt, params) =>
+        t.node.crypto.hkdf(password, salt, utf8Encode("custody-e2e-kdf"), params.length),
+    };
+    const { wallet: lost, b, grantId } = await sharedPatient();
+    const dmk = t.node.crypto.randomBytes(32);
+    const { recoveryCode } = await setupRecoveryCode(lost.internals.services.vault, dmk, {
+      crypto: t.node.crypto,
+      argon2: fastArgon2,
+      now: () => t.clock.now(),
+    });
+    const { bytes: backupBytes } = await exportBackupToBytes(lost, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+    });
+
+    // New device restores the backup into its own staging area.
+    const dest = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    await restoreBackup(backupBytes, recoveryCode, dest.stagingTarget, {
+      crypto: t.node.crypto,
+      argon2: fastArgon2,
+      now: () => t.clock.now(),
+    });
+    const restored = await PatientWallet.open(dest, { now: () => t.clock.now(), fetch: t.fetch });
+    expect(conn(restored, "org-northside").status).toBe("relink-required");
+    expect(conn(restored, "org-northside").deviceToken).toBeNull();
+
+    // Remote kill the lost device using the restored (retired) key before re-linking.
+    const killRes = await restored.revokeLostDevice("org-northside");
+    expect(killRes.revokedAt).toBeTruthy();
+    await expect(t.client(conn(lost, "org-northside").deviceToken).device.feed({ query: {} })).rejects.toMatchObject({
+      status: 401,
+    });
+
+    // Re-link at Northside with a clinician-issued re-link code: adds fresh K'_O and optional K_O evidence.
+    await restored.relink(t.url, await relinkCode(b.subject));
+    expect(conn(restored, "org-northside").status).toBe("active");
+    expect(conn(restored, "org-northside").linkGeneration).toBe(2);
+
+    // Existing grant survived the rotation and can now be revoked with K'_O.
+    const chartBefore = await northside().clinician.chart({ params: { subject: b.subject } });
+    expect(chartBefore.grants.find((g) => g.id === grantId)?.status).toBe("active");
+    const rev = await restored.revoke(grantId);
+    expect(rev.applied).toBe(true);
+    const report = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
+    expect(report).toMatchObject({
+      auditChainBreakIndex: -1,
+      invalidLinkStatement: false,
+      invalidKeyHistory: [],
+      invalidGrants: [],
+      invalidRevocations: [],
+    });
   });
 });

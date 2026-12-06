@@ -48,7 +48,7 @@ export interface WalletChange {
 }
 
 /** `record[key]`, created with `init` when missing. */
-export function bucket<T>(record: Record<string, T>, key: string, init: () => T): T {
+export function bucket<T>(record: Record<string, T>, key: string, init: () => NoInfer<T>): T {
   const existing = record[key];
   if (existing !== undefined) return existing;
   const created = init();

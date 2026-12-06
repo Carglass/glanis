@@ -1,7 +1,8 @@
 import { type CryptoShape, makeCryptoNoble } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { type BlobStore, makeAttachmentStore, memoryBlobStore } from "./attachments";
+import { makeAttachmentStore, memoryBlobStore } from "./attachments";
+import type { StagedWalletArea, StagedWalletTarget } from "./backup";
 import type { WalletRow, WalletTable } from "./rows";
 import {
   AttachmentStore,
@@ -12,7 +13,7 @@ import {
   type WalletRepoShape,
   WalletStorageError,
 } from "./services";
-import { makeKeyVault, memoryVaultStore, type VaultStore } from "./vault";
+import { makeKeyVault, memoryVaultStore } from "./vault";
 
 /** An in-memory `WalletRepo` that counts commits and row writes, so tests can prove idle syncs write nothing. */
 export interface MemoryWalletRepo extends WalletRepoShape {
@@ -67,23 +68,55 @@ export function makeMemoryWalletRepo(): MemoryWalletRepo {
 export interface MemoryWalletBackend {
   readonly repo: MemoryWalletRepo;
   readonly vault: KeyVaultShape;
-  readonly vaultStore: VaultStore;
+  readonly vaultStore: ReturnType<typeof memoryVaultStore>;
   readonly attachments: AttachmentStoreShape;
-  readonly blobs: BlobStore;
+  readonly blobs: ReturnType<typeof memoryBlobStore>;
+  readonly vaultKey: Uint8Array;
+  readonly stagingTarget: StagedWalletTarget;
 }
 
 export function makeMemoryWalletBackend(
   options: { crypto?: CryptoShape; vaultKey?: Uint8Array; now?: () => Date } = {},
 ): MemoryWalletBackend {
   const crypto = options.crypto ?? makeCryptoNoble();
+  const vaultKey = (options.vaultKey ?? crypto.randomBytes(32)).slice();
+  const repo = makeMemoryWalletRepo();
   const vaultStore = memoryVaultStore();
   const blobs = memoryBlobStore();
+  const vault = makeKeyVault(vaultStore, vaultKey, crypto, options.now);
+  const attachments = makeAttachmentStore(blobs, crypto);
+  const stagingTarget: StagedWalletTarget = {
+    begin: async (): Promise<StagedWalletArea> => {
+      const stagedRepo = makeMemoryWalletRepo();
+      const stagedVaultStore = memoryVaultStore();
+      const stagedBlobs = memoryBlobStore();
+      const stagedVault = makeKeyVault(stagedVaultStore, vaultKey, crypto, options.now);
+      const stagedAttachments = makeAttachmentStore(stagedBlobs, crypto);
+      return {
+        services: { repo: stagedRepo, vault: stagedVault, attachments: stagedAttachments },
+        promote: async () => {
+          repo.tables.clear();
+          for (const [table, rows] of stagedRepo.tables) repo.tables.set(table, new Map(rows));
+          vaultStore.replaceAll(stagedVaultStore.entries, stagedVaultStore.getRecoverySync());
+          blobs.files.clear();
+          for (const [name, bytes] of stagedBlobs.files) blobs.files.set(name, bytes.slice());
+        },
+        discard: async () => {
+          stagedRepo.tables.clear();
+          stagedVaultStore.replaceAll(new Map(), null);
+          stagedBlobs.files.clear();
+        },
+      };
+    },
+  };
   return {
-    repo: makeMemoryWalletRepo(),
-    vault: makeKeyVault(vaultStore, options.vaultKey ?? crypto.randomBytes(32), crypto, options.now),
+    repo,
+    vault,
     vaultStore,
-    attachments: makeAttachmentStore(blobs, crypto),
+    attachments,
     blobs,
+    vaultKey,
+    stagingTarget,
   };
 }
 

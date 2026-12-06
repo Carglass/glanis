@@ -26,6 +26,8 @@ export function memoryBlobStore(): BlobStore & { readonly files: Map<string, Uin
   };
 }
 
+const VALID_ATTACHMENT_ID = /^[0-9a-f]{32}$/;
+
 /**
  * Encrypted attachments (ADR-0010 §2): each file gets a fresh random AES-256-GCM key and nonce;
  * the file is `nonce ‖ ciphertext ‖ tag`, authenticated with its own ID. The key goes back to the
@@ -38,9 +40,12 @@ export function makeAttachmentStore(blobs: BlobStore, crypto: CryptoShape): Atta
       catch: (e) => new AttachmentError({ reason: "io", message: `${what}: ${e instanceof Error ? e.message : e}` }),
     });
   return {
-    put: (bytes) =>
+    put: (bytes, requestedId) =>
       Effect.gen(function* () {
-        const id = bytesToHex(crypto.randomBytes(16));
+        const id = requestedId ?? bytesToHex(crypto.randomBytes(16));
+        if (!VALID_ATTACHMENT_ID.test(id)) {
+          return yield* new AttachmentError({ reason: "io", message: `Invalid attachment id: ${id}` });
+        }
         const key = crypto.randomBytes(AES_256_GCM.keyLength);
         const nonce = crypto.randomBytes(AES_256_GCM.nonceLength);
         const sealed = crypto.aeadEncrypt(key, nonce, bytes, utf8Encode(id));
