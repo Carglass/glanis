@@ -8,10 +8,12 @@ import {
   bytesEqual,
   bytesToHex,
   ContainerReader,
+  concatBytes,
   DEVICE_MASTER_KEY_LENGTH,
   DMK_ENVELOPE_FORMAT,
   deriveDeviceKeys,
   makeCryptoNoble,
+  utf8Encode,
 } from "@glanis/domain";
 import {
   type BlobStore,
@@ -49,6 +51,8 @@ const DMK_KEY_PREFIX = "glanis.wallet.dmk.gen.";
 const DB_NAME = "wallet.db";
 const ENVELOPE_RE = /^envelope-(\d+)\.glns$/;
 const ENVELOPE_CANDIDATE_RE = /^envelope-(\d+)\.glns(\.tmp)?$/;
+const ENVELOPE_MAC_RE = /^envelope-(\d+)\.glns\.mac$/;
+const ENVELOPE_MAC_INFO = utf8Encode("glanis/dmk-envelope-mac/v1");
 
 /**
  * Hardware-backed DMK options (ADR-0010 §2): never synced to iCloud/backups, deleted if the
@@ -228,11 +232,48 @@ function latestEnvelopeFile(generationId: string): File | null {
   return list.at(-1)?.file ?? null;
 }
 
+function envelopeMacFile(dir: Directory, seq: number): File {
+  return new File(dir, `envelope-${seq}.glns.mac`);
+}
+
+/**
+ * Computes an authenticated 32-byte tag binding every byte of an envelope file (header, KEM
+ * ciphertext, AES-GCM ciphertext, and tag) to `(dmk, createdAt, salt)` so unlock reconciliation
+ * detects single-bit ciphertext/tag corruption, not just framing truncation.
+ */
+function computeEnvelopeMac(dmk: Uint8Array, createdAt: string, salt: Uint8Array, envBytes: Uint8Array): Uint8Array {
+  const digest = crypto.hash(concatBytes(utf8Encode(createdAt), salt, envBytes));
+  return crypto.hkdf(dmk, digest, ENVELOPE_MAC_INFO, 32);
+}
+
+async function writeEnvelopeMac(
+  dir: Directory,
+  seq: number,
+  dmk: Uint8Array,
+  createdAt: string,
+  salt: Uint8Array,
+  envBytes: Uint8Array,
+): Promise<void> {
+  const mac = computeEnvelopeMac(dmk, createdAt, salt, envBytes);
+  const tmp = new File(dir, `envelope-${seq}.glns.mac.tmp`);
+  const dest = envelopeMacFile(dir, seq);
+  await tmp.write(mac);
+  await moveChecked(tmp, dest, mac);
+}
+
 /**
  * Checks whether `bytes` is a complete, structurally valid one-chunk `glanis-dmk-envelope/v1`
- * container matching `expectedCreatedAt` and `expectedSalt` (rejecting header-only or truncated files).
+ * container matching `expectedCreatedAt` and `expectedSalt` AND its DMK-authenticated integrity
+ * tag matches every byte of the file.
  */
-function isCompleteDmkEnvelopeFor(bytes: Uint8Array, expectedCreatedAt: string, expectedSalt: Uint8Array): boolean {
+async function isVerifiedDmkEnvelopeFor(
+  dir: Directory,
+  seq: number,
+  bytes: Uint8Array,
+  dmk: Uint8Array,
+  expectedCreatedAt: string,
+  expectedSalt: Uint8Array,
+): Promise<boolean> {
   try {
     const reader = new ContainerReader(crypto, DMK_ENVELOPE_FORMAT);
     reader.push(bytes);
@@ -245,22 +286,45 @@ function isCompleteDmkEnvelopeFor(bytes: Uint8Array, expectedCreatedAt: string, 
     const chunkPrefixOff = BACKUP_MAGIC.length + 4 + headerLen;
     const expectedChunkLen = DEVICE_MASTER_KEY_LENGTH + AES_256_GCM.tagLength;
     if (bytes.length !== chunkPrefixOff + 4 + expectedChunkLen) return false;
-    return view.getUint32(chunkPrefixOff) === expectedChunkLen;
+    if (view.getUint32(chunkPrefixOff) !== expectedChunkLen) return false;
+    const macFile = envelopeMacFile(dir, seq);
+    if (!macFile.exists) return false;
+    const storedMac = await macFile.bytes();
+    const expectedMac = computeEnvelopeMac(dmk, expectedCreatedAt, expectedSalt, bytes);
+    return bytesEqual(storedMac, expectedMac);
   } catch {
     return false;
+  }
+}
+
+function deleteEnvelopeAndMac(dir: Directory, seq: number): void {
+  for (const name of [`envelope-${seq}.glns`, `envelope-${seq}.glns.mac`, `envelope-${seq}.glns.mac.tmp`]) {
+    const f = new File(dir, name);
+    if (f.exists) {
+      try {
+        f.delete();
+      } catch {}
+    }
   }
 }
 
 /**
  * Reconciles the local DMK envelope on unlock against the ACID-committed `vault_recovery` row
  * inside SQLCipher. Recovers cleanly from a process crash between vault commit and envelope move,
- * validates the full framed envelope (not just its header), and always prunes stale envelopes.
+ * authenticates every byte of the envelope via a DMK-keyed MAC (resealing on any bit-rot or
+ * tampering while the DMK is live), and always prunes stale envelopes.
  */
 async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vault: KeyVaultShape): Promise<void> {
   const rec = await Effect.runPromise(vault.recovery);
   if (!rec) {
     for (const entry of genDir.list()) {
-      if (entry instanceof File && (ENVELOPE_RE.test(entry.name) || entry.name.endsWith(".glns.tmp"))) {
+      if (
+        entry instanceof File &&
+        (ENVELOPE_RE.test(entry.name) ||
+          ENVELOPE_MAC_RE.test(entry.name) ||
+          entry.name.endsWith(".glns.tmp") ||
+          entry.name.endsWith(".glns.mac.tmp"))
+      ) {
         try {
           entry.delete();
         } catch {}
@@ -277,7 +341,14 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     // If a staged `.tmp` candidate exists, always publish a fresh verified envelope before pruning.
     if (latest && !hasTemp) {
       try {
-        matchesVault = isCompleteDmkEnvelopeFor(await latest.file.bytes(), rec.createdAt, rec.salt);
+        matchesVault = await isVerifiedDmkEnvelopeFor(
+          genDir,
+          latest.seq,
+          await latest.file.bytes(),
+          dmk,
+          rec.createdAt,
+          rec.salt,
+        );
       } catch {
         matchesVault = false;
       }
@@ -285,9 +356,7 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     if (matchesVault && latest) {
       // Always prune stale older envelopes even when no rewrite is needed.
       for (const old of existing.slice(0, -1)) {
-        try {
-          old.file.delete();
-        } catch {}
+        deleteEnvelopeAndMac(genDir, old.seq);
       }
       return;
     }
@@ -300,10 +369,9 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
     await tmp.write(envBytes);
     await moveChecked(tmp, next, envBytes);
+    await writeEnvelopeMac(genDir, nextSeq, dmk, rec.createdAt, rec.salt, envBytes);
     for (const old of existing) {
-      try {
-        old.file.delete();
-      } catch {}
+      deleteEnvelopeAndMac(genDir, old.seq);
     }
     for (const cand of allCandidates) {
       if (cand.isTmp) {
@@ -405,7 +473,7 @@ async function deleteDmkQuietly(generationId: string): Promise<void> {
 }
 
 async function readOrCreateActiveGeneration(): Promise<{ generationId: string; dmk: Uint8Array }> {
-  const { pointer: active } = await readActivePointer();
+  const { pointer: active, hadReadError } = await readActivePointer();
   if (active) {
     const existing = await SecureStore.getItemAsync(dmkKeyFor(active.generationId), DMK_STORE_OPTIONS);
     if (existing !== null) {
@@ -418,8 +486,15 @@ async function readOrCreateActiveGeneration(): Promise<{ generationId: string; d
     // Active generation exists on disk, so null means biometrics/passcode changed: NEVER create a new DMK!
     throw new DmkInvalidatedError();
   }
+  // Never treat an unreadable pointer slot as a fresh installation: overwriting it would let
+  // subsequent pruning delete the original wallet generation.
+  if (hadReadError) {
+    throw new Error(
+      "Your wallet metadata could not be read. Existing files were preserved — try again or restore from an encrypted backup.",
+    );
+  }
 
-  // Genuine first launch: create generation 1 with a fresh 256-bit DMK.
+  // Genuine first launch (clean pointer read confirmed no active generation): create generation 1.
   const generationId = bytesToHex(crypto.randomBytes(8));
   inFlightGenerations.add(generationId);
   const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
@@ -459,6 +534,7 @@ async function restoreIntoNewGeneration(
   const stageKeys = deriveDeviceKeys(crypto, freshDmk);
   let dmkStored = false;
   let pointerPublicationAttempted = false;
+  let openedReplacement: OpenedWalletSession | undefined;
 
   const target: StagedWalletTarget = {
     begin: async (): Promise<StagedWalletArea> => {
@@ -489,31 +565,45 @@ async function restoreIntoNewGeneration(
       return {
         services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
         promote: async () => {
-          // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) using `rec.createdAt`
-          //    so its header matches the committed `vault_recovery` timestamp immediately.
+          // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) + MAC using
+          //    `rec.createdAt` so its header and integrity tag match `vault_recovery` immediately.
           const rec = await Effect.runPromise(stageVault.recovery);
           if (rec) {
-            const envBytes = sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt);
-            const tmp = new File(nextDir, "envelope-1.glns.tmp");
-            await tmp.write(envBytes);
-            await moveChecked(tmp, new File(nextDir, "envelope-1.glns"), envBytes);
+            try {
+              const envBytes = sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt);
+              const tmp = new File(nextDir, "envelope-1.glns.tmp");
+              await tmp.write(envBytes);
+              await moveChecked(tmp, new File(nextDir, "envelope-1.glns"), envBytes);
+              await writeEnvelopeMac(nextDir, 1, freshDmk, rec.createdAt, rec.salt, envBytes);
+            } finally {
+              rec.psk.fill(0);
+            }
           }
           await closeStage();
-          // 2. Store new DMK under its own generation key (previous generation's DMK is untouched).
+          // 2. Open and validate the replacement session BEFORE switching the active pointer or
+          //    touching the previous generation so any open failure leaves the previous wallet intact.
+          openedReplacement = await openSessionWithDmk(nextGenId, freshDmk, argon2, { skipPrune: true });
+          // 3. Store new DMK under its own generation key (previous generation's DMK is untouched).
           await storeDmk(nextGenId, freshDmk);
           dmkStored = true;
-          // 3. Write inactive A/B pointer slot with `seq + 1` (previous slot untouched).
+          // 4. Write inactive A/B pointer slot with `seq + 1` (previous slot untouched).
           //    Once attempted, never discard `nextGenId` on uncertain outcome (prune cleans up on next unlock if uncommitted).
           pointerPublicationAttempted = true;
           await commitActiveGeneration(nextGenId);
-          // 4. Only now lock and clean up the superseded generation (best-effort).
+          // 5. Only now lock and clean up the superseded generation (best-effort).
           if (previous) {
             await previous.lock().catch(() => undefined);
             removeDirectoryQuietly(generationDir(previous.generationId));
             await deleteDmkQuietly(previous.generationId);
           }
+          const ptrCheck = await readActivePointer();
+          if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === nextGenId) {
+            pruneInactiveGenerations(nextGenId);
+          }
         },
         discard: async () => {
+          await openedReplacement?.lock().catch(() => undefined);
+          openedReplacement = undefined;
           await closeStage().catch(() => undefined);
           // Preserve the generation whenever pointer publication was attempted (uncertain outcome)
           // or already committed; an uncommitted orphan will be pruned on the next clean unlock.
@@ -529,7 +619,10 @@ async function restoreIntoNewGeneration(
 
   try {
     await restoreBackup(source, recoveryCode, target, { crypto, argon2 });
-    return await openSessionWithDmk(nextGenId, freshDmk, argon2);
+    if (!openedReplacement) {
+      throw new Error("Restored wallet session was not initialized");
+    }
+    return openedReplacement;
   } finally {
     inFlightGenerations.delete(nextGenId);
     freshDmk.fill(0);
@@ -542,6 +635,7 @@ async function openSessionWithDmk(
   generationId: string,
   rawDmk: Uint8Array,
   argon2: Argon2idShape,
+  options: { readonly skipPrune?: boolean } = {},
 ): Promise<OpenedWalletSession> {
   const dmk = rawDmk.slice();
   const deviceKeys = deriveDeviceKeys(crypto, dmk);
@@ -562,11 +656,12 @@ async function openSessionWithDmk(
     throw e;
   }
   deviceKeys.sqlcipher.fill(0);
-  // Skip pruning if either pointer slot had a read/parse error so a committed generation on an
-  // unreadable slot is never deleted by falling back to the alternate slot.
-  const ptrCheck = await readActivePointer();
-  if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === generationId) {
-    pruneInactiveGenerations(generationId);
+  // Skip pruning if requested (pre-promotion validation) or if either pointer slot had a read/parse error.
+  if (!options.skipPrune) {
+    const ptrCheck = await readActivePointer();
+    if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === generationId) {
+      pruneInactiveGenerations(generationId);
+    }
   }
 
   const vault = makeKeyVault(sqlDb.vaultStore, deviceKeys.keyVault, crypto);
@@ -631,47 +726,57 @@ async function openSessionWithDmk(
         recoveryCode: prepared.recoveryCode,
         createdAt: prepared.createdAt,
         discard,
-        commit: async () => {
-          if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
-          settled = true;
-          pendingRecoveries.delete(prepared);
-          const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
-          // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): never overwrites
-          // or deletes any prior committed or staged envelope until both new file and vault succeed.
-          const existingEnvelopes = listEnvelopes(genDir);
-          const nextSeq = listEnvelopeCandidates(genDir).reduce((m, c) => Math.max(m, c.seq), 0) + 1;
-          const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
-          const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
-          let stagedEnvelopeBytes: Uint8Array | null = null;
-          await commitPreparedRecovery(vault, prepared, {
-            stageEnvelope: async (envelope) => {
-              stagedEnvelopeBytes = envelope;
-              await tmpEnv.write(envelope);
-            },
-            commitEnvelope: async () => {
-              if (!stagedEnvelopeBytes) throw new Error("Envelope was not staged");
-              await moveChecked(tmpEnv, nextEnv, stagedEnvelopeBytes);
-            },
-            discardEnvelope: async () => {
-              for (const f of [tmpEnv, nextEnv]) {
-                if (f.exists) {
+        commit: () =>
+          runSerialized(async () => {
+            if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
+            settled = true;
+            pendingRecoveries.delete(prepared);
+            const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
+            // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): serialized through
+            // `runSerialized` so two confirmations in one generation never share a sequence slot.
+            const existingEnvelopes = listEnvelopes(genDir);
+            const nextSeq = listEnvelopeCandidates(genDir).reduce((m, c) => Math.max(m, c.seq), 0) + 1;
+            const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
+            const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
+            let stagedEnvelopeBytes: Uint8Array | null = null;
+            let touchedNextEnv = false;
+            await commitPreparedRecovery(vault, prepared, {
+              stageEnvelope: async (envelope) => {
+                stagedEnvelopeBytes = envelope;
+                await tmpEnv.write(envelope);
+              },
+              commitEnvelope: async () => {
+                if (!stagedEnvelopeBytes) throw new Error("Envelope was not staged");
+                touchedNextEnv = true;
+                await moveChecked(tmpEnv, nextEnv, stagedEnvelopeBytes);
+                await writeEnvelopeMac(
+                  genDir,
+                  nextSeq,
+                  dmk,
+                  prepared.createdAt,
+                  prepared.material.salt,
+                  stagedEnvelopeBytes,
+                );
+              },
+              discardEnvelope: async () => {
+                if (tmpEnv.exists) {
                   try {
-                    f.delete();
+                    tmpEnv.delete();
                   } catch {}
                 }
-              }
-            },
-          });
-          if (hadPrevious) {
-            await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt });
-          }
-          // Only after vault + new envelope are durable, prune older envelope files.
-          for (const old of existingEnvelopes) {
-            try {
-              old.file.delete();
-            } catch {}
-          }
-        },
+                if (touchedNextEnv) {
+                  deleteEnvelopeAndMac(genDir, nextSeq);
+                }
+              },
+            });
+            if (hadPrevious) {
+              await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
+            }
+            // Only after vault + new envelope are durable, prune older envelope files.
+            for (const old of existingEnvelopes) {
+              deleteEnvelopeAndMac(genDir, old.seq);
+            }
+          }),
       };
     },
     exportBackupFile: async () => {
@@ -692,10 +797,11 @@ async function openSessionWithDmk(
           async (chunk) => {
             await handle.writeBytes(chunk);
           },
-          { crypto },
+          { crypto, recordBackupMeta: false },
         );
         handle.close();
         await tmp.move(target, { overwrite: true });
+        await wallet.updateMeta({ lastBackupAt: summary.createdAt }).catch(() => undefined);
         return { uri: target.uri, fileName, createdAt: summary.createdAt };
       } catch (e) {
         try {

@@ -96,11 +96,34 @@ export function makeKeyVault(
 ): KeyVaultShape & { readonly wipe: () => void } {
   if (vaultKey.length !== AES_256_GCM.keyLength) throw new Error("The vault key is 32 bytes");
   const key = vaultKey.slice();
+  let disposed = false;
+  let keyMutationQueue: Promise<void> = Promise.resolve();
+  const assertActive = (): void => {
+    if (disposed) throw fail("storage", "The key vault has been wiped");
+  };
+  const checkActive = (): Effect.Effect<void, KeyVaultError> =>
+    Effect.suspend(() => (disposed ? Effect.fail(fail("storage", "The key vault has been wiped")) : Effect.void));
+  const withKeyLock = <A>(effect: Effect.Effect<A, KeyVaultError>): Effect.Effect<A, KeyVaultError> =>
+    Effect.suspend(() => {
+      const wait = keyMutationQueue;
+      let release!: () => void;
+      keyMutationQueue = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return Effect.tryPromise({
+        try: () => wait,
+        catch: (e) => fail("storage", `vault lock: ${e instanceof Error ? e.message : e}`),
+      }).pipe(
+        Effect.flatMap(() => effect),
+        Effect.ensuring(Effect.sync(() => release())),
+      );
+    });
   const aad = (organizationId: string, keyId: string) => utf8Encode(organizationId + keyId);
   const io = <A>(what: string, f: () => Promise<A>) =>
     Effect.tryPromise({ try: f, catch: (e) => fail("storage", `${what}: ${e instanceof Error ? e.message : e}`) });
 
   const seal = (organizationId: string, seed: Uint8Array, status: VaultKeyStatus): SealedVaultKey => {
+    assertActive();
     const publicKey = crypto.publicKeyFromSeed(seed);
     const keyId = crypto.keyIdOf(publicKey);
     const nonce = crypto.randomBytes(AES_256_GCM.nonceLength);
@@ -115,6 +138,7 @@ export function makeKeyVault(
     };
   };
   const open = (k: SealedVaultKey): Uint8Array => {
+    assertActive();
     try {
       const seed = crypto.aeadDecrypt(key, k.nonce, k.sealed, aad(k.organizationId, k.keyId));
       if (seed.length !== ML_DSA_87.seedLength) throw new Error("wrong seed length");
@@ -140,43 +164,68 @@ export function makeKeyVault(
 
   return {
     generate: (organizationId, status) =>
-      Effect.gen(function* () {
-        const seed = crypto.randomBytes(ML_DSA_87.seedLength);
-        const sealed = seal(organizationId, seed, status);
-        seed.fill(0);
-        const others =
-          status === "active"
-            ? (yield* io("vault read", () => store.listKeys()))
-                .filter((k) => k.organizationId === organizationId && k.status !== "retired")
-                .map((k) => ({ ...k, status: "retired" as const }))
-            : [];
-        yield* io("vault write", () => store.putKeys([...others, sealed]));
-        return info(sealed);
-      }),
+      withKeyLock(
+        Effect.gen(function* () {
+          yield* checkActive();
+          const others =
+            status === "active"
+              ? (yield* io("vault read", () => store.listKeys()))
+                  .filter((k) => k.organizationId === organizationId && k.status !== "retired")
+                  .map((k) => ({ ...k, status: "retired" as const }))
+              : [];
+          yield* checkActive();
+          const seed = crypto.randomBytes(ML_DSA_87.seedLength);
+          let sealed: SealedVaultKey;
+          try {
+            sealed = seal(organizationId, seed, status);
+          } finally {
+            seed.fill(0);
+          }
+          yield* io("vault write", () => store.putKeys([...others, sealed]));
+          return info(sealed);
+        }),
+      ),
     bind: (from, keyId, to) =>
-      Effect.gen(function* () {
-        const source = yield* find(from, keyId);
-        const seed = yield* Effect.try({ try: () => open(source), catch: (e) => e as KeyVaultError });
-        const sealed = { ...seal(to, seed, "active"), createdAt: source.createdAt };
-        seed.fill(0);
-        const others = (yield* io("vault read", () => store.listKeys()))
-          .filter((k) => k.organizationId === to && k.status !== "retired")
-          .map((k) => ({ ...k, status: "retired" as const }));
-        yield* io("vault write", () => store.putKeys([...others, sealed], [{ organizationId: from, keyId }]));
-        return info(sealed);
-      }),
+      withKeyLock(
+        Effect.gen(function* () {
+          yield* checkActive();
+          const all = yield* io("vault read", () => store.listKeys());
+          yield* checkActive();
+          const source = all.find((x) => x.organizationId === from && x.keyId === keyId);
+          if (!source) return yield* fail("unknown-key", `No vault key ${keyId} for ${from}`);
+          const seed = yield* Effect.try({ try: () => open(source), catch: (e) => e as KeyVaultError });
+          let sealed: SealedVaultKey;
+          try {
+            sealed = { ...seal(to, seed, "active"), createdAt: source.createdAt };
+          } finally {
+            seed.fill(0);
+          }
+          const others = all
+            .filter((k) => k.organizationId === to && k.status !== "retired")
+            .map((k) => ({ ...k, status: "retired" as const }));
+          yield* io("vault write", () => store.putKeys([...others, sealed], [{ organizationId: from, keyId }]));
+          return info(sealed);
+        }),
+      ),
     activate: (organizationId, keyId) =>
-      Effect.gen(function* () {
-        const target = yield* find(organizationId, keyId);
-        const all = yield* io("vault read", () => store.listKeys());
-        const changed = all
-          .filter((k) => k.organizationId === organizationId && k.keyId !== keyId && k.status !== "retired")
-          .map((k) => ({ ...k, status: "retired" as const }));
-        yield* io("vault write", () => store.putKeys([...changed, { ...target, status: "active" }]));
-      }),
+      withKeyLock(
+        Effect.gen(function* () {
+          yield* checkActive();
+          const all = yield* io("vault read", () => store.listKeys());
+          yield* checkActive();
+          const target = all.find((x) => x.organizationId === organizationId && x.keyId === keyId);
+          if (!target) return yield* fail("unknown-key", `No vault key ${keyId} for ${organizationId}`);
+          const changed = all
+            .filter((k) => k.organizationId === organizationId && k.keyId !== keyId && k.status !== "retired")
+            .map((k) => ({ ...k, status: "retired" as const }));
+          yield* io("vault write", () => store.putKeys([...changed, { ...target, status: "active" }]));
+        }),
+      ),
     sign: (organizationId, keyId, body) =>
       Effect.gen(function* () {
+        yield* checkActive();
         const k = yield* find(organizationId, keyId);
+        yield* checkActive();
         if (k.status === "retired" && !RETIRED_KEY_TYPES.includes(body.type)) {
           return yield* fail("not-allowed", `A retired key never signs a ${body.type} (ADR-0010 §4)`);
         }
@@ -187,9 +236,14 @@ export function makeKeyVault(
           seed.fill(0);
         }
       }),
-    keys: io("vault read", () => store.listKeys()).pipe(Effect.map((all) => all.map(info))),
+    keys: checkActive().pipe(
+      Effect.flatMap(() => io("vault read", () => store.listKeys())),
+      Effect.tap(() => checkActive()),
+      Effect.map((all) => all.map(info)),
+    ),
     setRecovery: (material) =>
       Effect.gen(function* () {
+        yield* checkActive();
         if (material === null) {
           yield* io("vault write", () => store.putRecovery(null));
           return;
@@ -205,7 +259,9 @@ export function makeKeyVault(
         yield* io("vault write", () => store.putRecovery(sealed));
       }),
     recovery: Effect.gen(function* () {
+      yield* checkActive();
       const r = yield* io("vault read", () => store.getRecovery());
+      yield* checkActive();
       if (!r) return null;
       const psk = yield* Effect.try({
         try: () => crypto.aeadDecrypt(key, r.nonce, r.sealedPsk, RECOVERY_PSK_AAD),
@@ -214,7 +270,9 @@ export function makeKeyVault(
       return { publicKey: r.publicKey, salt: r.salt, psk, createdAt: r.createdAt } satisfies RecoveryMaterial;
     }),
     exportSeeds: Effect.gen(function* () {
+      yield* checkActive();
       const all = yield* io("vault read", () => store.listKeys());
+      yield* checkActive();
       return yield* Effect.try({
         try: () =>
           all
@@ -231,19 +289,28 @@ export function makeKeyVault(
       });
     }),
     importSeed: (exported) =>
-      Effect.gen(function* () {
-        const seed = yield* Effect.try({
-          try: () => base64urlDecode(exported.seed),
-          catch: () => fail("corrupt", "A restored seed is not base64url"),
-        });
-        if (seed.length !== ML_DSA_87.seedLength) return yield* fail("corrupt", "A restored seed is not 32 bytes");
-        const sealed = seal(exported.organizationId, seed, "retired");
-        seed.fill(0);
-        if (sealed.keyId !== exported.keyId) return yield* fail("corrupt", "A restored seed does not match its key ID");
-        yield* io("vault write", () => store.putKeys([sealed]));
-        return info(sealed);
-      }),
+      withKeyLock(
+        Effect.gen(function* () {
+          yield* checkActive();
+          const seed = yield* Effect.try({
+            try: () => base64urlDecode(exported.seed),
+            catch: () => fail("corrupt", "A restored seed is not base64url"),
+          });
+          if (seed.length !== ML_DSA_87.seedLength) return yield* fail("corrupt", "A restored seed is not 32 bytes");
+          let sealed: SealedVaultKey;
+          try {
+            sealed = seal(exported.organizationId, seed, "retired");
+          } finally {
+            seed.fill(0);
+          }
+          if (sealed.keyId !== exported.keyId)
+            return yield* fail("corrupt", "A restored seed does not match its key ID");
+          yield* io("vault write", () => store.putKeys([sealed]));
+          return info(sealed);
+        }),
+      ),
     wipe: () => {
+      disposed = true;
       key.fill(0);
     },
   };

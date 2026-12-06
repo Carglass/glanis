@@ -8,6 +8,7 @@ import {
   type Typed,
   type VersionId,
 } from "@glanis/domain";
+import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -114,7 +115,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
   it("rejects records outside the grant even when the app sends them", async () => {
     const { wallet, grantId, device, versions } = await sharedPatient();
     const med = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin);
-    const allergyBundle = wallet.snapshot.bindings["org-harbor→org-northside"];
+    const allergyBundle = wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")];
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const bundle: DeliveryBundle = {
       version: med?.version as never,
@@ -135,7 +136,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
     const bundle = {
       version: { ...latex?.version, content: { title: "No known allergies" } },
       sourceLink: harborConn?.linkStatement,
-      binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+      binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
       labelAssertions: [],
       restrictions: [],
     } as DeliveryBundle;
@@ -502,7 +503,7 @@ describe("review fixes", () => {
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const base = {
       sourceLink: harborConn?.linkStatement,
-      binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+      binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
       restrictions: [],
     };
     // The assertion about the peanut record rides on the latex bundle.
@@ -549,7 +550,7 @@ describe("review fixes, round 2", () => {
           {
             version: peanut?.version,
             sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
             labelAssertions: [disguised, covered],
             restrictions: [],
           } as DeliveryBundle,
@@ -727,7 +728,7 @@ describe("council review fixes", () => {
           {
             version: latex?.version,
             sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
             labelAssertions: [label],
             restrictions: [],
           } as DeliveryBundle,
@@ -746,7 +747,7 @@ describe("council review fixes", () => {
           {
             version: latex?.version,
             sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
             labelAssertions: [],
             restrictions: [],
           } as DeliveryBundle,

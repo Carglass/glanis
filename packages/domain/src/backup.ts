@@ -147,16 +147,40 @@ export function parseContainerHeader(bytes: Uint8Array, expectedFormat: Containe
   return value as unknown as ContainerHeader;
 }
 
-export interface ContainerWriterOptions {
+export type ContainerWriterOptions = {
   readonly format: ContainerFormat;
   /** The recovery salt (16 bytes) the reader needs for Argon2id. */
   readonly salt: Uint8Array;
-  /** `rpk`, the recovery ML-KEM-1024 public key. */
-  readonly recoveryPublicKey: Uint8Array;
   readonly psk: Uint8Array;
   readonly createdAt: string;
-  /** Test vectors only: a fixed encapsulation. Normal use encapsulates afresh, so every container has its own key. */
-  readonly encapsulation?: { readonly ciphertext: Uint8Array; readonly sharedSecret: Uint8Array };
+} & (
+  | {
+      /** `rpk`, the recovery ML-KEM-1024 public key. */
+      readonly recoveryPublicKey: Uint8Array;
+      readonly encapsulation?: undefined;
+    }
+  | {
+      readonly recoveryPublicKey?: Uint8Array;
+      /** Test vectors only: a fixed encapsulation. Normal use encapsulates afresh, so every container has its own key. */
+      readonly encapsulation: { readonly ciphertext: Uint8Array; readonly sharedSecret: Uint8Array };
+    }
+);
+
+/** Concatenates byte arrays without spreading them into call arguments (safe for millions of tiny slices). */
+function joinBytes(parts: readonly Uint8Array[], totalLength?: number): Uint8Array {
+  let len = totalLength;
+  if (len === undefined) {
+    len = 0;
+    for (let i = 0; i < parts.length; i++) len += (parts[i] as Uint8Array).length;
+  }
+  const out = new Uint8Array(len);
+  let offset = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as Uint8Array;
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
 }
 
 /**
@@ -206,8 +230,10 @@ export class ContainerWriter {
       // A full chunk is only sealed once more data follows it: the last chunk must carry the final flag.
       if (this.pendingLength === BACKUP_CHUNK_SIZE) out.push(this.seal(false));
       const take = Math.min(BACKUP_CHUNK_SIZE - this.pendingLength, data.length - offset);
-      // A copy: the caller may reuse its buffer before the chunk is sealed.
-      this.pending.push(data.slice(offset, offset + take));
+      // Copy into writer-owned storage: Node Buffer.slice() returns a view, so callers reusing a buffer could mutate pending bytes.
+      const copy = new Uint8Array(take);
+      copy.set(data.subarray(offset, offset + take));
+      this.pending.push(copy);
       this.pendingLength += take;
       offset += take;
     }
@@ -224,7 +250,7 @@ export class ContainerWriter {
 
   private seal(final: boolean): Uint8Array {
     if (!final && this.pendingLength !== BACKUP_CHUNK_SIZE) fail("chunk-size-invalid", "Non-final chunks are 1 MiB");
-    const plaintext = concatBytes(...this.pending);
+    const plaintext = joinBytes(this.pending, this.pendingLength);
     this.pending = [];
     this.pendingLength = 0;
     const i = this.index++;
@@ -255,6 +281,8 @@ export type ReaderEvent =
  */
 export class ContainerReader {
   private buffer: Uint8Array[] = [];
+  private headChunk = 0;
+  private headOffset = 0;
   private buffered = 0;
   private header: ContainerHeader | undefined;
   private headerHash: Uint8Array | undefined;
@@ -351,17 +379,49 @@ export class ContainerReader {
 
   private peek(n: number): Uint8Array | null {
     if (this.buffered < n) return null;
-    if (this.buffer.length > 1) {
-      this.buffer = [concatBytes(...this.buffer)];
+    if (n === 0) return new Uint8Array(0);
+    const first = this.buffer[this.headChunk] as Uint8Array;
+    if (first.length - this.headOffset >= n) {
+      return first.subarray(this.headOffset, this.headOffset + n);
     }
-    return (this.buffer[0] as Uint8Array).subarray(0, n);
+    const out = new Uint8Array(n);
+    let copied = 0;
+    let idx = this.headChunk;
+    let off = this.headOffset;
+    while (copied < n) {
+      const chunk = this.buffer[idx] as Uint8Array;
+      const take = Math.min(n - copied, chunk.length - off);
+      out.set(chunk.subarray(off, off + take), copied);
+      copied += take;
+      idx++;
+      off = 0;
+    }
+    return out;
   }
 
   private take(n: number): void {
-    const head = this.buffer[0] as Uint8Array;
-    const rest = head.subarray(n);
-    this.buffer = rest.length > 0 ? [rest] : [];
+    let remaining = n;
+    while (remaining > 0) {
+      const chunk = this.buffer[this.headChunk] as Uint8Array;
+      const avail = chunk.length - this.headOffset;
+      if (remaining < avail) {
+        this.headOffset += remaining;
+        remaining = 0;
+      } else {
+        remaining -= avail;
+        this.headChunk++;
+        this.headOffset = 0;
+      }
+    }
     this.buffered -= n;
+    if (this.headChunk >= this.buffer.length) {
+      this.buffer = [];
+      this.headChunk = 0;
+      this.headOffset = 0;
+    } else if (this.headChunk > 1024 && this.headChunk * 2 >= this.buffer.length) {
+      this.buffer = this.buffer.slice(this.headChunk);
+      this.headChunk = 0;
+    }
   }
 }
 
@@ -389,7 +449,7 @@ export async function openContainer(
   const parts: Uint8Array[] = [];
   for (let e = reader.next(); e !== null; e = reader.next()) if (e.kind === "chunk") parts.push(e.plaintext);
   reader.end();
-  return { header: first.header, plaintext: concatBytes(...parts) };
+  return { header: first.header, plaintext: joinBytes(parts) };
 }
 
 /** `openContainer` with keys already at hand: synchronous, for the conformance runner. */
@@ -407,5 +467,5 @@ export function openContainerSync(
   const parts: Uint8Array[] = [];
   for (let e = reader.next(); e !== null; e = reader.next()) if (e.kind === "chunk") parts.push(e.plaintext);
   reader.end();
-  return { header: first.header, plaintext: concatBytes(...parts) };
+  return { header: first.header, plaintext: joinBytes(parts) };
 }

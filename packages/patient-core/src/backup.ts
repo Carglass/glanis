@@ -26,13 +26,13 @@ import {
   utf8Encode,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { rowsOf, WALLET_TABLES, type WalletChange, type WalletTable } from "./rows";
+import { MAX_ATTACHMENT_BYTES } from "./attachments";
+import { rowsOf, validateWalletRow, WALLET_TABLES, type WalletChange, type WalletTable } from "./rows";
 import type { ExportedSeed, KeyVaultShape, RecoveryMaterial } from "./services";
 import type { Connection, StoredAttachment, WalletMeta } from "./state";
 import type { PatientWallet, WalletServices } from "./wallet";
 
 const MAX_FRAME_META_BYTES = 16 * 1024 * 1024;
-const MAX_ATTACHMENT_BYTES = 128 * 1024 * 1024;
 const STREAM_SLICE_BYTES = 256 * 1024;
 const ROW_COMMIT_BATCH = 100;
 
@@ -189,22 +189,36 @@ export async function commitPreparedRecovery(
   options: Pick<SetupRecoveryOptions, "stageEnvelope" | "commitEnvelope" | "discardEnvelope"> = {},
 ): Promise<SetupRecoveryResult> {
   let previous: RecoveryMaterial | null = null;
+  let vaultCommitted = false;
   try {
     previous = await run(vault.recovery);
     if (options.stageEnvelope) await options.stageEnvelope(prepared.envelope);
     await run(vault.setRecovery(prepared.material));
+    vaultCommitted = true;
     if (options.commitEnvelope) {
       try {
         await options.commitEnvelope();
       } catch (e) {
-        await run(vault.setRecovery(previous)).catch(() => undefined);
-        await options.discardEnvelope?.().catch(() => undefined);
+        let rolledBack = false;
+        try {
+          await run(vault.setRecovery(previous));
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+        // Only remove the staged candidate envelope after confirming the previous vault row
+        // was restored; otherwise keep candidates so recovery can match the durable vault row.
+        if (rolledBack) {
+          await options.discardEnvelope?.().catch(() => undefined);
+        }
         throw e;
       }
     }
     return { recoveryCode: prepared.recoveryCode, envelope: prepared.envelope, createdAt: prepared.createdAt };
   } catch (e) {
-    await options.discardEnvelope?.().catch(() => undefined);
+    if (!vaultCommitted) {
+      await options.discardEnvelope?.().catch(() => undefined);
+    }
     throw e;
   } finally {
     prepared.wipe();
@@ -236,7 +250,9 @@ export async function rotateRecoveryCode(
   options: SetupRecoveryOptions = {},
 ): Promise<SetupRecoveryResult> {
   const result = await setupRecoveryCode(wallet.internals.services.vault, dmk, options);
-  await wallet.updateMeta({ recoveryCodeChangedAt: result.createdAt });
+  // The new recovery code and envelope are already committed; a metadata timestamp failure
+  // must never suppress returning the code to the caller.
+  await wallet.updateMeta({ recoveryCodeChangedAt: result.createdAt }).catch(() => undefined);
   return result;
 }
 
@@ -325,6 +341,14 @@ export async function exportBackup(
     const seeds = await run(services.vault.exportSeeds);
     const logicalRows = rowsOf(state).filter((r) => r.table !== "attachments");
     const attachments = Object.values(state.attachments);
+    for (const att of attachments) {
+      if (att.size > MAX_ATTACHMENT_BYTES) {
+        throw new BackupError({
+          reason: "chunk-too-large",
+          message: `Attachment ${att.id} (${att.size} bytes) exceeds the ${MAX_ATTACHMENT_BYTES}-byte backup limit`,
+        });
+      }
+    }
 
     const writer = new ContainerWriter(crypto, {
       format: BACKUP_FORMAT,
@@ -373,6 +397,12 @@ export async function exportBackup(
 
     for (const att of attachments) {
       const plaintext = await run(services.attachments.get(att.id, base64urlDecode(att.key)));
+      if (plaintext.length > MAX_ATTACHMENT_BYTES) {
+        throw new BackupError({
+          reason: "chunk-too-large",
+          message: `Attachment ${att.id} (${plaintext.length} bytes) exceeds the ${MAX_ATTACHMENT_BYTES}-byte backup limit`,
+        });
+      }
       await emitFrame({
         kind: "attachment",
         id: att.id,
@@ -449,6 +479,8 @@ export interface RestoreBackupOptions {
 
 class StreamBuffer {
   private chunks: Uint8Array[] = [];
+  private headChunk = 0;
+  private headOffset = 0;
   private total = 0;
 
   get length(): number {
@@ -463,18 +495,53 @@ class StreamBuffer {
 
   peek(n: number): Uint8Array | null {
     if (this.total < n) return null;
-    if (this.chunks.length > 1) this.chunks = [concatBytes(...this.chunks)];
-    return (this.chunks[0] as Uint8Array).subarray(0, n);
+    if (n === 0) return new Uint8Array(0);
+    const first = this.chunks[this.headChunk] as Uint8Array;
+    if (first.length - this.headOffset >= n) {
+      return first.subarray(this.headOffset, this.headOffset + n);
+    }
+    const out = new Uint8Array(n);
+    let copied = 0;
+    let idx = this.headChunk;
+    let off = this.headOffset;
+    while (copied < n) {
+      const chunk = this.chunks[idx] as Uint8Array;
+      const take = Math.min(n - copied, chunk.length - off);
+      out.set(chunk.subarray(off, off + take), copied);
+      copied += take;
+      idx++;
+      off = 0;
+    }
+    return out;
   }
 
   take(n: number): Uint8Array {
+    if (n === 0) return new Uint8Array(0);
     const view = this.peek(n);
     if (!view) throw new Error("StreamBuffer underflow");
     const out = view.slice();
-    const head = this.chunks[0] as Uint8Array;
-    const rest = head.subarray(n);
-    this.chunks = rest.length > 0 ? [rest] : [];
+    let remaining = n;
+    while (remaining > 0) {
+      const chunk = this.chunks[this.headChunk] as Uint8Array;
+      const avail = chunk.length - this.headOffset;
+      if (remaining < avail) {
+        this.headOffset += remaining;
+        remaining = 0;
+      } else {
+        remaining -= avail;
+        this.headChunk++;
+        this.headOffset = 0;
+      }
+    }
     this.total -= n;
+    if (this.headChunk >= this.chunks.length) {
+      this.chunks = [];
+      this.headChunk = 0;
+      this.headOffset = 0;
+    } else if (this.headChunk > 1024 && this.headChunk * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.headChunk);
+      this.headChunk = 0;
+    }
     return out;
   }
 }
@@ -586,14 +653,20 @@ export async function restoreBackup(
           throw corrupt("Invalid backup row key or value");
         }
         const table = frame.table as WalletTable;
-        let value = frame.value;
+        let validated: { readonly key: string; readonly value: unknown };
+        try {
+          validated = validateWalletRow(table, frame.key, frame.value);
+        } catch (e) {
+          throw corrupt(`Invalid backup row ${table}[${frame.key}]: ${e instanceof Error ? e.message : e}`);
+        }
+        let value = validated.value;
         if (table === "connections") {
           value = sanitizeConnectionForBackup(value as Connection);
         } else if (table === "meta") {
           restoredMeta = { ...restoredMeta, ...(value as WalletMeta), restoredAt };
           value = restoredMeta;
         }
-        pendingRows.push({ table, key: frame.key, value });
+        pendingRows.push({ table, key: validated.key, value });
         rowCount++;
         if (pendingRows.length >= ROW_COMMIT_BATCH) await flushRows();
         return;

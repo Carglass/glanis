@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeAttachmentStore, memoryBlobStore } from "./attachments";
 import type { StagedWalletArea, StagedWalletTarget } from "./backup";
-import type { WalletRow, WalletTable } from "./rows";
+import { assertWalletChangeIdentity, type WalletRow, type WalletTable } from "./rows";
 import {
   AttachmentStore,
   type AttachmentStoreShape,
@@ -46,8 +46,21 @@ export function makeMemoryWalletRepo(): MemoryWalletRepo {
       Effect.suspend(() => {
         if (changes.length === 0) return Effect.void;
         if (closed) return Effect.fail(closedError());
-        // Serialized first, so a value that cannot be stored fails the whole commit and changes nothing.
-        const serialized = changes.map((c) => ({ ...c, json: c.value === null ? null : JSON.stringify(c.value) }));
+        // Validate identities and serialize first, so an invalid change fails the whole commit and changes nothing.
+        let serialized: { table: WalletTable; key: string; json: string | null }[];
+        try {
+          serialized = changes.map((c) => {
+            assertWalletChangeIdentity(c);
+            return { table: c.table, key: c.key, json: c.value === null ? null : JSON.stringify(c.value) };
+          });
+        } catch (e) {
+          return Effect.fail(
+            new WalletStorageError({
+              reason: "io",
+              message: `Memory commit failed: ${e instanceof Error ? e.message : e}`,
+            }),
+          );
+        }
         stats.commits++;
         for (const c of serialized) {
           stats.writes++;

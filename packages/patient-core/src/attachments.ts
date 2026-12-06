@@ -28,6 +28,14 @@ export function memoryBlobStore(): BlobStore & { readonly files: Map<string, Uin
 
 const VALID_ATTACHMENT_ID = /^[0-9a-f]{32}$/;
 
+/** Maximum attachment size accepted by admission, backup export, and backup restore (128 MiB). */
+export const MAX_ATTACHMENT_BYTES = 128 * 1024 * 1024;
+
+const requireValidId = (id: string): Effect.Effect<void, AttachmentError> =>
+  VALID_ATTACHMENT_ID.test(id)
+    ? Effect.void
+    : Effect.fail(new AttachmentError({ reason: "io", message: `Invalid attachment id: ${id}` }));
+
 /**
  * Encrypted attachments (ADR-0010 §2): each file gets a fresh random AES-256-GCM key and nonce;
  * the file is `nonce ‖ ciphertext ‖ tag`, authenticated with its own ID. The key goes back to the
@@ -43,8 +51,12 @@ export function makeAttachmentStore(blobs: BlobStore, crypto: CryptoShape): Atta
     put: (bytes, requestedId) =>
       Effect.gen(function* () {
         const id = requestedId ?? bytesToHex(crypto.randomBytes(16));
-        if (!VALID_ATTACHMENT_ID.test(id)) {
-          return yield* new AttachmentError({ reason: "io", message: `Invalid attachment id: ${id}` });
+        yield* requireValidId(id);
+        if (bytes.length > MAX_ATTACHMENT_BYTES) {
+          return yield* new AttachmentError({
+            reason: "io",
+            message: `Attachment exceeds maximum size of ${MAX_ATTACHMENT_BYTES} bytes`,
+          });
         }
         const key = crypto.randomBytes(AES_256_GCM.keyLength);
         const nonce = crypto.randomBytes(AES_256_GCM.nonceLength);
@@ -54,6 +66,7 @@ export function makeAttachmentStore(blobs: BlobStore, crypto: CryptoShape): Atta
       }),
     get: (id, key) =>
       Effect.gen(function* () {
+        yield* requireValidId(id);
         const file = yield* io("attachment read", () => blobs.read(id));
         if (!file) return yield* new AttachmentError({ reason: "not-found", message: `No attachment ${id}` });
         return yield* Effect.try({
@@ -67,6 +80,10 @@ export function makeAttachmentStore(blobs: BlobStore, crypto: CryptoShape): Atta
           catch: () => new AttachmentError({ reason: "corrupt", message: `Attachment ${id} does not authenticate` }),
         });
       }),
-    remove: (id) => io("attachment remove", () => blobs.remove(id)),
+    remove: (id) =>
+      Effect.gen(function* () {
+        yield* requireValidId(id);
+        yield* io("attachment remove", () => blobs.remove(id));
+      }),
   };
 }

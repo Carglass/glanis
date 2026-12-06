@@ -9,6 +9,7 @@ import { bytesToHex, concatBytes, hexToBytes, utf8Decode, utf8Encode } from "../
 import { followOrgKeyChain, OrgKeyChainError, type OrgKeyRotation } from "../src/identity";
 import type { OrganizationId, PublicKey } from "../src/primitives";
 import {
+  ARGON2ID_V1,
   type Argon2idParams,
   deriveDeviceKeys,
   formatRecoveryCode,
@@ -136,12 +137,17 @@ export function runBackupVectors(crypto: CryptoShape, v: BackupVectors, check: C
 
   // ── Argon2id and key derivations ──
   for (const c of v.argon2id) {
-    check("argon2id", c.name, () =>
-      eq(
+    check("argon2id", c.name, () => {
+      if (c.name.startsWith("v1 ")) {
+        const expected = `${ARGON2ID_V1.t}/${ARGON2ID_V1.m}/${ARGON2ID_V1.p}/${ARGON2ID_V1.length}`;
+        const actual = `${c.t}/${c.m}/${c.p}/${c.length}`;
+        if (actual !== expected) return `v1 fixture parameters ${actual} diverge from ARGON2ID_V1 ${expected}`;
+      }
+      return eq(
         bytesToHex(argon2id(hexToBytes(c.password), hexToBytes(c.salt), { t: c.t, m: c.m, p: c.p, length: c.length })),
         c.output,
-      ),
-    );
+      );
+    });
   }
   for (const c of v.recoveryKeys) {
     check("recovery-keys", c.name, () => {
@@ -170,7 +176,6 @@ export function runBackupVectors(crypto: CryptoShape, v: BackupVectors, check: C
   check("backup", "the recorded encapsulation decapsulates under the recovery key", () =>
     eq(bytesToHex(crypto.decapsulate(keys.kemSeed, encapsulation.ciphertext)), cv.encapsulation.sharedSecret),
   );
-  const rpk = crypto.generateKemKeyPair(keys.kemSeed).publicKey;
   const built = new Map<string, Uint8Array>();
   for (const c of cv.valid) {
     check("backup", `${c.name}: written byte for byte`, () => {
@@ -178,7 +183,6 @@ export function runBackupVectors(crypto: CryptoShape, v: BackupVectors, check: C
       const writer = new ContainerWriter(crypto, {
         format: c.format as ContainerFormat,
         salt: hexToBytes(cv.salt),
-        recoveryPublicKey: rpk,
         psk: keys.psk,
         createdAt: cv.createdAt,
         encapsulation,

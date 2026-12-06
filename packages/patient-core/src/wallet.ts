@@ -43,7 +43,6 @@ import {
   type Signed,
   TAXONOMY_VERSION,
   type Typed,
-  trustedOrgKeys,
   utf8Encode,
   type VerifiedEvaluationContext,
   verifyLinkStatement,
@@ -52,12 +51,22 @@ import {
   withheldWarnings,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { bindingKey, bucket, compositeKey, rowValue, stateFromRows, type WalletChange, type WalletTable } from "./rows";
+import {
+  bindingKey,
+  bucket,
+  checkpointKey,
+  compositeKey,
+  rowValue,
+  stateFromRows,
+  type WalletChange,
+  type WalletTable,
+} from "./rows";
 import {
   AttachmentStore,
   type AttachmentStoreShape,
   KeyVault,
   type KeyVaultShape,
+  type VaultKeyInfo,
   WalletRepo,
   type WalletRepoShape,
   WalletStorageError,
@@ -168,6 +177,17 @@ export class PatientWallet {
   private readonly latestCheckpoint = new Map<string, Signed<AuditCheckpoint>>();
   private readonly polledAt = new Map<string, string>();
   private readonly orgKeysCheckedAt = new Map<string, number>();
+  private readonly manifestLastIssuedMs = new Map<string, number>();
+  private readonly requestLocks = new Map<string, Promise<void>>();
+  /** Remembered in-flight re-link payload so retrying the same code recovers a committed transfer after a dropped response. */
+  private readonly pendingRelinks = new Map<
+    string,
+    {
+      readonly ticket: RelinkTicket;
+      readonly fresh: VaultKeyInfo;
+      readonly rotation: Signed<PatientKeyRotation>;
+    }
+  >();
   private readonly aborter = new AbortController();
   private closed = false;
 
@@ -372,40 +392,66 @@ export class PatientWallet {
   async relink(nodeUrl: string, code: string): Promise<Connection> {
     this.assertOpen();
     const normalized = normalizeCode(code);
-    const ticket = await this.redeemRelinkCode(nodeUrl, normalized);
-    const org = ticket.organization;
-    const existing = this.state.connections[org.id];
-    if (existing && existing.subject !== ticket.subject) {
-      throw new Error(`This code is for another patient record at ${org.name}`);
-    }
-    // A known organization must still be the one this wallet pinned, through its key chain.
-    if (existing) {
-      await this.refreshOrgKeys(existing, true);
-      if (!this.trustedKeys(org.id).includes(org.publicKey)) {
-        throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
-      }
-    }
+    const attemptKey = `${nodeUrl}\u0000${normalized}`;
+    let ticket: RelinkTicket;
+    let rotation: Signed<PatientKeyRotation>;
+    let fresh: VaultKeyInfo;
     const vault = this.services.vault;
     const keys = await run(vault.keys);
-    const pending = keys.find((k) => k.organizationId === org.id && k.status === "pending");
-    const fresh = pending ?? (await run(vault.generate(org.id, "pending")));
-    const body: PatientKeyRotation = {
-      type: "patient-key-rotation",
-      organizationId: org.id,
-      subject: ticket.subject,
-      linkGeneration: ticket.linkGeneration,
-      oldKeyId: ticket.oldKeyId,
-      newPublicKey: fresh.publicKey,
-      issuedAt: this.now(),
-    };
-    const signatures = [await run(vault.sign(org.id, fresh.keyId, body))];
-    // Historical evidence only: never required, never a substitute for proofing.
-    if (keys.some((k) => k.organizationId === org.id && k.keyId === ticket.oldKeyId)) {
-      signatures.push(await run(vault.sign(org.id, ticket.oldKeyId, body)));
+
+    const prior = this.pendingRelinks.get(attemptKey);
+    try {
+      ticket = await this.redeemRelinkCode(nodeUrl, normalized);
+      const org = ticket.organization;
+      const existing = this.state.connections[org.id];
+      if (existing && existing.subject !== ticket.subject) {
+        throw new Error(`This code is for another patient record at ${org.name}`);
+      }
+      // A known organization must still be the one this wallet pinned, through its key chain.
+      // Query the replacement nodeUrl so an unreachable old endpoint does not block re-linking.
+      if (existing) {
+        await this.refreshOrgKeys(existing, true, nodeUrl);
+        if (!this.trustedKeys(org.id).includes(org.publicKey)) {
+          throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
+        }
+      }
+      // Skip any pending key that matches ticket.oldKeyId: Core already installed it on an earlier
+      // attempt whose response was lost, so a new re-link code needs a fresh key.
+      const pending = keys.find(
+        (k) => k.organizationId === org.id && k.status === "pending" && k.keyId !== ticket.oldKeyId,
+      );
+      fresh = pending ?? (await run(vault.generate(org.id, "pending")));
+      const body: PatientKeyRotation = {
+        type: "patient-key-rotation",
+        organizationId: org.id,
+        subject: ticket.subject,
+        linkGeneration: ticket.linkGeneration,
+        oldKeyId: ticket.oldKeyId,
+        newPublicKey: fresh.publicKey,
+        issuedAt: this.now(),
+      };
+      const signatures = [await run(vault.sign(org.id, fresh.keyId, body))];
+      // Historical evidence only: never required, never a substitute for proofing.
+      if (keys.some((k) => k.organizationId === org.id && k.keyId === ticket.oldKeyId)) {
+        signatures.push(await run(vault.sign(org.id, ticket.oldKeyId, body)));
+      }
+      rotation = { body, signatures };
+      this.pendingRelinks.set(attemptKey, { ticket, fresh, rotation });
+    } catch (e) {
+      // If redeem failed because a previous POST /relinks committed on the server before the
+      // connection dropped, retry POST /relinks with the saved rotation proving possession of K'_O.
+      if (!prior) throw e;
+      ticket = prior.ticket;
+      fresh = prior.fresh;
+      rotation = prior.rotation;
     }
+
+    const org = ticket.organization;
+    const existing = this.state.connections[org.id];
     const res = await this.client(nodeUrl).public.relink({
-      payload: { code: normalized, rotation: { body, signatures } },
+      payload: { code: normalized, rotation },
     });
+    this.pendingRelinks.delete(attemptKey);
     if (res.organization.id !== org.id || res.subject !== ticket.subject) {
       throw new Error("The organization answered for another link");
     }
@@ -443,7 +489,8 @@ export class PatientWallet {
     }
     // Reconcile the organization's authoritative consent state BEFORE adopting K'_O, so grants
     // accepted before a device loss or after a stale backup are visible, revocable, and never undone.
-    this.reconcileRelinkConsent(conn, res);
+    const currentVaultKeys = await run(vault.keys);
+    this.reconcileRelinkConsent(conn, res, currentVaultKeys);
     await this.adoptNewKey(conn);
     await this.flush();
     try {
@@ -457,20 +504,47 @@ export class PatientWallet {
   /**
    * Reconciles grants and access requests returned atomically by `POST /relinks` so a new device
    * without a backup (or with a stale backup) sees every accepted grant and can revoke or replace
-   * it under `K'_O` (ADR-0010 §4).
+   * it under `K'_O` (ADR-0010 §4). Every grant and revocation is signature-checked against verified
+   * patient keys (local vault history and organization-signed historical link statements) before
+   * being stored or treated as verified.
    */
-  private reconcileRelinkConsent(conn: Connection, res: RelinkResult): void {
+  private reconcileRelinkConsent(conn: Connection, res: RelinkResult, vaultKeys: readonly VaultKeyInfo[]): void {
+    const trustedOrg = this.trustedKeys(conn.organizationId);
+    const verifiedPatientKeys = new Set<PublicKey>([conn.publicKey]);
+    for (const k of vaultKeys) {
+      if (k.organizationId === conn.organizationId) verifiedPatientKeys.add(k.publicKey);
+    }
+    for (const ls of res.patientKeyHistory ?? []) {
+      const ok = trustedOrg.some((orgKey) =>
+        verifyLinkStatement(this.crypto, ls, orgKey, {
+          organizationId: conn.organizationId,
+          subject: conn.subject,
+        }),
+      );
+      if (ok) verifiedPatientKeys.add(ls.body.patientKey);
+    }
+    const signedByPatient = (signed: Signed<Typed>): boolean => {
+      for (const pk of verifiedPatientKeys) {
+        if (isSignedBy(this.crypto, signed, pk)) return true;
+      }
+      return false;
+    };
+
     const grantByRequest = new Map<string, string>();
     for (const rg of res.grants) {
       const g = rg.grant;
       if (g.body.grantee.organizationId !== conn.organizationId || g.body.patientRef !== conn.subject) continue;
+      if (!signedByPatient(g)) continue;
+      const verifiedRevocation = rg.revocation && signedByPatient(rg.revocation) ? rg.revocation : null;
       if (g.body.sourceRequestId) grantByRequest.set(g.body.sourceRequestId, g.body.id);
       const local = this.state.grants[g.body.id];
       this.state.grants[g.body.id] = {
         grant: g,
         appliedAt: rg.appliedAt,
-        revocation: rg.revocation ?? local?.revocation ?? null,
-        revocationAppliedAt: rg.revocationAppliedAt ?? local?.revocationAppliedAt ?? null,
+        revocation: verifiedRevocation ?? local?.revocation ?? null,
+        revocationAppliedAt: verifiedRevocation
+          ? (rg.revocationAppliedAt ?? local?.revocationAppliedAt ?? null)
+          : (local?.revocationAppliedAt ?? null),
         replacedBy: rg.replacedBy ?? local?.replacedBy ?? null,
         delivered: local?.delivered ?? [],
       };
@@ -489,7 +563,9 @@ export class PatientWallet {
         request: r,
         state: keepQueuedDecline ? "declined" : mappedState,
         decidedAt: keepQueuedDecline ? (local?.decidedAt ?? null) : (rr.decidedAt ?? local?.decidedAt ?? null),
-        grantId: grantByRequest.get(r.body.id) ?? local?.grantId ?? null,
+        // Never keep a stale local grantId when the clinic already declined the request, so
+        // adoptNewKey's undoGrant cleanup cannot reopen a declined request.
+        grantId: mappedState === "declined" ? null : (grantByRequest.get(r.body.id) ?? local?.grantId ?? null),
         decline: keepQueuedDecline || mappedState === "declined" ? (local?.decline ?? null) : null,
         declineAppliedAt: keepQueuedDecline
           ? null
@@ -574,11 +650,18 @@ export class PatientWallet {
 
   private trustedKeys(organizationId: string): PublicKey[] {
     const revoked = new Set<string>(this.state.connections[organizationId]?.revokedOrgKeys ?? []);
-    const notRevoked = (pk: PublicKey) => !revoked.has(this.crypto.keyIdOf(pk));
     const chain = this.state.orgKeys[organizationId];
-    if (chain?.length) return trustedOrgKeys(chain).filter(notRevoked);
+    if (chain?.length) {
+      // Stop at the first revoked key so downstream keys are never trusted through a broken chain.
+      const trusted: PublicKey[] = [];
+      for (const k of chain) {
+        if (k.status === "revoked" || revoked.has(k.keyId)) break;
+        trusted.push(k.publicKey);
+      }
+      return trusted;
+    }
     const pinned = this.state.connections[organizationId]?.organizationKey;
-    return pinned && notRevoked(pinned) ? [pinned] : [];
+    return pinned && !revoked.has(this.crypto.keyIdOf(pinned)) ? [pinned] : [];
   }
 
   private signedByOrg(organizationId: string, signed: Signed<Typed>): boolean {
@@ -597,10 +680,10 @@ export class PatientWallet {
   }
 
   /** Re-reads the organization's key directory and follows its rotations from the pinned key. */
-  private async refreshOrgKeys(conn: Connection, force = false): Promise<void> {
+  private async refreshOrgKeys(conn: Connection, force = false, nodeUrl = conn.nodeUrl): Promise<void> {
     const last = this.orgKeysCheckedAt.get(conn.organizationId) ?? 0;
     if (!force && Date.now() - last < ORG_KEYS_REFRESH_MS) return;
-    const directory: OrganizationKeys = await this.client(conn.nodeUrl).public.organizationKeys({
+    const directory: OrganizationKeys = await this.client(nodeUrl).public.organizationKeys({
       params: { organizationId: conn.organizationId },
     });
     this.orgKeysCheckedAt.set(conn.organizationId, Date.now());
@@ -731,13 +814,16 @@ export class PatientWallet {
       const now = this.now();
       this.polledAt.set(conn.organizationId, now);
       if (res.entries.length > 0) {
-        // Keep a checkpoint for every batch that brought news (ADR-0002 §5).
-        const kept = [...(this.state.checkpoints[conn.organizationId] ?? []), res.checkpoint];
+        // Keep every distinct checkpoint that brought news (ADR-0002 §5), deduplicating identical witnesses.
+        const existing = this.state.checkpoints[conn.organizationId] ?? [];
+        const cpKey = checkpointKey(conn.organizationId, res.checkpoint);
+        const already = existing.some((c) => checkpointKey(conn.organizationId, c) === cpKey);
+        const kept = already ? existing : [...existing, res.checkpoint];
         for (const dropped of kept.slice(0, Math.max(0, kept.length - MAX_CHECKPOINTS))) {
-          this.touch("checkpoints", compositeKey(conn.organizationId, dropped.body.seq));
+          this.touch("checkpoints", checkpointKey(conn.organizationId, dropped));
         }
         this.state.checkpoints[conn.organizationId] = kept.slice(-MAX_CHECKPOINTS);
-        this.touch("checkpoints", compositeKey(conn.organizationId, res.checkpoint.body.seq));
+        this.touch("checkpoints", cpKey);
         this.state.cursors[conn.organizationId] = {
           cursor: res.entries.at(-1)?.seq ?? cursor.cursor,
           lastNewsSeq: res.checkpoint.body.seq,
@@ -853,9 +939,17 @@ export class PatientWallet {
       conn.manifest.categories.length === categories.length &&
       conn.manifest.categories.every((c, i) => c === categories[i]);
     if (same && !force) return;
-    // Strictly increasing per organization: the node applies manifests in issue order.
-    const previous = conn.manifest ? Date.parse(conn.manifest.issuedAt) : 0;
-    const issuedAt = new Date(Math.max(Date.parse(this.now()), previous + 1)).toISOString();
+    // Strictly increasing per organization: reserve before awaiting signAs so overlapping
+    // refreshes never share an issuedAt and a stale response cannot acknowledge a newer manifest.
+    const previous = Math.max(
+      conn.manifest ? Date.parse(conn.manifest.issuedAt) : 0,
+      this.manifestLastIssuedMs.get(organizationId) ?? 0,
+    );
+    const issuedMs = Math.max(Date.parse(this.now()), previous + 1);
+    this.manifestLastIssuedMs.set(organizationId, issuedMs);
+    const issuedAt = new Date(issuedMs).toISOString();
+    conn.manifest = { categories, issuedAt, acknowledged: false };
+    this.touch("connections", organizationId);
     const manifest: Signed<DiscoveryManifest> = await this.signAs(conn, {
       type: "discovery-manifest",
       organizationId: conn.organizationId,
@@ -864,39 +958,57 @@ export class PatientWallet {
       categories,
       issuedAt,
     });
-    // Reserve this issue time before sending, so an overlapping refresh can't reuse it.
-    conn.manifest = { categories, issuedAt, acknowledged: false };
-    this.touch("connections", organizationId);
     await this.flush();
     await this.asDevice(conn, () => this.deviceClient(conn).device.putManifest({ payload: { manifest } }));
     // A late response must not mark a newer manifest as acknowledged.
     if (conn.manifest?.issuedAt === issuedAt) {
       conn.manifest.acknowledged = true;
       this.touch("connections", organizationId);
+      await this.flush();
     }
-    await this.flush();
   }
 
   // ── Consent ───────────────────────────────────────────────────────────
 
+  private async withRequestLock<T>(requestId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.requestLocks.get(requestId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const next = prev.then(() => gate);
+    this.requestLocks.set(requestId, next);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.requestLocks.get(requestId) === next) {
+        this.requestLocks.delete(requestId);
+      }
+    }
+  }
+
   /** Approves (fully or partially) a request: signs a grant with K_B and submits it (ADR-0003 §5). */
   async approve(requestId: string, choices: ApprovalChoices): Promise<GrantId> {
-    const stored = this.request(requestId);
-    if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
-    const r = stored.request.body;
-    // An approval can narrow a request, never widen it (§5 "partially approve").
-    if (choices.durationDays > r.requestedDurationDays) {
-      throw new Error(`The clinic asked for ${r.requestedDurationDays} days at most`);
-    }
-    if (r.categories.length > 0 && choices.categories.some((c) => !r.categories.includes(c))) {
-      throw new Error("Only categories the clinic asked for can be shared in answer to this request");
-    }
-    if (choices.includeSensitive.some((l) => !r.sensitivityScopes.includes(l))) {
-      throw new Error("Only sensitive scopes the clinic asked for can be included");
-    }
-    return this.issueGrant(r.organizationId, choices, r.purpose, {
-      sourceRequestId: r.id,
-      clinicianId: choices.requesterOnly ? r.requester.clinicianId : undefined,
+    return this.withRequestLock(requestId, async () => {
+      const stored = this.request(requestId);
+      if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
+      const r = stored.request.body;
+      // An approval can narrow a request, never widen it (§5 "partially approve").
+      if (choices.durationDays > r.requestedDurationDays) {
+        throw new Error(`The clinic asked for ${r.requestedDurationDays} days at most`);
+      }
+      if (r.categories.length > 0 && choices.categories.some((c) => !r.categories.includes(c))) {
+        throw new Error("Only categories the clinic asked for can be shared in answer to this request");
+      }
+      if (choices.includeSensitive.some((l) => !r.sensitivityScopes.includes(l))) {
+        throw new Error("Only sensitive scopes the clinic asked for can be included");
+      }
+      return this.issueGrant(r.organizationId, choices, r.purpose, {
+        sourceRequestId: r.id,
+        clinicianId: choices.requesterOnly ? r.requester.clinicianId : undefined,
+      });
     });
   }
 
@@ -1008,7 +1120,7 @@ export class PatientWallet {
     delete this.state.grants[id];
     this.touchGrant(id);
     const request = g.grant.body.sourceRequestId ? this.state.requests[g.grant.body.sourceRequestId] : undefined;
-    if (request?.grantId === id) {
+    if (request?.grantId === id && request.state === "approved") {
       Object.assign(request, { state: "pending", decidedAt: null, grantId: null });
       this.touch("requests", request.request.body.id);
     }
@@ -1021,29 +1133,31 @@ export class PatientWallet {
   }
 
   async decline(requestId: string): Promise<void> {
-    this.assertOpen();
-    const stored = this.request(requestId);
-    if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
-    const r = stored.request.body;
-    const conn = this.activeConnection(r.organizationId);
-    const decline: Signed<RequestDecline> = await this.signAs(conn, {
-      type: "request-decline",
-      requestId: r.id,
-      organizationId: r.organizationId,
-      patientRef: conn.subject,
-      issuedAt: this.now(),
+    return this.withRequestLock(requestId, async () => {
+      this.assertOpen();
+      const stored = this.request(requestId);
+      if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
+      const r = stored.request.body;
+      const conn = this.activeConnection(r.organizationId);
+      const decline: Signed<RequestDecline> = await this.signAs(conn, {
+        type: "request-decline",
+        requestId: r.id,
+        organizationId: r.organizationId,
+        patientRef: conn.subject,
+        issuedAt: this.now(),
+      });
+      stored.state = "declined";
+      stored.decidedAt = decline.body.issuedAt;
+      stored.decline = decline;
+      this.touch("requests", requestId);
+      await this.flush();
+      try {
+        await this.submitDecline(stored);
+      } catch (e) {
+        if (isRejection(e)) throw e;
+        // Offline: retried on the next sync.
+      }
     });
-    stored.state = "declined";
-    stored.decidedAt = decline.body.issuedAt;
-    stored.decline = decline;
-    this.touch("requests", requestId);
-    await this.flush();
-    try {
-      await this.submitDecline(stored);
-    } catch (e) {
-      if (isRejection(e)) throw e;
-      // Offline: retried on the next sync.
-    }
   }
 
   private async submitDecline(r: StoredRequest): Promise<void> {

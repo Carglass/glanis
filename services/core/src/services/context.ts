@@ -56,6 +56,26 @@ export const orgRead = <A, E, R>(
   );
 
 /**
+ * Runs `effect` inside a `REPEATABLE READ READ ONLY` transaction with the organization's RLS
+ * context set, so multi-statement reads (e.g. key directory + rotations, or stored integrity
+ * verification) observe one consistent database snapshot.
+ */
+export const orgReadSnapshot = <A, E, R>(
+  organizationId: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* setOrgContext(organizationId);
+          return yield* effect;
+        }),
+      )
+      .pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")),
+  );
+
+/**
  * Runs `effect` inside a transaction that sets the organization's RLS context and locks
  * the organization's audit head first (`FOR UPDATE`, ADR-0006 §5, ADR-0008 §8, ADR-0009 §9).
  *

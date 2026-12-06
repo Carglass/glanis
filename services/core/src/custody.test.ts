@@ -391,31 +391,110 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(generation).toEqual([{ link_generation: 2 }]);
     expect((await auditLog("org-northside")).filter((e) => e.type === "patient-key-rotated")).toHaveLength(1);
   });
+
+  it("recovers a committed re-link if the response drops before the device receives its token", async () => {
+    const { b } = await sharedPatient();
+    const code = await relinkCode(b.subject);
+
+    // Intercept the first POST /relinks response AFTER the server commits it so the phone never sees it.
+    let dropOnce = true;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await t.fetch(input, init);
+      if (dropOnce && url.endsWith("/v1/relinks") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        dropOnce = false;
+        throw new Error("Simulated connection drop after commit");
+      }
+      return res;
+    };
+    const phone = await openMemoryWallet({ now: () => t.clock.now(), fetch: flakyFetch });
+    await expect(phone.relink(t.url, code)).rejects.toThrow("Simulated connection drop after commit");
+
+    // A stranger presenting the already-used code without holding K'_O is still refused with 404.
+    const stranger = await newWallet();
+    await expect(stranger.relink(t.url, code)).rejects.toMatchObject({ status: 404 });
+
+    // Retrying with the SAME code from the phone that holds K'_O recovers the committed transfer
+    // without incrementing linkGeneration again, and restores working sync + reconciled grants.
+    const recovered = await phone.relink(t.url, code);
+    expect(recovered.linkGeneration).toBe(2);
+    expect(recovered.status).toBe("active");
+    expect(phone.grants()).toHaveLength(1);
+    expect((await auditLog("org-northside")).filter((e) => e.type === "patient-key-rotated")).toHaveLength(1);
+    await phone.sync();
+
+    // Also verify recovery via a fresh clinician code when a second phone lost its first response
+    // and cannot retry the original code (re-uses a fresh key rather than colliding with oldKeyId).
+    const code2 = await relinkCode(b.subject);
+    let dropSecond = true;
+    const flakyFetch2: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await t.fetch(input, init);
+      if (dropSecond && url.endsWith("/v1/relinks") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        dropSecond = false;
+        throw new Error("Dropped second response");
+      }
+      return res;
+    };
+    const phone2 = await openMemoryWallet({ now: () => t.clock.now(), fetch: flakyFetch2 });
+    await expect(phone2.relink(t.url, code2)).rejects.toThrow("Dropped second response");
+    const freshCode = await relinkCode(b.subject);
+    const recoveredViaNewCode = await phone2.relink(t.url, freshCode);
+    expect(recoveredViaNewCode.linkGeneration).toBe(4);
+    expect(recoveredViaNewCode.status).toBe("active");
+  });
 });
 
 describe("remote kill (ADR-0010 §4)", () => {
   it("lets a clinician revoke a lost device after proofing; the wallet sees it, and a re-link restores access", async () => {
-    const { wallet, b } = await sharedPatient();
+    const { wallet, a, b } = await sharedPatient();
     const device = t.client(conn(wallet, "org-northside").deviceToken);
-    const res = await northside().clinician.revokeDevice({ params: { subject: b.subject } });
+    // Stale generation is rejected with 409 Conflict instead of revoking a different device.
+    await expect(
+      northside().clinician.revokeDevice({ params: { subject: b.subject }, payload: { linkGeneration: 2 } }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const res = await northside().clinician.revokeDevice({
+      params: { subject: b.subject },
+      payload: { linkGeneration: 1 },
+    });
     expect(res.linkGeneration).toBe(1);
-    // Idempotent.
-    expect(await northside().clinician.revokeDevice({ params: { subject: b.subject } })).toEqual(res);
+    // Idempotent for the same generation, and emits exactly one audit event.
+    expect(
+      await northside().clinician.revokeDevice({ params: { subject: b.subject }, payload: { linkGeneration: 1 } }),
+    ).toEqual(res);
     await expect(device.device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
     const patient = (await northside().clinician.listPatients()).patients.find((p) => p.subject === b.subject);
     expect(patient?.deviceRevokedAt).toBe(res.revokedAt);
-    expect((await auditLog("org-northside")).some((e) => e.type === "device-revoked")).toBe(true);
+    expect(patient?.linkGeneration).toBe(1);
+    const killEvents = (await auditLog("org-northside")).filter(
+      (e) => e.type === "device-revoked" && e.subject === b.subject && e.details.linkGeneration === 1,
+    );
+    expect(killEvents).toHaveLength(1);
 
-    // Harbor is unaffected; the wallet marks Northside as revoked and keeps syncing the rest.
+    // Queue a new Harbor record after Northside's kill: the wallet must still process Harbor's feed.
+    const harborDraft = await harbor().clinician.createDraft({
+      params: { subject: a.subject },
+      payload: { category: "conditions", labels: [], content: { title: "Post-kill Harbor note" } },
+    });
+    const harborNewVersion = (await harbor().clinician.signOffDraft({ params: { draftId: harborDraft.id } })).header
+      .body.versionId;
+
     await wallet.sync().catch(() => undefined);
     expect(conn(wallet, "org-northside").status).toBe("device-revoked");
     expect(conn(wallet, "org-harbor").status).toBe("active");
+    expect(wallet.records().some((r) => r.version.header.body.versionId === harborNewVersion)).toBe(true);
     await t.client(conn(wallet, "org-harbor").deviceToken).device.feed({ query: {} });
 
     await wallet.relink(t.url, await relinkCode(b.subject));
     expect(conn(wallet, "org-northside").status).toBe("active");
     const after = (await northside().clinician.listPatients()).patients.find((p) => p.subject === b.subject);
     expect(after?.deviceRevokedAt).toBeNull();
+    expect(after?.linkGeneration).toBe(2);
+    // A delayed clinician revoke targeting generation 1 cannot revoke the replacement generation 2 device.
+    await expect(
+      northside().clinician.revokeDevice({ params: { subject: b.subject }, payload: { linkGeneration: 1 } }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 
   it("lets the patient kill a lost device with a key restored from a backup, and nothing else", async () => {
@@ -449,10 +528,23 @@ describe("remote kill (ADR-0010 §4)", () => {
         }),
       ),
     ).rejects.toMatchObject({ reason: "not-allowed" });
-    // Wrong key, wrong generation, future date: refused.
+    // Wrong key, unlinked subject, unknown org: all return the same 422 (no link-status oracle).
     const stranger = t.node.crypto.generateSigningKeyPair();
+    const unlinked = await northside().clinician.registerPatient({
+      payload: { displayName: "Unlinked Patient", birthDate: "1990-01-01" },
+    });
     await expect(
       t.client().public.revokeDevice({ payload: { revocation: revocation({}, stranger.seed) } }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      t
+        .client()
+        .public.revokeDevice({ payload: { revocation: revocation({ subject: unlinked.subject }, stranger.seed) } }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      t.client().public.revokeDevice({
+        payload: { revocation: revocation({ organizationId: OrganizationId.make("org-nowhere") }, stranger.seed) },
+      }),
     ).rejects.toMatchObject({ status: 422 });
     await expect(
       t.client().public.revokeDevice({ payload: { revocation: revocation({ linkGeneration: 2 }) } }),

@@ -65,11 +65,15 @@ export const Clinician = Schema.Struct({
 });
 export type Clinician = typeof Clinician.Type;
 
+const LinkGeneration = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
 export const Patient = Schema.Struct({
   subject: Subject,
   displayName: Schema.String,
   birthDate: IsoDate,
   linked: Schema.Boolean,
+  /** Current link generation when linked, or `null` before first link. */
+  linkGeneration: Schema.NullOr(LinkGeneration),
   /** Set while the linked device's credential is revoked (a remote kill), until a re-link. */
   deviceRevokedAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
@@ -167,8 +171,6 @@ export const LinkInput = Schema.Struct({
   patientKey: PublicKey,
 });
 
-const LinkGeneration = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
 export const LinkResult = Schema.Struct({
   organization: OrganizationSummary,
   nodeId: NodeId,
@@ -195,11 +197,12 @@ export const ReconciledRequest = Schema.Struct({
 });
 export type ReconciledRequest = typeof ReconciledRequest.Type;
 
-/** Returned by `POST /relinks`: new link binding plus authoritative consent state (ADR-0010 §4). */
+/** Returned by `POST /relinks`: new link binding plus authoritative consent state and signed key history (ADR-0010 §4). */
 export const RelinkResult = Schema.Struct({
   ...LinkResult.fields,
   grants: Schema.Array(ReconciledGrant),
   requests: Schema.Array(ReconciledRequest),
+  patientKeyHistory: Schema.Array(SignedLinkStatement),
 });
 export type RelinkResult = typeof RelinkResult.Type;
 
@@ -242,6 +245,9 @@ export type RelinkTicket = typeof RelinkTicket.Type;
 export const RelinkInput = Schema.Struct({ code: OneTimeCode, rotation: SignedPatientKeyRotation });
 
 export const DeviceRevocationInput = Schema.Struct({ revocation: SignedDeviceRevocation });
+
+/** Clinician-initiated remote kill bound to the link generation currently shown on the chart. */
+export const ClinicianDeviceRevocationInput = Schema.Struct({ linkGeneration: LinkGeneration });
 
 /** A remote kill: every device credential of this link generation is revoked (ADR-0010 §4). */
 export const DeviceRevoked = Schema.Struct({ revokedAt: IsoDateTime, linkGeneration: LinkGeneration });

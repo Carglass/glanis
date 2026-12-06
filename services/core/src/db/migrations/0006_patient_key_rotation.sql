@@ -52,6 +52,7 @@ BEGIN
        WHERE h.organization_id = OLD.organization_id AND h.subject = OLD.subject
          AND h.link_generation = OLD.link_generation AND h.patient_key_id = OLD.patient_key_id
          AND h.link_statement_signed_bytes = OLD.link_statement_signed_bytes
+         AND h.link_statement_signatures = OLD.link_statement_signatures
     ) THEN
       RAISE EXCEPTION 'a re-link must record the binding it retires' USING ERRCODE = 'check_violation';
     END IF;

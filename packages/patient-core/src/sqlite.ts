@@ -19,6 +19,7 @@ import {
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import {
+  assertWalletChangeIdentity,
   type BindingRow,
   type CheckpointRow,
   type CursorRow,
@@ -328,6 +329,7 @@ export async function openSqliteWalletDatabase(
   await migrateWalletSchema(driver);
 
   let closed = false;
+  let closePromise: Promise<void> | null = null;
   let queue: Promise<void> = Promise.resolve();
   const stats = { commits: 0, writes: 0 };
 
@@ -381,14 +383,16 @@ export async function openSqliteWalletDatabase(
       changes.length === 0
         ? Effect.void
         : Effect.tryPromise({
-            try: () =>
-              withTransaction(async () => {
+            try: () => {
+              for (const change of changes) assertWalletChangeIdentity(change);
+              return withTransaction(async () => {
                 for (const change of changes) {
                   await applyChange(change);
                 }
                 stats.commits++;
                 stats.writes += changes.length;
-              }),
+              });
+            },
             catch: (e) =>
               e instanceof WalletStorageError
                 ? e
@@ -499,11 +503,15 @@ export async function openSqliteWalletDatabase(
         const val = Object.values(first)[0];
         return typeof val === "string" && val.length > 0 ? val : null;
       }),
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      await queue;
-      await driver.close();
+    close: () => {
+      if (!closePromise) {
+        closed = true;
+        closePromise = (async () => {
+          await queue;
+          await driver.close();
+        })();
+      }
+      return closePromise;
     },
   };
 }

@@ -1,7 +1,7 @@
 import type { RelinkTicket } from "@glanis/api-contract";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import { type PickedBackupFile, pickBackupFile, shareExportedBackup } from "../backupFileIo";
+import { pickBackupFile, shareExportedBackup } from "../backupFileIo";
 import { Badge, Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 import type { ExportedBackupFile, PendingRecovery } from "../walletCustody";
@@ -15,8 +15,19 @@ function connectionBadge(status: "active" | "relink-required" | "device-revoked"
 }
 
 export function SettingsScreen() {
-  const { wallet, hasRecoveryCode, syncing, prepareRecovery, confirmRecovery, exportBackup, restoreFromBackup, run } =
-    useWallet();
+  const {
+    wallet,
+    hasRecoveryCode,
+    syncing,
+    error: walletError,
+    prepareRecovery,
+    confirmRecovery,
+    exportBackup,
+    restoreFromBackup,
+    pendingRestoreFile: restoreFile,
+    setPendingRestoreFile: setRestoreFile,
+    run,
+  } = useWallet();
   const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE);
   const [code, setCode] = useState("");
 
@@ -26,15 +37,19 @@ export function SettingsScreen() {
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
 
-  // Restore-from-backup state
+  // Restore-from-backup state (`restoreFile` lives in WalletProvider so Android picker auto-lock keeps it).
   const [restoreOpen, setRestoreOpen] = useState(false);
-  const [restoreFile, setRestoreFile] = useState<PickedBackupFile | null>(null);
   const [restoreCode, setRestoreCode] = useState("");
 
-  // Re-link after device loss / restore (ADR-0010 §4)
+  // Re-link after device loss / restore (ADR-0010 §4): bind displayed ticket to the exact inputs verified.
   const [relinkNodeUrl, setRelinkNodeUrl] = useState(DEFAULT_NODE);
   const [relinkCode, setRelinkCode] = useState("");
-  const [relinkTicket, setRelinkTicket] = useState<RelinkTicket | null>(null);
+  const [verifiedRelink, setVerifiedRelink] = useState<{
+    readonly ticket: RelinkTicket;
+    readonly nodeUrl: string;
+    readonly code: string;
+  } | null>(null);
+  const relinkVerifySeqRef = useRef(0);
 
   const shareFile = async (exported: ExportedBackupFile) => {
     setShareError(null);
@@ -121,12 +136,18 @@ export function SettingsScreen() {
                       return;
                     }
                     setPendingRotation(null);
+                    setShareError(null);
+                    setBackupNotice(null);
                     // ADR-0010 §3: rotation activates R', updates envelope, and makes a fresh backup.
                     const exported = await exportBackup();
                     if (exported) {
                       setFreshBackup(exported);
                       setBackupNotice(
                         `Recovery code rotated and fresh encrypted backup created (${exported.fileName}). Older backups still open only with the old code.`,
+                      );
+                    } else {
+                      setShareError(
+                        "Your new recovery code is active, but exporting a fresh backup failed. Export a new encrypted backup below before relying on it (older backups still open only with your previous code).",
                       );
                     }
                   })
@@ -179,9 +200,9 @@ export function SettingsScreen() {
             <Text style={s.noticeText}>{backupNotice}</Text>
           </View>
         )}
-        {shareError && (
+        {(shareError || walletError) && (
           <View style={[s.notice, { backgroundColor: "#fbe5e3" }]}>
-            <Text style={[s.noticeText, { color: "#b3261e" }]}>{shareError}</Text>
+            <Text style={[s.noticeText, { color: "#b3261e" }]}>{shareError ?? walletError}</Text>
           </View>
         )}
         <Button
@@ -199,10 +220,17 @@ export function SettingsScreen() {
         />
         {!hasRecoveryCode && <Muted>Set up a recovery code first to enable encrypted backups.</Muted>}
         <Button
-          label={restoreOpen ? "Hide restore" : "Restore from backup file"}
-          onPress={() => setRestoreOpen((v) => !v)}
+          label={restoreOpen || restoreFile ? "Hide restore" : "Restore from backup file"}
+          onPress={() => {
+            if (restoreOpen || restoreFile) {
+              setRestoreOpen(false);
+              setRestoreFile(null);
+            } else {
+              setRestoreOpen(true);
+            }
+          }}
         />
-        {restoreOpen && (
+        {(restoreOpen || restoreFile) && (
           <View style={{ gap: 8, marginTop: 4 }}>
             <Muted>
               Restoring decrypts into a staging area and replaces the wallet only after every chunk authenticates.
@@ -259,8 +287,9 @@ export function SettingsScreen() {
           style={s.input}
           value={relinkCode}
           onChangeText={(v) => {
+            relinkVerifySeqRef.current++;
             setRelinkCode(v);
-            setRelinkTicket(null);
+            setVerifiedRelink(null);
           }}
           placeholder="Re-link code"
           autoCapitalize="characters"
@@ -271,46 +300,55 @@ export function SettingsScreen() {
           style={s.input}
           value={relinkNodeUrl}
           onChangeText={(v) => {
+            relinkVerifySeqRef.current++;
             setRelinkNodeUrl(v);
-            setRelinkTicket(null);
+            setVerifiedRelink(null);
           }}
           placeholder="Clinic server address"
           autoCapitalize="none"
           autoCorrect={false}
           accessibilityLabel="Re-link clinic server address"
         />
-        {relinkTicket ? (
+        {verifiedRelink ? (
           <View style={s.notice}>
             <Text style={s.noticeText}>
-              Ready to re-link {relinkTicket.organization.name} (generation {relinkTicket.linkGeneration} →{" "}
-              {relinkTicket.linkGeneration + 1}). Confirm to rotate your patient key and cut off the previous device.
+              Ready to re-link {verifiedRelink.ticket.organization.name} ({verifiedRelink.nodeUrl}, generation{" "}
+              {verifiedRelink.ticket.linkGeneration} → {verifiedRelink.ticket.linkGeneration + 1}). Confirm to rotate
+              your patient key and cut off the previous device.
             </Text>
             <View style={{ marginTop: 8, gap: 8 }}>
               <Button
                 kind="primary"
-                label={`Confirm re-link to ${relinkTicket.organization.name}`}
+                label={`Confirm re-link to ${verifiedRelink.ticket.organization.name}`}
                 disabled={syncing}
-                onPress={() =>
+                onPress={() => {
+                  const target = verifiedRelink;
                   void run(async (w) => {
-                    await w.relink(relinkNodeUrl.trim(), relinkCode);
+                    await w.relink(target.nodeUrl, target.code);
+                    relinkVerifySeqRef.current++;
                     setRelinkCode("");
-                    setRelinkTicket(null);
-                  })
-                }
+                    setVerifiedRelink(null);
+                  });
+                }}
               />
-              <Button label="Cancel" onPress={() => setRelinkTicket(null)} />
+              <Button label="Cancel" onPress={() => setVerifiedRelink(null)} />
             </View>
           </View>
         ) : (
           <Button
             label="Verify re-link code"
             disabled={syncing || relinkCode.trim().length < 4}
-            onPress={() =>
+            onPress={() => {
+              const reqSeq = ++relinkVerifySeqRef.current;
+              const targetUrl = relinkNodeUrl.trim();
+              const targetCode = relinkCode;
               void run(async (w) => {
-                const ticket = await w.redeemRelinkCode(relinkNodeUrl.trim(), relinkCode);
-                setRelinkTicket(ticket);
-              })
-            }
+                const ticket = await w.redeemRelinkCode(targetUrl, targetCode);
+                if (reqSeq === relinkVerifySeqRef.current) {
+                  setVerifiedRelink({ ticket, nodeUrl: targetUrl, code: targetCode });
+                }
+              });
+            }}
           />
         )}
       </Card>

@@ -1694,6 +1694,93 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "patientKeyHistory": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "body": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "link-statement"
+                                ]
+                              },
+                              "organizationId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "subject": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "patientKey": {
+                                "type": "string",
+                                "minLength": 3456,
+                                "maxLength": 3456,
+                                "pattern": "^[A-Za-z0-9_-]*$"
+                              },
+                              "issuedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "organizationId",
+                              "subject",
+                              "patientKey",
+                              "issuedAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "signatures": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "alg": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ML-DSA-87"
+                                  ]
+                                },
+                                "keyId": {
+                                  "type": "string",
+                                  "minLength": 64,
+                                  "maxLength": 64,
+                                  "pattern": "^[A-Za-z0-9_-]*$"
+                                },
+                                "sig": {
+                                  "type": "string",
+                                  "minLength": 6170,
+                                  "maxLength": 6170,
+                                  "pattern": "^[A-Za-z0-9_-]*$"
+                                }
+                              },
+                              "required": [
+                                "alg",
+                                "keyId",
+                                "sig"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 4
+                          }
+                        },
+                        "required": [
+                          "body",
+                          "signatures"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -1704,7 +1791,8 @@
                     "linkStatement",
                     "deviceToken",
                     "grants",
-                    "requests"
+                    "requests",
+                    "patientKeyHistory"
                   ],
                   "additionalProperties": false
                 }
@@ -2302,6 +2390,18 @@
                           "linked": {
                             "type": "boolean"
                           },
+                          "linkGeneration": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "deviceRevokedAt": {
                             "anyOf": [
                               {
@@ -2325,6 +2425,7 @@
                           "displayName",
                           "birthDate",
                           "linked",
+                          "linkGeneration",
                           "deviceRevokedAt",
                           "createdAt"
                         ],
@@ -2456,6 +2557,18 @@
                     "linked": {
                       "type": "boolean"
                     },
+                    "linkGeneration": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "deviceRevokedAt": {
                       "anyOf": [
                         {
@@ -2479,6 +2592,7 @@
                     "displayName",
                     "birthDate",
                     "linked",
+                    "linkGeneration",
                     "deviceRevokedAt",
                     "createdAt"
                   ],
@@ -2991,6 +3105,27 @@
               }
             }
           }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "linkGeneration": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "linkGeneration"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
         }
       }
     },
@@ -4062,6 +4197,18 @@
                         "linked": {
                           "type": "boolean"
                         },
+                        "linkGeneration": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "deviceRevokedAt": {
                           "anyOf": [
                             {
@@ -4085,6 +4232,7 @@
                         "displayName",
                         "birthDate",
                         "linked",
+                        "linkGeneration",
                         "deviceRevokedAt",
                         "createdAt"
                       ],

@@ -1,6 +1,7 @@
 import { type PatientWallet, type SyncFiberHandle, startSyncFiber } from "@glanis/patient-core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
+import type { PickedBackupFile } from "./backupFileIo";
 import {
   type BackupByteSource,
   DmkInvalidatedError,
@@ -26,6 +27,9 @@ interface WalletContextValue {
   confirmRecovery(pending: PendingRecovery): Promise<boolean>;
   exportBackup(): Promise<ExportedBackupFile | undefined>;
   restoreFromBackup(source: BackupByteSource, recoveryCode: string): Promise<boolean>;
+  /** Pending picked backup file kept above the auto-lock subtree so Android's picker lock preserves it. */
+  pendingRestoreFile: PickedBackupFile | null;
+  setPendingRestoreFile(file: PickedBackupFile | null): void;
   /** Runs a wallet action, then re-renders; errors are surfaced, not thrown. */
   run<T>(action: (w: PatientWallet) => Promise<T>): Promise<T | undefined>;
 }
@@ -36,6 +40,8 @@ export interface LockGateState {
   hasWallet: boolean;
   hasDmkEnvelope: boolean;
   error: string | null;
+  pendingRestoreFile: PickedBackupFile | null;
+  setPendingRestoreFile(file: PickedBackupFile | null): void;
   unlock(): Promise<void>;
   unlockWithRecoveryCode(recoveryCode: string): Promise<void>;
   restoreWhileLocked(source: BackupByteSource, recoveryCode: string): Promise<void>;
@@ -69,6 +75,7 @@ export function WalletProvider({
   const [revision, setRevision] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRestoreFile, setPendingRestoreFile] = useState<PickedBackupFile | null>(null);
 
   const sessionRef = useRef<OpenedWalletSession | null>(null);
   const fiberRef = useRef<SyncFiberHandle | null>(null);
@@ -184,6 +191,7 @@ export function WalletProvider({
     } catch (e) {
       if (opEpoch !== epochRef.current) return;
       await refreshStatus().catch(() => undefined);
+      if (opEpoch !== epochRef.current) return;
       if (e instanceof DmkInvalidatedError) {
         setError(e.message);
         setPhase("biometric-invalidated");
@@ -206,6 +214,7 @@ export function WalletProvider({
       } catch (e) {
         if (opEpoch !== epochRef.current) return;
         await refreshStatus().catch(() => undefined);
+        if (opEpoch !== epochRef.current) return;
         setError((e instanceof Error ? e.message : String(e)) || "Invalid recovery code");
         setPhase((prev) => (prev === "unlocking" ? "biometric-invalidated" : prev));
       }
@@ -221,10 +230,12 @@ export function WalletProvider({
       setError(null);
       try {
         const opened = await custody.restoreWhileLocked(source, recoveryCode);
-        await adoptSessionIfCurrent(opened, opEpoch);
+        const adopted = await adoptSessionIfCurrent(opened, opEpoch);
+        if (adopted) setPendingRestoreFile(null);
       } catch (e) {
         if (opEpoch !== epochRef.current) return;
         await refreshStatus().catch(() => undefined);
+        if (opEpoch !== epochRef.current) return;
         setError((e instanceof Error ? e.message : String(e)) || "Backup restore failed");
         setPhase("locked");
       }
@@ -364,6 +375,7 @@ export function WalletProvider({
         await stopSync();
         const nextSession = await current.restoreFromBackup(source, recoveryCode);
         const adopted = await adoptSessionIfCurrent(nextSession, opEpoch);
+        if (adopted) setPendingRestoreFile(null);
         return adopted;
       } catch (e) {
         if (opEpoch === epochRef.current) {
@@ -390,6 +402,8 @@ export function WalletProvider({
           hasWallet,
           hasDmkEnvelope,
           error,
+          pendingRestoreFile,
+          setPendingRestoreFile,
           unlock,
           unlockWithRecoveryCode,
           restoreWhileLocked,
@@ -413,6 +427,8 @@ export function WalletProvider({
         confirmRecovery,
         exportBackup,
         restoreFromBackup,
+        pendingRestoreFile,
+        setPendingRestoreFile,
         run,
       }}
     >

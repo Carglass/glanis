@@ -253,7 +253,8 @@ const handlers = (options: AppOptions) =>
         registerPatient: ({ payload }) => asClinician((p) => toHandler(linking.registerPatient(p, payload))),
         issueLinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueLinkCode(p, params.subject))),
         issueRelinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueRelinkCode(p, params.subject))),
-        revokeDevice: ({ params }) => asClinician((p) => toHandler(linking.revokeDeviceForPatient(p, params.subject))),
+        revokeDevice: ({ params, payload }) =>
+          asClinician((p) => toHandler(linking.revokeDeviceForPatient(p, params.subject, payload.linkGeneration))),
         createDraft: ({ params, payload }) =>
           asClinician((p) => toHandler(clinical.createDraft(p, params.subject, payload))),
         updateDraft: ({ params, payload }) =>

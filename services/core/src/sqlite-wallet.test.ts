@@ -161,10 +161,12 @@ describe("SQLCipher / SQLite wallet adapter (ADR-0008 §6, ADR-0009 §2, ADR-001
       .all() as { k_t: string; k_len: number }[];
     expect(attTypes).toEqual([{ k_t: "blob", k_len: 32 }]);
 
-    // Empty commit writes nothing (zero SQLite transactions).
+    // Empty commit writes nothing (zero SQLite transactions and zero SQL statements sent).
     const beforeCommits = db.stats.commits;
+    const beforeSqlCount = log.length;
     await Effect.runPromise(db.repo.commit([]));
     expect(db.stats.commits).toBe(beforeCommits);
+    expect(log.length).toBe(beforeSqlCount);
 
     // Close DB: further access fails closed with reason: "closed".
     await db.close();

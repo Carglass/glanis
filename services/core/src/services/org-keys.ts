@@ -42,7 +42,7 @@ import {
   verifiableOrganizationKeys,
 } from "../repos/organizations";
 import { fromCanonicalBytes, toUint8Array } from "../repos/rows";
-import { nowIso, orgRead, orgTransaction } from "./context";
+import { nowIso, orgReadSnapshot, orgTransaction } from "./context";
 
 /**
  * Signs as an organization (ADR-0010 §1). Runs inside the organization's `orgTransaction`: under its lock,
@@ -235,8 +235,6 @@ export const verifyStoredIntegrity = (
 ): Effect.Effect<StoredVerificationReport, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
-    const orgKeys = yield* verifiableOrganizationKeys;
-    const keysFor = (orgId: OrganizationId): readonly PublicKey[] => orgKeys.get(orgId) ?? [];
     // Signatures come from jsonb columns: a malformed value marks its row invalid instead of aborting the report.
     const signedBy = (bytes: Uint8Array, signatures: readonly Signature[], keys: readonly PublicKey[]) =>
       decoded(() => verifySignedBytesWithKeys(crypto, bytes, signatures, keys)) !== undefined;
@@ -244,10 +242,12 @@ export const verifyStoredIntegrity = (
       decoded(() => verifySignedBytes(crypto, bytes, signatures, key)) === true;
     const bytes = toUint8Array;
 
-    return yield* orgRead(
+    return yield* orgReadSnapshot(
       organizationId,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        const orgKeys = yield* verifiableOrganizationKeys;
+        const keysFor = (orgId: OrganizationId): readonly PublicKey[] => orgKeys.get(orgId) ?? [];
         // Each preimage is decoded on its own: the first one that does not decode breaks the chain there.
         const auditRows = yield* sql<{ p: Uint8Array; h: Uint8Array }>`
           SELECT preimage_bytes AS p, hash_bytes AS h FROM audit_events
@@ -327,6 +327,7 @@ export const verifyStoredIntegrity = (
               !signedBy(bytes(link.b), link.sigs, keysFor(organizationId));
           }
 
+          const invalidKeyHistorySet = new Set<number>();
           for (const [i, h] of history.entries()) {
             const gen = Number(h.gen);
             const statement = decoded(() => parseSignedBytesBody<LinkStatement>(bytes(h.lb), "link-statement"));
@@ -368,15 +369,30 @@ export const verifyStoredIntegrity = (
               rotation.oldKeyId === h.keyId &&
               rotation.newPublicKey === nextKey &&
               sigsValid;
-            if (!ok) invalidKeyHistory.push(gen);
+            if (!ok) invalidKeyHistorySet.add(gen);
           }
           if (link) {
-            const present = new Set(history.map((h) => Number(h.gen)));
-            for (let gen = 1; gen < Number(link.gen); gen++) {
-              if (!present.has(gen) && !invalidKeyHistory.includes(gen)) invalidKeyHistory.push(gen);
+            // Detect gaps from the sorted history rows with bounded work so a corrupt huge
+            // link_generation cannot stall the verifier.
+            const MAX_MISSING_REPORTED = 64;
+            let expected = 1;
+            let reportedMissing = 0;
+            const recordGap = (from: number, toExclusive: number) => {
+              for (let g = from; g < toExclusive && reportedMissing < MAX_MISSING_REPORTED; g++) {
+                invalidKeyHistorySet.add(g);
+                reportedMissing++;
+              }
+            };
+            const targetGen = Number(link.gen);
+            for (const h of history) {
+              const g = Number(h.gen);
+              if (g > expected) recordGap(expected, Math.min(g, targetGen));
+              if (g >= expected) expected = g + 1;
+              if (reportedMissing >= MAX_MISSING_REPORTED) break;
             }
-            invalidKeyHistory.sort((a, b) => a - b);
+            if (expected < targetGen) recordGap(expected, targetGen);
           }
+          invalidKeyHistory.push(...[...invalidKeyHistorySet].sort((a, b) => a - b));
 
           const grants = yield* sql<{
             id: string;

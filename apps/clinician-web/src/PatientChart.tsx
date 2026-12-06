@@ -53,6 +53,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
           <LinkStatus
             subject={subject}
             linked={c.patient.linked}
+            linkGeneration={c.patient.linkGeneration}
             deviceRevokedAt={c.patient.deviceRevokedAt}
             onChanged={refresh}
           />
@@ -75,11 +76,13 @@ export function PatientChart({ subject }: { subject: Subject }) {
 function LinkStatus({
   subject,
   linked,
+  linkGeneration,
   deviceRevokedAt,
   onChanged,
 }: {
   subject: Subject;
   linked: boolean;
+  linkGeneration: number | null;
   deviceRevokedAt: string | null;
   onChanged: () => void;
 }) {
@@ -87,8 +90,15 @@ function LinkStatus({
   const issue = useMutation({ mutationFn: () => client.clinician.issueLinkCode({ params: { subject } }) });
   const relink = useMutation({ mutationFn: () => client.clinician.issueRelinkCode({ params: { subject } }) });
   const revoke = useMutation({
-    mutationFn: () => client.clinician.revokeDevice({ params: { subject } }),
+    mutationFn: () => {
+      if (linkGeneration === null) throw new Error("Patient is not linked");
+      return client.clinician.revokeDevice({ params: { subject }, payload: { linkGeneration } });
+    },
     onSuccess: onChanged,
+    onError: () => {
+      // Refresh chart if the patient's linked generation changed concurrently (409 Conflict).
+      onChanged();
+    },
   });
   if (linked) {
     return (

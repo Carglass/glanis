@@ -13,6 +13,7 @@ import {
   Applied,
   Chart,
   Clinician,
+  ClinicianDeviceRevocationInput,
   DeliveryInput,
   DeliveryResult,
   DeviceRevocationInput,
@@ -179,6 +180,7 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
     // A remote kill at the patient's request, after proofing (ADR-0010 §4).
     HttpApiEndpoint.post("revokeDevice", "/patients/:subject/device-revocations", {
       params: subjectParam,
+      payload: ClinicianDeviceRevocationInput,
       success: DeviceRevoked,
       error: DomainErrors,
     }),

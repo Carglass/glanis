@@ -2,17 +2,23 @@ import {
   type Argon2idShape,
   argon2idNoble,
   BACKUP_CHUNK_SIZE,
+  BACKUP_FORMAT,
   BackupError,
   base64urlDecode,
   bytesEqual,
   concatBytes,
   deriveDeviceKeys,
+  deriveRecoveryKeys,
   type LinkStatement,
   makeCryptoNoble,
   OrganizationId,
+  openContainer,
+  parseRecoveryCode,
   type Signed,
   Subject,
+  sealContainer,
   sign,
+  utf8Decode,
   utf8Encode,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -276,6 +282,30 @@ describe("streaming glanis-backup/v1 export and atomic staged restore (ADR-0010 
     const restored = await PatientWallet.open(dest, { crypto });
     expect(restored.meta.restoredAt).toBe("2026-12-06T14:00:00.000Z");
 
+    // Decrypt exported fixture directly and assert the exported connection frame contains NO device token.
+    const openedRaw = await openContainer(crypto, BACKUP_FORMAT, fullBytes, async (salt) =>
+      deriveRecoveryKeys(crypto, fastArgon2, parseRecoveryCode(setup.recoveryCode), salt),
+    );
+    const exportedFrames: Record<string, unknown>[] = [];
+    {
+      const pt = openedRaw.plaintext;
+      let off = 0;
+      while (off < pt.length) {
+        const len = new DataView(pt.buffer, pt.byteOffset + off, 4).getUint32(0);
+        off += 4;
+        const frame = JSON.parse(utf8Decode(pt.subarray(off, off + len))) as Record<string, unknown>;
+        off += len;
+        exportedFrames.push(frame);
+        if (frame.kind === "attachment") off += frame.size as number;
+      }
+    }
+    const exportedConnFrame = exportedFrames.find((f) => f.kind === "row" && f.table === "connections") as
+      | { value: { deviceToken: string | null; status: string } }
+      | undefined;
+    expect(exportedConnFrame).toBeDefined();
+    expect(exportedConnFrame?.value.deviceToken).toBeNull();
+    expect(exportedConnFrame?.value.status).toBe("relink-required");
+
     // Connections have device tokens stripped and require re-link.
     const conn = restored.connections().find((c) => c.organizationId === orgId);
     expect(conn).toBeDefined();
@@ -392,5 +422,85 @@ describe("streaming glanis-backup/v1 export and atomic staged restore (ADR-0010 
 
     // Sanity check: live wallet never saw the aborted backup's attachment.
     expect(bytesEqual(await liveWallet.attachment(liveAtt.id), smallBytes)).toBe(false);
+  });
+
+  it("restores zero-byte attachments at chunk boundaries and rejects malformed row schemas before promotion", async () => {
+    const dmk = crypto.randomBytes(32);
+    const backend = makeMemoryWalletBackend({ crypto, vaultKey: deriveDeviceKeys(crypto, dmk).keyVault });
+    const wallet = await PatientWallet.open(backend, { crypto });
+    const setup = await setupRecoveryCode(backend.vault, dmk, { crypto, argon2: fastArgon2 });
+
+    // Zero-byte attachment round-trip (tested with 1-byte stream slices to hit exact boundary conditions).
+    const emptyAtt = await wallet.addAttachment(new Uint8Array(0), "application/octet-stream");
+    const { bytes: emptyExport } = await exportBackupToBytes(wallet, { crypto });
+    const dest = makeMemoryWalletBackend({
+      crypto,
+      vaultKey: deriveDeviceKeys(crypto, crypto.randomBytes(32)).keyVault,
+    });
+    async function* singleByteStream(data: Uint8Array) {
+      for (let i = 0; i < data.length; i += 17) yield data.subarray(i, Math.min(i + 17, data.length));
+    }
+    await restoreBackup(singleByteStream(emptyExport), setup.recoveryCode, dest.stagingTarget, {
+      crypto,
+      argon2: fastArgon2,
+    });
+    const reopened = await PatientWallet.open(dest, { crypto });
+    expect((await reopened.attachment(emptyAtt.id)).length).toBe(0);
+
+    // Authenticated backup carrying a malformed `records` row (`value: {}`) must fail before promotion.
+    const salt = crypto.randomBytes(16);
+    const derived = await deriveRecoveryKeys(crypto, fastArgon2, parseRecoveryCode(setup.recoveryCode), salt);
+    const frameBytes = (f: unknown) => {
+      const encoded = utf8Encode(JSON.stringify(f));
+      const len = new Uint8Array(4);
+      new DataView(len.buffer).setUint32(0, encoded.length);
+      return concatBytes(len, encoded);
+    };
+    const badPlaintext = concatBytes(
+      frameBytes({
+        kind: "manifest",
+        version: 1,
+        createdAt: "2026-12-06T12:00:00.000Z",
+        seedCount: 0,
+        rowCount: 1,
+        attachmentCount: 0,
+      }),
+      frameBytes({ kind: "row", table: "records", key: "ver-bad", value: {} }),
+      frameBytes({ kind: "end", seedCount: 0, rowCount: 1, attachmentCount: 0 }),
+    );
+    const badContainer = sealContainer(
+      crypto,
+      {
+        format: BACKUP_FORMAT,
+        salt,
+        recoveryPublicKey: derived.publicKey,
+        psk: derived.psk,
+        createdAt: "2026-12-06T12:00:00.000Z",
+      },
+      badPlaintext,
+    );
+    let promoted = 0;
+    let discarded = 0;
+    const guardTarget: StagedWalletTarget = {
+      begin: async () => {
+        const inner = await dest.stagingTarget.begin();
+        return {
+          services: inner.services,
+          promote: async () => {
+            promoted++;
+            await inner.promote();
+          },
+          discard: async () => {
+            discarded++;
+            await inner.discard();
+          },
+        };
+      },
+    };
+    await expect(
+      restoreBackup(badContainer, setup.recoveryCode, guardTarget, { crypto, argon2: fastArgon2 }),
+    ).rejects.toMatchObject({ reason: "chunk-invalid" });
+    expect(promoted).toBe(0);
+    expect(discarded).toBe(1);
   });
 });

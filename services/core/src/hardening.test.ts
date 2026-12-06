@@ -16,6 +16,7 @@ import {
   type VersionId,
   verifyOrgKeyRotation,
 } from "@glanis/domain";
+import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -573,7 +574,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const bundleV1: DeliveryBundle = {
       version: v1Record.version,
       sourceLink: harborConn.linkStatement,
-      binding: must(wallet.snapshot.bindings["org-harbor→org-northside"], "binding"),
+      binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
       labelAssertions: [],
       restrictions: [],
     };
@@ -653,7 +654,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     const bundle: DeliveryBundle = {
       version: v2,
       sourceLink: harborConn.linkStatement,
-      binding: must(wallet.snapshot.bindings["org-harbor→org-northside"], "binding"),
+      binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
       labelAssertions: [],
       restrictions: [],
     };
@@ -736,7 +737,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
       bundles.push({
         version: v,
         sourceLink: harborConn.linkStatement,
-        binding: must(wallet.snapshot.bindings["org-harbor→org-northside"], "binding"),
+        binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
         labelAssertions: [],
         restrictions: [],
       });

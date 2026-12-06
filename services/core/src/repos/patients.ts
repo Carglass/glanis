@@ -18,6 +18,7 @@ export interface Patient {
   readonly displayName: string;
   readonly birthDate: string;
   readonly linked: boolean;
+  readonly linkGeneration: number | null;
   readonly deviceRevokedAt: string | null;
   readonly createdAt: string;
 }
@@ -64,6 +65,7 @@ interface PatientRow {
   displayName: string;
   birthDate: string;
   linked: boolean;
+  linkGeneration: number | null;
   deviceRevokedAt: Date | string | null;
   createdAt: Date | string;
 }
@@ -73,6 +75,7 @@ const toPatient = (r: PatientRow): Patient => ({
   displayName: r.displayName,
   birthDate: r.birthDate,
   linked: r.linked,
+  linkGeneration: r.linkGeneration === null ? null : Number(r.linkGeneration),
   deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
   createdAt: iso(r.createdAt),
 });
@@ -82,8 +85,8 @@ export const listPatients = (organizationId: string): Effect.Effect<Patient[], S
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<PatientRow>`
       SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-             (l.subject IS NOT NULL) AS linked, l.device_revoked_at AS "deviceRevokedAt",
-             p.created_at AS "createdAt"
+             (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
+             l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p
         LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
        WHERE p.organization_id = ${organizationId}
@@ -100,8 +103,8 @@ export const getPatient = (
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<PatientRow>`
       SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-             (l.subject IS NOT NULL) AS linked, l.device_revoked_at AS "deviceRevokedAt",
-             p.created_at AS "createdAt"
+             (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
+             l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p
         LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
        WHERE p.organization_id = ${organizationId} AND p.subject = ${subject}
@@ -322,6 +325,77 @@ export const revokeDeviceToken = (
     Effect.asVoid(sql`
       UPDATE patient_links SET device_revoked_at = ${at}::timestamptz
        WHERE organization_id = ${organizationId} AND subject = ${subject}
+    `),
+  );
+
+/** Replaces the device token hash on the current unrevoked link (used to recover a dropped re-link response). */
+export const replaceDeviceToken = (
+  organizationId: string,
+  subject: string,
+  linkGeneration: number,
+  deviceTokenHash: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE patient_links SET device_token_hash = ${deviceTokenHash}
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+         AND link_generation = ${linkGeneration} AND device_revoked_at IS NULL
+    `),
+  );
+
+export interface PatientKeyHistoryEntry {
+  readonly linkGeneration: number;
+  readonly patientKey: PublicKey;
+  readonly patientKeyId: KeyId;
+  readonly linkStatement: Signed<LinkStatement>;
+}
+
+/** Ordered historical link bindings for one patient inside the organization's RLS context. */
+export const listPatientKeyHistory = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<PatientKeyHistoryEntry[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      linkGeneration: number;
+      patientKey: PublicKey;
+      patientKeyId: KeyId;
+      linkStatementSignedBytes: Uint8Array;
+      linkStatementSignatures: Signed<LinkStatement>["signatures"];
+    }>`
+      SELECT link_generation AS "linkGeneration",
+             patient_key AS "patientKey",
+             patient_key_id AS "patientKeyId",
+             link_statement_signed_bytes AS "linkStatementSignedBytes",
+             link_statement_signatures AS "linkStatementSignatures"
+        FROM patient_key_history
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       ORDER BY link_generation
+    `;
+    return rows.map((r) => ({
+      linkGeneration: Number(r.linkGeneration),
+      patientKey: r.patientKey,
+      patientKeyId: r.patientKeyId,
+      linkStatement: fromSignedBytes<LinkStatement>(
+        r.linkStatementSignedBytes,
+        r.linkStatementSignatures,
+        "link-statement",
+      ),
+    }));
+  });
+
+/**
+ * Transaction-scoped advisory lock keyed by patient key ID so the cross-organization key-reuse
+ * check and subsequent insert/rotation are atomic even across concurrent rotations (ADR-0002 §6).
+ */
+export const lockPatientKey = (patientKeyId: KeyId): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      SELECT pg_advisory_xact_lock(
+        hashtext('glanis:pk:1:' || ${patientKeyId}),
+        hashtext('glanis:pk:2:' || ${patientKeyId})
+      )
     `),
   );
 

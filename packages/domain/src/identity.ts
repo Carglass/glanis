@@ -90,8 +90,15 @@ export function followOrgKeyChain(
     const successors = new Map<string, Signed<OrgKeyRotation>>();
     for (const r of rotations) {
       if (r.body.organizationId !== organizationId) continue;
-      if (seen.has(r.body.newKeyId)) continue;
-      if (verifyOrgKeyRotation(crypto, r, current.publicKey)) successors.set(r.body.newKeyId, r);
+      if (r.body.newKeyId === current.keyId) continue;
+      if (!verifyOrgKeyRotation(crypto, r, current.publicKey)) continue;
+      if (seen.has(r.body.newKeyId)) {
+        throw new OrgKeyChainError(
+          "fork",
+          `Key ${current.keyId} of ${organizationId} signed a return rotation to already-seen key ${r.body.newKeyId}`,
+        );
+      }
+      successors.set(r.body.newKeyId, r);
     }
     if (successors.size === 0) break;
     if (successors.size > 1) {

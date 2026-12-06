@@ -12,6 +12,8 @@ import {
 import { canonicalBytes, parseJson } from "./canonical";
 import { makeCryptoNoble } from "./crypto-noble";
 import { concatBytes, utf8Decode, utf8Encode } from "./encoding";
+import { followOrgKeyChain, OrgKeyChainError, type OrgKeyRotation } from "./identity";
+import type { OrganizationId } from "./primitives";
 import { formatRecoveryCode, parseRecoveryCode, RecoveryError, recoveryKeysFromMaster } from "./recovery";
 
 const crypto = makeCryptoNoble();
@@ -168,6 +170,81 @@ describe("backup container (ADR-0010 §3)", () => {
     expect(reason(() => openContainerSync(crypto, BACKUP_FORMAT, file, { ...keys, psk: wrong.psk }))).toBe(
       "chunk-auth-failed",
     );
+  });
+
+  it("handles view-slicing buffers (like Node Buffer) and 1-byte reader fragments for a full 1 MiB chunk", () => {
+    // Reused view-slicing buffer (like Node Buffer.slice): mutating before finish() must not alter sealed bytes.
+    class ViewSliceUint8Array extends Uint8Array {
+      override slice(start?: number, end?: number): Uint8Array<ArrayBuffer> {
+        return this.subarray(start, end);
+      }
+    }
+    const writer = new ContainerWriter(crypto, options());
+    const start = writer.start();
+    const scratch = new ViewSliceUint8Array([7, 7, 7, 7]);
+    const mid = writer.push(scratch);
+    scratch.fill(9);
+    const fin = writer.finish();
+    const openedSmall = openContainerSync(crypto, BACKUP_FORMAT, concatBytes(start, ...mid, fin), keys);
+    expect(openedSmall.plaintext).toEqual(new Uint8Array([7, 7, 7, 7]));
+
+    // 1 MiB frame pushed one byte at a time to ContainerReader (exercises argument-limit safety).
+    const payload = pattern(BACKUP_CHUNK_SIZE);
+    const file = sealContainer(crypto, options(), payload);
+    const reader = new ContainerReader(crypto, BACKUP_FORMAT);
+    const out: Uint8Array[] = [];
+    for (let i = 0; i < file.length; i++) {
+      reader.push(file.subarray(i, i + 1));
+      for (let e = reader.next(); e; e = reader.next()) {
+        if (e.kind === "header") reader.unlock(keys);
+        else out.push(e.plaintext);
+      }
+    }
+    reader.end();
+    expect(out.length).toBe(1);
+    expect(out[0]).toEqual(payload);
+  });
+});
+
+describe("org key chain return rotation", () => {
+  it("fails closed with fork when a key signs a rotation back to an earlier key", () => {
+    const orgId = "org-return" as OrganizationId;
+    const k1 = crypto.generateSigningKeyPair();
+    const k2 = crypto.generateSigningKeyPair();
+    const k3 = crypto.generateSigningKeyPair();
+    const rot12: OrgKeyRotation = {
+      type: "org-key-rotation",
+      organizationId: orgId,
+      newKeyId: crypto.keyIdOf(k2.publicKey),
+      newPublicKey: k2.publicKey,
+      validFrom: "2026-02-01T00:00:00.000Z",
+    };
+    const rot23: OrgKeyRotation = {
+      type: "org-key-rotation",
+      organizationId: orgId,
+      newKeyId: crypto.keyIdOf(k3.publicKey),
+      newPublicKey: k3.publicKey,
+      validFrom: "2026-03-01T00:00:00.000Z",
+    };
+    const rot21: OrgKeyRotation = {
+      type: "org-key-rotation",
+      organizationId: orgId,
+      newKeyId: crypto.keyIdOf(k1.publicKey),
+      newPublicKey: k1.publicKey,
+      validFrom: "2026-03-02T00:00:00.000Z",
+    };
+    const s12 = { body: rot12, signatures: [crypto.sign(rot12, k1.seed), crypto.sign(rot12, k2.seed)] };
+    const s23 = { body: rot23, signatures: [crypto.sign(rot23, k2.seed), crypto.sign(rot23, k3.seed)] };
+    const s21 = { body: rot21, signatures: [crypto.sign(rot21, k2.seed), crypto.sign(rot21, k1.seed)] };
+
+    let err: unknown;
+    try {
+      followOrgKeyChain(crypto, orgId, k1.publicKey, [s12, s23, s21]);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(OrgKeyChainError);
+    expect((err as OrgKeyChainError).reason).toBe("fork");
   });
 });
 

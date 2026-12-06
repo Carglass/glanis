@@ -1,8 +1,8 @@
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { type PickedBackupFile, pickBackupFile } from "./backupFileIo";
+import { pickBackupFile } from "./backupFileIo";
 import { ActivityScreen } from "./screens/ActivityScreen";
 import { RecordsScreen } from "./screens/RecordsScreen";
 import { RequestsScreen } from "./screens/RequestsScreen";
@@ -33,11 +33,23 @@ export default function App() {
 
 function LockGate({ gate }: { gate: LockGateState }) {
   const [recoveryCode, setRecoveryCode] = useState("");
-  const [mode, setMode] = useState<"main" | "envelope" | "restore">(() =>
-    gate.phase === "biometric-invalidated" ? "envelope" : "main",
-  );
-  const [pickedBackup, setPickedBackup] = useState<PickedBackupFile | null>(null);
+  const [mode, setMode] = useState<"main" | "envelope" | "restore">(() => {
+    if (gate.pendingRestoreFile) return "restore";
+    return gate.phase === "biometric-invalidated" ? "envelope" : "main";
+  });
   const [localError, setLocalError] = useState<string | null>(null);
+  const prevPhaseRef = useRef(gate.phase);
+  // Only select the envelope screen when transitioning into biometric-invalidated so explicit
+  // Back / Restore navigation is always respected.
+  useEffect(() => {
+    if (gate.phase === "biometric-invalidated" && prevPhaseRef.current !== "biometric-invalidated") {
+      setMode("envelope");
+    }
+    prevPhaseRef.current = gate.phase;
+  }, [gate.phase]);
+  useEffect(() => {
+    if (gate.pendingRestoreFile) setMode("restore");
+  }, [gate.pendingRestoreFile]);
 
   if (gate.phase === "booting" || gate.phase === "unlocking") {
     return (
@@ -48,7 +60,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
     );
   }
 
-  const effectiveMode = gate.phase === "biometric-invalidated" && mode === "main" ? "envelope" : mode;
+  const pickedBackup = gate.pendingRestoreFile;
   const shownError = localError ?? gate.error;
 
   return (
@@ -71,7 +83,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
           </View>
         )}
 
-        {effectiveMode === "main" && (
+        {mode === "main" && (
           <Card>
             <Text style={s.title}>Wallet locked</Text>
             <Muted>
@@ -84,7 +96,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
           </Card>
         )}
 
-        {effectiveMode === "envelope" && (
+        {mode === "envelope" && (
           <Card>
             <Text style={s.title}>Unlock with recovery code</Text>
             <Muted>
@@ -109,11 +121,12 @@ function LockGate({ gate }: { gate: LockGateState }) {
                 void gate.unlockWithRecoveryCode(recoveryCode);
               }}
             />
+            <Button label="Restore from encrypted backup" onPress={() => setMode("restore")} />
             <Button label="Back" onPress={() => setMode("main")} />
           </Card>
         )}
 
-        {effectiveMode === "restore" && (
+        {mode === "restore" && (
           <Card>
             <Text style={s.title}>Restore from encrypted backup</Text>
             <Muted>
@@ -126,7 +139,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
                 setLocalError(null);
                 void pickBackupFile().then(
                   (f) => {
-                    if (f) setPickedBackup(f);
+                    if (f) gate.setPendingRestoreFile(f);
                   },
                   (e: unknown) => setLocalError(e instanceof Error ? e.message : String(e)),
                 );
@@ -151,7 +164,13 @@ function LockGate({ gate }: { gate: LockGateState }) {
                 void gate.restoreWhileLocked(pickedBackup.openSource(), recoveryCode);
               }}
             />
-            <Button label="Back" onPress={() => setMode("main")} />
+            <Button
+              label="Back"
+              onPress={() => {
+                gate.setPendingRestoreFile(null);
+                setMode("main");
+              }}
+            />
           </Card>
         )}
       </ScrollView>

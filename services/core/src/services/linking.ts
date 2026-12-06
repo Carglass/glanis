@@ -41,17 +41,28 @@ import {
   insertLink,
   insertLinkCode,
   insertPatient,
+  listPatientKeyHistory,
   lockLinkCode,
+  lockPatientKey,
   lookupLinkCodeOrg,
   markLinkCodeUsed,
   type Patient,
   type PatientLink,
   patientKeyInUse,
+  replaceDeviceToken,
   revokeDeviceToken,
   rotateLink,
 } from "../repos/patients";
 import { hashSecret, randomLinkCode, randomToken } from "../tokens";
-import { type ClinicianPrincipal, NodeIdentity, nowIso, nowMillis, orgRead, orgTransaction } from "./context";
+import {
+  type ClinicianPrincipal,
+  NodeIdentity,
+  nowIso,
+  nowMillis,
+  orgRead,
+  orgReadSnapshot,
+  orgTransaction,
+} from "./context";
 import { signAsOrganization } from "./org-keys";
 
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
@@ -157,6 +168,7 @@ export const linkDevice = (input: {
         const subject = code.subject;
         const at = new Date(nowMs).toISOString();
         if (yield* getLink(organizationId, subject)) return yield* conflict("Patient is already linked");
+        yield* lockPatientKey(patientKeyId);
         if (yield* patientKeyInUse(patientKeyId)) {
           return yield* conflict("Patient keys are never reused across links");
         }
@@ -328,9 +340,91 @@ export const relinkDevice = (input: {
       codeRef.organizationId,
       Effect.gen(function* () {
         const link = yield* getLink(codeRef.organizationId, codeRef.subject, { lock: "update" });
-        yield* usableRelinkCode(codeRef.organizationId, codeHash, link, true);
-        const current = link as PatientLink;
+        const rawCode = yield* lockLinkCode(codeRef.organizationId, codeHash, true);
         const nowMs = yield* nowMillis;
+
+        const buildRelinkResult = (
+          org: { readonly id: OrganizationId; readonly name: string; readonly publicKey: PublicKey },
+          subject: Subject,
+          linkGeneration: number,
+          linkStatement: Signed<LinkStatement>,
+          deviceToken: string,
+        ) =>
+          Effect.gen(function* () {
+            const storedGrants = yield* listGrants(org.id, subject);
+            const storedRequests = yield* listRequests(org.id, subject);
+            const history = yield* listPatientKeyHistory(org.id, subject);
+            const replacedByMap = new Map<string, (typeof storedGrants)[number]["grant"]["body"]["id"]>();
+            for (const sg of storedGrants) {
+              if (sg.grant.body.replaces) replacedByMap.set(sg.grant.body.replaces, sg.grant.body.id);
+            }
+            return {
+              organization: { id: org.id, name: org.name, publicKey: org.publicKey },
+              nodeId,
+              subject,
+              linkGeneration,
+              linkStatement,
+              deviceToken,
+              grants: storedGrants.map((sg) => ({
+                grant: sg.grant,
+                appliedAt: sg.appliedAt,
+                revocation: sg.revocation,
+                revocationAppliedAt: sg.revocation ? sg.endedAt : null,
+                replacedBy: replacedByMap.get(sg.grant.body.id) ?? null,
+              })),
+              requests: storedRequests.map((sr) => ({
+                request: sr.request,
+                status: sr.status,
+                decidedAt: sr.decidedAt,
+              })),
+              patientKeyHistory: history.map((h) => h.linkStatement),
+            };
+          });
+
+        // Recover a committed transfer when the response dropped before the device received its
+        // token: requires the exact unexpired re-link code, proof of possession of the already-
+        // installed key K'_O (verified above), and an unrevoked link at generation + 1. Never
+        // applies the rotation a second time; callers without K'_O fall through to invalidLinkCode.
+        if (
+          rawCode?.purpose === "relink" &&
+          rawCode.used_at !== null &&
+          new Date(rawCode.expires_at).getTime() > nowMs &&
+          link &&
+          link.subject === rawCode.subject &&
+          rawCode.link_generation !== null &&
+          link.linkGeneration === rawCode.link_generation + 1 &&
+          link.deviceRevokedAt === null &&
+          r.organizationId === link.organizationId &&
+          r.subject === link.subject &&
+          r.linkGeneration === rawCode.link_generation &&
+          newKeyId === link.patientKeyId
+        ) {
+          const history = yield* listPatientKeyHistory(link.organizationId, link.subject);
+          const retired = history.find((h) => h.linkGeneration === rawCode.link_generation);
+          if (retired && retired.patientKeyId === r.oldKeyId) {
+            const org = yield* getHostedOrganization(link.organizationId);
+            const deviceToken = randomToken(crypto);
+            yield* replaceDeviceToken(
+              link.organizationId,
+              link.subject,
+              link.linkGeneration,
+              hashSecret(crypto, deviceToken),
+            );
+            return yield* buildRelinkResult(org, link.subject, link.linkGeneration, link.linkStatement, deviceToken);
+          }
+        }
+
+        if (
+          rawCode?.purpose !== "relink" ||
+          rawCode.used_at ||
+          new Date(rawCode.expires_at).getTime() <= nowMs ||
+          !link ||
+          link.subject !== rawCode.subject ||
+          rawCode.link_generation !== link.linkGeneration
+        ) {
+          return yield* invalidLinkCode();
+        }
+        const current = link;
         const at = new Date(nowMs).toISOString();
         if (r.organizationId !== current.organizationId || r.subject !== current.subject) {
           return yield* invalid("The key rotation is for another link");
@@ -349,6 +443,7 @@ export const relinkDevice = (input: {
         }
         const oldKeySigned = extra.length > 0 && isSignedBy(crypto, input.rotation, current.patientKey);
         if (extra.length > 0 && !oldKeySigned) return yield* invalid("The old key's signature does not verify");
+        yield* lockPatientKey(newKeyId);
         if (yield* patientKeyInUse(newKeyId)) return yield* conflict("Patient keys are never reused across links");
 
         const org = yield* getHostedOrganization(current.organizationId);
@@ -385,32 +480,7 @@ export const relinkDevice = (input: {
             oldKeySigned,
           },
         });
-        const storedGrants = yield* listGrants(current.organizationId, current.subject);
-        const storedRequests = yield* listRequests(current.organizationId, current.subject);
-        const replacedByMap = new Map<string, (typeof storedGrants)[number]["grant"]["body"]["id"]>();
-        for (const sg of storedGrants) {
-          if (sg.grant.body.replaces) replacedByMap.set(sg.grant.body.replaces, sg.grant.body.id);
-        }
-        return {
-          organization: { id: org.id, name: org.name, publicKey: org.publicKey },
-          nodeId,
-          subject: current.subject,
-          linkGeneration: current.linkGeneration + 1,
-          linkStatement,
-          deviceToken,
-          grants: storedGrants.map((sg) => ({
-            grant: sg.grant,
-            appliedAt: sg.appliedAt,
-            revocation: sg.revocation,
-            revocationAppliedAt: sg.revocation ? sg.endedAt : null,
-            replacedBy: replacedByMap.get(sg.grant.body.id) ?? null,
-          })),
-          requests: storedRequests.map((sr) => ({
-            request: sr.request,
-            status: sr.status,
-            decidedAt: sr.decidedAt,
-          })),
-        };
+        return yield* buildRelinkResult(org, current.subject, current.linkGeneration + 1, linkStatement, deviceToken);
       }),
     );
   });
@@ -447,15 +517,21 @@ const revokeLinkDevice = (
     }),
   );
 
-/** Remote kill by a clinician, at the patient's request after proofing (ADR-0010 §4). */
+/** Remote kill by a clinician, bound to the link generation selected in the chart (ADR-0010 §4). */
 export const revokeDeviceForPatient = (
   clinician: ClinicianPrincipal,
   subject: string,
+  expectedGeneration: number,
 ): Effect.Effect<
   { revokedAt: string; linkGeneration: number },
   NotFound | Invalid | Conflict | SqlError,
   SqlClient.SqlClient | Crypto
-> => revokeLinkDevice(clinician.organizationId, subject, clinicianActor(clinician), () => Effect.void);
+> =>
+  revokeLinkDevice(clinician.organizationId, subject, clinicianActor(clinician), (link) =>
+    link.linkGeneration !== expectedGeneration
+      ? Effect.fail(conflict("The patient's linked device changed since this chart was loaded"))
+      : Effect.void,
+  );
 
 /**
  * Remote kill by the patient (ADR-0010 §4), signed with the link's current key, typically restored
@@ -472,13 +548,15 @@ export const revokeDeviceBySignature = (
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const r = revocation.body;
+    // One uniform error for unknown organization, missing link, and unverifiable signature so
+    // unauthenticated callers cannot probe whether a patient is linked (CWE-203).
+    const unverified = () => invalid("The device revocation is not signed by the link's current key");
     const org = yield* getOrganizationPublic(r.organizationId);
-    if (!org?.hosted) return yield* notFound("Linked patient");
+    if (!org?.hosted) return yield* unverified();
     // Verified against a snapshot before the lock (ADR-0009 §9); the lock re-checks the key.
     const snapshot = yield* orgRead(r.organizationId, getLink(r.organizationId, r.subject));
-    if (!snapshot) return yield* notFound("Linked patient");
-    if (!isSignedBy(crypto, revocation, snapshot.patientKey)) {
-      return yield* invalid("The device revocation is not signed by the link's current key");
+    if (!snapshot || !isSignedBy(crypto, revocation, snapshot.patientKey)) {
+      return yield* unverified();
     }
     if (Date.parse(r.issuedAt) > (yield* nowMillis) + MAX_CLOCK_SKEW_MS) {
       return yield* invalid("The device revocation is dated in the future");
@@ -490,7 +568,7 @@ export const revokeDeviceBySignature = (
     );
   });
 
-/** An organization's public keys and rotation statements (ADR-0010 §1). */
+/** An organization's public keys and rotation statements from one consistent snapshot (ADR-0010 §1). */
 export const organizationKeys = (
   organizationId: string,
 ): Effect.Effect<import("@glanis/api-contract").OrganizationKeys, NotFound | SqlError, SqlClient.SqlClient> =>
@@ -498,8 +576,17 @@ export const organizationKeys = (
     const org = yield* getOrganizationPublic(organizationId);
     if (!org?.hosted) return yield* notFound("Organization");
     const id = OrganizationId.make(organizationId);
-    const keys = (yield* listOrganizationKeys).filter((k) => k.organizationId === id);
-    const rotations = yield* orgRead(id, listOrganizationKeyRotations(id));
+    const { keys, rotations } = yield* orgReadSnapshot(
+      id,
+      Effect.gen(function* () {
+        const allKeys = yield* listOrganizationKeys;
+        const orgRotations = yield* listOrganizationKeyRotations(id);
+        return {
+          keys: allKeys.filter((k) => k.organizationId === id),
+          rotations: orgRotations,
+        };
+      }),
+    );
     return {
       organizationId: id,
       keys: keys.map((k) => ({

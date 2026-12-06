@@ -122,7 +122,7 @@ export interface WalletState {
   records: Record<string, StoredRecord>;
   requests: Record<string, StoredRequest>;
   grants: Record<string, StoredGrant>;
-  /** Delivery bindings by `${source}→${target}`. */
+  /** Delivery bindings keyed by `bindingKey(source, target)`. */
   bindings: Record<string, Signed<DeliveryBinding>>;
   /** Access transparency: patient-visible audit events, by organization. */
   activity: Record<string, AuditEvent[]>;
