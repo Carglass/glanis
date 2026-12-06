@@ -573,10 +573,12 @@ export class PatientWallet {
   // ── Organization keys (ADR-0010 §1) ───────────────────────────────────
 
   private trustedKeys(organizationId: string): PublicKey[] {
+    const revoked = new Set<string>(this.state.connections[organizationId]?.revokedOrgKeys ?? []);
+    const notRevoked = (pk: PublicKey) => !revoked.has(this.crypto.keyIdOf(pk));
     const chain = this.state.orgKeys[organizationId];
-    if (chain?.length) return trustedOrgKeys(chain);
+    if (chain?.length) return trustedOrgKeys(chain).filter(notRevoked);
     const pinned = this.state.connections[organizationId]?.organizationKey;
-    return pinned ? [pinned] : [];
+    return pinned && notRevoked(pinned) ? [pinned] : [];
   }
 
   private signedByOrg(organizationId: string, signed: Signed<Typed>): boolean {
@@ -621,6 +623,9 @@ export class PatientWallet {
     if (added) {
       conn.revokedOrgKeys = [...persisted] as Connection["revokedOrgKeys"];
       this.touch("connections", conn.organizationId);
+      // Persist newly observed revocations immediately, before chain follow or checkpoint validation
+      // can fail and exit `pull()`, so revocations survive close/reopen even on rejected syncs.
+      await this.flush();
     }
     const chain = followOrgKeyChain(
       this.crypto,

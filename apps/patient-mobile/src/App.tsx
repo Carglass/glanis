@@ -217,7 +217,8 @@ function Shell() {
                     disabled={syncing}
                     onPress={() =>
                       void confirmRecovery(pendingSetup).then((ok) => {
-                        if (ok) setPendingSetup(null);
+                        if (!ok) pendingSetup.discard();
+                        setPendingSetup(null);
                       })
                     }
                   />

@@ -3,8 +3,11 @@ import {
   argon2idNoble,
   base64urlDecode,
   base64urlEncode,
+  bytesEqual,
   bytesToHex,
+  ContainerReader,
   DEVICE_MASTER_KEY_LENGTH,
+  DMK_ENVELOPE_FORMAT,
   deriveDeviceKeys,
   makeCryptoNoble,
 } from "@glanis/domain";
@@ -12,6 +15,7 @@ import {
   type BlobStore,
   commitPreparedRecovery,
   exportBackup,
+  type KeyVaultShape,
   makeAttachmentStore,
   makeKeyVault,
   openDmkEnvelope,
@@ -137,7 +141,22 @@ async function commitActiveGeneration(generationId: string): Promise<void> {
   const target = new File(rootDir(), targetSlot);
   const payload = JSON.stringify({ seq: nextSeq, generationId } satisfies GenerationPointer);
   await tmp.write(payload);
-  await tmp.move(target, { overwrite: true });
+  try {
+    await tmp.move(target, { overwrite: true });
+  } catch (e) {
+    // Android's move fallback can copy to `target` then throw while deleting `tmp`.
+    // Re-read the pointer: if `target` already carries our commit, clean up `tmp` and succeed.
+    const verified = await readActivePointer();
+    if (verified?.seq === nextSeq && verified.generationId === generationId) {
+      if (tmp.exists) {
+        try {
+          tmp.delete();
+        } catch {}
+      }
+      return;
+    }
+    throw e;
+  }
 }
 
 /** Lists monotonic `envelope-<seq>.glns` files in `dir`, sorted ascending by sequence number. */
@@ -155,6 +174,67 @@ function listEnvelopes(dir: Directory): { readonly seq: number; readonly file: F
 function latestEnvelopeFile(generationId: string): File | null {
   const list = listEnvelopes(generationDir(generationId));
   return list.at(-1)?.file ?? null;
+}
+
+/**
+ * Reconciles the local DMK envelope on unlock against the ACID-committed `vault_recovery` row
+ * inside SQLCipher. Recovers cleanly from a process crash between vault commit and envelope move.
+ */
+async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vault: KeyVaultShape): Promise<void> {
+  const rec = await Effect.runPromise(vault.recovery);
+  if (!rec) {
+    for (const entry of genDir.list()) {
+      if (entry instanceof File && (ENVELOPE_RE.test(entry.name) || entry.name.endsWith(".glns.tmp"))) {
+        try {
+          entry.delete();
+        } catch {}
+      }
+    }
+    return;
+  }
+  try {
+    const existing = listEnvelopes(genDir);
+    const hasTemp = genDir.list().some((e) => e instanceof File && e.name.endsWith(".glns.tmp"));
+    const latest = existing.at(-1);
+    let matchesVault = false;
+    if (latest && !hasTemp) {
+      try {
+        const bytes = await latest.file.bytes();
+        const reader = new ContainerReader(crypto, DMK_ENVELOPE_FORMAT);
+        reader.push(bytes);
+        const first = reader.next();
+        if (first?.kind === "header" && first.header.createdAt === rec.createdAt && bytesEqual(first.salt, rec.salt)) {
+          matchesVault = true;
+        }
+      } catch {
+        matchesVault = false;
+      }
+    }
+    if (matchesVault) return;
+    const nextSeq = (latest?.seq ?? 0) + 1;
+    const tmp = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
+    const next = new File(genDir, `envelope-${nextSeq}.glns`);
+    await tmp.write(sealDmkEnvelope(crypto, dmk, rec, rec.createdAt));
+    try {
+      await tmp.move(next, { overwrite: true });
+    } catch (e) {
+      if (!next.exists) throw e;
+    }
+    for (const old of existing) {
+      try {
+        old.file.delete();
+      } catch {}
+    }
+    for (const entry of genDir.list()) {
+      if (entry instanceof File && entry.name.endsWith(".glns.tmp")) {
+        try {
+          entry.delete();
+        } catch {}
+      }
+    }
+  } finally {
+    rec.psk.fill(0);
+  }
 }
 
 function removeDirectoryQuietly(dir: Directory): void {
@@ -351,6 +431,9 @@ async function restoreIntoNewGeneration(
         },
         discard: async () => {
           await closeStage().catch(() => undefined);
+          // Never delete a generation or its DMK if the highest-sequence pointer already switched to it.
+          const currentActive = await readActivePointer().catch(() => null);
+          if (currentActive?.generationId === nextGenId) return;
           removeDirectoryQuietly(nextDir);
           if (dmkStored) await deleteDmkQuietly(nextGenId);
         },
@@ -400,6 +483,11 @@ async function openSessionWithDmk(
   const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
   const wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
 
+  // Reconcile any interrupted recovery-code install (e.g. process terminated after vault commit
+  // but before the new envelope moved into place): vault_recovery is ACID-committed inside
+  // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
+  await reconcileRecoveryEnvelope(genDir, dmk, vault);
+
   const pendingRecoveries = new Set<PreparedRecovery>();
   let locked = false;
   const lock = async () => {
@@ -419,7 +507,19 @@ async function openSessionWithDmk(
     hasRecoveryCode: async () => (await Effect.runPromise(vault.recovery)) !== null,
     prepareRecovery: async (): Promise<PendingRecovery> => {
       if (locked) throw new Error("The wallet is locked");
-      const prepared = await prepareRecoveryCode(dmk, { crypto, argon2 });
+      // Snapshot DMK for the async Argon2id derivation so a concurrent lock cannot cause sealing
+      // of a zeroed DMK; if locked while deriving, wipe and reject before registering anything.
+      const dmkSnapshot = dmk.slice();
+      let prepared: PreparedRecovery;
+      try {
+        prepared = await prepareRecoveryCode(dmkSnapshot, { crypto, argon2 });
+      } finally {
+        dmkSnapshot.fill(0);
+      }
+      if (locked) {
+        prepared.wipe();
+        throw new Error("The wallet locked before recovery setup finished");
+      }
       pendingRecoveries.add(prepared);
       let settled = false;
       const discard = () => {
@@ -448,7 +548,20 @@ async function openSessionWithDmk(
               await tmpEnv.write(envelope);
             },
             commitEnvelope: async () => {
-              await tmpEnv.move(nextEnv, { overwrite: true });
+              try {
+                await tmpEnv.move(nextEnv, { overwrite: true });
+              } catch (e) {
+                // Handle Android move fallback where destination succeeded before source unlink failed.
+                if (nextEnv.exists) {
+                  if (tmpEnv.exists) {
+                    try {
+                      tmpEnv.delete();
+                    } catch {}
+                  }
+                  return;
+                }
+                throw e;
+              }
             },
             discardEnvelope: async () => {
               for (const f of [tmpEnv, nextEnv]) {

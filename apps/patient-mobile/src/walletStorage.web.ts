@@ -183,7 +183,17 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
     hasRecoveryCode: async () => (await Effect.runPromise(backend.vault.recovery)) !== null,
     prepareRecovery: async (): Promise<PendingRecovery> => {
       if (locked) throw new Error("The wallet is locked");
-      const prepared = await prepareRecoveryCode(dmk, { crypto, argon2 });
+      const dmkSnapshot = dmk.slice();
+      let prepared: PreparedRecovery;
+      try {
+        prepared = await prepareRecoveryCode(dmkSnapshot, { crypto, argon2 });
+      } finally {
+        dmkSnapshot.fill(0);
+      }
+      if (locked) {
+        prepared.wipe();
+        throw new Error("The wallet locked before recovery setup finished");
+      }
       pendingRecoveries.add(prepared);
       let settled = false;
       const discard = () => {

@@ -115,7 +115,11 @@ export function SettingsScreen() {
                 disabled={syncing}
                 onPress={() =>
                   void confirmRecovery(pendingRotation).then(async (ok) => {
-                    if (!ok) return;
+                    if (!ok) {
+                      pendingRotation.discard();
+                      setPendingRotation(null);
+                      return;
+                    }
                     setPendingRotation(null);
                     // ADR-0010 §3: rotation activates R', updates envelope, and makes a fresh backup.
                     const exported = await exportBackup();

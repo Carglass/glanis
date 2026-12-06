@@ -29,24 +29,27 @@ async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
   // Android SAF `content://` providers can return non-seekable pipes where FileChannel.position()
   // fails with ESPIPE. Copy `content://` inputs to a private cache file via native sequential I/O
   // (bounded buffer, never loaded into JS RAM), stream 256 KiB slices, then delete the temp copy.
-  let target = file;
   let tempCopy: File | null = null;
-  if (file.uri.startsWith("content://")) {
-    tempCopy = new File(Paths.cache, `glanis-restore-${Date.now()}-${Math.random().toString(16).slice(2)}.glnsbk`);
-    await file.copy(tempCopy, { overwrite: true });
-    target = tempCopy;
-  }
-  const handle = target.open(FileMode.ReadOnly);
+  let handle: ReturnType<File["open"]> | null = null;
   try {
+    let target = file;
+    if (file.uri.startsWith("content://")) {
+      tempCopy = new File(Paths.cache, `glanis-restore-${Date.now()}-${Math.random().toString(16).slice(2)}.glnsbk`);
+      await file.copy(tempCopy, { overwrite: true });
+      target = tempCopy;
+    }
+    handle = target.open(FileMode.ReadOnly);
     for (;;) {
       const chunk = await handle.readBytes(READ_CHUNK_BYTES);
       if (chunk.length === 0) break;
       yield chunk;
     }
   } finally {
-    try {
-      handle.close();
-    } catch {}
+    if (handle) {
+      try {
+        handle.close();
+      } catch {}
+    }
     if (tempCopy?.exists) {
       try {
         tempCopy.delete();

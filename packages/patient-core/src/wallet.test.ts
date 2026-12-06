@@ -373,20 +373,140 @@ describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0
     };
 
     const wallet = await PatientWallet.open(backend, { crypto, fetch: mockFetch });
-    // 1. Directory revokes k2 -> wallet persists k2 in conn.revokedOrgKeys and rejects cpByK2.
+    // 1. Directory revokes k2 -> wallet persists k2 in conn.revokedOrgKeys immediately and rejects cpByK2.
     await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
     expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
     expect(wallet.connections()[0]?.revokedOrgKeys).toContain(k2Id);
+
+    // 1b. Close & reopen the wallet immediately after that failed sync: the persisted revocation MUST survive!
+    await wallet.close();
+    const reopened = await PatientWallet.open(backend, { crypto, fetch: mockFetch });
+    expect(reopened.connections()[0]?.revokedOrgKeys).toContain(k2Id);
 
     // 2. An intermediate response omits rot12 entirely -> chain shrinks to [k1], but revokedOrgKeys stays intact.
     dirMode = "omitted";
-    await wallet.sync();
-    expect(wallet.connections()[0]?.revokedOrgKeys).toContain(k2Id);
+    await reopened.sync();
+    expect(reopened.connections()[0]?.revokedOrgKeys).toContain(k2Id);
 
     // 3. A later response re-introduces rot12 claiming k2 is active -> wallet still rejects k2!
     dirMode = "stale-active";
-    await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
-    expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
+    await expect(reopened.sync()).rejects.toThrow(/does not verify/i);
+    expect(reopened.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
+
+    // 4. Even when a directory reports a revocation alongside a fork (so followOrgKeyChain throws
+    //    OrgKeyChainError and leaves the cached chain unchanged), trustedKeys applies conn.revokedOrgKeys
+    //    and rejects checkpoints signed by the newly revoked key!
+    const forkBackend = makeMemoryWalletBackend({ crypto });
+    const fkPatient = await Effect.runPromise(forkBackend.vault.generate(orgId, "active"));
+    const kFork = crypto.generateSigningKeyPair();
+    const forkRotBody: OrgKeyRotation = {
+      type: "org-key-rotation",
+      organizationId: orgId,
+      newKeyId: crypto.keyIdOf(kFork.publicKey),
+      newPublicKey: kFork.publicKey,
+      validFrom: "2026-12-06T10:02:00.000Z",
+    };
+    const forkRot: Signed<OrgKeyRotation> = {
+      body: forkRotBody,
+      signatures: [crypto.sign(forkRotBody, k1.seed), crypto.sign(forkRotBody, kFork.seed)],
+    };
+    await Effect.runPromise(
+      forkBackend.repo.commit([
+        {
+          table: "connections",
+          key: orgId,
+          value: {
+            organizationId: orgId,
+            organizationName: "Harbor Clinic",
+            organizationKey: k1.publicKey,
+            nodeUrl: "https://harbor.test",
+            nodeId: "node-harbor",
+            subject,
+            keyId: fkPatient.keyId,
+            publicKey: fkPatient.publicKey,
+            linkGeneration: 1,
+            linkStatement: sign(
+              crypto,
+              {
+                type: "link-statement",
+                organizationId: orgId,
+                subject,
+                patientKey: fkPatient.publicKey,
+                issuedAt: "2026-12-06T09:00:00.000Z",
+              },
+              k1.seed,
+            ),
+            deviceToken: "tok-fork",
+            status: "active",
+            lastSyncedAt: null,
+            discovery: { include: [], exclude: [] },
+            manifest: { categories: [], issuedAt: "2026-12-06T09:00:00.000Z", acknowledged: true },
+          },
+        },
+        {
+          table: "orgKeys",
+          key: JSON.stringify([orgId, crypto.keyIdOf(k1.publicKey)]),
+          value: {
+            organizationId: orgId,
+            position: 0,
+            keyId: crypto.keyIdOf(k1.publicKey),
+            publicKey: k1.publicKey,
+            status: "retired",
+            rotation: null,
+          },
+        },
+        {
+          table: "orgKeys",
+          key: JSON.stringify([orgId, k2Id]),
+          value: {
+            organizationId: orgId,
+            position: 1,
+            keyId: k2Id,
+            publicKey: k2.publicKey,
+            status: "active",
+            rotation: rot12,
+          },
+        },
+      ]),
+    );
+    const forkFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/keys")) {
+        return new Response(
+          JSON.stringify({
+            organizationId: orgId,
+            keys: [
+              {
+                keyId: crypto.keyIdOf(k1.publicKey),
+                publicKey: k1.publicKey,
+                status: "retired",
+                validFrom: "2026-12-06T00:00:00.000Z",
+                retiredAt: "2026-12-06T10:00:00.000Z",
+                revokedAt: null,
+              },
+              {
+                keyId: k2Id,
+                publicKey: k2.publicKey,
+                status: "revoked",
+                validFrom: "2026-12-06T10:00:00.000Z",
+                retiredAt: null,
+                revokedAt: "2026-12-06T10:03:00.000Z",
+              },
+            ],
+            rotations: [rot12, forkRot],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ entries: [], checkpoint: cpByK2 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const walletFork = await PatientWallet.open(forkBackend, { crypto, fetch: forkFetch });
+    await expect(walletFork.sync()).rejects.toThrow(/has more than one successor|does not verify/i);
+    expect(walletFork.checkpoints(orgId)).toEqual([]);
+    expect(walletFork.connections()[0]?.revokedOrgKeys).toContain(k2Id);
   });
 });
 
