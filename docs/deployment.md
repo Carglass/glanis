@@ -1,0 +1,168 @@
+# Glanis Provider Node (`services/core`) Production Deployment Guide
+
+This guide covers building and operating the Glanis Provider Node in production per [ADR-0008](./adr/0008-effect-architecture-and-polyglot-boundary.md), [ADR-0009](./adr/0009-post-quantum-cryptography-and-canonicalization.md), and [ADR-0010](./adr/0010-key-custody-and-patient-recovery.md).
+
+## 1. Production Build & OCI Image
+
+Production runs the esbuild-bundled ESM artifact on **Node.js 26** without `tsx`:
+
+```sh
+pnpm --filter @glanis/core build
+# Produces services/core/dist/main.mjs and services/core/dist/migrations/
+```
+
+Build the non-root Node 26 OCI image from the repository root:
+
+```sh
+docker build -f services/core/Dockerfile -t glanis-core:latest .
+# or with podman (`--format docker` keeps the HEALTHCHECK, which the OCI format drops):
+podman build --format docker -f services/core/Dockerfile -t glanis-core:latest .
+```
+
+The runtime stage runs as the unprivileged `node` user (UID 1000) and invokes `node dist/main.mjs`. It holds only `dist/` and the runtime dependencies of `@glanis/core`; the workspace packages are bundled into `dist/main.mjs`.
+
+Without `GLANIS_DEV=1` the node refuses to start unless `DATABASE_URL` and an organization signing-key custody layer (`GLANIS_KEYFILE_PATH`) are configured. It stops gracefully on `SIGTERM` (exit code 130, Effect's interrupt status), closing the HTTP server, the expiry sweeper and the database pool.
+
+## 2. TLS 1.3 Post-Quantum Configuration (ADR-0009 §5)
+
+All application-layer objects use pure CNSA 2.0 (ML-DSA-87, ML-KEM-1024, SHA-384, AES-256-GCM). Transport TLS provides defense in depth and **fails closed** with no classical-only key exchange groups.
+
+| Leg | TLS Version & Cipher | Key Exchange Groups (exact) | Certificates |
+| --- | --- | --- | --- |
+| **Node ↔ node / node ↔ adapter** | TLS 1.3, `TLS_AES_256_GCM_SHA384` | `SecP384r1MLKEM1024` on **both** ends | Private PKI ML-DSA-87 (or ECDSA P-384 until adapter TLS stacks support ML-DSA) |
+| **Browser & mobile ↔ node** | TLS 1.3, `TLS_AES_256_GCM_SHA384` | `SecP384r1MLKEM1024:X25519MLKEM768` (**no classical-only groups**) | WebPKI ECDSA P-384 |
+
+### Option A: Reverse Proxy (nginx with OpenSSL 3.5+)
+
+```nginx
+# Browser & mobile ingress
+server {
+    listen 443 ssl;
+    http2 on;
+
+    ssl_protocols TLSv1.3;
+    ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;
+    ssl_ecdh_curve SecP384r1MLKEM1024:X25519MLKEM768;
+
+    ssl_certificate     /etc/glanis/tls/client-fullchain.pem;
+    ssl_certificate_key /etc/glanis/tls/client-privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+
+# Node-to-node / adapter mTLS ingress (strict SecP384r1MLKEM1024 only)
+server {
+    listen 8443 ssl;
+    http2 on;
+
+    ssl_protocols TLSv1.3;
+    ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;
+    ssl_ecdh_curve SecP384r1MLKEM1024;
+
+    ssl_certificate        /etc/glanis/tls/node-cert.pem;
+    ssl_certificate_key    /etc/glanis/tls/node-key.pem;
+    ssl_client_certificate /etc/glanis/tls/private-ca.pem;
+    ssl_verify_client      on;
+
+    location / {
+        proxy_pass http://127.0.0.1:4000;
+    }
+}
+```
+
+> **Important:** Node 26's default TLS client negotiates `X25519MLKEM768`. Every node-to-node and adapter TLS client MUST explicitly set `ecdhCurve: "SecP384r1MLKEM1024"`, `minVersion: "TLSv1.3"`, and `ciphers: "TLS_AES_256_GCM_SHA384"`.
+
+### Option B: Built-in Node 26 TLS Listener
+
+`services/core/dist/main.mjs` can terminate TLS 1.3 directly via Node 26's OpenSSL 3.5 stack:
+
+```sh
+GLANIS_TLS_CERT=/etc/glanis/tls/cert.pem \
+GLANIS_TLS_KEY=/etc/glanis/tls/key.pem \
+GLANIS_TLS_PROFILE=client \        # or "node-to-node" for SecP384r1MLKEM1024 only
+node dist/main.mjs
+```
+
+With `GLANIS_TLS_PROFILE=node-to-node` and `GLANIS_TLS_CA=/etc/glanis/tls/private-ca.pem`, the listener also requires a client certificate issued by that CA (mutual TLS). Both profiles allow TLS 1.3 with `TLS_AES_256_GCM_SHA384` only, and offer no classical-only group.
+
+## 3. PostgreSQL 19 Role Separation & Row-Level Security (ADR-0008 §8)
+
+Every tenant table has `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` scoped to the transaction-local setting `glanis.organization_id`. Pre-organization lookups (clinician/device tokens, link codes, public directory) execute through narrow `SECURITY DEFINER` functions owned by the `NOLOGIN` role `glanis_lookup`.
+
+Provision three roles before first boot:
+
+```sql
+-- 1. Lookup role (NOLOGIN, owns SECURITY DEFINER lookup functions only)
+CREATE ROLE glanis_lookup NOLOGIN;
+
+-- 2. Migration owner role (owns schema/tables, runs numbered migrations)
+CREATE ROLE glanis_owner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '<owner-password>';
+-- SET lets migrations hand the lookup functions to glanis_lookup. INHERIT FALSE is required:
+-- an inheriting member would also pass the lookup role's `USING (true)` policies and read every
+-- organization's credentials and keys despite FORCE ROW LEVEL SECURITY (PostgreSQL 16+ syntax).
+GRANT glanis_lookup TO glanis_owner WITH INHERIT FALSE, SET TRUE;
+
+-- 3. Runtime application role (owns NO tables, NEVER superuser, NOBYPASSRLS)
+CREATE ROLE glanis_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS
+  PASSWORD '<app-password>';
+
+CREATE DATABASE glanis OWNER glanis_owner;
+\c glanis
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO glanis_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE glanis_owner IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO glanis_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE glanis_owner IN SCHEMA public
+  GRANT EXECUTE ON FUNCTIONS TO glanis_app;
+```
+
+Run migrations with `MIGRATION_DATABASE_URL` (as `glanis_owner`) and serve traffic with `DATABASE_URL` (as `glanis_app`):
+
+```sh
+MIGRATION_DATABASE_URL="postgres://glanis_owner:<pw>@db:5432/glanis?sslmode=verify-full"
+DATABASE_URL="postgres://glanis_app:<pw>@db:5432/glanis?sslmode=verify-full"
+```
+
+Migrations run over a dedicated owner connection that is closed before the node serves; the runtime pool connects only as `glanis_app`, which owns no tables. The test suite runs the same layout: with `TEST_DATABASE_URL` set, every test node is migrated by a non-superuser owner and served by a non-owner `NOBYPASSRLS` role.
+
+## 4. Organization Signing-Key Custody (ADR-0010 §1)
+
+**PostgreSQL NEVER stores organization private keys.** `OrgSignerMemory` refuses to start in production. At start-up the node checks that every hosted organization's active key in the database matches the configured custody layer, and refuses to start if one does not.
+
+Development nodes (`GLANIS_DEV=1`) with a persistent database keep their organization keys in `dev-org-keys.sealed.json` next to the data directory, sealed under a fixed development-only KEK, so a restart keeps signing with the same keys. Deleting the data directory resets both.
+
+**Key rotation** (`rotateOrganizationKey`) is implemented as a core service with dual-signed rotation statements, but has no HTTP or operator entry point yet: patient apps still pin one organization key and only follow rotation chains from Phase 4 (ADR-0010 §1).
+
+### Small-Clinic Tier (`OrgSignerSealedFile`)
+
+Keep the sealed keyfile **outside** PostgreSQL's data directory (e.g. `/var/lib/glanis/keys/org-keys.sealed.json`, mode `0600`):
+
+- **With TPM 2.0 (recommended):** seal the 32-byte KEK to the host TPM with `systemd-creds`:
+  ```sh
+  openssl rand 32 | systemd-creds encrypt --with-key=tpm2 - /etc/glanis/kek.cred
+  ```
+  Pass the decrypted credential directory (`$CREDENTIALS_DIRECTORY/kek`) via `GLANIS_KEK_FILE` and set `GLANIS_KEYFILE_PATH=/var/lib/glanis/keys/org-keys.sealed.json`.
+- **Without a TPM:** set `GLANIS_KEYFILE_PATH` and provide `GLANIS_KEYFILE_PASSPHRASE` (Argon2id `t=3, m=64 MiB, p=4`).
+- **Operator Recovery on Replacement Hardware:** generate a 256-bit offline recovery secret `R_op` (printed or split between two custodians) to attach a `glanis-kek-envelope/v1` envelope (`ML-KEM-1024 + AES-256-GCM + Argon2id`) to the keyfile backup. On a replacement host, recover the 32-byte KEK with `recoverKekFromEnvelope` using `R_op` and re-seal it to the new host's TPM.
+
+### Hospital Tier (`ExternalSignerBackend` — KMS / PKCS#11 HSM)
+
+Implement `ExternalSignerBackend` (`services/core/src/crypto/org-signer-kms.ts`) and run `verifyExternalSignerOnboarding(backend, coreCrypto)` to confirm pure ML-DSA-87 signing with an empty FIPS 204 context string before onboarding.
+
+## 5. PostgreSQL Backup & Restore
+
+Database backups contain **zero signing keys** and are backed up independently of the sealed keyfile:
+
+```sh
+# Base backup + WAL archiving (or use pgBackRest for continuous PITR)
+pg_basebackup -h db -U glanis_backup -D /backups/glanis-$(date +%Y%m%d) -Ft -z -X stream -P
+
+# Logical dump check (confirm zero private key columns exist)
+pg_dump --schema-only "$MIGRATION_DATABASE_URL" | grep -i secret_key && exit 1 || echo "OK: no secret_key column"
+```
+
+Always back up `/var/lib/glanis/keys/org-keys.sealed.json` (including its `glanis-kek-envelope/v1` recovery envelope) separately from PostgreSQL backups, and periodically test restoring both onto an isolated host using `R_op`.

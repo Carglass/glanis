@@ -1,20 +1,66 @@
 import {
   type CategoryId,
-  type CryptoShape,
+  canonicalBytes,
   type DeliveryBundle,
-  hashCanonical,
+  type Digest,
+  type KeyId,
   type LabelAssertion,
   type OrganizationId,
   type PatientRestriction,
+  type PublicKey,
   type RecordId,
   type Signed,
   type Subject,
+  signingInput,
   type VersionId,
 } from "@glanis/domain";
-import type { Queryable } from "../db/database";
-import { iso, isoOrNull, json } from "./rows";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface ReceivedVersion {
+  readonly organizationId: OrganizationId;
+  readonly versionId: VersionId;
+  readonly recordId: RecordId;
+  readonly subject: Subject;
+  readonly sourceOrgId: OrganizationId;
+  readonly category: CategoryId;
+  readonly bundle: DeliveryBundle;
+  readonly headerSignedBytes: Uint8Array;
+  readonly headerSignatures: DeliveryBundle["version"]["header"]["signatures"];
+  readonly contentCanonicalBytes: Uint8Array;
+  readonly sourceLinkSignedBytes: Uint8Array;
+  readonly sourceLinkSignatures: DeliveryBundle["sourceLink"]["signatures"];
+  readonly bindingSignedBytes: Uint8Array;
+  readonly bindingSignatures: DeliveryBundle["binding"]["signatures"];
+  readonly acceptedLinkGeneration: number;
+  readonly state: "active" | "sealed";
+  readonly firstAccessedAt: string | null;
+  readonly receivedAt: string;
+}
+
+export interface PrecomputedAttachment {
+  readonly kind: "label-assertion" | "patient-restriction";
+  readonly recordId: RecordId;
+  readonly object: Signed<LabelAssertion> | Signed<PatientRestriction>;
+  readonly bodyHash: Digest;
+  readonly signedBytes: Uint8Array;
+  readonly signerKey: PublicKey;
+  readonly signerKeyId: KeyId;
+  readonly linkGeneration: number;
+}
+
+export interface StoredAttachment<T extends LabelAssertion | PatientRestriction> {
+  readonly object: Signed<T>;
+  readonly signedBytes: Uint8Array;
+  readonly signatures: Signed<T>["signatures"];
+  readonly acceptedSignerKey: PublicKey;
+  readonly acceptedSignerKeyId: KeyId;
+  readonly acceptedLinkGeneration: number;
+}
+
+const toReceived = (r: {
   organizationId: OrganizationId;
   versionId: VersionId;
   recordId: RecordId;
@@ -22,147 +68,266 @@ export interface ReceivedVersion {
   sourceOrgId: OrganizationId;
   category: CategoryId;
   bundle: DeliveryBundle;
+  headerSignedBytes: Uint8Array;
+  headerSignatures: DeliveryBundle["version"]["header"]["signatures"];
+  contentCanonicalBytes: Uint8Array;
+  sourceLinkSignedBytes: Uint8Array;
+  sourceLinkSignatures: DeliveryBundle["sourceLink"]["signatures"];
+  bindingSignedBytes: Uint8Array;
+  bindingSignatures: DeliveryBundle["binding"]["signatures"];
+  acceptedLinkGeneration: number;
   state: "active" | "sealed";
-  firstAccessedAt: string | null;
-  receivedAt: string;
-}
-
-const cols = `organization_id AS "organizationId", version_id AS "versionId", record_id AS "recordId", subject,
-  source_org_id AS "sourceOrgId", category, bundle, state, first_accessed_at AS "firstAccessedAt",
-  received_at AS "receivedAt"`;
-const toReceived = (r: ReceivedVersion): ReceivedVersion => ({
-  ...r,
+  firstAccessedAt: Date | string | null;
+  receivedAt: Date | string;
+}): ReceivedVersion => ({
+  organizationId: r.organizationId,
+  versionId: r.versionId,
+  recordId: r.recordId,
+  subject: r.subject,
+  sourceOrgId: r.sourceOrgId,
+  category: r.category,
+  bundle: r.bundle,
+  headerSignedBytes: toUint8Array(r.headerSignedBytes),
+  headerSignatures: r.headerSignatures,
+  contentCanonicalBytes: toUint8Array(r.contentCanonicalBytes),
+  sourceLinkSignedBytes: toUint8Array(r.sourceLinkSignedBytes),
+  sourceLinkSignatures: r.sourceLinkSignatures,
+  bindingSignedBytes: toUint8Array(r.bindingSignedBytes),
+  bindingSignatures: r.bindingSignatures,
+  acceptedLinkGeneration: Number(r.acceptedLinkGeneration),
+  state: r.state,
   firstAccessedAt: isoOrNull(r.firstAccessedAt),
   receivedAt: iso(r.receivedAt),
 });
 
-export async function insertReceived(
-  tx: Queryable,
+export interface InsertReceivedBytes {
+  readonly headerSignedBytes?: Uint8Array;
+  readonly contentCanonicalBytes?: Uint8Array;
+  readonly sourceLinkSignedBytes?: Uint8Array;
+  readonly bindingSignedBytes?: Uint8Array;
+}
+
+export const insertReceived = (
   organizationId: string,
   subject: string,
   bundle: DeliveryBundle,
   at: string,
-): Promise<void> {
-  const h = bundle.version.header.body;
-  await tx.query(
-    `INSERT INTO received_versions
-       (organization_id, version_id, record_id, subject, source_org_id, category, bundle, state, received_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8)`,
-    [organizationId, h.versionId, h.recordId, subject, h.organizationId, h.category, json(bundle), at],
-  );
-}
+  acceptedLinkGeneration: number,
+  precomputed?: InsertReceivedBytes,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const h = bundle.version.header.body;
+    const headerSignedBytes = precomputed?.headerSignedBytes ?? signingInput(h);
+    const contentCanonicalBytes = precomputed?.contentCanonicalBytes ?? canonicalBytes(bundle.version.content);
+    const sourceLinkSignedBytes = precomputed?.sourceLinkSignedBytes ?? signingInput(bundle.sourceLink.body);
+    const bindingSignedBytes = precomputed?.bindingSignedBytes ?? signingInput(bundle.binding.body);
+    yield* sql`
+      INSERT INTO received_versions
+        (organization_id, version_id, record_id, subject, source_org_id, category, bundle,
+         header_signed_bytes, header_signatures, content_canonical_bytes,
+         source_link_signed_bytes, source_link_signatures,
+         binding_signed_bytes, binding_signatures,
+         accepted_link_generation, state, received_at)
+      VALUES
+        (${organizationId}, ${h.versionId}, ${h.recordId}, ${subject}, ${h.organizationId}, ${h.category},
+         ${json(bundle)}::jsonb,
+         ${headerSignedBytes}, ${json(bundle.version.header.signatures)}::jsonb, ${contentCanonicalBytes},
+         ${sourceLinkSignedBytes}, ${json(bundle.sourceLink.signatures)}::jsonb,
+         ${bindingSignedBytes}, ${json(bundle.binding.signatures)}::jsonb,
+         ${acceptedLinkGeneration}, 'active', ${at}::timestamptz)
+    `;
+  });
 
-export async function getReceived(
-  q: Queryable,
+const RECEIVED_COLS = `organization_id AS "organizationId", version_id AS "versionId", record_id AS "recordId", subject,
+  source_org_id AS "sourceOrgId", category, bundle,
+  header_signed_bytes AS "headerSignedBytes", header_signatures AS "headerSignatures",
+  content_canonical_bytes AS "contentCanonicalBytes",
+  source_link_signed_bytes AS "sourceLinkSignedBytes", source_link_signatures AS "sourceLinkSignatures",
+  binding_signed_bytes AS "bindingSignedBytes", binding_signatures AS "bindingSignatures",
+  accepted_link_generation AS "acceptedLinkGeneration",
+  state, first_accessed_at AS "firstAccessedAt", received_at AS "receivedAt"`;
+
+export const getReceived = (
   organizationId: string,
   versionId: string,
-  opts: { lock?: boolean } = {},
-): Promise<ReceivedVersion | undefined> {
-  const [row] = await q.query<ReceivedVersion>(
-    `SELECT ${cols} FROM received_versions WHERE organization_id = $1 AND version_id = $2${opts.lock ? " FOR UPDATE" : ""}`,
-    [organizationId, versionId],
-  );
-  return row && toReceived(row);
-}
+  opts: { readonly lock?: boolean } = {},
+): Effect.Effect<ReceivedVersion | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<Parameters<typeof toReceived>[0]>(
+      `SELECT ${RECEIVED_COLS} FROM received_versions
+        WHERE organization_id = $1 AND version_id = $2${opts.lock ? " FOR UPDATE" : ""}`,
+      [organizationId, versionId],
+    );
+    return rows[0] ? toReceived(rows[0]) : undefined;
+  });
 
-export async function listReceived(q: Queryable, organizationId: string, subject: string): Promise<ReceivedVersion[]> {
-  const rows = await q.query<ReceivedVersion>(
-    `SELECT ${cols} FROM received_versions WHERE organization_id = $1 AND subject = $2 ORDER BY received_at DESC`,
-    [organizationId, subject],
-  );
-  return rows.map(toReceived);
-}
+export const listReceived = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<ReceivedVersion[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<Parameters<typeof toReceived>[0]>(
+      `SELECT ${RECEIVED_COLS} FROM received_versions
+        WHERE organization_id = $1 AND subject = $2
+        ORDER BY received_at DESC`,
+      [organizationId, subject],
+    );
+    return rows.map(toReceived);
+  });
 
-export async function markAccessed(tx: Queryable, organizationId: string, versionId: string, at: string) {
-  await tx.query(
-    `UPDATE received_versions SET first_accessed_at = $3
-      WHERE organization_id = $1 AND version_id = $2 AND first_accessed_at IS NULL`,
-    [organizationId, versionId, at],
+export const markAccessed = (
+  organizationId: string,
+  versionId: string,
+  at: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE received_versions SET first_accessed_at = ${at}::timestamptz
+       WHERE organization_id = ${organizationId} AND version_id = ${versionId} AND first_accessed_at IS NULL
+    `),
   );
-}
 
-export async function setReceivedState(
-  tx: Queryable,
+export const setReceivedState = (
   organizationId: string,
   versionId: string,
   state: "active" | "sealed",
-) {
-  await tx.query("UPDATE received_versions SET state = $3 WHERE organization_id = $1 AND version_id = $2", [
-    organizationId,
-    versionId,
-    state,
-  ]);
-}
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE received_versions SET state = ${state}
+       WHERE organization_id = ${organizationId} AND version_id = ${versionId}
+    `),
+  );
 
-export async function deleteReceived(tx: Queryable, organizationId: string, versionId: string) {
-  await tx.query("DELETE FROM received_versions WHERE organization_id = $1 AND version_id = $2", [
-    organizationId,
-    versionId,
-  ]);
-}
+export const deleteReceived = (
+  organizationId: string,
+  versionId: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      DELETE FROM received_versions WHERE organization_id = ${organizationId} AND version_id = ${versionId}
+    `),
+  );
 
-export async function insertDisclosure(
-  tx: Queryable,
+export const insertDisclosure = (
   organizationId: string,
   grantId: string,
   versionId: string,
   at: string,
-) {
-  await tx.query(
-    `INSERT INTO disclosures (organization_id, grant_id, version_id, disclosed_at) VALUES ($1, $2, $3, $4)
-     ON CONFLICT DO NOTHING`,
-    [organizationId, grantId, versionId, at],
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      INSERT INTO disclosures (organization_id, grant_id, version_id, disclosed_at)
+      VALUES (${organizationId}, ${grantId}, ${versionId}, ${at}::timestamptz)
+      ON CONFLICT DO NOTHING
+    `),
   );
-}
 
-export async function disclosureStats(
-  q: Queryable,
+export const disclosureStats = (
   organizationId: string,
   subject: string,
-): Promise<Map<string, { count: number; last: string | null }>> {
-  const rows = await q.query<{ grant_id: string; n: number; last: Date | null }>(
-    `SELECT d.grant_id, count(*)::int AS n, max(d.disclosed_at) AS last
-       FROM disclosures d JOIN grants g ON g.organization_id = d.organization_id AND g.id = d.grant_id
-      WHERE d.organization_id = $1 AND g.subject = $2 GROUP BY d.grant_id`,
-    [organizationId, subject],
-  );
-  return new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }]));
-}
+): Effect.Effect<Map<string, { count: number; last: string | null }>, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ grant_id: string; n: number | bigint; last: Date | string | null }>`
+      SELECT d.grant_id, count(*)::int AS n, max(d.disclosed_at) AS last
+        FROM disclosures d
+        JOIN grants g ON g.organization_id = d.organization_id AND g.id = d.grant_id
+       WHERE d.organization_id = ${organizationId} AND g.subject = ${subject}
+       GROUP BY d.grant_id
+    `;
+    return new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }]));
+  });
 
-/** Stores verified attachments; returns how many were new. */
-export async function insertAttachments(
-  crypto: CryptoShape,
-  tx: Queryable,
+/**
+ * Stores pre-verified attachments (zero hashing or signature verification inside the transaction,
+ * ADR-0009 §8–9); returns how many were newly inserted.
+ */
+export const insertVerifiedAttachments = (
   organizationId: string,
   subject: string,
-  attachments: { labelAssertions: Signed<LabelAssertion>[]; restrictions: Signed<PatientRestriction>[] },
+  attachments: readonly PrecomputedAttachment[],
   at: string,
-): Promise<number> {
-  let added = 0;
-  const rows = [
-    ...attachments.labelAssertions.map((a) => ({ kind: "label-assertion", recordId: a.body.recordId, object: a })),
-    ...attachments.restrictions.map((r) => ({ kind: "patient-restriction", recordId: r.body.recordId, object: r })),
-  ];
-  for (const row of rows) {
-    const inserted = await tx.query(
-      `INSERT INTO received_attachments (organization_id, subject, record_id, kind, object, body_hash, received_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING 1`,
-      [organizationId, subject, row.recordId, row.kind, json(row.object), hashCanonical(crypto, row.object.body), at],
-    );
-    added += inserted.length;
-  }
-  return added;
-}
+): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    let added = 0;
+    for (const row of attachments) {
+      const inserted = yield* sql`
+        INSERT INTO received_attachments
+          (organization_id, subject, record_id, kind, object, body_hash,
+           signed_bytes, signatures, accepted_signer_key, accepted_signer_key_id, accepted_link_generation, received_at)
+        VALUES
+          (${organizationId}, ${subject}, ${row.recordId}, ${row.kind}, ${json(row.object)}::jsonb, ${row.bodyHash},
+           ${row.signedBytes}, ${json(row.object.signatures)}::jsonb,
+           ${row.signerKey}, ${row.signerKeyId}, ${row.linkGeneration}, ${at}::timestamptz)
+        ON CONFLICT DO NOTHING
+        RETURNING 1
+      `;
+      added += inserted.length;
+    }
+    return added;
+  });
 
-export async function listAttachments(q: Queryable, organizationId: string, subject: string) {
-  const rows = await q.query<{ kind: string; object: unknown }>(
-    "SELECT kind, object FROM received_attachments WHERE organization_id = $1 AND subject = $2",
-    [organizationId, subject],
-  );
-  return {
-    labelAssertions: rows.filter((r) => r.kind === "label-assertion").map((r) => r.object as Signed<LabelAssertion>),
-    restrictions: rows
-      .filter((r) => r.kind === "patient-restriction")
-      .map((r) => r.object as Signed<PatientRestriction>),
-  };
-}
+export const listAttachments = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<
+  {
+    readonly labelAssertions: Signed<LabelAssertion>[];
+    readonly restrictions: Signed<PatientRestriction>[];
+    readonly storedLabelAssertions: StoredAttachment<LabelAssertion>[];
+    readonly storedRestrictions: StoredAttachment<PatientRestriction>[];
+  },
+  SqlError,
+  SqlClient.SqlClient
+> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      kind: string;
+      object: unknown;
+      signed_bytes: Uint8Array;
+      signatures: unknown;
+      accepted_signer_key: PublicKey;
+      accepted_signer_key_id: KeyId;
+      accepted_link_generation: number;
+    }>`
+      SELECT kind, object, signed_bytes, signatures,
+             accepted_signer_key, accepted_signer_key_id, accepted_link_generation
+        FROM received_attachments
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+    `;
+    const storedLabelAssertions: StoredAttachment<LabelAssertion>[] = [];
+    const storedRestrictions: StoredAttachment<PatientRestriction>[] = [];
+    for (const r of rows) {
+      if (r.kind === "label-assertion") {
+        storedLabelAssertions.push({
+          object: r.object as Signed<LabelAssertion>,
+          signedBytes: toUint8Array(r.signed_bytes),
+          signatures: r.signatures as Signed<LabelAssertion>["signatures"],
+          acceptedSignerKey: r.accepted_signer_key,
+          acceptedSignerKeyId: r.accepted_signer_key_id,
+          acceptedLinkGeneration: Number(r.accepted_link_generation),
+        });
+      } else if (r.kind === "patient-restriction") {
+        storedRestrictions.push({
+          object: r.object as Signed<PatientRestriction>,
+          signedBytes: toUint8Array(r.signed_bytes),
+          signatures: r.signatures as Signed<PatientRestriction>["signatures"],
+          acceptedSignerKey: r.accepted_signer_key,
+          acceptedSignerKeyId: r.accepted_signer_key_id,
+          acceptedLinkGeneration: Number(r.accepted_link_generation),
+        });
+      }
+    }
+    return {
+      labelAssertions: storedLabelAssertions.map((a) => a.object),
+      restrictions: storedRestrictions.map((r) => r.object),
+      storedLabelAssertions,
+      storedRestrictions,
+    };
+  });

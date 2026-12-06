@@ -1,18 +1,42 @@
-import type {
-  CategoryId,
-  ClinicianId,
-  ClinicianLabel,
-  OrganizationId,
-  RecordContent,
-  RecordId,
-  RecordVersion,
-  Subject,
+import {
+  type CategoryId,
+  type ClinicianId,
+  type ClinicianLabel,
+  canonicalBytes,
+  type OrganizationId,
+  type RecordContent,
+  type RecordId,
+  type RecordVersion,
+  type RecordVersionHeader,
+  type Subject,
+  signingInput,
 } from "@glanis/domain";
-import type { Queryable } from "../db/database";
-import { iso, json } from "./rows";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { fromCanonicalBytes, fromSignedBytes, iso, json, toUint8Array } from "./rows";
 
 export interface Draft {
   /** A draft's ID becomes its record's ID at sign-off. */
+  readonly id: RecordId;
+  readonly organizationId: OrganizationId;
+  readonly subject: Subject;
+  readonly authorId: ClinicianId;
+  readonly category: CategoryId;
+  readonly labels: readonly ClinicianLabel[];
+  readonly content: RecordContent;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface StoredRecordVersion {
+  readonly version: RecordVersion;
+  readonly headerSignedBytes: Uint8Array;
+  readonly headerSignatures: RecordVersion["header"]["signatures"];
+  readonly contentCanonicalBytes: Uint8Array;
+}
+
+const toDraft = (r: {
   id: RecordId;
   organizationId: OrganizationId;
   subject: Subject;
@@ -20,80 +44,147 @@ export interface Draft {
   category: CategoryId;
   labels: readonly ClinicianLabel[];
   content: RecordContent;
-  createdAt: string;
-  updatedAt: string;
-}
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}): Draft => ({
+  ...r,
+  createdAt: iso(r.createdAt),
+  updatedAt: iso(r.updatedAt),
+});
 
-const draftCols = `id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
-  created_at AS "createdAt", updated_at AS "updatedAt"`;
-const toDraft = (r: Draft): Draft => ({ ...r, createdAt: iso(r.createdAt), updatedAt: iso(r.updatedAt) });
-
-export async function insertDraft(tx: Queryable, d: Draft): Promise<void> {
-  await tx.query(
-    `INSERT INTO drafts (id, organization_id, subject, author_id, category, labels, content, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [
-      d.id,
-      d.organizationId,
-      d.subject,
-      d.authorId,
-      d.category,
-      json(d.labels),
-      json(d.content),
-      d.createdAt,
-      d.updatedAt,
-    ],
+export const insertDraft = (d: Draft): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      INSERT INTO drafts (id, organization_id, subject, author_id, category, labels, content, created_at, updated_at)
+      VALUES (${d.id}, ${d.organizationId}, ${d.subject}, ${d.authorId}, ${d.category},
+              ${json(d.labels)}::jsonb, ${json(d.content)}::jsonb,
+              ${d.createdAt}::timestamptz, ${d.updatedAt}::timestamptz)
+    `),
   );
-}
 
-export async function getDraft(
-  q: Queryable,
+export const getDraft = (
   organizationId: string,
   id: string,
-  opts: { lock?: boolean } = {},
-): Promise<Draft | undefined> {
-  const [row] = await q.query<Draft>(
-    `SELECT ${draftCols} FROM drafts WHERE organization_id = $1 AND id = $2${opts.lock ? " FOR UPDATE" : ""}`,
-    [organizationId, id],
-  );
-  return row && toDraft(row);
-}
+  opts: { readonly lock?: boolean } = {},
+): Effect.Effect<Draft | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<{
+      id: RecordId;
+      organizationId: OrganizationId;
+      subject: Subject;
+      authorId: ClinicianId;
+      category: CategoryId;
+      labels: readonly ClinicianLabel[];
+      content: RecordContent;
+      createdAt: Date | string;
+      updatedAt: Date | string;
+    }>(
+      `SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM drafts
+        WHERE organization_id = $1 AND id = $2${opts.lock ? " FOR UPDATE" : ""}`,
+      [organizationId, id],
+    );
+    return rows[0] ? toDraft(rows[0]) : undefined;
+  });
 
-export async function updateDraft(
-  tx: Queryable,
+export const updateDraft = (
   d: Pick<Draft, "id" | "organizationId" | "category" | "labels" | "content" | "updatedAt">,
-): Promise<void> {
-  await tx.query(
-    "UPDATE drafts SET category = $3, labels = $4, content = $5, updated_at = $6 WHERE organization_id = $1 AND id = $2",
-    [d.organizationId, d.id, d.category, json(d.labels), json(d.content), d.updatedAt],
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE drafts
+         SET category = ${d.category}, labels = ${json(d.labels)}::jsonb,
+             content = ${json(d.content)}::jsonb, updated_at = ${d.updatedAt}::timestamptz
+       WHERE organization_id = ${d.organizationId} AND id = ${d.id}
+    `),
   );
-}
 
-export async function deleteDraft(tx: Queryable, organizationId: string, id: string): Promise<void> {
-  await tx.query("DELETE FROM drafts WHERE organization_id = $1 AND id = $2", [organizationId, id]);
-}
-
-export async function listDrafts(q: Queryable, organizationId: string, subject: string): Promise<Draft[]> {
-  const rows = await q.query<Draft>(
-    `SELECT ${draftCols} FROM drafts WHERE organization_id = $1 AND subject = $2 ORDER BY updated_at DESC`,
-    [organizationId, subject],
+export const deleteDraft = (organizationId: string, id: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`DELETE FROM drafts WHERE organization_id = ${organizationId} AND id = ${id}`),
   );
-  return rows.map(toDraft);
-}
 
-export async function insertVersion(tx: Queryable, v: RecordVersion): Promise<void> {
-  const h = v.header.body;
-  await tx.query(
-    `INSERT INTO record_versions (organization_id, version_id, record_id, subject, category, header, content, signed_off_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [h.organizationId, h.versionId, h.recordId, h.subject, h.category, json(v.header), json(v.content), h.signedOffAt],
-  );
-}
+export const listDrafts = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<Draft[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      id: RecordId;
+      organizationId: OrganizationId;
+      subject: Subject;
+      authorId: ClinicianId;
+      category: CategoryId;
+      labels: readonly ClinicianLabel[];
+      content: RecordContent;
+      createdAt: Date | string;
+      updatedAt: Date | string;
+    }>`
+      SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
+             created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM drafts
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       ORDER BY updated_at DESC
+    `;
+    return rows.map(toDraft);
+  });
 
-export async function listVersions(q: Queryable, organizationId: string, subject: string): Promise<RecordVersion[]> {
-  const rows = await q.query<RecordVersion>(
-    `SELECT header, content FROM record_versions WHERE organization_id = $1 AND subject = $2 ORDER BY signed_off_at DESC`,
-    [organizationId, subject],
-  );
-  return rows.map((r) => ({ header: r.header, content: r.content }));
-}
+export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const h = v.header.body;
+    const headerSignedBytes = signingInput(h);
+    const contentCanonicalBytes = canonicalBytes(v.content);
+    yield* sql`
+      INSERT INTO record_versions
+        (organization_id, version_id, record_id, subject, category, header, content,
+         header_signed_bytes, header_signatures, content_canonical_bytes, signed_off_at)
+      VALUES
+        (${h.organizationId}, ${h.versionId}, ${h.recordId}, ${h.subject}, ${h.category},
+         ${json(v.header)}::jsonb, ${json(v.content)}::jsonb,
+         ${headerSignedBytes}, ${json(v.header.signatures)}::jsonb, ${contentCanonicalBytes},
+         ${h.signedOffAt}::timestamptz)
+    `;
+  });
+
+/** Returns record versions reconstructed from exact stored canonical BYTEA bytes (ADR-0009 §8). */
+export const listVersions = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<RecordVersion[], SqlError, SqlClient.SqlClient> =>
+  Effect.map(listStoredVersions(organizationId, subject), (rows) => rows.map((r) => r.version));
+
+/** Returns record versions with their exact stored signed & canonical bytes (ADR-0009 §8). */
+export const listStoredVersions = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<StoredRecordVersion[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      header_signed_bytes: Uint8Array;
+      header_signatures: RecordVersion["header"]["signatures"];
+      content_canonical_bytes: Uint8Array;
+    }>`
+      SELECT header_signed_bytes, header_signatures, content_canonical_bytes
+        FROM record_versions
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       ORDER BY signed_off_at DESC
+    `;
+    return rows.map((r) => {
+      const headerSignedBytes = toUint8Array(r.header_signed_bytes);
+      const contentCanonicalBytes = toUint8Array(r.content_canonical_bytes);
+      return {
+        version: {
+          header: fromSignedBytes<RecordVersionHeader>(headerSignedBytes, r.header_signatures, "record-version"),
+          content: fromCanonicalBytes<RecordContent>(contentCanonicalBytes),
+        },
+        headerSignedBytes,
+        headerSignatures: r.header_signatures,
+        contentCanonicalBytes,
+      };
+    });
+  });

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { canonicalBytes } from "./canonical";
 import { type CryptoShape, digest, isSignedBy, type Signed } from "./crypto";
+import { base64urlEncode, bytesEqual } from "./encoding";
 import { Digest, IsoDateTime, OrganizationId, type PublicKey, Subject } from "./primitives";
 
 export const AUDIT_EVENT_TYPES = [
@@ -24,13 +25,17 @@ export const AUDIT_EVENT_TYPES = [
   "record-deleted",
   "record-unsealed",
   "feed-pulled",
+  "org-key-rotated",
+  "org-key-revoked",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;
 
-/** Events the patient sees in their app (ADR-0003 §8). Sync pulls stay on the node. */
+/** Events the patient sees in their app (ADR-0003 §8). Sync pulls and org admin events stay on the node. */
 export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
-  AUDIT_EVENT_TYPES.filter((t) => t !== "feed-pulled" && t !== "patient-registered"),
+  AUDIT_EVENT_TYPES.filter(
+    (t) => t !== "feed-pulled" && t !== "patient-registered" && t !== "org-key-rotated" && t !== "org-key-revoked",
+  ),
 );
 
 export const AuditActor = Schema.Struct({
@@ -102,6 +107,33 @@ export function findChainBreak(crypto: CryptoShape, events: readonly AuditEvent[
     } catch {
       return i;
     }
+    prev = e;
+  }
+  return -1;
+}
+
+export interface StoredAuditRow {
+  readonly event: AuditEvent;
+  readonly preimageBytes: Uint8Array;
+  readonly hashBytes: Uint8Array;
+}
+
+/**
+ * Verifies an organization's audit chain directly against stored canonical `preimageBytes`
+ * and 48-byte `hashBytes` without re-serializing `jsonb` (ADR-0009 §8).
+ * Returns index of first break, or -1 when valid.
+ */
+export function findStoredAuditChainBreak(crypto: CryptoShape, rows: readonly StoredAuditRow[]): number {
+  let prev: AuditEvent | null = null;
+  for (const [i, row] of rows.entries()) {
+    const e = row.event;
+    const expectedSeq = prev ? prev.seq + 1 : 1;
+    const expectedPrev = prev ? prev.hash : GENESIS_HASH;
+    if (e.seq !== expectedSeq || e.prevHash !== expectedPrev) return i;
+    if (row.hashBytes.length !== 48) return i;
+    const computed = crypto.hash(row.preimageBytes);
+    if (!bytesEqual(computed, row.hashBytes)) return i;
+    if (base64urlEncode(row.hashBytes) !== e.hash) return i;
     prev = e;
   }
   return -1;

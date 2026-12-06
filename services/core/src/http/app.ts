@@ -16,7 +16,7 @@ import {
   Unauthorized,
   UnsupportedMediaType,
 } from "@glanis/api-contract";
-import { CanonicalizationError, parseJson } from "@glanis/domain";
+import { CanonicalizationError, type Crypto, parseJson } from "@glanis/domain";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
@@ -32,52 +32,65 @@ import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as SchemaIssue from "effect/SchemaIssue";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { devClinicians, getHostedOrganization, listOrganizations } from "../repos/organizations";
 import { listPatients } from "../repos/patients";
 import { authenticateClinician, authenticateDevice } from "../services/auth";
 import * as clinical from "../services/clinical";
 import * as consent from "../services/consent";
-import type { ClinicianPrincipal, DevicePrincipal, NodeDeps } from "../services/context";
+import {
+  type ClinicianPrincipal,
+  CurrentDeviceTokenHash,
+  type DevicePrincipal,
+  NodeIdentity,
+  orgRead,
+} from "../services/context";
 import { ingestDelivery } from "../services/delivery";
 import { pullFeed } from "../services/feed";
 import * as linking from "../services/linking";
 
 export interface AppOptions {
   /** Exposes development endpoints (the seeded clinician token list). */
-  dev: boolean;
+  readonly dev: boolean;
   /** Origins allowed by CORS; `"*"` allows any. */
-  corsOrigin: string | string[];
+  readonly corsOrigin: string | string[];
 }
 
-type HandlerError = Forbidden | NotFound | Conflict | Invalid;
+export type CoreServices = SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity;
 
-const isHandlerError = (e: unknown): e is HandlerError =>
+type DomainError = Forbidden | NotFound | Conflict | Invalid;
+
+const isDomainError = (e: unknown): e is DomainError =>
   e instanceof Forbidden || e instanceof NotFound || e instanceof Conflict || e instanceof Invalid;
 
 /**
- * Runs one of the node's promise-based services. Its contract errors become the endpoint's typed
- * failures; anything else it throws is a defect, answered 500 and reported.
+ * Keeps expected HTTP contract errors in the typed failure channel and turns
+ * infrastructure errors (`SqlError`, `OrgSignerError`) into defects (answered 500).
  */
-const run = <A>(f: () => Promise<A>): Effect.Effect<A, HandlerError> =>
-  Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
-    Effect.catch((e) => (isHandlerError(e) ? Effect.fail(e) : Effect.die(e))),
-  );
+const toHandler = <A, E extends DomainError | SqlError | OrgSignerError, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, DomainError, R> => Effect.catch(effect, (e) => (isDomainError(e) ? Effect.fail(e) : Effect.die(e)));
 
-/** Authentication runs the service and turns its `Unauthorized` into the middleware's failure. */
-const authenticate = <A>(f: () => Promise<A>): Effect.Effect<A, Unauthorized> =>
-  Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
-    Effect.catch((e) => (e instanceof Unauthorized ? Effect.fail(e) : Effect.die(e))),
-  );
+/**
+ * Same as `toHandler`, also allowing `Unauthorized` (e.g. a device credential revoked
+ * concurrently between auth middleware and Phase 2 commit, ADR-0009 §9).
+ */
+const toDeviceHandler = <A, E extends DomainError | Unauthorized | SqlError | OrgSignerError, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, DomainError | Unauthorized, R> =>
+  Effect.catch(effect, (e) => (isDomainError(e) || e instanceof Unauthorized ? Effect.fail(e) : Effect.die(e)));
 
-/** Runs `f` as the clinician or device the endpoint's authentication middleware identified. */
-const asClinician = <A, E>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E>) =>
-  Effect.gen(function* () {
-    return yield* f(yield* CurrentClinician);
-  });
-const asDevice = <A, E>(f: (d: DevicePrincipal) => Effect.Effect<A, E>) =>
-  Effect.gen(function* () {
-    return yield* f(yield* CurrentDevice);
-  });
+const toAuth = <A, E extends Unauthorized | SqlError, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, Unauthorized, R> =>
+  Effect.catch(effect, (e) => (e instanceof Unauthorized ? Effect.fail(e) : Effect.die(e)));
+
+const asClinician = <A, E, R>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E, R>) =>
+  Effect.flatMap(CurrentClinician, f);
+
+const asDevice = <A, E, R>(f: (d: DevicePrincipal) => Effect.Effect<A, E, R>) => Effect.flatMap(CurrentDevice, f);
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 
@@ -92,9 +105,7 @@ const bodyLimit = (endpoint: HttpApiEndpoint.Top) =>
 
 /**
  * The request gate (ADR-0009 §4): bounds the body, reads it as bytes and parses it as strict I-JSON
- * before the contract decodes it. The bytes are cached on the request, so the decoder reads the same
- * body; it parses again with `JSON.parse`, which on strict I-JSON gives the same value. Decoding
- * failures become structured 400s.
+ * before the contract decodes it. Decoding failures become structured 400s.
  */
 const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
   Effect.gen(function* () {
@@ -159,82 +170,103 @@ const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
 
 const bearer = (credential: Redacted.Redacted<string>) => Redacted.value(credential) || undefined;
 
-const authLayers = (deps: NodeDeps) =>
+const authLayers = (): Layer.Layer<ClinicianAuth | DeviceAuth, never, SqlClient.SqlClient | Crypto> =>
   Layer.mergeAll(
-    Layer.succeed(ClinicianAuth, {
-      bearer: (httpEffect, { credential }) =>
-        Effect.flatMap(
-          authenticate(() => authenticateClinician(deps.db, bearer(credential))),
-          (principal) => Effect.provideService(httpEffect, CurrentClinician, principal),
-        ),
-    }),
-    Layer.succeed(DeviceAuth, {
-      bearer: (httpEffect, { credential }) =>
-        Effect.flatMap(
-          authenticate(() => authenticateDevice(deps.db, bearer(credential))),
-          (principal) => Effect.provideService(httpEffect, CurrentDevice, principal),
-        ),
-    }),
+    Layer.effect(
+      ClinicianAuth,
+      Effect.gen(function* () {
+        const services = yield* Effect.context<SqlClient.SqlClient | Crypto>();
+        return {
+          bearer: (httpEffect, { credential }) =>
+            Effect.flatMap(
+              toAuth(authenticateClinician(bearer(credential))).pipe(Effect.provide(services)),
+              (principal) => Effect.provideService(httpEffect, CurrentClinician, principal),
+            ),
+        };
+      }),
+    ),
+    Layer.effect(
+      DeviceAuth,
+      Effect.gen(function* () {
+        const services = yield* Effect.context<SqlClient.SqlClient | Crypto>();
+        return {
+          bearer: (httpEffect, { credential }) =>
+            Effect.flatMap(
+              toAuth(authenticateDevice(bearer(credential))).pipe(Effect.provide(services)),
+              ({ principal, tokenHash }) =>
+                httpEffect.pipe(
+                  Effect.provideService(CurrentDevice, principal),
+                  Effect.provideService(CurrentDeviceTokenHash, tokenHash),
+                ),
+            ),
+        };
+      }),
+    ),
   );
 
-const handlers = (deps: NodeDeps, options: AppOptions) =>
+const handlers = (options: AppOptions) =>
   Layer.mergeAll(
     HttpApiBuilder.group(GlanisApi, "public", (h) =>
       h.handleAll({
         health: () => Effect.succeed({ ok: true as const }),
         directory: () =>
-          run(async () => ({
-            nodeId: deps.nodeId,
-            organizations: (await listOrganizations(deps.db)).map(({ id, name, publicKey }) => ({
-              id,
-              name,
-              publicKey,
-            })),
-          })),
+          toHandler(
+            Effect.gen(function* () {
+              const { nodeId } = yield* NodeIdentity;
+              const orgs = yield* listOrganizations;
+              return {
+                nodeId,
+                organizations: orgs.map(({ id, name, publicKey }) => ({ id, name, publicKey })),
+              };
+            }),
+          ),
         devClinicians: () =>
           options.dev
-            ? run(async () => ({ clinicians: await devClinicians(deps.db) }))
+            ? toHandler(Effect.map(devClinicians, (clinicians) => ({ clinicians })))
             : Effect.fail(new NotFound({ code: "not_found", message: "No such route" })),
-        link: ({ payload }) => run(() => linking.linkDevice(deps, payload)),
+        link: ({ payload }) => toHandler(linking.linkDevice(payload)),
       }),
     ),
     HttpApiBuilder.group(GlanisApi, "clinician", (h) =>
       h.handleAll({
         me: () =>
           asClinician((p) =>
-            run(async () => {
-              const org = await getHostedOrganization(deps.db, p.organizationId);
-              return {
+            toHandler(
+              Effect.map(getHostedOrganization(p.organizationId), (org) => ({
                 id: p.clinicianId,
                 displayName: p.displayName,
                 role: p.role,
                 organization: { id: org.id, name: org.name, publicKey: org.publicKey },
-              };
-            }),
+              })),
+            ),
           ),
         listPatients: () =>
-          asClinician((p) => run(async () => ({ patients: await listPatients(deps.db, p.organizationId) }))),
-        registerPatient: ({ payload }) => asClinician((p) => run(() => linking.registerPatient(deps, p, payload))),
-        issueLinkCode: ({ params }) => asClinician((p) => run(() => linking.issueLinkCode(deps, p, params.subject))),
+          asClinician((p) =>
+            toHandler(
+              Effect.map(orgRead(p.organizationId, listPatients(p.organizationId)), (patients) => ({ patients })),
+            ),
+          ),
+        registerPatient: ({ payload }) => asClinician((p) => toHandler(linking.registerPatient(p, payload))),
+        issueLinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueLinkCode(p, params.subject))),
         createDraft: ({ params, payload }) =>
-          asClinician((p) => run(() => clinical.createDraft(deps, p, params.subject, payload))),
+          asClinician((p) => toHandler(clinical.createDraft(p, params.subject, payload))),
         updateDraft: ({ params, payload }) =>
-          asClinician((p) => run(() => clinical.editDraft(deps, p, params.draftId, payload))),
-        signOffDraft: ({ params }) => asClinician((p) => run(() => clinical.signOff(deps, p, params.draftId))),
-        chart: ({ params }) => asClinician((p) => run(() => clinical.chart(deps, p, params.subject))),
+          asClinician((p) => toHandler(clinical.editDraft(p, params.draftId, payload))),
+        signOffDraft: ({ params }) => asClinician((p) => toHandler(clinical.signOff(p, params.draftId))),
+        chart: ({ params }) => asClinician((p) => toHandler(clinical.chart(p, params.subject))),
         createAccessRequest: ({ params, payload }) =>
-          asClinician((p) => run(() => consent.createAccessRequest(deps, p, params.subject, payload))),
-        openReceived: ({ params }) => asClinician((p) => run(() => clinical.openReceived(deps, p, params.versionId))),
+          asClinician((p) => toHandler(consent.createAccessRequest(p, params.subject, payload))),
+        openReceived: ({ params }) => asClinician((p) => toHandler(clinical.openReceived(p, params.versionId))),
       }),
     ),
     HttpApiBuilder.group(GlanisApi, "device", (h) =>
       h.handleAll({
-        feed: ({ query }) => asDevice((d) => run(() => pullFeed(deps, d, query.after ?? 0))),
-        putManifest: ({ payload }) => asDevice((d) => run(() => consent.putManifest(deps, d, payload.manifest))),
-        submitGrant: ({ payload }) => asDevice((d) => run(() => consent.applyGrant(deps, d, payload.grant))),
-        submitRevocation: ({ payload }) => asDevice((d) => run(() => consent.revokeGrant(deps, d, payload.revocation))),
-        submitDecline: ({ payload }) => asDevice((d) => run(() => consent.declineRequest(deps, d, payload.decline))),
-        deliver: ({ payload }) => asDevice((d) => run(() => ingestDelivery(deps, d, payload.grantId, payload.bundles))),
+        feed: ({ query }) => asDevice((d) => toHandler(pullFeed(d, query.after ?? 0))),
+        putManifest: ({ payload }) => asDevice((d) => toDeviceHandler(consent.putManifest(d, payload.manifest))),
+        submitGrant: ({ payload }) => asDevice((d) => toDeviceHandler(consent.applyGrant(d, payload.grant))),
+        submitRevocation: ({ payload }) => asDevice((d) => toDeviceHandler(consent.revokeGrant(d, payload.revocation))),
+        submitDecline: ({ payload }) => asDevice((d) => toDeviceHandler(consent.declineRequest(d, payload.decline))),
+        deliver: ({ payload }) => asDevice((d) => toDeviceHandler(ingestDelivery(d, payload.grantId, payload.bundles))),
       }),
     ),
   );
@@ -256,8 +288,8 @@ const NotFoundFallback = HttpRouter.middleware<{ handles: HttpServerError.HttpSe
   { global: true },
 );
 
-/** The node's routes: the contract's handlers, its request gate and authentication, and CORS. */
-export function createApp(deps: NodeDeps, options: AppOptions) {
+/** The node's routes layer: depends only on `CoreServices` (`SqlClient | Crypto | OrgSigner | NodeIdentity`). */
+export function createAppRoutes(options: AppOptions) {
   const origins = typeof options.corsOrigin === "string" ? [options.corsOrigin] : options.corsOrigin;
   const cors = HttpRouter.middleware(
     HttpMiddleware.cors({
@@ -270,8 +302,8 @@ export function createApp(deps: NodeDeps, options: AppOptions) {
     { global: true },
   );
   return HttpApiBuilder.layer(GlanisApi).pipe(
-    Layer.provide(handlers(deps, options)),
-    Layer.provide([authLayers(deps), RequestGateLive]),
+    Layer.provide(handlers(options)),
+    Layer.provide([authLayers(), RequestGateLive]),
     Layer.provide([NotFoundFallback, cors]),
   );
 }

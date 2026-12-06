@@ -1,45 +1,82 @@
-import type { CryptoShape, DeliveryBundle, EvaluationContext, RecordVersion } from "@glanis/domain";
-import type { Queryable } from "../db/database";
+import type {
+  DeliveryBundle,
+  GrantId,
+  RecordId,
+  RecordVersion,
+  RestrictionId,
+  VerifiedBundle,
+  VerifiedEvaluationContext,
+  VersionId,
+} from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { listGrants, type StoredGrant } from "../repos/consent";
-import { organizationKeys } from "../repos/organizations";
 import { getLink } from "../repos/patients";
 import { listAttachments } from "../repos/received";
 
 /**
- * Gathers what `grantCovers` needs on the node for one patient at one
- * organization (ADR-0003 §5): the key directory, the grantee link, every
- * revocation and replacement on file, and the assertions carried by the bundles.
+ * Wraps a previously accepted and immutably stored `DeliveryBundle` as a `VerifiedBundle`
+ * so held-copy evaluation needs zero signature verification or content hashing (ADR-0009 §9).
  */
-export async function nodeEvaluationContext(
-  crypto: CryptoShape,
-  q: Queryable,
+export function toVerifiedHeldBundle(bundle: DeliveryBundle): VerifiedBundle {
+  return {
+    version: bundle.version,
+    recordVerified: true,
+    sourceChainVerified: true,
+    labelAssertions: bundle.labelAssertions,
+    restrictions: bundle.restrictions,
+  };
+}
+
+/**
+ * Gathers pre-verified facts for consent evaluation inside `orgTransaction` (ADR-0009 §9).
+ *
+ * Performs ZERO ML-DSA-87 signature verifications and ZERO content hashing:
+ * - Stored grants, revocations, replacements, label assertions and restrictions were already
+ *   verified on acceptance and are protected by column/row immutability triggers (ADR-0009 §8).
+ * - They preserve the signer and link generation recorded on acceptance, so future patient
+ *   key rotation never invalidates accepted grants or drops accepted restrictions.
+ */
+export const nodeVerifiedEvaluationContext = (
   organizationId: string,
   subject: string,
   now: string,
-  bundles: readonly DeliveryBundle[],
-): Promise<{ ctx: EvaluationContext; grants: StoredGrant[] }> {
-  // Sequential: `q` may be a transaction client, which runs one query at a time.
-  const keys = await organizationKeys(q);
-  const link = await getLink(q, organizationId, subject);
-  const grants = await listGrants(q, organizationId, subject);
-  // Every verified label and restriction ever received for this patient, held copy or not.
-  const stored = await listAttachments(q, organizationId, subject);
-  if (!link) throw new Error("patient is not linked");
-  const knownVersions: RecordVersion[] = bundles.map((b) => b.version);
-  const ctx: EvaluationContext = {
-    crypto,
-    now,
-    organizationKeys: keys,
-    granteeLink: link.linkStatement,
-    revocations: grants.flatMap((g) => (g.revocation ? [g.revocation] : [])),
-    replacements: grants.map((g) => g.grant).filter((g) => g.body.replaces !== undefined),
-    labelAssertions: [...stored.labelAssertions, ...bundles.flatMap((b) => b.labelAssertions)],
-    restrictions: [...stored.restrictions, ...bundles.flatMap((b) => b.restrictions)],
-    restrictionLifts: [],
-    supersessions: [],
-    statusAssertions: [],
-    retractedRecordIds: new Set(),
-    knownVersions,
-  };
-  return { ctx, grants };
-}
+  heldBundles: readonly DeliveryBundle[],
+  extraVerifiedKnownVersions: readonly RecordVersion[] = [],
+): Effect.Effect<
+  { readonly ctx: VerifiedEvaluationContext; readonly grants: StoredGrant[] },
+  SqlError,
+  SqlClient.SqlClient
+> =>
+  Effect.gen(function* () {
+    const link = yield* getLink(organizationId, subject);
+    if (!link) return yield* Effect.die(new Error("patient is not linked"));
+    const grants = yield* listGrants(organizationId, subject);
+    // Every verified label and restriction ever accepted for this patient, held copy or not.
+    const stored = yield* listAttachments(organizationId, subject);
+
+    const revokedGrantIds = new Set<GrantId>();
+    const replacedGrantIds = new Set<GrantId>();
+    for (const g of grants) {
+      if (g.revocation !== null || g.status === "revoked") revokedGrantIds.add(g.grant.body.id);
+      if (g.grant.body.replaces !== undefined) replacedGrantIds.add(g.grant.body.replaces);
+    }
+
+    const ctx: VerifiedEvaluationContext = {
+      now,
+      grantVerified: true,
+      granteeLinkVerified: true,
+      revokedGrantIds,
+      replacedGrantIds,
+      labelAssertions: [...stored.labelAssertions, ...heldBundles.flatMap((b) => b.labelAssertions)],
+      restrictions: [...stored.restrictions, ...heldBundles.flatMap((b) => b.restrictions)],
+      liftedRestrictionIds: new Set<RestrictionId>(),
+      supersededVersionIds: new Set<VersionId>(),
+      enteredInErrorVersionIds: new Set<VersionId>(),
+      retractedRecordIds: new Set<RecordId>(),
+      verifiedKnownVersions: [...heldBundles.map((b) => b.version), ...extraVerifiedKnownVersions],
+    };
+
+    return { ctx, grants };
+  });

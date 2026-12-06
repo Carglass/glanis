@@ -1,12 +1,18 @@
-import { ClinicianId, type CryptoShape, OrganizationId } from "@glanis/domain";
-import type { Database } from "./db/database";
+import { ClinicianId, Crypto, OrganizationId } from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { OrgSigner, type OrgSignerError } from "./crypto/org-signer";
 import { createClinician, createHostedOrganization, listOrganizations } from "./repos/organizations";
+import { nowIso } from "./services/context";
 import { hashSecret } from "./tokens";
 
 /**
  * Development data: two organizations on one node, enough to run the
  * Foundation demonstration (ADR-0003 §9). Tokens are fixed so the apps can
  * offer a sign-in list; never run this against a production database.
+ *
+ * Signing keys are created inside `OrgSigner`; PostgreSQL stores only public keys (ADR-0010 §1).
  */
 export const DEV_ORGANIZATIONS = [
   {
@@ -24,26 +30,34 @@ export const DEV_ORGANIZATIONS = [
   },
 ] as const;
 
-export async function seedDevelopmentData(db: Database, crypto: CryptoShape): Promise<boolean> {
-  if ((await listOrganizations(db)).length > 0) return false;
-  await db.transaction(async (tx) => {
-    for (const org of DEV_ORGANIZATIONS) {
-      await createHostedOrganization(tx, {
-        id: OrganizationId.make(org.id),
-        name: org.name,
-        keys: crypto.generateSigningKeyPair(),
-      });
-      for (const c of org.clinicians) {
-        await createClinician(tx, {
-          id: ClinicianId.make(c.id),
-          organizationId: OrganizationId.make(org.id),
-          displayName: c.displayName,
-          role: c.role,
-          tokenHash: hashSecret(c.token),
-          devToken: c.token,
-        });
+export const seedDevelopmentData: Effect.Effect<
+  boolean,
+  SqlError | OrgSignerError,
+  SqlClient.SqlClient | Crypto | OrgSigner
+> = Effect.gen(function* () {
+  if ((yield* listOrganizations).length > 0) return false;
+  const sql = yield* SqlClient.SqlClient;
+  const crypto = yield* Crypto;
+  const signer = yield* OrgSigner;
+  const at = yield* nowIso;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      for (const org of DEV_ORGANIZATIONS) {
+        const orgId = OrganizationId.make(org.id);
+        const key = yield* signer.createKey(orgId, at);
+        yield* createHostedOrganization({ id: orgId, name: org.name, key });
+        for (const c of org.clinicians) {
+          yield* createClinician({
+            id: ClinicianId.make(c.id),
+            organizationId: orgId,
+            displayName: c.displayName,
+            role: c.role,
+            tokenHash: hashSecret(crypto, c.token),
+            devToken: c.token,
+          });
+        }
       }
-    }
-  });
+    }),
+  );
   return true;
-}
+});

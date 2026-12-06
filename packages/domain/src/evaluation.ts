@@ -1,8 +1,15 @@
-import type { DeliveryBundle, DenialReason, EvaluationContext, EvaluationMode, Grant } from "./consent";
+import type {
+  DeliveryBundle,
+  DenialReason,
+  EvaluationContext,
+  EvaluationMode,
+  Grant,
+  PatientRestriction,
+} from "./consent";
 import { isSignedBy, type Signed } from "./crypto";
 import { verifyDeliveryBinding, verifyLinkStatement } from "./identity";
-import type { ClinicianId, OrganizationId, PublicKey } from "./primitives";
-import { type RecordVersion, verifyRecordVersion } from "./records";
+import type { ClinicianId, GrantId, OrganizationId, PublicKey, RecordId, RestrictionId, VersionId } from "./primitives";
+import { type LabelAssertion, type RecordVersion, verifyRecordVersion } from "./records";
 import { PATIENT_RESTRICTED, type SensitivityLabel } from "./taxonomy";
 
 export interface Evaluation {
@@ -218,4 +225,129 @@ export function canRead(
   if (!careTeam.includes(reader.clinicianId)) return false;
   if (g.clinicianId !== undefined && g.clinicianId !== reader.clinicianId) return false;
   return grantCovers(grant, bundle, ctx, "held");
+}
+
+// ── Crypto-free evaluation over pre-verified facts (ADR-0009 §9) ─────────
+
+/**
+ * A delivery bundle whose signatures and content hash have already been verified
+ * outside the organization transaction (or when accepted and stored immutably).
+ */
+export interface VerifiedBundle {
+  readonly version: RecordVersion;
+  readonly recordVerified: boolean;
+  readonly sourceChainVerified: boolean;
+  readonly labelAssertions: readonly Signed<LabelAssertion>[];
+  readonly restrictions: readonly Signed<PatientRestriction>[];
+}
+
+/**
+ * Pre-verified facts for consent evaluation inside `orgTransaction` (ADR-0009 §9).
+ * Carries zero cryptography: every grant, revocation, replacement, label assertion,
+ * restriction and known version has already been verified under the signer recorded
+ * when accepted, or in Phase 1 before acquiring the organization lock.
+ */
+export interface VerifiedEvaluationContext {
+  readonly now: string;
+  readonly grantVerified: boolean;
+  readonly granteeLinkVerified: boolean;
+  readonly revokedGrantIds: ReadonlySet<GrantId>;
+  readonly replacedGrantIds: ReadonlySet<GrantId>;
+  readonly labelAssertions: readonly Signed<LabelAssertion>[];
+  readonly restrictions: readonly Signed<PatientRestriction>[];
+  readonly liftedRestrictionIds: ReadonlySet<RestrictionId>;
+  readonly supersededVersionIds: ReadonlySet<VersionId>;
+  readonly enteredInErrorVersionIds: ReadonlySet<VersionId>;
+  readonly retractedRecordIds: ReadonlySet<RecordId>;
+  readonly verifiedKnownVersions: readonly RecordVersion[];
+}
+
+/**
+ * Evaluates ADR-0003 §5 rules 1–5 over pre-verified facts with ZERO cryptography (ADR-0009 §9).
+ * Used inside `orgTransaction` so ML-DSA-87 verification and content hashing never hold the org lock.
+ */
+export function evaluateVerifiedGrant(
+  grant: Signed<Grant>,
+  bundle: VerifiedBundle,
+  ctx: VerifiedEvaluationContext,
+  mode: EvaluationMode,
+): Evaluation {
+  const g = grant.body;
+  const h = bundle.version.header.body;
+  const reasons: DenialReason[] = [];
+
+  // Rule 1 — signatures and patient match (outcomes pre-verified in Phase 1 / on acceptance).
+  if (!ctx.granteeLinkVerified) reasons.push("grantee-link-invalid");
+  else if (!ctx.grantVerified) reasons.push("grant-signature-invalid");
+  if (h.organizationId === g.grantee.organizationId) reasons.push("own-record");
+  if (!bundle.recordVerified) reasons.push("record-signature-invalid");
+  if (!bundle.sourceChainVerified) reasons.push("subject-chain-invalid");
+
+  // Rule 2 — still active.
+  if (!before(ctx.now, g.expiresAt)) reasons.push("grant-expired");
+  if (ctx.revokedGrantIds.has(g.id)) reasons.push("grant-revoked");
+  if (ctx.replacedGrantIds.has(g.id)) reasons.push("grant-replaced");
+
+  // Rule 3 — category.
+  if (!g.categories.includes(h.category)) reasons.push("category-not-granted");
+
+  // Rule 4 — sensitivity. All assertions and restrictions in `ctx` and `bundle` are already verified.
+  const labels = new Set<SensitivityLabel>(h.labels);
+  for (const a of [...ctx.labelAssertions, ...bundle.labelAssertions]) {
+    if (a.body.versionId === h.versionId && a.body.organizationId === h.organizationId) {
+      for (const l of a.body.labels) labels.add(l);
+    }
+  }
+  for (const r of [...ctx.restrictions, ...bundle.restrictions]) {
+    if (r.body.recordId === h.recordId && !ctx.liftedRestrictionIds.has(r.body.id)) {
+      for (const l of r.body.labels) labels.add(l);
+    }
+  }
+  if (labels.has(PATIENT_RESTRICTED)) reasons.push("patient-restricted");
+  for (const label of labels) {
+    if (label !== PATIENT_RESTRICTED && !(g.includeSensitive as readonly SensitivityLabel[]).includes(label)) {
+      reasons.push("sensitivity-not-granted");
+      break;
+    }
+  }
+
+  // Rule 5 — valid version, delivery only (all knownVersions pre-verified in Phase 1).
+  if (mode === "delivery") {
+    if (ctx.retractedRecordIds.has(h.recordId)) reasons.push("record-retracted");
+    if (ctx.enteredInErrorVersionIds.has(h.versionId)) reasons.push("version-entered-in-error");
+    const superseded =
+      ctx.supersededVersionIds.has(h.versionId) ||
+      ctx.verifiedKnownVersions.some(
+        (v) =>
+          v.header.body.previousVersionId === h.versionId &&
+          v.header.body.recordId === h.recordId &&
+          v.header.body.organizationId === h.organizationId,
+      );
+    if (superseded) reasons.push("version-superseded");
+  }
+
+  return { covered: reasons.length === 0, reasons };
+}
+
+export function verifiedGrantCovers(
+  grant: Signed<Grant>,
+  bundle: VerifiedBundle,
+  ctx: VerifiedEvaluationContext,
+  mode: EvaluationMode,
+): boolean {
+  return evaluateVerifiedGrant(grant, bundle, ctx, mode).covered;
+}
+
+export function canReadVerified(
+  reader: Reader,
+  careTeam: readonly ClinicianId[],
+  grant: Signed<Grant>,
+  bundle: VerifiedBundle,
+  ctx: VerifiedEvaluationContext,
+): boolean {
+  const g = grant.body.grantee;
+  if (reader.organizationId !== g.organizationId) return false;
+  if (!careTeam.includes(reader.clinicianId)) return false;
+  if (g.clinicianId !== undefined && g.clinicianId !== reader.clinicianId) return false;
+  return verifiedGrantCovers(grant, bundle, ctx, "held");
 }

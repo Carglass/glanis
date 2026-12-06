@@ -5,3 +5,6 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+overrides:
+  "@electric-sql/pglite": "0.6.1"

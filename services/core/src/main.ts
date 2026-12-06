@@ -1,46 +1,139 @@
-import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { dirname, join } from "node:path";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import { base64urlDecode, NodeId } from "@glanis/domain";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import { createNode } from "./node";
+import * as SqlClient from "effect/sql/SqlClient";
+import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
+import { type KekSource, OrgSignerSealedFileLive } from "./crypto/org-signer-sealed-file";
+import { driverOf, isPostgresUrl } from "./db/database";
+import { createAppRoutes } from "./http/app";
+import { makeCoreLayer } from "./node";
+import { sweepExpiredGrants } from "./services/consent";
 
 const port = Number(process.env.PORT ?? 4000);
-// Development mode (seeded tokens, token listing, open CORS, embedded database) is strictly opt-in.
+// Development mode (seeded tokens, token listing, open CORS, embedded database, dev keyfile) is strictly opt-in.
 const dev = process.env.GLANIS_DEV === "1";
 const sweepMs = Number(process.env.GLANIS_EXPIRY_SWEEP_MS ?? 30_000);
+const nodeId = process.env.GLANIS_NODE_ID ?? "node-local";
+const databaseUrl = process.env.DATABASE_URL ?? (dev ? "pglite://.data/node" : undefined);
 
-if (!dev && !process.env.DATABASE_URL) {
+if (!dev && !databaseUrl) {
   console.error("DATABASE_URL is required (set GLANIS_DEV=1 for a development node)");
   process.exit(1);
 }
 
-const NodeLive = Layer.unwrap(
+function buildOrgSignerLayer() {
+  const keyfilePath = process.env.GLANIS_KEYFILE_PATH;
+  if (keyfilePath) {
+    let kekSource: KekSource;
+    if (process.env.GLANIS_KEK_FILE) {
+      const raw = readFileSync(process.env.GLANIS_KEK_FILE);
+      const kek = raw.length === 32 ? new Uint8Array(raw) : base64urlDecode(raw.toString("utf8").trim());
+      kekSource = { mode: "raw-kek", kek };
+    } else if (process.env.GLANIS_KEYFILE_PASSPHRASE) {
+      kekSource = { mode: "passphrase", passphrase: process.env.GLANIS_KEYFILE_PASSPHRASE };
+    } else {
+      console.error("GLANIS_KEYFILE_PATH requires GLANIS_KEK_FILE or GLANIS_KEYFILE_PASSPHRASE");
+      process.exit(1);
+    }
+    return OrgSignerSealedFileLive({ path: keyfilePath, kekSource });
+  }
+  if (!dev) {
+    console.error("Production requires GLANIS_KEYFILE_PATH (or a configured KMS/HSM OrgSigner, ADR-0010 §1)");
+    process.exit(1);
+  }
+  // When dev uses a persistent database (e.g. default pglite://.data/node), persist dev signing keys
+  // alongside it so restarts keep the same organization keys instead of losing them in memory.
+  if (databaseUrl && (databaseUrl.startsWith("pglite://") || isPostgresUrl(databaseUrl))) {
+    const devKeyfile = databaseUrl.startsWith("pglite://")
+      ? join(dirname(databaseUrl.slice("pglite://".length)), "dev-org-keys.sealed.json")
+      : ".data/dev-org-keys.sealed.json";
+    const devKek = new Uint8Array(createHash("sha384").update("glanis-dev-only-kek/v1").digest().subarray(0, 32));
+    return OrgSignerSealedFileLive({ path: devKeyfile, kekSource: { mode: "raw-kek", kek: devKek } });
+  }
+  return OrgSignerMemoryLive({ allowInMemory: true });
+}
+
+/**
+ * Optional native Node 26 TLS 1.3 PQC server (ADR-0009 §5).
+ * When `GLANIS_TLS_CERT` and `GLANIS_TLS_KEY` are set, enforces TLS 1.3 only,
+ * `TLS_AES_256_GCM_SHA384`, and hybrid PQC key exchange groups with zero classical-only fallback.
+ */
+function buildServerLayer() {
+  const certPath = process.env.GLANIS_TLS_CERT;
+  const keyPath = process.env.GLANIS_TLS_KEY;
+  if (certPath && keyPath) {
+    const profile = process.env.GLANIS_TLS_PROFILE === "node-to-node" ? "node-to-node" : "client";
+    const ecdhCurve = profile === "node-to-node" ? "SecP384r1MLKEM1024" : "SecP384r1MLKEM1024:X25519MLKEM768";
+    const tlsOptions = {
+      cert: readFileSync(certPath),
+      key: readFileSync(keyPath),
+      // Node-to-node and adapter peers authenticate with certificates from the private CA (mutual TLS).
+      ...(process.env.GLANIS_TLS_CA
+        ? {
+            ca: readFileSync(process.env.GLANIS_TLS_CA),
+            ...(profile === "node-to-node" ? { requestCert: true, rejectUnauthorized: true } : {}),
+          }
+        : {}),
+      minVersion: "TLSv1.3" as const,
+      maxVersion: "TLSv1.3" as const,
+      ciphers: "TLS_AES_256_GCM_SHA384",
+      ecdhCurve,
+    };
+    return {
+      scheme: "https",
+      layer: NodeHttpServer.layer(() => createHttpsServer(tlsOptions), { port }),
+    };
+  }
+  return {
+    scheme: "http",
+    layer: NodeHttpServer.layer(createHttpServer, { port }),
+  };
+}
+
+const coreLayer = makeCoreLayer({
+  nodeId: NodeId.make(nodeId),
+  databaseUrl,
+  migrationDatabaseUrl: process.env.MIGRATION_DATABASE_URL,
+  skipMigrations: process.env.GLANIS_SKIP_MIGRATIONS === "1",
+  orgSignerLayer: buildOrgSignerLayer(),
+  seed: dev,
+  app: { dev, corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []) },
+});
+
+const routesLayer = createAppRoutes({
+  dev,
+  corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []),
+});
+
+const server = buildServerLayer();
+
+const SweeperLive = Layer.effectDiscard(
   Effect.gen(function* () {
-    const node = yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        createNode({
-          nodeId: process.env.GLANIS_NODE_ID ?? "node-local",
-          databaseUrl: process.env.DATABASE_URL ?? (dev ? "pglite://.data/node" : undefined),
-          seed: dev,
-          app: { dev, corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []) },
-        }),
-      ),
-      (node) => Effect.promise(() => node.close()),
-    );
+    const sql = yield* SqlClient.SqlClient;
     yield* Effect.forkScoped(
-      Effect.promise(() => node.sweep()).pipe(
+      sweepExpiredGrants.pipe(
         Effect.tap((expired) => (expired.length ? Effect.log(`expired grants: ${expired.join(", ")}`) : Effect.void)),
         Effect.catchCause((cause) => Effect.logError("expiry sweep failed", cause)),
         Effect.repeat(Schedule.spaced(Duration.millis(sweepMs))),
       ),
     );
-    yield* Effect.log(`Glanis node ${node.deps.nodeId} listening on http://localhost:${port} (${node.deps.db.driver})`);
-    return HttpRouter.serve(node.routes);
+    yield* Effect.log(`Glanis node ${nodeId} listening on ${server.scheme}://localhost:${port} (${driverOf(sql)})`);
   }),
 );
 
-NodeRuntime.runMain(Layer.launch(NodeLive.pipe(Layer.provide(NodeHttpServer.layer(createServer, { port })))));
+const MainLive = Layer.merge(HttpRouter.serve(routesLayer), SweeperLive).pipe(
+  Layer.provide(coreLayer),
+  Layer.provide(server.layer),
+);
+
+NodeRuntime.runMain(Layer.launch(MainLive));
