@@ -27,7 +27,7 @@ export async function ingestDelivery(
   deps: NodeDeps,
   device: DevicePrincipal,
   grantId: string,
-  bundles: DeliveryBundle[],
+  bundles: readonly DeliveryBundle[],
 ) {
   return orgTransaction(deps, device.organizationId, async (tx) => {
     // Clock read under the organization lock, and overdue expiries processed first (ADR-0003 §7).

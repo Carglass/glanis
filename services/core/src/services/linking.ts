@@ -1,5 +1,5 @@
 import { isValidPublicKey, type LinkStatement, newId, PublicKey, type Signed, Subject, sign } from "@glanis/domain";
-import { conflict, DomainError, invalid, notFound } from "../errors";
+import { conflict, invalid, invalidLinkCode, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getHostedOrganization } from "../repos/organizations";
 import {
@@ -80,7 +80,7 @@ export async function linkDevice(deps: NodeDeps, input: { code: string; patientK
     const code = await lockLinkCode(tx, codeHash);
     // One error for unknown, used and expired codes: no oracle for guessing.
     if (!code || code.used_at || new Date(code.expires_at).getTime() <= deps.clock.now().getTime()) {
-      throw new DomainError(404, "invalid_link_code", "This link code is invalid or has expired");
+      throw invalidLinkCode();
     }
     const organizationId = code.organization_id;
     const subject = code.subject;

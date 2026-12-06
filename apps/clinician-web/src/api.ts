@@ -1,11 +1,4 @@
-import {
-  ApiError,
-  type Client,
-  createClient,
-  type RouteName,
-  type RouteOutput,
-  type Routes,
-} from "@glanis/api-contract";
+import { ApiError, type Chart, type Client, createClient, type Response } from "@glanis/api-contract";
 import { createContext, useContext } from "react";
 
 const baseUrl = import.meta.env.VITE_GLANIS_NODE_URL ?? window.location.origin;
@@ -21,8 +14,8 @@ export function useClient(): Client {
   return c;
 }
 
-export type Output<K extends RouteName> = RouteOutput<Routes[K]>;
-export type Chart = Output<"chart">;
+export type Output<E extends keyof Client["clinician"]> = Response<"clinician", E>;
+export type { Chart };
 
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) return e.message;

@@ -1,4 +1,7 @@
 import { type CryptoShape, NodeId } from "@glanis/domain";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as Layer from "effect/Layer";
 import { type Clock, systemClock } from "./clock";
 import { coreCrypto } from "./crypto/node";
 import { createDatabase, type Database } from "./db/database";
@@ -20,12 +23,15 @@ export interface NodeConfig {
 
 export interface GlanisNode {
   deps: NodeDeps;
-  app: ReturnType<typeof createApp>;
+  /** The node's routes, to serve with `HttpRouter.serve` (see `main.ts`). */
+  routes: ReturnType<typeof createApp>;
+  /** The same routes as an in-process web handler: tests call the node without opening a socket. */
+  fetch: (request: Request) => Promise<Response>;
   sweep(): Promise<string[]>;
   close(): Promise<void>;
 }
 
-/** Builds a node: database, migrations, optional development seed and the HTTP app. */
+/** Builds a node: database, migrations, optional development seed and the HTTP routes. */
 export async function createNode(config: NodeConfig): Promise<GlanisNode> {
   const db: Database = await createDatabase(config.databaseUrl);
   await migrate(db);
@@ -33,10 +39,16 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
   await assertPostQuantumKeys(db);
   if (config.seed) await seedDevelopmentData(db, crypto);
   const deps: NodeDeps = { db, clock: config.clock ?? systemClock, nodeId: NodeId.make(config.nodeId), crypto };
-  const app = createApp(deps, {
-    dev: config.seed ?? false,
-    corsOrigin: "*",
-    ...config.app,
-  });
-  return { deps, app, sweep: () => sweepExpiredGrants(deps), close: () => db.close() };
+  const routes = createApp(deps, { dev: config.seed ?? false, corsOrigin: "*", ...config.app });
+  const web = HttpRouter.toWebHandler(routes.pipe(Layer.provide(HttpServer.layerServices)), { disableLogger: true });
+  return {
+    deps,
+    routes,
+    fetch: (request) => web.handler(request),
+    sweep: () => sweepExpiredGrants(deps),
+    async close() {
+      await web.dispose();
+      await db.close();
+    },
+  };
 }

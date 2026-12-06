@@ -18,7 +18,7 @@ export interface Draft {
   subject: Subject;
   authorId: ClinicianId;
   category: CategoryId;
-  labels: ClinicianLabel[];
+  labels: readonly ClinicianLabel[];
   content: RecordContent;
   createdAt: string;
   updatedAt: string;

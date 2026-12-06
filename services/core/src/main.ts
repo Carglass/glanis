@@ -1,4 +1,11 @@
-import { serve } from "@hono/node-server";
+import { createServer } from "node:http";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import { createNode } from "./node";
 
 const port = Number(process.env.PORT ?? 4000);
@@ -11,31 +18,29 @@ if (!dev && !process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-const node = await createNode({
-  nodeId: process.env.GLANIS_NODE_ID ?? "node-local",
-  databaseUrl: process.env.DATABASE_URL ?? (dev ? "pglite://.data/node" : undefined),
-  seed: dev,
-  app: {
-    dev,
-    corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []),
-  },
-});
+const NodeLive = Layer.unwrap(
+  Effect.gen(function* () {
+    const node = yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        createNode({
+          nodeId: process.env.GLANIS_NODE_ID ?? "node-local",
+          databaseUrl: process.env.DATABASE_URL ?? (dev ? "pglite://.data/node" : undefined),
+          seed: dev,
+          app: { dev, corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []) },
+        }),
+      ),
+      (node) => Effect.promise(() => node.close()),
+    );
+    yield* Effect.forkScoped(
+      Effect.promise(() => node.sweep()).pipe(
+        Effect.tap((expired) => (expired.length ? Effect.log(`expired grants: ${expired.join(", ")}`) : Effect.void)),
+        Effect.catchCause((cause) => Effect.logError("expiry sweep failed", cause)),
+        Effect.repeat(Schedule.spaced(Duration.millis(sweepMs))),
+      ),
+    );
+    yield* Effect.log(`Glanis node ${node.deps.nodeId} listening on http://localhost:${port} (${node.deps.db.driver})`);
+    return HttpRouter.serve(node.routes);
+  }),
+);
 
-const timer = setInterval(() => {
-  node.sweep().then(
-    (expired) => expired.length && console.log(`expired grants: ${expired.join(", ")}`),
-    (err) => console.error("expiry sweep failed", err),
-  );
-}, sweepMs);
-
-const server = serve({ fetch: node.app.fetch, port }, (info) => {
-  console.log(`Glanis node ${node.deps.nodeId} listening on http://localhost:${info.port} (${node.deps.db.driver})`);
-});
-
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    clearInterval(timer);
-    server.close();
-    void node.close().then(() => process.exit(0));
-  });
-}
+NodeRuntime.runMain(Layer.launch(NodeLive.pipe(Layer.provide(NodeHttpServer.layer(createServer, { port })))));

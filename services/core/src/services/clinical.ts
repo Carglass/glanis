@@ -1,11 +1,9 @@
+import type { DraftInput } from "@glanis/api-contract";
 import {
-  type CategoryId,
-  type ClinicianLabel,
   canRead,
   contentHash,
   labelsAtSignOff,
   newId,
-  type RecordContent,
   RecordId,
   type RecordVersion,
   sign,
@@ -31,12 +29,6 @@ import {
 } from "../repos/records";
 import { type ClinicianPrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
 import { nodeEvaluationContext } from "./evaluation-context";
-
-interface DraftInput {
-  category: CategoryId;
-  labels: ClinicianLabel[];
-  content: RecordContent;
-}
 
 const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 const draftView = (d: Draft) => ({

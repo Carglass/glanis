@@ -1,13 +1,12 @@
-import type { AddressInfo } from "node:net";
 import { createClient } from "@glanis/api-contract";
-import { serve } from "@hono/node-server";
 import pg from "pg";
 import { ManualClock } from "./clock";
 import { createNode, type GlanisNode } from "./node";
 
 /**
- * Starts a seeded node on a random port. With TEST_DATABASE_URL set, it runs
- * against that PostgreSQL in a fresh schema; otherwise on in-memory PGlite.
+ * Starts a seeded node, called in process through its web handler: no socket is opened. With
+ * TEST_DATABASE_URL set, it runs against that PostgreSQL in a fresh schema; otherwise on in-memory
+ * PGlite.
  */
 export async function startTestNode(start = "2026-06-01T09:00:00.000Z") {
   const clock = new ManualClock(start);
@@ -30,16 +29,17 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z") {
     };
   }
   const node: GlanisNode = await createNode({ nodeId: "node-test", databaseUrl, clock, seed: true });
-  const server = serve({ fetch: node.app.fetch, port: 0, hostname: "127.0.0.1" });
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const url = "http://node.test";
+  /** `fetch`, answered by the node in process. */
+  const fetch: typeof globalThis.fetch = (input, init) => node.fetch(new Request(input, init));
   return {
     node,
     clock,
     url,
-    clinician: (token: string) => createClient({ baseUrl: url, token }),
+    fetch,
+    client: (token?: string) => createClient({ baseUrl: url, token, fetch }),
+    clinician: (token: string) => createClient({ baseUrl: url, token, fetch }),
     async close() {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
       await node.close();
       await dropSchema?.();
     },

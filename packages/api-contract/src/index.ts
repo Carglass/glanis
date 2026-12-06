@@ -1,3 +1,4 @@
+export * from "./api";
 export * from "./client";
-export * from "./routes";
+export * from "./errors";
 export * from "./schemas";

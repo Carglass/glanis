@@ -1,7 +1,6 @@
+import type { AccessRequestInput } from "@glanis/api-contract";
 import {
   type AccessRequest,
-  type CategoryId,
-  type ClinicianLabel,
   type CryptoShape,
   type DiscoveryManifest,
   type Grant,
@@ -9,7 +8,6 @@ import {
   isSignedBy,
   newId,
   type OrganizationId,
-  type Purpose,
   type RequestDecline,
   RequestId,
   type Revocation,
@@ -92,12 +90,7 @@ export async function createAccessRequest(
   deps: NodeDeps,
   c: ClinicianPrincipal,
   subject: string,
-  input: {
-    categories: CategoryId[];
-    sensitivityScopes: ClinicianLabel[];
-    purpose: Purpose;
-    requestedDurationDays: number;
-  },
+  input: AccessRequestInput,
 ) {
   const patient = await getPatient(deps.db, c.organizationId, subject);
   if (!patient) throw notFound("Patient");

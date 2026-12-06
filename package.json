@@ -16,6 +16,8 @@
     "dev:patient": "pnpm --filter @glanis/patient-mobile web",
     "test:postgres": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:glanis@localhost:55432/glanis} vitest run",
     "db:up": "podman run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 docker.io/library/postgres:19 || docker run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 postgres:19",
+    "openapi": "pnpm --filter @glanis/api-contract openapi",
+    "openapi:check": "pnpm --filter @glanis/api-contract openapi -- --check",
     "conformance:hermes": "esbuild packages/domain/conformance/hermes.ts --bundle --format=iife --target=es2022 --conditions=react-native,import --outfile=dist/hermes/conf.js"
   },
   "devDependencies": {

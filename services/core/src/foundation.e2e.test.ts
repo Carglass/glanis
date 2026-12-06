@@ -1,5 +1,12 @@
 import { ApiError } from "@glanis/api-contract";
-import { findChainBreak, matchesCheckpoint, type PublicKey, verifyRecordVersion } from "@glanis/domain";
+import {
+  findChainBreak,
+  matchesCheckpoint,
+  type PublicKey,
+  type Subject,
+  type VersionId,
+  verifyRecordVersion,
+} from "@glanis/domain";
 import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listAudit } from "./repos/audit";
@@ -14,29 +21,35 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
   let wallet: PatientWallet;
   const harbor = () => t.clinician("dev-okafor");
   const northside = () => t.clinician("dev-brandt");
-  const ids: Record<string, string> = {};
+  const ids: {
+    harborSubject?: Subject;
+    northsideSubject?: Subject;
+    request?: string;
+    grant?: string;
+    versions: Record<string, VersionId>;
+  } = { versions: {} };
 
   beforeAll(async () => {
     t = await startTestNode();
-    wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now() });
+    wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: t.fetch });
   });
   afterAll(() => t.close());
 
   it("1. organization A captures and signs off records", async () => {
-    const p = await harbor().call("registerPatient", {
-      body: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
+    const p = await harbor().clinician.registerPatient({
+      payload: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
     });
     ids.harborSubject = p.subject;
-    const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
+    const { code } = await harbor().clinician.issueLinkCode({ params: { subject: p.subject } });
     await wallet.link(t.url, code);
 
     const capture = async (category: string, title: string, labels: string[] = []) => {
-      const d = await harbor().call("createDraft", {
+      const d = await harbor().clinician.createDraft({
         params: { subject: p.subject },
-        body: { category: category as never, labels: labels as never, content: { title } },
+        payload: { category: category as never, labels: labels as never, content: { title } },
       });
-      const v = await harbor().call("signOffDraft", { params: { draftId: d.id } });
-      ids[category] = v.header.body.versionId;
+      const v = await harbor().clinician.signOffDraft({ params: { draftId: d.id } });
+      ids.versions[category] = v.header.body.versionId;
       return v;
     };
     const allergy = await capture("allergies", "Penicillin — anaphylaxis");
@@ -59,19 +72,19 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
   });
 
   it("3. organization B links and sees only the discovery manifest", async () => {
-    const p = await northside().call("registerPatient", {
-      body: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
+    const p = await northside().clinician.registerPatient({
+      payload: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
     });
     ids.northsideSubject = p.subject;
     // Pseudonymous per organization: nothing to correlate (ADR-0002 §6).
     expect(p.subject).not.toBe(ids.harborSubject);
-    const { code } = await northside().call("issueLinkCode", { params: { subject: p.subject } });
+    const { code } = await northside().clinician.issueLinkCode({ params: { subject: p.subject } });
     await wallet.link(t.url, code);
 
     const keys = wallet.connections().map((c) => c.keys.publicKey);
     expect(new Set(keys).size).toBe(2);
 
-    const chart = await northside().call("chart", { params: { subject: p.subject } });
+    const chart = await northside().clinician.chart({ params: { subject: p.subject } });
     // Sensitive conditions, encounter notes and pregnancy are hidden by default (ADR-0004 §4).
     expect(chart.manifest?.categories).toEqual(["allergies", "medications"]);
     expect(chart.records).toEqual([]);
@@ -79,10 +92,11 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
   });
 
   it("4. organization B requests categories", async () => {
-    const r = await northside().call("createAccessRequest", {
-      params: { subject: ids.northsideSubject as string },
-      body: {
+    const r = await northside().clinician.createAccessRequest({
+      params: { subject: ids.northsideSubject as Subject },
+      payload: {
         categories: ["allergies", "medications"],
+        sensitivityScopes: [],
         purpose: { code: "medication-review", text: "Pre-operative medication review" },
         requestedDurationDays: 30,
       },
@@ -105,40 +119,42 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
   });
 
   it("6. the app delivers, and a clinician at B reads them", async () => {
-    const chart = await northside().call("chart", { params: { subject: ids.northsideSubject as string } });
+    const chart = await northside().clinician.chart({ params: { subject: ids.northsideSubject as Subject } });
     expect(chart.grants[0]).toMatchObject({ status: "active", deliveredCount: 2 });
     expect(chart.requests[0]?.status).toBe("granted");
     expect(chart.received.map((r) => r.category).sort()).toEqual(["allergies", "medications"]);
     // Listing shows metadata only: no clinical content.
     expect(JSON.stringify(chart.received)).not.toContain("Penicillin");
 
-    const opened = await northside().call("openReceived", { params: { versionId: ids.allergies as string } });
+    const opened = await northside().clinician.openReceived({
+      params: { versionId: ids.versions.allergies as VersionId },
+    });
     expect(opened.version.content.title).toBe("Penicillin — anaphylaxis");
     expect(opened.sourceOrganization.name).toBe("Harbor Family Clinic");
 
     // The other organization cannot read B's received copy.
-    await expect(harbor().call("openReceived", { params: { versionId: ids.allergies as string } })).rejects.toThrow(
-      ApiError,
-    );
+    await expect(
+      harbor().clinician.openReceived({ params: { versionId: ids.versions.allergies as VersionId } }),
+    ).rejects.toThrow(ApiError);
   });
 
   it("7. the patient revokes: accessed records are sealed, the rest deleted", async () => {
     const result = await wallet.revoke(ids.grant as string);
-    expect(result).toEqual({ applied: true, sealed: [ids.allergies], deleted: [ids.medications] });
+    expect(result).toEqual({ applied: true, sealed: [ids.versions.allergies], deleted: [ids.versions.medications] });
 
-    const chart = await northside().call("chart", { params: { subject: ids.northsideSubject as string } });
+    const chart = await northside().clinician.chart({ params: { subject: ids.northsideSubject as Subject } });
     expect(chart.received).toEqual([]);
     expect(chart.grants[0]?.status).toBe("revoked");
     await expect(
-      northside().call("openReceived", { params: { versionId: ids.allergies as string } }),
+      northside().clinician.openReceived({ params: { versionId: ids.versions.allergies as VersionId } }),
     ).rejects.toMatchObject({ status: 404 });
 
     await wallet.sync();
     expect(wallet.grants()[0]?.status).toBe("revoked");
     const northsideId = wallet.connections()[1]?.organizationId as string;
     expect(wallet.snapshot.holdings[northsideId]).toMatchObject({
-      [ids.allergies as string]: "sealed",
-      [ids.medications as string]: "deleted",
+      [ids.versions.allergies as string]: "sealed",
+      [ids.versions.medications as string]: "deleted",
     });
   });
 

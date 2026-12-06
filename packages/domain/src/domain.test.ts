@@ -19,6 +19,8 @@ import {
   GENESIS_HASH,
   Grant,
   hashCanonical,
+  ISO_DATE_TIME_PATTERN,
+  IsoDate,
   IsoDateTime,
   isSignedBy,
   isValidPublicKey,
@@ -533,7 +535,28 @@ describe("shared schemas", () => {
       "2026-02-30T00:00:00Z",
       "2026-01-01T24:00:00Z",
       "2026-13-01T00:00:00Z",
+      "0000-01-01T00:00:00Z",
+      // RFC 3339's grammar allows these offsets, but no zone uses them and PostgreSQL refuses +16:00.
+      "2026-06-01T09:00:00+16:00",
+      "2026-06-01T09:00:00-14:01",
+      "2026-06-01T09:00:00+23:59",
     ]) {
+      expect(ok(bad)).toBe(false);
+    }
+    expect(ok("2026-06-01T09:00:00+14:00")).toBe(true);
+    expect(ok("2026-06-01T09:00:00-12:00")).toBe(true);
+    // The JSON Schema / OpenAPI pattern enforces the same ±14:00 offset bound as runtime validation.
+    const pattern = new RegExp(ISO_DATE_TIME_PATTERN);
+    expect(pattern.test("2026-06-01T09:00:00+14:00")).toBe(true);
+    expect(pattern.test("2026-06-01T09:00:00-14:00")).toBe(true);
+    expect(pattern.test("2026-06-01T09:00:00+16:00")).toBe(false);
+    expect(pattern.test("2026-06-01T09:00:00-14:01")).toBe(false);
+  });
+
+  it("accept only calendar dates that exist", () => {
+    const ok = (t: string) => Exit.isSuccess(Schema.decodeUnknownExit(IsoDate)(t));
+    expect(ok("2028-02-29")).toBe(true);
+    for (const bad of ["2026-02-29", "2026-04-31", "0000-01-01", "2026-1-01", "2026-01-01T00:00:00Z", ""]) {
       expect(ok(bad)).toBe(false);
     }
   });
