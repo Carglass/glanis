@@ -29,7 +29,9 @@ export function grantActivity(grant: Signed<Grant>, ctx: EvaluationContext): Den
   const g = grant.body;
   if (!before(ctx.now, g.expiresAt)) reasons.push("grant-expired");
   if (
-    ctx.revocations.some((r) => r.body.grantId === g.id && r.body.patientRef === g.patientRef && isSignedBy(ctx.crypto, r, key))
+    ctx.revocations.some(
+      (r) => r.body.grantId === g.id && r.body.patientRef === g.patientRef && isSignedBy(ctx.crypto, r, key),
+    )
   ) {
     reasons.push("grant-revoked");
   }
@@ -64,7 +66,11 @@ export function effectiveLabels(
   const orgKey = ctx.organizationKeys[h.organizationId];
   const labels = new Set<SensitivityLabel>(h.labels);
   for (const a of ctx.labelAssertions) {
-    if (a.body.versionId === h.versionId && a.body.organizationId === h.organizationId && isSignedBy(ctx.crypto, a, orgKey)) {
+    if (
+      a.body.versionId === h.versionId &&
+      a.body.organizationId === h.organizationId &&
+      isSignedBy(ctx.crypto, a, orgKey)
+    ) {
       for (const l of a.body.labels) labels.add(l);
     }
   }

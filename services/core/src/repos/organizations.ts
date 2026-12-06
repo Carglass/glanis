@@ -1,40 +1,55 @@
-import type { KeyPair } from "@glanis/domain";
+import {
+  type ClinicianId,
+  isValidPublicKey,
+  type OrganizationId,
+  type PublicKey,
+  type SigningKeyPair,
+  type SigningSeed,
+} from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { initAuditHead } from "./audit";
 
 export interface Organization {
-  id: string;
+  id: OrganizationId;
   name: string;
-  publicKey: string;
+  /** ML-DSA-87 public key (ADR-0009 §2). */
+  publicKey: PublicKey;
   hosted: boolean;
 }
 
 export interface HostedOrganization extends Organization {
-  secretKey: string;
+  /**
+   * The 32-byte ML-DSA-87 seed, base64url, still in the `secret_key` column
+   * until `OrgSigner` takes custody of it (ADR-0010 §1, Phase 3).
+   */
+  seed: SigningSeed;
 }
 
 export interface Clinician {
-  id: string;
-  organizationId: string;
+  id: ClinicianId;
+  organizationId: OrganizationId;
   displayName: string;
   role: string;
 }
 
 export async function createHostedOrganization(
   tx: Queryable,
-  org: { id: string; name: string; keys: KeyPair },
+  org: { id: OrganizationId; name: string; keys: SigningKeyPair },
 ): Promise<void> {
   await tx.query("INSERT INTO organizations (id, name, public_key, hosted, secret_key) VALUES ($1, $2, $3, true, $4)", [
     org.id,
     org.name,
     org.keys.publicKey,
-    org.keys.secretKey,
+    org.keys.seed,
   ]);
   await initAuditHead(tx, org.id);
 }
 
 /** Adds an organization hosted elsewhere to the key directory (ADR-0007 §5). */
-export async function addKnownOrganization(tx: Queryable, org: { id: string; name: string; publicKey: string }) {
+export async function addKnownOrganization(
+  tx: Queryable,
+  org: { id: OrganizationId; name: string; publicKey: PublicKey },
+) {
   await tx.query("INSERT INTO organizations (id, name, public_key, hosted) VALUES ($1, $2, $3, false)", [
     org.id,
     org.name,
@@ -54,16 +69,32 @@ export async function getOrganization(q: Queryable, id: string): Promise<Organiz
 
 export async function getHostedOrganization(q: Queryable, id: string): Promise<HostedOrganization> {
   const [row] = await q.query<HostedOrganization>(
-    `SELECT ${orgCols}, secret_key AS "secretKey" FROM organizations WHERE id = $1 AND hosted`,
+    `SELECT ${orgCols}, secret_key AS "seed" FROM organizations WHERE id = $1 AND hosted`,
     [id],
   );
   if (!row) throw new Error(`organization ${id} is not hosted on this node`);
   return row;
 }
 
-export async function organizationKeys(q: Queryable): Promise<Record<string, string>> {
-  const rows = await q.query<{ id: string; public_key: string }>("SELECT id, public_key FROM organizations");
+export async function organizationKeys(q: Queryable): Promise<Record<OrganizationId, PublicKey>> {
+  const rows = await q.query<{ id: OrganizationId; public_key: PublicKey }>("SELECT id, public_key FROM organizations");
   return Object.fromEntries(rows.map((r) => [r.id, r.public_key]));
+}
+
+/**
+ * Refuses to start on a database written before ADR-0009: its organization
+ * keys are Ed25519 and everything they signed no longer verifies. Foundation
+ * data is not migrated; development nodes are reset (ADR-0009 §8).
+ */
+export async function assertPostQuantumKeys(q: Queryable): Promise<void> {
+  const rows = await q.query<{ id: string; public_key: string }>("SELECT id, public_key FROM organizations");
+  const stale = rows.filter((r) => !isValidPublicKey(r.public_key)).map((r) => r.id);
+  if (stale.length > 0) {
+    throw new Error(
+      `Organizations ${stale.join(", ")} have pre-ML-DSA-87 keys (ADR-0009 §8): reset this development database ` +
+        "(for the default dev node, delete services/core/.data) and start again.",
+    );
+  }
 }
 
 export async function createClinician(
@@ -89,8 +120,8 @@ export async function getClinician(q: Queryable, id: string): Promise<Clinician 
 }
 
 /** The organization's care team: its active clinician accounts (ADR-0003 §1). */
-export async function careTeam(q: Queryable, organizationId: string): Promise<string[]> {
-  const rows = await q.query<{ id: string }>("SELECT id FROM clinicians WHERE organization_id = $1 AND active", [
+export async function careTeam(q: Queryable, organizationId: string): Promise<ClinicianId[]> {
+  const rows = await q.query<{ id: ClinicianId }>("SELECT id FROM clinicians WHERE organization_id = $1 AND active", [
     organizationId,
   ]);
   return rows.map((r) => r.id);

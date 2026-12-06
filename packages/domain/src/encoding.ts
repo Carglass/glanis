@@ -25,7 +25,8 @@ export function base64urlEncode(bytes: Uint8Array): string {
   let i = 0;
   for (; i + 2 < bytes.length; i += 3) {
     const n = ((bytes[i] as number) << 16) | ((bytes[i + 1] as number) << 8) | (bytes[i + 2] as number);
-    out += B64U[n >> 18] + (B64U[(n >> 12) & 63] as string) + (B64U[(n >> 6) & 63] as string) + (B64U[n & 63] as string);
+    out +=
+      B64U[n >> 18] + (B64U[(n >> 12) & 63] as string) + (B64U[(n >> 6) & 63] as string) + (B64U[n & 63] as string);
   }
   const rest = bytes.length - i;
   if (rest === 1) {

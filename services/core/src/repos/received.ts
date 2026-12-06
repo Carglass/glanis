@@ -1,20 +1,26 @@
 import {
+  type CategoryId,
+  type CryptoShape,
   type DeliveryBundle,
   hashCanonical,
   type LabelAssertion,
+  type OrganizationId,
   type PatientRestriction,
+  type RecordId,
   type Signed,
+  type Subject,
+  type VersionId,
 } from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { iso, isoOrNull, json } from "./rows";
 
 export interface ReceivedVersion {
-  organizationId: string;
-  versionId: string;
-  recordId: string;
-  subject: string;
-  sourceOrgId: string;
-  category: string;
+  organizationId: OrganizationId;
+  versionId: VersionId;
+  recordId: RecordId;
+  subject: Subject;
+  sourceOrgId: OrganizationId;
+  category: CategoryId;
   bundle: DeliveryBundle;
   state: "active" | "sealed";
   firstAccessedAt: string | null;
@@ -125,6 +131,7 @@ export async function disclosureStats(
 
 /** Stores verified attachments; returns how many were new. */
 export async function insertAttachments(
+  crypto: CryptoShape,
   tx: Queryable,
   organizationId: string,
   subject: string,
@@ -140,7 +147,7 @@ export async function insertAttachments(
     const inserted = await tx.query(
       `INSERT INTO received_attachments (organization_id, subject, record_id, kind, object, body_hash, received_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING 1`,
-      [organizationId, subject, row.recordId, row.kind, json(row.object), hashCanonical(row.object.body), at],
+      [organizationId, subject, row.recordId, row.kind, json(row.object), hashCanonical(crypto, row.object.body), at],
     );
     added += inserted.length;
   }

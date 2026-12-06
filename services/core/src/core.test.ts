@@ -1,5 +1,5 @@
 import { ApiError, createClient } from "@glanis/api-contract";
-import { type DeliveryBundle, generateKeyPair, sign } from "@glanis/domain";
+import { type DeliveryBundle, type Signed, type SigningSeed, sign, type Typed } from "@glanis/domain";
 import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS } from "./clock";
@@ -12,6 +12,11 @@ beforeEach(async () => {
   t = await startTestNode();
 });
 afterEach(() => t.close());
+
+/** Signs a hand-built object: these tests forge bodies the typed API would refuse to build. */
+const forge = <T extends Typed>(body: T, seed: string | undefined) =>
+  sign(t.node.deps.crypto, body, seed as SigningSeed) as Signed<never>;
+const newPatientKey = () => t.node.deps.crypto.generateSigningKeyPair().publicKey;
 
 const harbor = () => t.clinician("dev-okafor");
 const northside = () => t.clinician("dev-brandt");
@@ -117,7 +122,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
     const { wallet, device } = await sharedPatient();
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const northsideConn = wallet.connections().find((c) => c.organizationId === "org-northside");
-    const forged = sign(
+    const forged = forge(
       {
         type: "grant" as const,
         id: "forged",
@@ -130,7 +135,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
         issuedAt: t.clock.now().toISOString(),
         expiresAt: new Date(t.clock.now().getTime() + DAY_MS).toISOString(),
       },
-      harborConn?.keys.secretKey as string,
+      harborConn?.keys.seed,
     );
     await expect(device.call("submitGrant", { body: { grant: forged } })).rejects.toMatchObject({ status: 422 });
   });
@@ -205,9 +210,9 @@ describe("linking (ADR-0007)", () => {
     const p = await harbor().call("registerPatient", { body: { displayName: "Lee", birthDate: "1990-01-01" } });
     const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
     const anon = createClient({ baseUrl: t.url });
-    const key = generateKeyPair().publicKey;
+    const key = newPatientKey();
     await anon.call("link", { body: { code, patientKey: key } });
-    await expect(anon.call("link", { body: { code, patientKey: generateKeyPair().publicKey } })).rejects.toMatchObject({
+    await expect(anon.call("link", { body: { code, patientKey: newPatientKey() } })).rejects.toMatchObject({
       status: 404,
     });
     await expect(harbor().call("issueLinkCode", { params: { subject: p.subject } })).rejects.toMatchObject({
@@ -224,7 +229,7 @@ describe("linking (ADR-0007)", () => {
     const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
     t.clock.advance(16 * 60 * 1000);
     await expect(
-      createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey: generateKeyPair().publicKey } }),
+      createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey: newPatientKey() } }),
     ).rejects.toBeInstanceOf(ApiError);
   });
 });
@@ -267,7 +272,7 @@ describe("review fixes", () => {
     const { wallet, b, device } = await sharedPatient();
     const conn = wallet.connections().find((c) => c.organizationId === "org-northside");
     const manifest = (categories: ("allergies" | "medications")[], issuedAt: string) =>
-      sign(
+      forge(
         {
           type: "discovery-manifest" as const,
           organizationId: "org-northside",
@@ -276,7 +281,7 @@ describe("review fixes", () => {
           categories,
           issuedAt,
         },
-        conn?.keys.secretKey as string,
+        conn?.keys.seed,
       );
     const current = manifest([], "2026-06-01T10:00:00.000Z");
     await device.call("putManifest", { body: { manifest: current } });
@@ -308,7 +313,7 @@ describe("review fixes", () => {
     const conn = wallet.connections().find((c) => c.organizationId === "org-northside");
     const device = createClient({ baseUrl: t.url, token: conn?.deviceToken });
     const now = t.clock.now();
-    const widened = sign(
+    const widened = forge(
       {
         type: "grant" as const,
         id: "widened",
@@ -322,7 +327,7 @@ describe("review fixes", () => {
         expiresAt: new Date(now.getTime() + 90 * DAY_MS).toISOString(),
         sourceRequestId: r.id,
       },
-      conn?.keys.secretKey as string,
+      conn?.keys.seed,
     );
     await expect(device.call("submitGrant", { body: { grant: widened } })).rejects.toMatchObject({ status: 422 });
   });
@@ -334,7 +339,7 @@ describe("review fixes", () => {
     const latex = records.find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
     const peanut = records.find((r) => r.version.header.body.versionId === versions["Peanut allergy"]);
     const h = peanut?.version.header.body;
-    const label = sign(
+    const label = forge(
       {
         type: "label-assertion" as const,
         organizationId: "org-harbor",
@@ -343,7 +348,7 @@ describe("review fixes", () => {
         labels: ["mental-health" as const],
         issuedAt: t.clock.now().toISOString(),
       },
-      harborOrg.secretKey,
+      harborOrg.seed,
     );
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const base = {
@@ -373,7 +378,7 @@ describe("review fixes, round 2", () => {
     const peanut = wallet.records().find((r) => r.version.header.body.versionId === versions["Peanut allergy"]);
     const h = peanut?.version.header.body;
     const assertion = (label: "hiv-sti" | "mental-health") =>
-      sign(
+      forge(
         {
           type: "label-assertion" as const,
           organizationId: "org-harbor",
@@ -382,7 +387,7 @@ describe("review fixes, round 2", () => {
           labels: [label],
           issuedAt: t.clock.now().toISOString(),
         },
-        harborOrg.secretKey,
+        harborOrg.seed,
       );
     const covered = assertion("hiv-sti");
     const uncovered = assertion("mental-health");
@@ -552,7 +557,7 @@ describe("council review fixes", () => {
     const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
     const latex = wallet.records().find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
     const h = latex?.version.header.body;
-    const label = sign(
+    const label = forge(
       {
         type: "label-assertion" as const,
         organizationId: "org-harbor",
@@ -561,7 +566,7 @@ describe("council review fixes", () => {
         labels: ["mental-health" as const],
         issuedAt: t.clock.now().toISOString(),
       },
-      harborOrg.secretKey,
+      harborOrg.seed,
     );
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const res = await device.call("deliver", {
@@ -655,13 +660,18 @@ describe("council review fixes", () => {
     expect(chart.grants.find((g) => g.id === replacement)?.deliveredCount).toBe(2);
   });
 
-  it("refuses small-order patient keys, audits link codes and bounds request bodies", async () => {
+  it("refuses malformed patient keys, audits link codes and bounds request bodies", async () => {
     const p = await harbor().call("registerPatient", { body: { displayName: "Kai", birthDate: "1990-01-01" } });
     const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
-    const identity = `01${"00".repeat(31)}`;
-    await expect(
-      createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey: identity } }),
-    ).rejects.toMatchObject({ status: 422 });
+    // An Ed25519-sized key, and an ML-DSA-87-sized string that is not canonical base64url.
+    for (const patientKey of [`01${"00".repeat(31)}`, `${"A".repeat(3455)}+`]) {
+      const res = await fetch(`${t.url}/v1/links`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, patientKey }),
+      });
+      expect(res.status).toBe(400);
+    }
     const log = await listAudit(t.node.deps.db, "org-harbor");
     expect(log.find((e) => e.type === "link-code-issued")?.actor.id).toBe("clin-okafor");
     const res = await fetch(`${t.url}/v1/patients`, {

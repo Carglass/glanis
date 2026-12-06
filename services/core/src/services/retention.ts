@@ -1,4 +1,4 @@
-import { type AuditActor, grantCovers } from "@glanis/domain";
+import { type AuditActor, type CryptoShape, grantCovers, type OrganizationId, type Subject } from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { appendAudit } from "../repos/audit";
 import { deleteReceived, insertDisclosure, listReceived, setReceivedState } from "../repos/received";
@@ -20,9 +20,10 @@ export interface HoldingChanges {
  * - sealed and covered again → unsealed.
  */
 export async function reconcileHoldings(
+  crypto: CryptoShape,
   tx: Queryable,
-  organizationId: string,
-  subject: string,
+  organizationId: OrganizationId,
+  subject: Subject,
   now: string,
   actor: AuditActor,
   cause: { grantId: string; reason: string },
@@ -31,6 +32,7 @@ export async function reconcileHoldings(
   const changes: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
   if (held.length === 0) return changes;
   const { ctx, grants } = await nodeEvaluationContext(
+    crypto,
     tx,
     organizationId,
     subject,
@@ -47,16 +49,16 @@ export async function reconcileHoldings(
     const details = { versionId: h.versionId, recordId: h.recordId, category: h.category, ...cause };
     if (covered && h.state === "sealed") {
       await setReceivedState(tx, organizationId, h.versionId, "active");
-      await appendAudit(tx, organizationId, { type: "record-unsealed", at: now, actor, subject, details });
+      await appendAudit(crypto, tx, organizationId, { type: "record-unsealed", at: now, actor, subject, details });
       changes.unsealed.push(h.versionId);
     } else if (!covered && h.state === "active") {
       if (h.firstAccessedAt) {
         await setReceivedState(tx, organizationId, h.versionId, "sealed");
-        await appendAudit(tx, organizationId, { type: "record-sealed", at: now, actor, subject, details });
+        await appendAudit(crypto, tx, organizationId, { type: "record-sealed", at: now, actor, subject, details });
         changes.sealed.push(h.versionId);
       } else {
         await deleteReceived(tx, organizationId, h.versionId);
-        await appendAudit(tx, organizationId, { type: "record-deleted", at: now, actor, subject, details });
+        await appendAudit(crypto, tx, organizationId, { type: "record-deleted", at: now, actor, subject, details });
         changes.deleted.push(h.versionId);
       }
     }

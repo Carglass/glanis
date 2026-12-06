@@ -6,7 +6,7 @@ const DATA_KEY = "glanis.wallet.data-key";
 
 /**
  * Native wallet storage (ADR-0005 §3): the wallet is encrypted with
- * XChaCha20-Poly1305 under a data key held by the platform keystore, and the
+ * AES-256-GCM (ADR-0009 §5) under a data key held by the platform keystore, and the
  * ciphertext lives in the app's private document directory.
  */
 export function createWalletStorage(): { storage: WalletStorage; encrypted: true } {

@@ -1,8 +1,8 @@
+import { randomBytes } from "@noble/hashes/utils.js";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 import { canonicalBytes } from "./canonical";
-import { randomBytes } from "@noble/hashes/utils.js";
 import { base64urlDecode, base64urlEncode, bytesToHex, concatBytes, utf8Encode } from "./encoding";
 import { type Digest, KeyId, type PublicKey, SignatureValue, type SigningSeed } from "./primitives";
 
@@ -11,7 +11,12 @@ export const SIGNATURE_ALGORITHM = "ML-DSA-87" as const;
 export type SignatureAlgorithm = typeof SIGNATURE_ALGORITHM;
 
 export const ML_DSA_87 = { seedLength: 32, publicKeyLength: 2592, signatureLength: 4627 } as const;
-export const ML_KEM_1024 = { seedLength: 64, publicKeyLength: 1568, ciphertextLength: 1568, sharedSecretLength: 32 } as const;
+export const ML_KEM_1024 = {
+  seedLength: 64,
+  publicKeyLength: 1568,
+  ciphertextLength: 1568,
+  sharedSecretLength: 32,
+} as const;
 export const SHA_384_LENGTH = 48;
 export const AES_256_GCM = { keyLength: 32, nonceLength: 12, tagLength: 16 } as const;
 
@@ -53,7 +58,10 @@ export interface KemKeyPair {
   readonly publicKey: Uint8Array;
 }
 
-export class CryptoError extends Data.TaggedError("CryptoError")<{ readonly reason: string; readonly message: string }> {}
+export class CryptoError extends Data.TaggedError("CryptoError")<{
+  readonly reason: string;
+  readonly message: string;
+}> {}
 
 /**
  * Raw primitives a backend provides. `makeCrypto` adds length checks,
@@ -160,11 +168,7 @@ function expectLength(bytes: Uint8Array, length: number, what: string): Uint8Arr
 }
 
 function decodeSeed(seed: SigningSeed | Uint8Array): Uint8Array {
-  return expectLength(
-    typeof seed === "string" ? base64urlDecode(seed) : seed,
-    ML_DSA_87.seedLength,
-    "ML-DSA-87 seed",
-  );
+  return expectLength(typeof seed === "string" ? base64urlDecode(seed) : seed, ML_DSA_87.seedLength, "ML-DSA-87 seed");
 }
 
 /** Builds the `Crypto` service on top of one backend. */

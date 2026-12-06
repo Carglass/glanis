@@ -12,12 +12,7 @@ import {
   RestrictionId,
   Subject,
 } from "./primitives";
-import {
-  LabelAssertion,
-  RecordVersion,
-  type StatusAssertion,
-  type SupersessionAssertion,
-} from "./records";
+import { LabelAssertion, RecordVersion, type StatusAssertion, type SupersessionAssertion } from "./records";
 import { CategoryId, ClinicianLabel, SensitivityLabel, TaxonomyVersion } from "./taxonomy";
 
 export const PURPOSE_CODES = [

@@ -1,10 +1,10 @@
-import type { LinkStatement, Signed } from "@glanis/domain";
+import type { KeyId, LinkStatement, OrganizationId, PublicKey, Signed, Subject } from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { initFeedHead } from "./feed";
 import { iso, json } from "./rows";
 
 export interface Patient {
-  subject: string;
+  subject: Subject;
   displayName: string;
   birthDate: string;
   linked: boolean;
@@ -12,9 +12,9 @@ export interface Patient {
 }
 
 export interface PatientLink {
-  organizationId: string;
-  subject: string;
-  patientKey: string;
+  organizationId: OrganizationId;
+  subject: Subject;
+  patientKey: PublicKey;
   linkStatement: Signed<LinkStatement>;
 }
 
@@ -64,10 +64,14 @@ export async function insertLinkCode(
 
 /** Locks and returns an unused link code, whether or not it has expired. */
 export async function lockLinkCode(tx: Queryable, codeHash: string) {
-  const [row] = await tx.query<{ organization_id: string; subject: string; expires_at: Date; used_at: Date | null }>(
-    "SELECT organization_id, subject, expires_at, used_at FROM link_codes WHERE code_hash = $1 FOR UPDATE",
-    [codeHash],
-  );
+  const [row] = await tx.query<{
+    organization_id: OrganizationId;
+    subject: Subject;
+    expires_at: Date;
+    used_at: Date | null;
+  }>("SELECT organization_id, subject, expires_at, used_at FROM link_codes WHERE code_hash = $1 FOR UPDATE", [
+    codeHash,
+  ]);
   return row;
 }
 
@@ -77,12 +81,13 @@ export async function markLinkCodeUsed(tx: Queryable, codeHash: string, at: stri
 
 export async function insertLink(
   tx: Queryable,
-  l: PatientLink & { deviceTokenHash: string; linkedAt: string },
+  l: PatientLink & { patientKeyId: KeyId; deviceTokenHash: string; linkedAt: string },
 ): Promise<void> {
   await tx.query(
-    `INSERT INTO patient_links (organization_id, subject, patient_key, link_statement, device_token_hash, linked_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [l.organizationId, l.subject, l.patientKey, json(l.linkStatement), l.deviceTokenHash, l.linkedAt],
+    `INSERT INTO patient_links
+       (organization_id, subject, patient_key, patient_key_id, link_statement, device_token_hash, linked_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [l.organizationId, l.subject, l.patientKey, l.patientKeyId, json(l.linkStatement), l.deviceTokenHash, l.linkedAt],
   );
 }
 
@@ -104,6 +109,7 @@ export async function linkByDeviceTokenHash(q: Queryable, tokenHash: string): Pr
   )[0];
 }
 
-export async function patientKeyInUse(q: Queryable, patientKey: string): Promise<boolean> {
-  return (await q.query("SELECT 1 FROM patient_links WHERE patient_key = $1", [patientKey])).length > 0;
+/** Keys are compared by key ID: a 2592-byte ML-DSA-87 key is too large for a unique B-tree index. */
+export async function patientKeyInUse(q: Queryable, patientKeyId: KeyId): Promise<boolean> {
+  return (await q.query("SELECT 1 FROM patient_links WHERE patient_key_id = $1", [patientKeyId])).length > 0;
 }

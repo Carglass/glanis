@@ -8,10 +8,10 @@ import {
   appendAuditEvent,
   base64urlDecode,
   type CategoryId,
+  ClinicianId,
   CryptoError,
   canonicalize,
   canRead,
-  ClinicianId,
   digest,
   discoverableCategories,
   evaluateGrant,
@@ -33,9 +33,10 @@ import {
   preselectedCategories,
   RecordId,
   type SensitivityLabel,
+  type Signature as SignatureValue,
   Signed,
-  sign,
   Subject,
+  sign,
   utf8Encode,
   VersionId,
   withheldWarnings,
@@ -138,7 +139,15 @@ describe("Crypto service (noble)", () => {
     expect(verifications).toBe(1);
     // A flood of invalid signatures by the same key ID: each one is verified, none is remembered…
     for (let i = 0; i < 6; i++) {
-      const forged = { ...signed, signatures: [{ ...signed.signatures[0]!, sig: sign(counting, { type: "t", v: i + 2 }, k.seed).signatures[0]!.sig }] };
+      const forged = {
+        ...signed,
+        signatures: [
+          {
+            ...(signed.signatures[0] as SignatureValue),
+            sig: (sign(counting, { type: "t", v: i + 2 }, k.seed).signatures[0] as SignatureValue).sig,
+          },
+        ],
+      };
       expect(isSignedBy(counting, forged, k.publicKey)).toBe(false);
       expect(isSignedBy(counting, forged, k.publicKey)).toBe(false);
     }
@@ -188,7 +197,10 @@ describe("signatures (ML-DSA-87, glanis/v2)", () => {
     expect(isValidPublicKey(k.publicKey.slice(0, -4))).toBe(false);
     expect(isValidPublicKey("00".repeat(32))).toBe(false);
     const signed = sign(crypto, { type: "t" }, k.seed);
-    const downgraded = { ...signed, signatures: [{ ...signed.signatures[0]!, alg: "Ed25519" as "ML-DSA-87" }] };
+    const downgraded = {
+      ...signed,
+      signatures: [{ ...(signed.signatures[0] as SignatureValue), alg: "Ed25519" as "ML-DSA-87" }],
+    };
     expect(isSignedBy(crypto, downgraded, k.publicKey)).toBe(false);
   });
   it("binds the object type, so a signature cannot be replayed as another type", () => {
@@ -256,7 +268,12 @@ describe("grantCovers", () => {
     });
     it("stops on a revocation signed with K_B, and ignores one signed with another key", () => {
       const w = world(crypto);
-      const body = { type: "revocation" as const, grantId: w.grant().body.id, patientRef: w.granteeLink.body.subject, issuedAt: NOW };
+      const body = {
+        type: "revocation" as const,
+        grantId: w.grant().body.id,
+        patientRef: w.granteeLink.body.subject,
+        issuedAt: NOW,
+      };
       expect(
         evaluateGrant(w.grant(), w.bundle(), w.ctx({ revocations: [sign(crypto, body, w.kB.seed)] }), "held").reasons,
       ).toEqual(["grant-revoked"]);

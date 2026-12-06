@@ -5,25 +5,28 @@ import type {
   CategoryId,
   DeliveryBinding,
   Grant,
-  KeyPair,
   LinkStatement,
+  OrganizationId,
+  PublicKey,
   RecordVersion,
   RequestDecline,
   Revocation,
   Signed,
+  SigningKeyPair,
+  Subject,
 } from "@glanis/domain";
 
 /** One organization the patient has linked to (ADR-0002 §6). */
 export interface Connection {
-  organizationId: string;
+  organizationId: OrganizationId;
   organizationName: string;
   /** Pinned at link time (ADR-0007 §5). */
-  organizationKey: string;
+  organizationKey: PublicKey;
   nodeUrl: string;
   nodeId: string;
-  subject: string;
-  /** K_O: never reused for another organization. */
-  keys: KeyPair;
+  subject: Subject;
+  /** K_O, an ML-DSA-87 seed and its public key: never reused for another organization. */
+  keys: SigningKeyPair;
   linkStatement: Signed<LinkStatement>;
   deviceToken: string;
   cursor: number;
@@ -39,7 +42,7 @@ export interface Connection {
 export interface StoredRecord {
   version: RecordVersion;
   /** The organization whose feed delivered it. */
-  sourceOrganizationId: string;
+  sourceOrganizationId: OrganizationId;
 }
 
 export type RequestState = "pending" | "approved" | "declined";
@@ -72,7 +75,8 @@ export interface StoredGrant {
 export type HoldingState = "held" | "sealed" | "deleted";
 
 export interface WalletState {
-  format: 1;
+  /** 2: ML-DSA-87 keys (ADR-0009). Wallets of format 1 held Ed25519 keys and are not migrated. */
+  format: 2;
   connections: Record<string, Connection>;
   records: Record<string, StoredRecord>;
   requests: Record<string, StoredRequest>;
@@ -85,7 +89,7 @@ export interface WalletState {
 }
 
 export const emptyWallet = (): WalletState => ({
-  format: 1,
+  format: 2,
   connections: {},
   records: {},
   requests: {},

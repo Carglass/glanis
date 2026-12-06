@@ -1,8 +1,10 @@
-import { sha256Hex } from "@glanis/domain";
-import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, digest, utf8Encode } from "@glanis/domain";
+import { coreCrypto } from "./crypto/node";
 
-/** Bearer tokens and link codes are stored only as SHA-256 hashes. */
-export const hashSecret = (secret: string) => sha256Hex(secret);
+const randomBytes = (n: number) => coreCrypto.randomBytes(n);
+
+/** Bearer tokens and link codes are stored only as SHA-384 hashes (ADR-0009 §1). */
+export const hashSecret = (secret: string): string => digest(coreCrypto, utf8Encode(secret));
 
 export const randomToken = () => bytesToHex(randomBytes(32));
 

@@ -1,4 +1,4 @@
-import { Crypto, CryptoNobleLive, makeCryptoNoble, signingInput } from "@glanis/domain";
+import { Crypto, CryptoNobleLive, makeCryptoNoble, signingInput, type Typed } from "@glanis/domain";
 import { runConformance } from "@glanis/domain/conformance";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
@@ -38,10 +38,10 @@ describe("CryptoNodeLive and CryptoNobleLive interoperate byte for byte", () => 
 
   it("verify each other's signatures, in both directions", () => {
     const keys = node.generateSigningKeyPair();
-    const body = { type: "interop", note: "é😀", n: 1.5 };
+    const body: Typed = { type: "interop", note: "é😀", n: 1.5 } as Typed;
     expect(noble.verify(body, node.sign(body, keys.seed), keys.publicKey)).toBe(true);
     expect(node.verify(body, noble.sign(body, keys.seed), keys.publicKey)).toBe(true);
-    expect(node.verify({ ...body, n: 2 }, noble.sign(body, keys.seed), keys.publicKey)).toBe(false);
+    expect(node.verify({ ...body, n: 2 } as Typed, noble.sign(body, keys.seed), keys.publicKey)).toBe(false);
   });
 
   it("encapsulate and decapsulate across libraries, in both directions", () => {
@@ -55,7 +55,9 @@ describe("CryptoNodeLive and CryptoNobleLive interoperate byte for byte", () => 
   it("agree on SHA-384, HKDF-SHA-384 and AES-256-GCM", () => {
     const data = node.randomBytes(1000);
     expect(noble.hash(data)).toEqual(node.hash(data));
-    expect(noble.hkdf(data, data.slice(0, 16), data.slice(0, 8), 64)).toEqual(node.hkdf(data, data.slice(0, 16), data.slice(0, 8), 64));
+    expect(noble.hkdf(data, data.slice(0, 16), data.slice(0, 8), 64)).toEqual(
+      node.hkdf(data, data.slice(0, 16), data.slice(0, 8), 64),
+    );
     const key = node.randomBytes(32);
     const nonce = node.randomBytes(12);
     const sealed = node.aeadEncrypt(key, nonce, data, data.slice(0, 5));
@@ -66,6 +68,8 @@ describe("CryptoNodeLive and CryptoNobleLive interoperate byte for byte", () => 
   it("refuse a signature whose ML-DSA bytes are valid but whose message is another type", () => {
     const keys = node.generateSigningKeyPair();
     const sig = node.signMessage(keys.seed, signingInput({ type: "grant" }));
-    expect(noble.verifyMessage(Buffer.from(keys.publicKey, "base64url"), signingInput({ type: "revocation" }), sig)).toBe(false);
+    expect(
+      noble.verifyMessage(Buffer.from(keys.publicKey, "base64url"), signingInput({ type: "revocation" }), sig),
+    ).toBe(false);
   });
 });

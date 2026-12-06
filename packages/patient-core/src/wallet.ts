@@ -2,7 +2,9 @@ import { ApiError, type Client, createClient, type FeedEntry } from "@glanis/api
 import {
   type AuditEvent,
   type CategoryId,
+  type ClinicianId,
   type ClinicianLabel,
+  type CryptoShape,
   type DeliveryBinding,
   type DeliveryBundle,
   type DiscoveryManifest,
@@ -10,14 +12,17 @@ import {
   type EvaluationContext,
   evaluateGrant,
   type Grant,
-  generateKeyPair,
+  GrantId,
   type HeldRecordSummary,
   isSignedBy,
+  makeCryptoNoble,
   manifestCategories,
   newId,
+  OrganizationId,
   type Purpose,
   preselectedCategories,
   type RequestDecline,
+  type RequestId,
   type Revocation,
   type Signed,
   sign,
@@ -52,7 +57,12 @@ export interface WalletOptions {
   now?: () => Date;
   /** Per-request deadline in milliseconds (default 15 s). */
   requestTimeoutMs?: number;
+  /** Cryptography backend (default: `@noble/*`, which runs on Hermes and in browsers). */
+  crypto?: CryptoShape;
 }
+
+/** One shared noble instance, so its verification cache serves every wallet in the process. */
+let defaultCrypto: CryptoShape | undefined;
 
 const DAY_MS = 86_400_000;
 const MAX_CHECKPOINTS = 1000;
@@ -72,14 +82,22 @@ function isRejection(e: unknown): boolean {
  * Platform-agnostic: the app supplies storage and fetch.
  */
 export class PatientWallet {
+  private readonly crypto: CryptoShape;
+
   private constructor(
     private state: WalletState,
     private readonly storage: WalletStorage,
     private readonly options: WalletOptions,
-  ) {}
+  ) {
+    defaultCrypto ??= options.crypto ? undefined : makeCryptoNoble();
+    this.crypto = options.crypto ?? (defaultCrypto as CryptoShape);
+  }
 
   static async open(storage: WalletStorage, options: WalletOptions = {}): Promise<PatientWallet> {
-    return new PatientWallet((await storage.load()) ?? emptyWallet(), storage, options);
+    const stored = await storage.load();
+    // Wallets older than format 2 hold Ed25519 keys and records that no longer verify (ADR-0009 §8).
+    const state = stored && (stored as { format: unknown }).format === emptyWallet().format ? stored : emptyWallet();
+    return new PatientWallet(state, storage, options);
   }
 
   // ── Reading ───────────────────────────────────────────────────────────
@@ -136,8 +154,8 @@ export class PatientWallet {
   discoveryPreview(organizationId: string) {
     const conn = this.connection(organizationId);
     return {
-      categories: discoverableCategories(this.heldSummaries(), organizationId),
-      shared: manifestCategories(this.heldSummaries(), organizationId, conn.discovery),
+      categories: discoverableCategories(this.heldSummaries(), conn.organizationId),
+      shared: manifestCategories(this.heldSummaries(), conn.organizationId, conn.discovery),
       preferences: conn.discovery,
     };
   }
@@ -147,7 +165,10 @@ export class PatientWallet {
     organizationId: string,
     choices: Pick<ApprovalChoices, "categories" | "includeSensitive">,
   ): WithheldWarning[] {
-    return withheldWarnings({ ...choices, grantee: { organizationId } }, this.heldSummaries());
+    return withheldWarnings(
+      { ...choices, grantee: { organizationId: OrganizationId.make(organizationId) } },
+      this.heldSummaries(),
+    );
   }
 
   /** Default choices for answering a request: never `encounters`, no sensitive scopes unless asked. */
@@ -165,15 +186,17 @@ export class PatientWallet {
 
   /** Links to an organization with a one-time code (ADR-0007), creating a fresh key K_O. */
   async link(nodeUrl: string, code: string): Promise<Connection> {
-    const keys = generateKeyPair();
+    const keys = this.crypto.generateSigningKeyPair();
     const res = await this.client(nodeUrl).call("link", {
       body: { code: code.trim().toUpperCase(), patientKey: keys.publicKey },
     });
     const org = res.organization;
     if (this.state.connections[org.id]) throw new Error(`Already linked to ${org.name}`);
     const ok =
-      verifyLinkStatement(res.linkStatement, org.publicKey, { organizationId: org.id, subject: res.subject }) &&
-      res.linkStatement.body.patientKey === keys.publicKey;
+      verifyLinkStatement(this.crypto, res.linkStatement, org.publicKey, {
+        organizationId: org.id,
+        subject: res.subject,
+      }) && res.linkStatement.body.patientKey === keys.publicKey;
     if (!ok) throw new Error("The organization's link statement does not verify");
     const conn: Connection = {
       organizationId: org.id,
@@ -259,7 +282,7 @@ export class PatientWallet {
     for (;;) {
       const res = await client.call("feed", { query: { after: conn.cursor } });
       if (
-        !isSignedBy(res.checkpoint, conn.organizationKey) ||
+        !isSignedBy(this.crypto, res.checkpoint, conn.organizationKey) ||
         res.checkpoint.body.organizationId !== conn.organizationId
       ) {
         throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
@@ -285,7 +308,7 @@ export class PatientWallet {
         const h = v.header.body;
         // Only accept records signed by the pinned key, about this patient's subject at that organization.
         if (h.organizationId !== conn.organizationId || h.subject !== conn.subject) return;
-        if (!verifyRecordVersion(v, conn.organizationKey)) return;
+        if (!verifyRecordVersion(this.crypto, v, conn.organizationKey)) return;
         // Version IDs are unique per author: another organization can never replace this one's record.
         const held = this.state.records[h.versionId];
         if (held && held.version.header.body.organizationId !== h.organizationId) return;
@@ -295,7 +318,7 @@ export class PatientWallet {
       case "access-request": {
         const r = entry.payload;
         if (r.body.organizationId !== conn.organizationId || r.body.patientRef !== conn.subject) return;
-        if (!isSignedBy(r, conn.organizationKey)) return;
+        if (!isSignedBy(this.crypto, r, conn.organizationKey)) return;
         this.state.requests[r.body.id] ??= {
           request: r,
           state: "pending",
@@ -352,7 +375,7 @@ export class PatientWallet {
   /** Publishes the manifest if its categories changed (ADR-0003 §3). */
   private async refreshManifest(organizationId: string, force = false): Promise<void> {
     const conn = this.connection(organizationId);
-    const categories = manifestCategories(this.heldSummaries(), organizationId, conn.discovery);
+    const categories = manifestCategories(this.heldSummaries(), conn.organizationId, conn.discovery);
     const same =
       conn.manifest?.acknowledged &&
       conn.manifest.categories.length === categories.length &&
@@ -362,15 +385,16 @@ export class PatientWallet {
     const previous = conn.manifest ? Date.parse(conn.manifest.issuedAt) : 0;
     const issuedAt = new Date(Math.max(Date.parse(this.now()), previous + 1)).toISOString();
     const manifest: Signed<DiscoveryManifest> = sign(
+      this.crypto,
       {
         type: "discovery-manifest",
-        organizationId,
+        organizationId: conn.organizationId,
         patientRef: conn.subject,
         taxonomyVersion: TAXONOMY_VERSION,
         categories,
         issuedAt,
       },
-      conn.keys.secretKey,
+      conn.keys.seed,
     );
     // Reserve this issue time before sending, so an overlapping refresh can't reuse it.
     conn.manifest = { categories, issuedAt, acknowledged: false };
@@ -384,7 +408,7 @@ export class PatientWallet {
   // ── Consent ───────────────────────────────────────────────────────────
 
   /** Approves (fully or partially) a request: signs a grant with K_B and submits it (ADR-0003 §5). */
-  async approve(requestId: string, choices: ApprovalChoices): Promise<string> {
+  async approve(requestId: string, choices: ApprovalChoices): Promise<GrantId> {
     const stored = this.request(requestId);
     if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
     const r = stored.request.body;
@@ -405,12 +429,12 @@ export class PatientWallet {
   }
 
   /** A grant without a request, e.g. "share my allergies with this clinic". */
-  async share(organizationId: string, choices: ApprovalChoices, purpose: Purpose): Promise<string> {
+  async share(organizationId: string, choices: ApprovalChoices, purpose: Purpose): Promise<GrantId> {
     return this.issueGrant(organizationId, choices, purpose, {});
   }
 
   /** Changes a grant by replacing it (ADR-0003 §5 `replaces`). */
-  async replace(grantId: string, choices: ApprovalChoices): Promise<string> {
+  async replace(grantId: string, choices: ApprovalChoices): Promise<GrantId> {
     const old = this.grant(grantId);
     const g = old.grant.body;
     return this.issueGrant(g.grantee.organizationId, choices, g.purpose, {
@@ -423,18 +447,22 @@ export class PatientWallet {
     organizationId: string,
     choices: ApprovalChoices,
     purpose: Purpose,
-    extra: { sourceRequestId?: string; replaces?: string; clinicianId?: string },
-  ): Promise<string> {
+    extra: { sourceRequestId?: RequestId; replaces?: GrantId; clinicianId?: ClinicianId | undefined },
+  ): Promise<GrantId> {
     if (choices.categories.length === 0) throw new Error("Choose at least one category");
     if (!(choices.durationDays > 0)) throw new Error("A grant must expire");
     const conn = this.connection(organizationId);
     const issuedAt = this.now();
+    const grantee = conn.organizationId;
     const grant: Signed<Grant> = sign(
+      this.crypto,
       {
         type: "grant",
-        id: newId(),
+        id: GrantId.make(newId()),
         patientRef: conn.subject,
-        grantee: extra.clinicianId ? { organizationId, clinicianId: extra.clinicianId } : { organizationId },
+        grantee: extra.clinicianId
+          ? { organizationId: grantee, clinicianId: extra.clinicianId }
+          : { organizationId: grantee },
         categories: [...new Set(choices.categories)],
         taxonomyVersion: TAXONOMY_VERSION,
         includeSensitive: [...new Set(choices.includeSensitive)],
@@ -444,7 +472,7 @@ export class PatientWallet {
         ...(extra.replaces ? { replaces: extra.replaces } : {}),
         ...(extra.sourceRequestId ? { sourceRequestId: extra.sourceRequestId } : {}),
       },
-      conn.keys.secretKey,
+      conn.keys.seed,
     );
     const stored: StoredGrant = {
       grant,
@@ -513,6 +541,7 @@ export class PatientWallet {
     const r = stored.request.body;
     const conn = this.connection(r.organizationId);
     const decline: Signed<RequestDecline> = sign(
+      this.crypto,
       {
         type: "request-decline",
         requestId: r.id,
@@ -520,7 +549,7 @@ export class PatientWallet {
         patientRef: conn.subject,
         issuedAt: this.now(),
       },
-      conn.keys.secretKey,
+      conn.keys.seed,
     );
     stored.state = "declined";
     stored.decidedAt = decline.body.issuedAt;
@@ -561,8 +590,9 @@ export class PatientWallet {
     if (!g.revocation) {
       const conn = this.connection(g.grant.body.grantee.organizationId);
       const revocation: Signed<Revocation> = sign(
-        { type: "revocation", grantId, patientRef: conn.subject, issuedAt: this.now() },
-        conn.keys.secretKey,
+        this.crypto,
+        { type: "revocation", grantId: g.grant.body.id, patientRef: conn.subject, issuedAt: this.now() },
+        conn.keys.seed,
       );
       g.revocation = revocation;
       await this.persist();
@@ -603,6 +633,7 @@ export class PatientWallet {
     const conn = this.connection(granteeOrganizationId);
     const grants = Object.values(this.state.grants);
     return {
+      crypto: this.crypto,
       now: this.now(),
       organizationKeys: Object.fromEntries(this.connections().map((c) => [c.organizationId, c.organizationKey])),
       granteeLink: conn.linkStatement,
@@ -623,14 +654,15 @@ export class PatientWallet {
     const existing = this.state.bindings[key];
     if (existing) return existing;
     const binding = sign(
+      this.crypto,
       {
         type: "delivery-binding" as const,
         source: { organizationId: source.organizationId, subject: source.subject, patientKey: source.keys.publicKey },
         target: { organizationId: target.organizationId, subject: target.subject, patientKey: target.keys.publicKey },
         issuedAt: this.now(),
       },
-      source.keys.secretKey,
-      target.keys.secretKey,
+      source.keys.seed,
+      target.keys.seed,
     );
     this.state.bindings[key] = binding;
     return binding;
@@ -670,7 +702,9 @@ export class PatientWallet {
       // Re-check right before sending: a revocation may have been signed meanwhile.
       if (this.grantStatus(g) !== "active") break;
       const batch = bundles.slice(i, i + DELIVERY_BATCH);
-      const res = await this.deviceClient(target).call("deliver", { body: { grantId, bundles: batch } });
+      const res = await this.deviceClient(target).call("deliver", {
+        body: { grantId: g.grant.body.id, bundles: batch },
+      });
       g.delivered = [...new Set([...g.delivered, ...res.accepted])];
       const held = this.holdingsAt(target.organizationId);
       for (const v of res.accepted) held[v] = "held";

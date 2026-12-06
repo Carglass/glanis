@@ -4,7 +4,9 @@ import * as Layer from "effect/Layer";
 
 /** A plain `Uint8Array` copy, so no `Buffer` (or its shared pool) escapes the layer. */
 const bytes = (b: ArrayBuffer | ArrayBufferView): Uint8Array =>
-  b instanceof ArrayBuffer ? new Uint8Array(b.slice(0)) : new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  b instanceof ArrayBuffer
+    ? new Uint8Array(b.slice(0))
+    : new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 
 const mlDsaPrivate = (seed: Uint8Array) =>
   nodeCrypto.createPrivateKey({ key: Buffer.from(seed), format: "raw-seed", asymmetricKeyType: "ml-dsa-87" });
@@ -58,6 +60,11 @@ export const nodeBackend: CryptoBackend = {
 
 export const makeCryptoNode = (options?: CryptoOptions): CryptoShape => makeCrypto(nodeBackend, options);
 
+/**
+ * The core's process-wide instance: one verification cache shared by every
+ * request. Services reach it through `NodeDeps.crypto`.
+ */
+export const coreCrypto: CryptoShape = makeCryptoNode();
+
 /** `Crypto` on Node's OpenSSL: the core's layer (ADR-0008 §3). */
 export const CryptoNodeLive: Layer.Layer<Crypto> = Layer.sync(Crypto, () => makeCryptoNode());
-

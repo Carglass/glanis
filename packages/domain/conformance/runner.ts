@@ -3,8 +3,14 @@
  * implementation. Pure ECMAScript: the same runner executes under Vitest on
  * Node (both layers) and on the Hermes VM.
  */
-import { type AuditEvent, type AuditEventInput, appendAuditEvent, findChainBreak, GENESIS_HASH } from "../src/audit";
-import { auditEventPreimage } from "../src/audit";
+import {
+  type AuditEvent,
+  type AuditEventInput,
+  appendAuditEvent,
+  auditEventPreimage,
+  findChainBreak,
+  GENESIS_HASH,
+} from "../src/audit";
 import { CanonicalizationError, canonicalBytes, parseJson } from "../src/canonical";
 import type { DeliveryBundle, EvaluationContext, EvaluationMode, Grant } from "../src/consent";
 import { type CryptoShape, isSignedBy, type Signed, signingInput, type Typed } from "../src/crypto";
@@ -200,7 +206,12 @@ export function runConformance(crypto: CryptoShape, v: ConformanceVectors = defa
   });
   for (const c of ev.grantCases) {
     check("grant-covers", c.name, () => {
-      const r = evaluateGrant(ref<Signed<Grant>>(c.grant), bundleOf(c.bundle), contextOf(c.context), c.mode as EvaluationMode);
+      const r = evaluateGrant(
+        ref<Signed<Grant>>(c.grant),
+        bundleOf(c.bundle),
+        contextOf(c.context),
+        c.mode as EvaluationMode,
+      );
       return eq(JSON.stringify(r), JSON.stringify(c.expected));
     });
   }

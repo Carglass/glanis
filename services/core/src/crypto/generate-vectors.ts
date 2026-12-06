@@ -18,7 +18,6 @@ import {
   auditEventPreimage,
   base64urlDecode,
   base64urlEncode,
-  bytesToHex,
   CanonicalizationError,
   type CryptoShape,
   canonicalBytes,
@@ -33,9 +32,9 @@ import {
   OrganizationId,
   parseJson,
   type Signed,
+  Subject,
   sign,
   signingInput,
-  Subject,
   type Typed,
   utf8Encode,
 } from "@glanis/domain";
@@ -72,16 +71,30 @@ const jcsValid: [string, string | Uint8Array, string][] = [
   [
     "RFC 8785 §3.2.3 member sorting by UTF-16 code units",
     '{"\\u20ac":"Euro Sign","\\r":"Carriage Return","\\ufb33":"Hebrew Letter Dalet With Dagesh","1":"One","\\ud83d\\ude00":"Emoji: Grinning Face","\\u0080":"Control","\\u00f6":"Latin Small Letter O With Diaeresis"}',
-    '{"\\r":"Carriage Return","1":"One","' + String.fromCharCode(0x80) + '":"Control","ö":"Latin Small Letter O With Diaeresis","€":"Euro Sign","' + String.fromCodePoint(0x1f600) + '":"Emoji: Grinning Face","' + String.fromCharCode(0xfb33) + '":"Hebrew Letter Dalet With Dagesh"}',
+    '{"\\r":"Carriage Return","1":"One","' +
+      String.fromCharCode(0x80) +
+      '":"Control","ö":"Latin Small Letter O With Diaeresis","€":"Euro Sign","' +
+      String.fromCodePoint(0x1f600) +
+      '":"Emoji: Grinning Face","' +
+      String.fromCharCode(0xfb33) +
+      '":"Hebrew Letter Dalet With Dagesh"}',
   ],
   ["nested objects are sorted recursively", '{"b":1,"a":{"d":[1,"x"],"c":null}}', '{"a":{"c":null,"d":[1,"x"]},"b":1}'],
   ["FHIR-style decimal quantity", '{"value":1.10,"unit":"mg"}', '{"unit":"mg","value":1.1}'],
-  ["decimals and exponents", "[0.1,1e-7,-1.5e10,123456789.123,5e-324,4503599627370495.5,1e-6]", "[0.1,1e-7,-15000000000,123456789.123,5e-324,4503599627370495.5,0.000001]"],
+  [
+    "decimals and exponents",
+    "[0.1,1e-7,-1.5e10,123456789.123,5e-324,4503599627370495.5,1e-6]",
+    "[0.1,1e-7,-15000000000,123456789.123,5e-324,4503599627370495.5,0.000001]",
+  ],
   ["negative zero serializes as 0", "[-0,-0.0]", "[0,0]"],
   ["largest safe integers", "[9007199254740991,-9007199254740991]", "[9007199254740991,-9007199254740991]"],
   ["control characters are escaped", '["\\u0001\\b\\t\\n\\f\\r\\u001f"]', '["\\u0001\\b\\t\\n\\f\\r\\u001f"]'],
   ["non-BMP character as a surrogate pair escape", '["\\ud83d\\ude00"]', `["${String.fromCodePoint(0x1f600)}"]`],
-  ["raw UTF-8 input", new Uint8Array([0x5b, 0x22, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x22, 0x5d]), '["é€😀"]'],
+  [
+    "raw UTF-8 input",
+    new Uint8Array([0x5b, 0x22, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80, 0x22, 0x5d]),
+    '["é€😀"]',
+  ],
   ["a member named __proto__ is an ordinary member", '{"__proto__":1,"a":2}', '{"__proto__":1,"a":2}'],
 ];
 
@@ -188,7 +201,12 @@ const sha384 = [
   ["canonical JSON", hex(canonicalBytes({ type: "x", n: 1, s: "é" }))],
   ["1000 bytes", hex(Uint8Array.from({ length: 1000 }, (_, i) => i % 251))],
 ].map(([name, input]) => {
-  const digest = hex(nodeCrypto.createHash("sha384").update(Buffer.from(input as string, "hex")).digest());
+  const digest = hex(
+    nodeCrypto
+      .createHash("sha384")
+      .update(Buffer.from(input as string, "hex"))
+      .digest(),
+  );
   assert(hex(noble.hash(Buffer.from(input as string, "hex"))) === digest, `sha384 ${name} noble`);
   const known = knownSha384[input as string];
   assert(known === undefined || known === digest, `sha384 ${name} known answer`);
@@ -197,13 +215,45 @@ const sha384 = [
 write("sha-384.json", sha384);
 
 const hkdf = [
-  { name: "salted, with info", ikm: "0b".repeat(22), salt: "000102030405060708090a0b0c", info: "f0f1f2f3f4f5f6f7f8f9", length: 42 },
+  {
+    name: "salted, with info",
+    ikm: "0b".repeat(22),
+    salt: "000102030405060708090a0b0c",
+    info: "f0f1f2f3f4f5f6f7f8f9",
+    length: 42,
+  },
   { name: "empty salt and info", ikm: "0b".repeat(22), salt: "", info: "", length: 48 },
-  { name: "device SQLCipher key label (ADR-0010 §2)", ikm: "11".repeat(32), salt: "", info: label("glanis/device/v1/sqlcipher"), length: 32 },
-  { name: "device key-vault key label (ADR-0010 §2)", ikm: "11".repeat(32), salt: "", info: label("glanis/device/v1/keyvault"), length: 32 },
+  {
+    name: "device SQLCipher key label (ADR-0010 §2)",
+    ikm: "11".repeat(32),
+    salt: "",
+    info: label("glanis/device/v1/sqlcipher"),
+    length: 32,
+  },
+  {
+    name: "device key-vault key label (ADR-0010 §2)",
+    ikm: "11".repeat(32),
+    salt: "",
+    info: label("glanis/device/v1/keyvault"),
+    length: 32,
+  },
 ].map((c) => {
-  const okm = hex(Buffer.from(nodeCrypto.hkdfSync("sha384", Buffer.from(c.ikm, "hex"), Buffer.from(c.salt, "hex"), Buffer.from(c.info, "hex"), c.length)));
-  assert(hex(noble.hkdf(Buffer.from(c.ikm, "hex"), Buffer.from(c.salt, "hex"), Buffer.from(c.info, "hex"), c.length)) === okm, `hkdf ${c.name}`);
+  const okm = hex(
+    Buffer.from(
+      nodeCrypto.hkdfSync(
+        "sha384",
+        Buffer.from(c.ikm, "hex"),
+        Buffer.from(c.salt, "hex"),
+        Buffer.from(c.info, "hex"),
+        c.length,
+      ),
+    ),
+  );
+  assert(
+    hex(noble.hkdf(Buffer.from(c.ikm, "hex"), Buffer.from(c.salt, "hex"), Buffer.from(c.info, "hex"), c.length)) ===
+      okm,
+    `hkdf ${c.name}`,
+  );
   return { ...c, okm };
 });
 write("hkdf-sha-384.json", hkdf);
@@ -216,13 +266,23 @@ const dsaSeeds = [
   ["seed of 0xff", "ff".repeat(32)],
 ];
 const dsaKeys = dsaSeeds.map(([name, seed]) => {
-  const key = nodeCrypto.createPrivateKey({ key: Buffer.from(seed as string, "hex"), format: "raw-seed", asymmetricKeyType: "ml-dsa-87" });
+  const key = nodeCrypto.createPrivateKey({
+    key: Buffer.from(seed as string, "hex"),
+    format: "raw-seed",
+    asymmetricKeyType: "ml-dsa-87",
+  });
   const publicKey = b64u(nodeCrypto.createPublicKey(key).export({ format: "raw-public" }) as Buffer);
   assert(noble.publicKeyFromSeed(Buffer.from(seed as string, "hex")) === publicKey, `ml-dsa keygen ${name}`);
   return { name: name as string, seed: seed as string, publicKey, key };
 });
 const keyIdPreimage = (pk: string) =>
-  Buffer.concat([Buffer.from("glanis/keyid/v1"), Buffer.from([0]), Buffer.from("ML-DSA-87"), Buffer.from([0]), Buffer.from(pk, "base64url")]);
+  Buffer.concat([
+    Buffer.from("glanis/keyid/v1"),
+    Buffer.from([0]),
+    Buffer.from("ML-DSA-87"),
+    Buffer.from([0]),
+    Buffer.from(pk, "base64url"),
+  ]);
 const keyId = dsaKeys.map((k) => {
   const id = b64u(nodeCrypto.createHash("sha384").update(keyIdPreimage(k.publicKey)).digest());
   assert(noble.keyIdOf(k.publicKey as never) === id && node.keyIdOf(k.publicKey as never) === id, `keyId ${k.name}`);
@@ -234,7 +294,12 @@ const [k0, k1] = dsaKeys as [(typeof dsaKeys)[number], (typeof dsaKeys)[number]]
 const sampleBody = { type: "record-version", title: "Penicillin allergy", n: 1, unicode: "é😀" };
 const message = Buffer.from(signingInput(sampleBody));
 assert(
-  message.equals(Buffer.concat([Buffer.from("glanis/v2/record-version\n"), Buffer.from(JSON.stringify({ n: 1, title: "Penicillin allergy", type: "record-version", unicode: "é😀" }))])),
+  message.equals(
+    Buffer.concat([
+      Buffer.from("glanis/v2/record-version\n"),
+      Buffer.from(JSON.stringify({ n: 1, title: "Penicillin allergy", type: "record-version", unicode: "é😀" })),
+    ]),
+  ),
   "signing input",
 );
 const hedged = nodeCrypto.sign(null, message, k0.key);
@@ -242,14 +307,56 @@ const flipped = Buffer.from(hedged);
 flipped[100] = (flipped[100] as number) ^ 0x01;
 const withContext = nodeCrypto.sign(null, message, { key: k0.key, context: Buffer.from("glanis") } as never);
 const verifyCases = [
-  { name: "valid signature over a Glanis signing input", publicKey: k0.publicKey, message: hex(message), sig: b64u(hedged), valid: true },
-  { name: "flipped bit in the signature", publicKey: k0.publicKey, message: hex(message), sig: b64u(flipped), valid: false },
-  { name: "flipped bit in the message", publicKey: k0.publicKey, message: hex(Buffer.concat([message.subarray(0, -1), Buffer.from([(message.at(-1) as number) ^ 1])])), sig: b64u(hedged), valid: false },
-  { name: "signature truncated by one byte", publicKey: k0.publicKey, message: hex(message), sig: b64u(hedged.subarray(0, -1)), valid: false },
-  { name: "signature with one extra byte", publicKey: k0.publicKey, message: hex(message), sig: b64u(Buffer.concat([hedged, Buffer.from([0])])), valid: false },
-  { name: "public key truncated by one byte", publicKey: b64u(Buffer.from(k0.publicKey, "base64url").subarray(0, -1)), message: hex(message), sig: b64u(hedged), valid: false },
+  {
+    name: "valid signature over a Glanis signing input",
+    publicKey: k0.publicKey,
+    message: hex(message),
+    sig: b64u(hedged),
+    valid: true,
+  },
+  {
+    name: "flipped bit in the signature",
+    publicKey: k0.publicKey,
+    message: hex(message),
+    sig: b64u(flipped),
+    valid: false,
+  },
+  {
+    name: "flipped bit in the message",
+    publicKey: k0.publicKey,
+    message: hex(Buffer.concat([message.subarray(0, -1), Buffer.from([(message.at(-1) as number) ^ 1])])),
+    sig: b64u(hedged),
+    valid: false,
+  },
+  {
+    name: "signature truncated by one byte",
+    publicKey: k0.publicKey,
+    message: hex(message),
+    sig: b64u(hedged.subarray(0, -1)),
+    valid: false,
+  },
+  {
+    name: "signature with one extra byte",
+    publicKey: k0.publicKey,
+    message: hex(message),
+    sig: b64u(Buffer.concat([hedged, Buffer.from([0])])),
+    valid: false,
+  },
+  {
+    name: "public key truncated by one byte",
+    publicKey: b64u(Buffer.from(k0.publicKey, "base64url").subarray(0, -1)),
+    message: hex(message),
+    sig: b64u(hedged),
+    valid: false,
+  },
   { name: "another key", publicKey: k1.publicKey, message: hex(message), sig: b64u(hedged), valid: false },
-  { name: "signature made with a non-empty FIPS 204 context", publicKey: k0.publicKey, message: hex(message), sig: b64u(withContext), valid: false },
+  {
+    name: "signature made with a non-empty FIPS 204 context",
+    publicKey: k0.publicKey,
+    message: hex(message),
+    sig: b64u(withContext),
+    valid: false,
+  },
 ];
 for (const c of verifyCases) {
   const nob = noble.verifyMessage(base64urlDecode(c.publicKey), Buffer.from(c.message, "hex"), base64urlDecode(c.sig));
@@ -265,12 +372,20 @@ const decoy = sign(node, { ...obj, id: "g-decoy" }, seed0);
 const signedCases = [
   { name: "valid", signed: good, valid: true },
   { name: "unknown algorithm", signed: { ...good, signatures: [{ ...sigOf(good), alg: "ML-DSA-65" }] }, valid: false },
-  { name: "key ID of another key", signed: { ...good, signatures: [{ ...sigOf(good), keyId: keyId[1]?.keyId }] }, valid: false },
-  { name: "valid signature behind a decoy with the same key ID", signed: { ...good, signatures: [sigOf(decoy), sigOf(good)] }, valid: true },
+  {
+    name: "key ID of another key",
+    signed: { ...good, signatures: [{ ...sigOf(good), keyId: keyId[1]?.keyId }] },
+    valid: false,
+  },
+  {
+    name: "valid signature behind a decoy with the same key ID",
+    signed: { ...good, signatures: [sigOf(decoy), sigOf(good)] },
+    valid: true,
+  },
   { name: "body changed after signing", signed: { ...good, body: { ...obj, note: "changed" } }, valid: false },
   { name: "replayed as another object type", signed: { ...good, body: { ...obj, type: "revocation" } }, valid: false },
 ].map((c) => {
-  assert(noble.verify === noble.verify && isSignedByBoth(c.signed as Signed<Typed>, k0.publicKey) === c.valid, `signed ${c.name}`);
+  assert(isSignedByBoth(c.signed as Signed<Typed>, k0.publicKey) === c.valid, `signed ${c.name}`);
   return { name: c.name, publicKey: k0.publicKey, signed: c.signed, valid: c.valid };
 });
 function isSignedByBoth(s: Signed<Typed>, pk: string): boolean {
@@ -295,18 +410,33 @@ const kemSeeds = [
   ["seed 0x01..0x40", Buffer.from(Array.from({ length: 64 }, (_, i) => i + 1)).toString("hex")],
 ];
 const kemKeys = kemSeeds.map(([name, seed]) => {
-  const priv = nodeCrypto.createPrivateKey({ key: Buffer.from(seed as string, "hex"), format: "raw-seed", asymmetricKeyType: "ml-kem-1024" });
+  const priv = nodeCrypto.createPrivateKey({
+    key: Buffer.from(seed as string, "hex"),
+    format: "raw-seed",
+    asymmetricKeyType: "ml-kem-1024",
+  });
   const pub = nodeCrypto.createPublicKey(priv);
   const publicKey = b64u(pub.export({ format: "raw-public" }) as Buffer);
-  assert(b64u(noble.generateKemKeyPair(Buffer.from(seed as string, "hex")).publicKey) === publicKey, `ml-kem keygen ${name}`);
+  assert(
+    b64u(noble.generateKemKeyPair(Buffer.from(seed as string, "hex")).publicKey) === publicKey,
+    `ml-kem keygen ${name}`,
+  );
   return { name: name as string, seed: seed as string, publicKey, pub };
 });
 write("ml-kem-1024.json", {
   keygen: kemKeys.map(({ name, seed, publicKey }) => ({ name, seed, publicKey })),
   decapsulate: kemKeys.map((k) => {
     const { sharedKey, ciphertext } = nodeCrypto.encapsulate(k.pub);
-    assert(hex(noble.decapsulate(Buffer.from(k.seed, "hex"), ciphertext)) === hex(sharedKey), `ml-kem decaps ${k.name}`);
-    return { name: `decapsulate for the ${k.name} key`, seed: k.seed, ciphertext: b64u(ciphertext), sharedSecret: hex(sharedKey) };
+    assert(
+      hex(noble.decapsulate(Buffer.from(k.seed, "hex"), ciphertext)) === hex(sharedKey),
+      `ml-kem decaps ${k.name}`,
+    );
+    return {
+      name: `decapsulate for the ${k.name} key`,
+      seed: k.seed,
+      ciphertext: b64u(ciphertext),
+      sharedSecret: hex(sharedKey),
+    };
   }),
 });
 
@@ -323,40 +453,105 @@ const gcmCases = [
     known:
       "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b",
   },
-  { name: "empty plaintext, no AAD", key: "00".repeat(32), nonce: "00".repeat(12), aad: "", plaintext: "", known: undefined },
-  { name: "wallet-style AAD label", key: "42".repeat(32), nonce: "0102030405060708090a0b0c", aad: label("glanis-wallet/aes-256-gcm/v2"), plaintext: label('{"format":2}'), known: undefined },
+  {
+    name: "empty plaintext, no AAD",
+    key: "00".repeat(32),
+    nonce: "00".repeat(12),
+    aad: "",
+    plaintext: "",
+    known: undefined,
+  },
+  {
+    name: "wallet-style AAD label",
+    key: "42".repeat(32),
+    nonce: "0102030405060708090a0b0c",
+    aad: label("glanis-wallet/aes-256-gcm/v2"),
+    plaintext: label('{"format":2}'),
+    known: undefined,
+  },
 ];
 const sealOf = (c: { key: string; nonce: string; aad: string; plaintext: string }) => {
-  const cipher = nodeCrypto.createCipheriv("aes-256-gcm", Buffer.from(c.key, "hex"), Buffer.from(c.nonce, "hex"), { authTagLength: 16 });
+  const cipher = nodeCrypto.createCipheriv("aes-256-gcm", Buffer.from(c.key, "hex"), Buffer.from(c.nonce, "hex"), {
+    authTagLength: 16,
+  });
   cipher.setAAD(Buffer.from(c.aad, "hex"));
   return hex(Buffer.concat([cipher.update(Buffer.from(c.plaintext, "hex")), cipher.final(), cipher.getAuthTag()]));
 };
 const gcmValid = gcmCases.map(({ known, ...c }) => {
   const sealed = sealOf(c);
   assert(known === undefined || known === sealed, `gcm ${c.name} known answer`);
-  assert(hex(noble.aeadEncrypt(Buffer.from(c.key, "hex"), Buffer.from(c.nonce, "hex"), Buffer.from(c.plaintext, "hex"), Buffer.from(c.aad, "hex"))) === sealed, `gcm ${c.name} noble`);
+  assert(
+    hex(
+      noble.aeadEncrypt(
+        Buffer.from(c.key, "hex"),
+        Buffer.from(c.nonce, "hex"),
+        Buffer.from(c.plaintext, "hex"),
+        Buffer.from(c.aad, "hex"),
+      ),
+    ) === sealed,
+    `gcm ${c.name} noble`,
+  );
   return { ...c, sealed };
 });
 const tc = gcmValid[0] as (typeof gcmValid)[number];
-const flipHex = (h: string, at: number) => h.slice(0, at * 2) + ((Number.parseInt(h.slice(at * 2, at * 2 + 2), 16) ^ 1) | 0x100).toString(16).slice(1) + h.slice(at * 2 + 2);
+const flipHex = (h: string, at: number) =>
+  h.slice(0, at * 2) +
+  ((Number.parseInt(h.slice(at * 2, at * 2 + 2), 16) ^ 1) | 0x100).toString(16).slice(1) +
+  h.slice(at * 2 + 2);
 write("aes-256-gcm.json", {
   valid: gcmValid,
   invalid: [
-    { name: "tampered tag", key: tc.key, nonce: tc.nonce, aad: tc.aad, sealed: flipHex(tc.sealed, tc.sealed.length / 2 - 1) },
+    {
+      name: "tampered tag",
+      key: tc.key,
+      nonce: tc.nonce,
+      aad: tc.aad,
+      sealed: flipHex(tc.sealed, tc.sealed.length / 2 - 1),
+    },
     { name: "tampered ciphertext", key: tc.key, nonce: tc.nonce, aad: tc.aad, sealed: flipHex(tc.sealed, 0) },
     { name: "tampered AAD", key: tc.key, nonce: tc.nonce, aad: flipHex(tc.aad, 0), sealed: tc.sealed },
     { name: "wrong nonce", key: tc.key, nonce: flipHex(tc.nonce, 0), aad: tc.aad, sealed: tc.sealed },
-    { name: "truncated below the tag length", key: tc.key, nonce: tc.nonce, aad: tc.aad, sealed: tc.sealed.slice(0, 30) },
+    {
+      name: "truncated below the tag length",
+      key: tc.key,
+      nonce: tc.nonce,
+      aad: tc.aad,
+      sealed: tc.sealed.slice(0, 30),
+    },
   ],
 });
 
 // ── Audit chain ─────────────────────────────────────────────────────────
 
 const auditInputs: AuditEventInput[] = [
-  { type: "patient-registered", at: NOW, actor: { kind: "clinician", id: "dr-a" }, subject: Subject.make("subj-a"), details: {} },
-  { type: "record-signed-off", at: "2026-06-01T12:05:00.000Z", actor: { kind: "clinician", id: "dr-a" }, subject: Subject.make("subj-a"), details: { recordId: "rec-1", versionId: "ver-1", category: "allergies" } },
-  { type: "grant-applied", at: "2026-06-01T12:10:00.000Z", actor: { kind: "patient", id: "subj-a" }, subject: Subject.make("subj-a"), details: { grantId: "grant-1", categories: ["allergies", "medications"], note: "é😀" } },
-  { type: "feed-pulled", at: "2026-06-01T12:15:00.123Z", actor: { kind: "system", id: "node" }, subject: null, details: { count: 3, ratio: 0.25 } },
+  {
+    type: "patient-registered",
+    at: NOW,
+    actor: { kind: "clinician", id: "dr-a" },
+    subject: Subject.make("subj-a"),
+    details: {},
+  },
+  {
+    type: "record-signed-off",
+    at: "2026-06-01T12:05:00.000Z",
+    actor: { kind: "clinician", id: "dr-a" },
+    subject: Subject.make("subj-a"),
+    details: { recordId: "rec-1", versionId: "ver-1", category: "allergies" },
+  },
+  {
+    type: "grant-applied",
+    at: "2026-06-01T12:10:00.000Z",
+    actor: { kind: "patient", id: "subj-a" },
+    subject: Subject.make("subj-a"),
+    details: { grantId: "grant-1", categories: ["allergies", "medications"], note: "é😀" },
+  },
+  {
+    type: "feed-pulled",
+    at: "2026-06-01T12:15:00.123Z",
+    actor: { kind: "system", id: "node" },
+    subject: null,
+    details: { count: 3, ratio: 0.25 },
+  },
 ];
 const chain: AuditEvent[] = [];
 const auditExpected = auditInputs.map((input) => {
@@ -368,7 +563,9 @@ const auditExpected = auditInputs.map((input) => {
   chain.push(e);
   return { seq: e.seq, prevHash: e.prevHash, hash, preimage: hex(preimage) };
 });
-write("audit-chain.json", [{ name: "four events from GENESIS_HASH", organizationId: ORG_A, inputs: auditInputs, expected: auditExpected }]);
+write("audit-chain.json", [
+  { name: "four events from GENESIS_HASH", organizationId: ORG_A, inputs: auditInputs, expected: auditExpected },
+]);
 
 // ── grantCovers and canRead ─────────────────────────────────────────────
 
@@ -386,7 +583,13 @@ const ids = {
   binding: put("binding", w.binding),
   granteeLink: put("grantee-link", w.granteeLink),
 };
-type BundleRef = { version: string; sourceLink: string; binding: string; labelAssertions: string[]; restrictions: string[] };
+type BundleRef = {
+  version: string;
+  sourceLink: string;
+  binding: string;
+  labelAssertions: string[];
+  restrictions: string[];
+};
 const bundle = (over: Partial<BundleRef> = {}): BundleRef => ({
   version: ids.version,
   sourceLink: ids.sourceLink,
@@ -397,7 +600,12 @@ const bundle = (over: Partial<BundleRef> = {}): BundleRef => ({
 });
 const context = (over: Record<string, unknown> = {}) => ({ now: NOW, granteeLink: ids.granteeLink, ...over });
 
-const revocationBody = { type: "revocation" as const, grantId: w.grant().body.id, patientRef: SUBJECT_B, issuedAt: NOW };
+const revocationBody = {
+  type: "revocation" as const,
+  grantId: w.grant().body.id,
+  patientRef: SUBJECT_B,
+  issuedAt: NOW,
+};
 const restrictionBody = {
   type: "patient-restriction" as const,
   id: w.restrictionId,
@@ -423,39 +631,215 @@ put("grant-narrowed-dr-b", w.grant({ grantee: { organizationId: ORG_B, clinician
 put("grant-replacement", w.grant({ id: "grant-2" as never, replaces: w.grant().body.id }));
 put("revocation-k-b", sign(node, revocationBody, w.kB.seed));
 put("revocation-k-a", sign(node, revocationBody, w.kA.seed));
-put("label-assertion-hiv-sti", sign(node, { type: "label-assertion" as const, organizationId: ORG_A, recordId: RECORD_1, versionId: VERSION_1, labels: ["hiv-sti" as const], issuedAt: NOW }, w.orgA.seed));
+put(
+  "label-assertion-hiv-sti",
+  sign(
+    node,
+    {
+      type: "label-assertion" as const,
+      organizationId: ORG_A,
+      recordId: RECORD_1,
+      versionId: VERSION_1,
+      labels: ["hiv-sti" as const],
+      issuedAt: NOW,
+    },
+    w.orgA.seed,
+  ),
+);
 put("restriction-k-b", sign(node, restrictionBody, w.kB.seed));
 put("restriction-k-a", sign(node, restrictionBody, w.kA.seed));
-put("restriction-lift-k-b", sign(node, { type: "restriction-lift" as const, restrictionId: w.restrictionId, organizationId: ORG_B, patientRef: SUBJECT_B, issuedAt: NOW }, w.kB.seed));
-put("supersession", sign(node, { type: "supersession" as const, organizationId: ORG_A, recordId: RECORD_1, versionId: VERSION_1, issuedAt: NOW }, w.orgA.seed));
-put("entered-in-error", sign(node, { type: "status" as const, status: "entered-in-error" as const, organizationId: ORG_A, recordId: RECORD_1, versionId: VERSION_1, issuedAt: NOW }, w.orgA.seed));
+put(
+  "restriction-lift-k-b",
+  sign(
+    node,
+    {
+      type: "restriction-lift" as const,
+      restrictionId: w.restrictionId,
+      organizationId: ORG_B,
+      patientRef: SUBJECT_B,
+      issuedAt: NOW,
+    },
+    w.kB.seed,
+  ),
+);
+put(
+  "supersession",
+  sign(
+    node,
+    { type: "supersession" as const, organizationId: ORG_A, recordId: RECORD_1, versionId: VERSION_1, issuedAt: NOW },
+    w.orgA.seed,
+  ),
+);
+put(
+  "entered-in-error",
+  sign(
+    node,
+    {
+      type: "status" as const,
+      status: "entered-in-error" as const,
+      organizationId: ORG_A,
+      recordId: RECORD_1,
+      versionId: VERSION_1,
+      issuedAt: NOW,
+    },
+    w.orgA.seed,
+  ),
+);
 
-const cases: { name: string; mode: EvaluationMode; grant?: string; bundle?: BundleRef; context?: Record<string, unknown>; expect: string[] }[] = [
+const cases: {
+  name: string;
+  mode: EvaluationMode;
+  grant?: string;
+  bundle?: BundleRef;
+  context?: Record<string, unknown>;
+  expect: string[];
+}[] = [
   { name: "covers a matching, authentic record", mode: "delivery", expect: [] },
-  { name: "rule 1: tampered content", mode: "delivery", bundle: bundle({ version: "version-tampered" }), expect: ["record-signature-invalid"] },
-  { name: "rule 1: record signed with another organization's key", mode: "delivery", bundle: bundle({ version: "version-signed-by-org-b" }), expect: ["record-signature-invalid"] },
-  { name: "rule 1: grant not signed with K_B", mode: "delivery", grant: "grant-signed-with-k-a", expect: ["grant-signature-invalid"] },
-  { name: "rule 1: grant signature with an unknown algorithm", mode: "delivery", grant: "grant-unknown-alg", expect: ["grant-signature-invalid"] },
-  { name: "rule 1: record about another patient", mode: "delivery", bundle: bundle({ version: "version-other-patient" }), expect: ["subject-chain-invalid"] },
-  { name: "rule 1: binding signed by only one key", mode: "delivery", bundle: bundle({ binding: "binding-half-signed" }), expect: ["subject-chain-invalid"] },
-  { name: "rule 1: the grantee's own record", mode: "delivery", bundle: bundle({ version: "version-own-record" }), expect: ["own-record", "subject-chain-invalid"] },
-  { name: "rule 2: expired", mode: "held", context: context({ now: "2026-07-01T00:00:00.000Z" }), expect: ["grant-expired"] },
-  { name: "rule 2: revoked with K_B", mode: "held", context: context({ revocations: ["revocation-k-b"] }), expect: ["grant-revoked"] },
-  { name: "rule 2: a revocation signed with another key is ignored", mode: "held", context: context({ revocations: ["revocation-k-a"] }), expect: [] },
-  { name: "rule 2: replaced", mode: "held", context: context({ replacements: ["grant-replacement"] }), expect: ["grant-replaced"] },
-  { name: "rule 3: category not granted", mode: "delivery", grant: "grant-medications", expect: ["category-not-granted"] },
-  { name: "rule 4: clinician label without opt-in", mode: "delivery", bundle: bundle({ version: "version-mental-health" }), expect: ["sensitivity-not-granted"] },
-  { name: "rule 4: clinician label with opt-in", mode: "delivery", grant: "grant-mental-health", bundle: bundle({ version: "version-mental-health" }), expect: [] },
-  { name: "rule 4: late label assertion by the author", mode: "held", context: context({ labelAssertions: ["label-assertion-hiv-sti"] }), expect: ["sensitivity-not-granted"] },
-  { name: "rule 4: label assertion carried in the bundle", mode: "delivery", bundle: bundle({ labelAssertions: ["label-assertion-hiv-sti"] }), expect: ["sensitivity-not-granted"] },
-  { name: "rule 4: patient restriction signed with K_B", mode: "held", context: context({ restrictions: ["restriction-k-b"] }), expect: ["patient-restricted"] },
-  { name: "rule 4: restriction signed with another key is ignored", mode: "held", context: context({ restrictions: ["restriction-k-a"] }), expect: [] },
-  { name: "rule 4: lifted restriction", mode: "held", context: context({ restrictions: ["restriction-k-b"], restrictionLifts: ["restriction-lift-k-b"] }), expect: [] },
-  { name: "rule 5: superseded version is not delivered", mode: "delivery", context: context({ supersessions: ["supersession"] }), expect: ["version-superseded"] },
-  { name: "rule 5: superseded version stays covered when held", mode: "held", context: context({ supersessions: ["supersession"] }), expect: [] },
-  { name: "rule 5: newer signed version pointing back", mode: "delivery", context: context({ knownVersions: ["version-2"] }), expect: ["version-superseded"] },
-  { name: "rule 5: entered in error", mode: "delivery", context: context({ statusAssertions: ["entered-in-error"] }), expect: ["version-entered-in-error"] },
-  { name: "rule 5: retracted record", mode: "delivery", context: context({ retractedRecordIds: [RECORD_1] }), expect: ["record-retracted"] },
+  {
+    name: "rule 1: tampered content",
+    mode: "delivery",
+    bundle: bundle({ version: "version-tampered" }),
+    expect: ["record-signature-invalid"],
+  },
+  {
+    name: "rule 1: record signed with another organization's key",
+    mode: "delivery",
+    bundle: bundle({ version: "version-signed-by-org-b" }),
+    expect: ["record-signature-invalid"],
+  },
+  {
+    name: "rule 1: grant not signed with K_B",
+    mode: "delivery",
+    grant: "grant-signed-with-k-a",
+    expect: ["grant-signature-invalid"],
+  },
+  {
+    name: "rule 1: grant signature with an unknown algorithm",
+    mode: "delivery",
+    grant: "grant-unknown-alg",
+    expect: ["grant-signature-invalid"],
+  },
+  {
+    name: "rule 1: record about another patient",
+    mode: "delivery",
+    bundle: bundle({ version: "version-other-patient" }),
+    expect: ["subject-chain-invalid"],
+  },
+  {
+    name: "rule 1: binding signed by only one key",
+    mode: "delivery",
+    bundle: bundle({ binding: "binding-half-signed" }),
+    expect: ["subject-chain-invalid"],
+  },
+  {
+    name: "rule 1: the grantee's own record",
+    mode: "delivery",
+    bundle: bundle({ version: "version-own-record" }),
+    expect: ["own-record", "subject-chain-invalid"],
+  },
+  {
+    name: "rule 2: expired",
+    mode: "held",
+    context: context({ now: "2026-07-01T00:00:00.000Z" }),
+    expect: ["grant-expired"],
+  },
+  {
+    name: "rule 2: revoked with K_B",
+    mode: "held",
+    context: context({ revocations: ["revocation-k-b"] }),
+    expect: ["grant-revoked"],
+  },
+  {
+    name: "rule 2: a revocation signed with another key is ignored",
+    mode: "held",
+    context: context({ revocations: ["revocation-k-a"] }),
+    expect: [],
+  },
+  {
+    name: "rule 2: replaced",
+    mode: "held",
+    context: context({ replacements: ["grant-replacement"] }),
+    expect: ["grant-replaced"],
+  },
+  {
+    name: "rule 3: category not granted",
+    mode: "delivery",
+    grant: "grant-medications",
+    expect: ["category-not-granted"],
+  },
+  {
+    name: "rule 4: clinician label without opt-in",
+    mode: "delivery",
+    bundle: bundle({ version: "version-mental-health" }),
+    expect: ["sensitivity-not-granted"],
+  },
+  {
+    name: "rule 4: clinician label with opt-in",
+    mode: "delivery",
+    grant: "grant-mental-health",
+    bundle: bundle({ version: "version-mental-health" }),
+    expect: [],
+  },
+  {
+    name: "rule 4: late label assertion by the author",
+    mode: "held",
+    context: context({ labelAssertions: ["label-assertion-hiv-sti"] }),
+    expect: ["sensitivity-not-granted"],
+  },
+  {
+    name: "rule 4: label assertion carried in the bundle",
+    mode: "delivery",
+    bundle: bundle({ labelAssertions: ["label-assertion-hiv-sti"] }),
+    expect: ["sensitivity-not-granted"],
+  },
+  {
+    name: "rule 4: patient restriction signed with K_B",
+    mode: "held",
+    context: context({ restrictions: ["restriction-k-b"] }),
+    expect: ["patient-restricted"],
+  },
+  {
+    name: "rule 4: restriction signed with another key is ignored",
+    mode: "held",
+    context: context({ restrictions: ["restriction-k-a"] }),
+    expect: [],
+  },
+  {
+    name: "rule 4: lifted restriction",
+    mode: "held",
+    context: context({ restrictions: ["restriction-k-b"], restrictionLifts: ["restriction-lift-k-b"] }),
+    expect: [],
+  },
+  {
+    name: "rule 5: superseded version is not delivered",
+    mode: "delivery",
+    context: context({ supersessions: ["supersession"] }),
+    expect: ["version-superseded"],
+  },
+  {
+    name: "rule 5: superseded version stays covered when held",
+    mode: "held",
+    context: context({ supersessions: ["supersession"] }),
+    expect: [],
+  },
+  {
+    name: "rule 5: newer signed version pointing back",
+    mode: "delivery",
+    context: context({ knownVersions: ["version-2"] }),
+    expect: ["version-superseded"],
+  },
+  {
+    name: "rule 5: entered in error",
+    mode: "delivery",
+    context: context({ statusAssertions: ["entered-in-error"] }),
+    expect: ["version-entered-in-error"],
+  },
+  {
+    name: "rule 5: retracted record",
+    mode: "delivery",
+    context: context({ retractedRecordIds: [RECORD_1] }),
+    expect: ["record-retracted"],
+  },
 ];
 
 const resolve = (name: string) => objects[name] as never;
@@ -490,10 +874,14 @@ const grantCases = cases.map((c) => {
   const g = c.grant ?? ids.grant;
   const b = c.bundle ?? bundle();
   const cx = c.context ?? context();
-  const run = (crypto: CryptoShape) => evaluateGrant(resolve(g) as Signed<Grant>, toBundle(b), toContext(crypto, cx), c.mode);
+  const run = (crypto: CryptoShape) =>
+    evaluateGrant(resolve(g) as Signed<Grant>, toBundle(b), toContext(crypto, cx), c.mode);
   const expected = run(node);
   assert(JSON.stringify(expected) === JSON.stringify(run(noble)), `evaluation ${c.name}: node and noble disagree`);
-  assert(JSON.stringify(expected.reasons) === JSON.stringify(c.expect), `evaluation ${c.name}: ${JSON.stringify(expected.reasons)}`);
+  assert(
+    JSON.stringify(expected.reasons) === JSON.stringify(c.expect),
+    `evaluation ${c.name}: ${JSON.stringify(expected.reasons)}`,
+  );
   return { name: c.name, mode: c.mode, grant: g, bundle: b, context: cx, expected };
 });
 
@@ -501,13 +889,37 @@ const reader = { organizationId: ORG_B, clinicianId: DR_B };
 const canReadCases = [
   { name: "a care-team member of the grantee", reader, careTeam: [DR_B], grant: ids.grant, expected: true },
   { name: "not in the care team", reader, careTeam: ["dr-other"], grant: ids.grant, expected: false },
-  { name: "another organization", reader: { ...reader, organizationId: ORG_A }, careTeam: [DR_B], grant: ids.grant, expected: false },
-  { name: "grant narrowed to another clinician", reader, careTeam: [DR_B, "dr-c"], grant: "grant-narrowed-dr-c", expected: false },
+  {
+    name: "another organization",
+    reader: { ...reader, organizationId: ORG_A },
+    careTeam: [DR_B],
+    grant: ids.grant,
+    expected: false,
+  },
+  {
+    name: "grant narrowed to another clinician",
+    reader,
+    careTeam: [DR_B, "dr-c"],
+    grant: "grant-narrowed-dr-c",
+    expected: false,
+  },
   { name: "grant narrowed to the reader", reader, careTeam: [DR_B], grant: "grant-narrowed-dr-b", expected: true },
-  { name: "the author's clinician cannot read through the grant", reader: { organizationId: ORG_A, clinicianId: DR_A }, careTeam: [DR_A], grant: ids.grant, expected: false },
+  {
+    name: "the author's clinician cannot read through the grant",
+    reader: { organizationId: ORG_A, clinicianId: DR_A },
+    careTeam: [DR_A],
+    grant: ids.grant,
+    expected: false,
+  },
 ].map((c) => {
   for (const crypto of [node, noble]) {
-    const ok = canRead(c.reader as never, c.careTeam as never, resolve(c.grant), toBundle(bundle()), toContext(crypto, context()));
+    const ok = canRead(
+      c.reader as never,
+      c.careTeam as never,
+      resolve(c.grant),
+      toBundle(bundle()),
+      toContext(crypto, context()),
+    );
     assert(ok === c.expected, `canRead ${c.name} (${crypto.backend})`);
   }
   return { ...c, bundle: bundle(), context: context() };
