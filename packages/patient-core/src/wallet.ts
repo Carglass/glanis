@@ -97,6 +97,10 @@ export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BA
   return batches;
 }
 
+/** Feed entries applied between yields to the event loop during a sync. */
+const VERIFY_CHUNK = 8;
+const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 /** The node answered and refused (4xx): retrying the same object will not help. */
 function isRejection(e: unknown): boolean {
   return e instanceof ApiError && e.status >= 400 && e.status < 500;
@@ -313,7 +317,11 @@ export class PatientWallet {
       ) {
         throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
       }
-      for (const entry of res.entries) this.apply(conn, entry);
+      for (const [i, entry] of res.entries.entries()) {
+        this.apply(conn, entry);
+        // ML-DSA-87 verification is synchronous and slow on Hermes: let the UI run between chunks.
+        if (i % VERIFY_CHUNK === VERIFY_CHUNK - 1) await yieldToEventLoop();
+      }
       // Keep a checkpoint for every batch that brought news, plus the latest: polling alone must
       // not push older evidence out (ADR-0002 §5).
       const kept =

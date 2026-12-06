@@ -297,6 +297,12 @@ describe("persistence invariants (ADR-0006)", () => {
         new Response(new Uint8Array([0x7b, 0x22, 0x6f, 0x6b, 0xff, 0x22, 0x3a, 0x31, 0x7d]), { status: 200 }),
     });
     await expect(mangled.call("health")).rejects.toMatchObject({ status: 502, code: "invalid_response" });
+    // A proxy's HTML error page is not the node refusing: never a 4xx the wallet would treat as final.
+    const proxy = createClient({
+      baseUrl: t.url,
+      fetch: async () => new Response("<html>Too Many Requests</html>", { status: 429 }),
+    });
+    await expect(proxy.call("health")).rejects.toMatchObject({ status: 502, code: "invalid_response" });
   });
 
   it("rejects requests that don't match the contract", async () => {

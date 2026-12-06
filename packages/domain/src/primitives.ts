@@ -36,7 +36,7 @@ export type RequestId = typeof RequestId.Type;
 export const RestrictionId = Identifier.pipe(Schema.brand("RestrictionId"));
 export type RestrictionId = typeof RestrictionId.Type;
 
-const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
 
 /**
  * An RFC 3339 date-time that names a real instant. `Date.parse` alone is not

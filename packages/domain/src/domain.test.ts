@@ -548,4 +548,14 @@ describe("shared schemas", () => {
     const last = alphabet[alphabet.indexOf(signature.sig.at(-1) as string) ^ 1];
     expect(ok({ ...signature, sig: `${signature.sig.slice(0, -1)}${last}` })).toBe(false);
   });
+
+  it("parse a long-spelled number by its value, and allow any fractional-second precision", () => {
+    expect(parseJson(`{"days":1.${"0".repeat(399)}}`)).toEqual({ days: 1 });
+    expect(Exit.isSuccess(Schema.decodeUnknownExit(IsoDateTime)("2027-01-01T00:00:00.1230000000Z"))).toBe(true);
+  });
+
+  it("refuse to sign with more keys than the wire allows", () => {
+    const { crypto, kA } = world(makeCryptoNoble());
+    expect(() => sign(crypto, { type: "t" }, kA.seed, kA.seed, kA.seed, kA.seed, kA.seed)).toThrow(CryptoError);
+  });
 });

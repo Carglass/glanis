@@ -78,7 +78,13 @@ export function createClient(options: ClientOptions) {
       try {
         json = parseJson(body);
       } catch (error) {
-        if (res.ok) throw new ApiError(502, "invalid_response", `Response is not I-JSON: ${(error as Error).message}`);
+        // Not the node speaking (a proxy's HTML page, a mangled body): report it as a bad gateway
+        // whatever the status, so callers never mistake it for the node refusing their request.
+        throw new ApiError(
+          502,
+          "invalid_response",
+          `HTTP ${res.status} response is not I-JSON: ${(error as Error).message}`,
+        );
       }
     }
     if (!res.ok) {

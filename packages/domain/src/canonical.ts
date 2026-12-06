@@ -146,6 +146,8 @@ export function parseJson(input: string | Uint8Array): unknown {
   return new Parser(text).parseDocument();
 }
 
+const NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+
 class Parser {
   private i = 0;
   constructor(private readonly s: string) {}
@@ -309,7 +311,9 @@ class Parser {
   }
 
   private number(path: string): number {
-    const m = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(this.s.slice(this.i, this.i + 400));
+    // Sticky: matches the whole token at the cursor, however it is spelled; the value checks follow.
+    NUMBER.lastIndex = this.i;
+    const m = NUMBER.exec(this.s);
     if (!m) return this.fail(path, "unexpected character");
     this.i += m[0].length;
     const value = Number(m[0]);

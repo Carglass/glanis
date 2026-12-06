@@ -878,9 +878,10 @@ const grantCases = cases.map((c) => {
     evaluateGrant(resolve(g) as Signed<Grant>, toBundle(b), toContext(crypto, cx), c.mode);
   const expected = run(node);
   assert(JSON.stringify(expected) === JSON.stringify(run(noble)), `evaluation ${c.name}: node and noble disagree`);
+  // Pinned to the hand-written expectation, not only to backend agreement: both run the same evaluator.
   assert(
-    JSON.stringify(expected.reasons) === JSON.stringify(c.expect),
-    `evaluation ${c.name}: ${JSON.stringify(expected.reasons)}`,
+    JSON.stringify(expected.reasons) === JSON.stringify(c.expect) && expected.covered === (c.expect.length === 0),
+    `evaluation ${c.name}: ${JSON.stringify(expected)}`,
   );
   return { name: c.name, mode: c.mode, grant: g, bundle: b, context: cx, expected };
 });

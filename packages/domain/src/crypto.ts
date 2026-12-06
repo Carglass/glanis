@@ -255,7 +255,8 @@ export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}):
       }
     },
     generateKemKeyPair(seed) {
-      const raw = seed ? kemSeed(seed) : backend.randomBytes(ML_KEM_1024.seedLength);
+      // A copy: the pair must not change if the caller clears its own buffer.
+      const raw = seed ? kemSeed(seed).slice() : backend.randomBytes(ML_KEM_1024.seedLength);
       return { seed: raw, publicKey: backend.mlKem1024PublicKey(raw) };
     },
     encapsulate: (publicKey) =>
@@ -286,6 +287,8 @@ export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}):
 /** Sign `body` with one or more keys (a delivery binding needs two). */
 export function sign<T extends Typed>(crypto: CryptoShape, body: T, ...seeds: SigningSeed[]): Signed<T> {
   if (seeds.length === 0) fail("no-key", "sign: at least one key is required");
+  // The same bound as the `Signed` schema: never produce an envelope the wire would refuse.
+  if (seeds.length > 4) fail("too-many-keys", "sign: at most four signatures per object");
   return { body, signatures: seeds.map((seed) => crypto.sign(body, seed)) };
 }
 
