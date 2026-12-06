@@ -38,21 +38,31 @@ if (!dev && !process.env.MIGRATION_DATABASE_URL && process.env.GLANIS_SKIP_MIGRA
   process.exit(1);
 }
 
+/** Reads a 32-byte secret file, stored raw or as base64url text. */
+function readSecretFile(path: string): Uint8Array {
+  const raw = readFileSync(path);
+  return raw.length === 32 ? new Uint8Array(raw) : base64urlDecode(raw.toString("utf8").trim());
+}
+
 function buildOrgSignerLayer() {
   const keyfilePath = process.env.GLANIS_KEYFILE_PATH;
   if (keyfilePath) {
     let kekSource: KekSource;
     if (process.env.GLANIS_KEK_FILE) {
-      const raw = readFileSync(process.env.GLANIS_KEK_FILE);
-      const kek = raw.length === 32 ? new Uint8Array(raw) : base64urlDecode(raw.toString("utf8").trim());
-      kekSource = { mode: "raw-kek", kek };
+      kekSource = { mode: "raw-kek", kek: readSecretFile(process.env.GLANIS_KEK_FILE) };
     } else if (process.env.GLANIS_KEYFILE_PASSPHRASE) {
       kekSource = { mode: "passphrase", passphrase: process.env.GLANIS_KEYFILE_PASSPHRASE };
     } else {
       console.error("GLANIS_KEYFILE_PATH requires GLANIS_KEK_FILE or GLANIS_KEYFILE_PASSPHRASE");
       process.exit(1);
     }
-    return OrgSignerSealedFileLive({ path: keyfilePath, kekSource });
+    // Read only when the keyfile is first created, to attach the operator recovery envelope (docs/deployment.md §4).
+    const recoverySecretFile = process.env.GLANIS_RECOVERY_SECRET_FILE;
+    return OrgSignerSealedFileLive({
+      path: keyfilePath,
+      kekSource,
+      ...(recoverySecretFile ? { operatorRecoverySecret: readSecretFile(recoverySecretFile) } : {}),
+    });
   }
   if (!dev) {
     console.error("Production requires GLANIS_KEYFILE_PATH (or a configured KMS/HSM OrgSigner, ADR-0010 §1)");

@@ -29,7 +29,7 @@ import { getGrant } from "../repos/consent";
 import { listOrganizationKeys, lockOrganizationKeysForShare } from "../repos/organizations";
 import { getLink, type PatientLink } from "../repos/patients";
 import {
-  getReceived,
+  getReceivedState,
   insertDisclosure,
   insertReceived,
   insertVerifiedAttachments,
@@ -41,13 +41,27 @@ import { CurrentDeviceTokenHash, type DevicePrincipal, nowIso, orgRead, orgTrans
 import { nodeVerifiedEvaluationContext } from "./evaluation-context";
 import { reconcileHoldings } from "./retention";
 
-interface Phase1LabelAssertion {
+/** One organization key whose signature on a copy of the assertion verified in Phase 1. */
+interface LabelSigner {
+  readonly keyId: KeyId;
+  readonly publicKey: PublicKey;
+  /** The copy that key signed, stored with it if Phase 2 picks this signer. */
   readonly assertion: Signed<LabelAssertion>;
+}
+
+/**
+ * A label assertion, deduplicated by body, with every key that verifiably signed it: if one of
+ * them is revoked before Phase 2, another still-valid signer keeps the label (it is never dropped
+ * while valid evidence for it was received).
+ */
+interface Phase1LabelAssertion {
   readonly signedBytes: Uint8Array;
   readonly bodyHash: Digest;
-  readonly orgKeyId: KeyId;
-  readonly orgPublicKey: PublicKey;
+  readonly signers: LabelSigner[];
 }
+
+const firstValidSigner = (a: Phase1LabelAssertion, isValid: (keyId: KeyId) => boolean): LabelSigner | undefined =>
+  a.signers.find((s) => isValid(s.keyId));
 
 interface Phase1Restriction {
   readonly restriction: Signed<PatientRestriction>;
@@ -87,7 +101,6 @@ function verifyDeliveryPhase1(
   bundles: readonly DeliveryBundle[],
   linkSnapshot: PatientLink,
   nonRevokedOrgKeys: ReadonlyMap<OrganizationId, readonly PublicKey[]>,
-  keyIdToPublicKey: ReadonlyMap<KeyId, PublicKey>,
 ): Phase1Result {
   const reliedOrgKeyIds = new Set<KeyId>();
   const keysFor = (orgId: OrganizationId): readonly PublicKey[] => nonRevokedOrgKeys.get(orgId) ?? [];
@@ -102,23 +115,19 @@ function verifyDeliveryPhase1(
       let signedBytes: Uint8Array;
       try {
         bodyHash = hashCanonical(crypto, a.body);
-        if (verifiedLabelsByHash.has(bodyHash)) continue;
         signedBytes = signingInput(a.body);
       } catch {
         continue;
       }
-      const orgKeyId = verifySignedBytesWithKeys(crypto, signedBytes, a.signatures, keysFor(a.body.organizationId));
-      if (!orgKeyId) continue;
-      const orgPublicKey = keyIdToPublicKey.get(orgKeyId);
-      if (!orgPublicKey) continue;
-      reliedOrgKeyIds.add(orgKeyId);
-      verifiedLabelsByHash.set(bodyHash, {
-        assertion: a,
-        signedBytes,
-        bodyHash,
-        orgKeyId,
-        orgPublicKey,
-      });
+      const entry = verifiedLabelsByHash.get(bodyHash) ?? { signedBytes, bodyHash, signers: [] };
+      for (const publicKey of keysFor(a.body.organizationId)) {
+        const keyId = crypto.keyIdOf(publicKey);
+        if (entry.signers.some((s) => s.keyId === keyId)) continue;
+        if (!verifySignedBytes(crypto, signedBytes, a.signatures, publicKey)) continue;
+        entry.signers.push({ keyId, publicKey, assertion: a });
+        reliedOrgKeyIds.add(keyId);
+      }
+      if (entry.signers.length > 0) verifiedLabelsByHash.set(bodyHash, entry);
     }
 
     for (const r of b.restrictions) {
@@ -192,12 +201,10 @@ function verifyDeliveryPhase1(
       partiesMatch && verifySignedBytes(crypto, bindingSignedBytes, bundle.binding.signatures, linkSnapshot.patientKey);
 
     // Re-attach every verified assertion in the batch that applies to this record/version.
-    const matchingLabels = allVerifiedLabelAssertions.filter(
-      (a) =>
-        a.assertion.body.organizationId === h.organizationId &&
-        a.assertion.body.recordId === h.recordId &&
-        a.assertion.body.versionId === h.versionId,
-    );
+    const matchingLabels = allVerifiedLabelAssertions.filter((a) => {
+      const body = (a.signers[0] as LabelSigner).assertion.body;
+      return body.organizationId === h.organizationId && body.recordId === h.recordId && body.versionId === h.versionId;
+    });
     const matchingRestrictions = allVerifiedRestrictions.filter((r) => r.restriction.body.recordId === h.recordId);
 
     return {
@@ -253,13 +260,11 @@ export const ingestDelivery = (
     // ── Phase 1: Read-only snapshot + ALL signature verification OUTSIDE orgTransaction ──
     const allOrgKeys = yield* listOrganizationKeys;
     const nonRevokedOrgKeys = new Map<OrganizationId, PublicKey[]>();
-    const keyIdToPublicKey = new Map<KeyId, PublicKey>();
     for (const k of allOrgKeys) {
       if (k.status === "revoked") continue;
       const list = nonRevokedOrgKeys.get(k.organizationId) ?? [];
       list.push(k.publicKey);
       nonRevokedOrgKeys.set(k.organizationId, list);
-      keyIdToPublicKey.set(k.keyId, k.publicKey);
     }
 
     const linkSnapshot = yield* orgRead(device.organizationId, getLink(device.organizationId, device.subject));
@@ -270,7 +275,7 @@ export const ingestDelivery = (
       return yield* unauthorized("Device credential is no longer valid");
     }
 
-    const phase1 = verifyDeliveryPhase1(crypto, device, bundles, linkSnapshot, nonRevokedOrgKeys, keyIdToPublicKey);
+    const phase1 = verifyDeliveryPhase1(crypto, device, bundles, linkSnapshot, nonRevokedOrgKeys);
 
     // ── Phase 2: Commit inside orgTransaction with fixed lock order and ZERO cryptography ──
     return yield* orgTransaction(
@@ -310,15 +315,16 @@ export const ingestDelivery = (
         // Filter Phase 1 verified attachments by Phase 2 locked key statuses (zero crypto).
         const survivingAttachments: PrecomputedAttachment[] = [];
         for (const a of phase1.allVerifiedLabelAssertions) {
-          if (!isOrgKeyValid(a.orgKeyId)) continue;
+          const signer = firstValidSigner(a, isOrgKeyValid);
+          if (!signer) continue;
           survivingAttachments.push({
             kind: "label-assertion",
-            recordId: a.assertion.body.recordId,
-            object: a.assertion,
+            recordId: signer.assertion.body.recordId,
+            object: signer.assertion,
             bodyHash: a.bodyHash,
             signedBytes: a.signedBytes,
-            signerKey: a.orgPublicKey,
-            signerKeyId: a.orgKeyId,
+            signerKey: signer.publicKey,
+            signerKeyId: signer.keyId,
             linkGeneration: lockedLink.linkGeneration,
           });
         }
@@ -364,14 +370,17 @@ export const ingestDelivery = (
 
         for (const pb of phase1.bundles) {
           const versionId = pb.raw.version.header.body.versionId;
-          const existing = yield* getReceived(device.organizationId, versionId);
+          const existing = yield* getReceivedState(device.organizationId, versionId);
           if (existing && existing.subject !== device.subject) {
             rejected.push({ versionId, reasons: ["version-held-for-another-patient"] });
             continue;
           }
           if (existing?.state === "sealed") reconcile = true;
 
-          const validLabels = pb.labelAssertions.filter((a) => isOrgKeyValid(a.orgKeyId)).map((a) => a.assertion);
+          const validLabels = pb.labelAssertions.flatMap((a) => {
+            const signer = firstValidSigner(a, isOrgKeyValid);
+            return signer ? [signer.assertion] : [];
+          });
           const validRestrictions = patientKeyCurrent ? pb.restrictions.map((r) => r.restriction) : [];
 
           const verifiedBundle: VerifiedBundle = {

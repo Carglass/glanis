@@ -235,8 +235,11 @@ export const verifyStoredIntegrity = (
     const crypto = yield* Crypto;
     const orgKeys = yield* verifiableOrganizationKeys;
     const keysFor = (orgId: OrganizationId): readonly PublicKey[] => orgKeys.get(orgId) ?? [];
+    // Signatures come from jsonb columns: a malformed value marks its row invalid instead of aborting the report.
     const signedBy = (bytes: Uint8Array, signatures: readonly Signature[], keys: readonly PublicKey[]) =>
-      verifySignedBytesWithKeys(crypto, bytes, signatures, keys) !== undefined;
+      decoded(() => verifySignedBytesWithKeys(crypto, bytes, signatures, keys)) !== undefined;
+    const signedByKey = (bytes: Uint8Array, signatures: readonly Signature[], key: PublicKey) =>
+      decoded(() => verifySignedBytes(crypto, bytes, signatures, key)) === true;
     const bytes = toUint8Array;
 
     return yield* orgRead(
@@ -300,7 +303,7 @@ export const verifyStoredIntegrity = (
                    revocation_signatures AS rs, accepted_signer_key AS key
               FROM grants WHERE organization_id = ${organizationId} AND subject = ${subject}`;
           for (const g of grants) {
-            if (!verifySignedBytes(crypto, bytes(g.g), g.gs, g.key)) invalidGrants.push(g.id);
+            if (!signedByKey(bytes(g.g), g.gs, g.key)) invalidGrants.push(g.id);
             if (g.r && g.rs) {
               const signers = link ? [g.key, link.key] : [g.key];
               if (!signedBy(bytes(g.r), g.rs, signers)) invalidRevocations.push(g.id);
@@ -334,8 +337,8 @@ export const verifyStoredIntegrity = (
               signedBy(bytes(r.h), r.hs, sourceKeys) &&
               digest(crypto, bytes(r.c)) === header.contentHash &&
               signedBy(bytes(r.sl), r.sls, sourceKeys) &&
-              verifySignedBytes(crypto, bytes(r.b), r.bs, sourceLink.patientKey) &&
-              verifySignedBytes(crypto, bytes(r.b), r.bs, binding.target.patientKey);
+              signedByKey(bytes(r.b), r.bs, sourceLink.patientKey) &&
+              signedByKey(bytes(r.b), r.bs, binding.target.patientKey);
             if (!ok) invalidReceivedVersions.push(r.id);
           }
 
@@ -349,7 +352,7 @@ export const verifyStoredIntegrity = (
                     const body = decoded(() => parseSignedBytesBody<LabelAssertion>(bytes(a.b), "label-assertion"));
                     return body !== undefined && signedBy(bytes(a.b), a.sigs, keysFor(body.organizationId));
                   })()
-                : verifySignedBytes(crypto, bytes(a.b), a.sigs, a.key);
+                : signedByKey(bytes(a.b), a.sigs, a.key);
             if (!ok) invalidAttachments++;
           }
         }

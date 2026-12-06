@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { base64urlDecode, base64urlEncode, isSignedBy, OrganizationId, verifyOrgKeyRotation } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it } from "vitest";
+import { splitSqlStatements } from "../db/migrate";
 import { coreCrypto } from "./node";
 import { OrgSignerError } from "./org-signer";
 import { type ExternalSignerBackend, makeExternalOrgSigner, verifyExternalSignerOnboarding } from "./org-signer-kms";
@@ -171,6 +172,41 @@ describe("OrgSignerSealedFile (ADR-0010 §1)", () => {
   });
 });
 
+describe("Stale rotation callbacks (ADR-0010 §1)", () => {
+  it("never changes sealed-file custody from a commit after abort, or a second commit", async () => {
+    const dir = makeTempDir();
+    const keyfilePath = join(dir, "org-keys.sealed.json");
+    const signer = await Effect.runPromise(
+      makeOrgSignerSealedFile(coreCrypto, {
+        path: keyfilePath,
+        kekSource: { mode: "raw-kek", kek: new Uint8Array(32) },
+      }),
+    );
+    const orgId = OrganizationId.make("org-clinic");
+    const k1 = await Effect.runPromise(signer.createKey(orgId, "2026-06-01T09:00:00.000Z"));
+    const status = async () => (await Effect.runPromise(signer.keys(orgId))).map((k) => [k.keyId, k.status] as const);
+
+    const aborted = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T09:00:00.000Z"));
+    await Effect.runPromise(aborted.abort());
+    expect((await Effect.runPromiseExit(aborted.commit()))._tag).toBe("Failure");
+    expect(await status()).toEqual([[k1.keyId, "active"]]);
+
+    const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-03T09:00:00.000Z"));
+    await Effect.runPromise(staged.commit());
+    expect((await Effect.runPromiseExit(staged.commit()))._tag).toBe("Failure");
+    await Effect.runPromise(staged.abort());
+    expect(await status()).toEqual([
+      [k1.keyId, "retired"],
+      [staged.newKey.keyId, "active"],
+    ]);
+    const onDisk = JSON.parse(readFileSync(keyfilePath, "utf8")) as { keys: { keyId: string; status: string }[] };
+    expect(onDisk.keys.map((k) => [k.keyId, k.status])).toEqual([
+      [k1.keyId, "retired"],
+      [staged.newKey.keyId, "active"],
+    ]);
+  });
+});
+
 describe("External KMS / PKCS#11 Signer seam (ADR-0010 §1)", () => {
   function makeMockKmsBackend(corruptSignature = false): ExternalSignerBackend {
     const keys = new Map<string, { seed: Uint8Array; pub: Uint8Array; disabled: boolean }>();
@@ -233,9 +269,47 @@ describe("External KMS / PKCS#11 Signer seam (ADR-0010 §1)", () => {
     expect(exit._tag).toBe("Failure");
   });
 
+  it("refuses a signature that does not verify under the key's stored public key, and releases a successor it could not stage", async () => {
+    const backend = makeMockKmsBackend(false);
+    const disabled: string[] = [];
+    // A backend whose signatures do not match the stored public key, as a handle bound to another key would.
+    const signer = makeExternalOrgSigner(
+      {
+        ...backend,
+        signRaw: (handle, message) =>
+          Effect.map(backend.signRaw(handle, message), (sig) => {
+            sig[0] = (sig[0] ?? 0) ^ 0xff;
+            return sig;
+          }),
+        disableKey: (handle) => Effect.sync(() => void disabled.push(handle)),
+      },
+      coreCrypto,
+    );
+    const orgId = OrganizationId.make("org-hospital");
+    const k1 = await Effect.runPromise(signer.createKey(orgId, "2026-06-01T00:00:00.000Z"));
+    const signed = await Effect.runPromiseExit(signer.sign(orgId, { type: "hospital-doc", v: 1 }));
+    expect(signed._tag).toBe("Failure");
+
+    const rotated = await Effect.runPromiseExit(signer.rotate(orgId, k1.keyId, "2026-06-02T00:00:00.000Z"));
+    expect(rotated._tag).toBe("Failure");
+    expect(disabled).toHaveLength(1);
+    expect(disabled[0]).not.toBe(k1.backendHandle);
+    expect((await Effect.runPromise(signer.keys(orgId))).map((k) => k.keyId)).toEqual([k1.keyId]);
+  });
+
   it("rejects a non-conformant KMS/HSM backend during onboarding", async () => {
     const badBackend = makeMockKmsBackend(true);
     const exit = await Effect.runPromiseExit(verifyExternalSignerOnboarding(badBackend, coreCrypto));
     expect(exit._tag).toBe("Failure");
+  });
+});
+
+describe("Migration statement splitting", () => {
+  it("keeps a statement whose comments contain the other comment syntax, and drops comment-only slices", () => {
+    expect(
+      splitSqlStatements(
+        "/* -- note */ CREATE TABLE example (id integer)\n/* trailing */;\n-- only /* a comment */\n;",
+      ),
+    ).toEqual(["/* -- note */ CREATE TABLE example (id integer)\n/* trailing */"]);
   });
 });

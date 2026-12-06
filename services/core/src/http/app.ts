@@ -261,7 +261,7 @@ const handlers = (options: AppOptions) =>
     ),
     HttpApiBuilder.group(GlanisApi, "device", (h) =>
       h.handleAll({
-        feed: ({ query }) => asDevice((d) => toHandler(pullFeed(d, query.after ?? 0))),
+        feed: ({ query }) => asDevice((d) => toDeviceHandler(pullFeed(d, query.after ?? 0))),
         putManifest: ({ payload }) => asDevice((d) => toDeviceHandler(consent.putManifest(d, payload.manifest))),
         submitGrant: ({ payload }) => asDevice((d) => toDeviceHandler(consent.applyGrant(d, payload.grant))),
         submitRevocation: ({ payload }) => asDevice((d) => toDeviceHandler(consent.revokeGrant(d, payload.revocation))),

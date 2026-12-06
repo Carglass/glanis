@@ -221,7 +221,12 @@ function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument): void 
   let fd: number | undefined;
   try {
     fd = openSync(tmpPath, "wx", 0o600);
-    writeSync(fd, payload);
+    for (let offset = 0; offset < payload.byteLength; ) {
+      const written = writeSync(fd, payload, offset, payload.byteLength - offset);
+      if (written <= 0)
+        throw new Error(`No progress writing sealed keyfile (${offset} of ${payload.byteLength} bytes)`);
+      offset += written;
+    }
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
@@ -240,6 +245,17 @@ function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument): void 
       // ignore unlink error during cleanup
     }
     throw new OrgSignerError({ reason: "io-error", message: `Failed to write sealed keyfile ${filePath}`, cause });
+  }
+  // The rename is durable only once the directory is synced. If that fails the file on disk may already
+  // be the new one: the caller's state stays unchanged and the database decides at the next start-up.
+  let dirFd: number | undefined;
+  try {
+    dirFd = openSync(dirname(filePath), "r");
+    fsyncSync(dirFd);
+  } catch (cause) {
+    throw new OrgSignerError({ reason: "io-error", message: `Failed to sync the directory of ${filePath}`, cause });
+  } finally {
+    if (dirFd !== undefined) closeSync(dirFd);
   }
 }
 
@@ -481,6 +497,13 @@ export function makeOrgSignerSealedFile(
               oldKeyId: active.keyId,
               commit: () =>
                 runSync(() => {
+                  // A stale callback (after abort, or a second commit) never changes custody.
+                  if (!doc.keys.some((k) => k.keyId === successor.keyId && k.status === "staged")) {
+                    throw new OrgSignerError({
+                      reason: "key-not-found",
+                      message: `Rotation to ${successor.keyId} is no longer staged`,
+                    });
+                  }
                   const current = findActive(organizationId);
                   if (current.keyId !== expectedActiveKeyId) {
                     commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
@@ -500,6 +523,7 @@ export function makeOrgSignerSealedFile(
                 }),
               abort: () =>
                 runSync(() => {
+                  if (!doc.keys.some((k) => k.keyId === successor.keyId && k.status === "staged")) return;
                   commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
                 }),
             };

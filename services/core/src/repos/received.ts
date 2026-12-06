@@ -199,6 +199,19 @@ export const getReceived = (
     return toReceived(row, yield* listAttachments(organizationId, row.subject));
   });
 
+/** Who holds a received version and in which state, without rebuilding its bundle (delivery deduplication). */
+export const getReceivedState = (
+  organizationId: string,
+  versionId: string,
+): Effect.Effect<{ subject: string; state: string } | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ subject: string; state: string }>`
+      SELECT subject, state FROM received_versions
+       WHERE organization_id = ${organizationId} AND version_id = ${versionId}`;
+    return rows[0];
+  });
+
 export const listReceived = (
   organizationId: string,
   subject: string,

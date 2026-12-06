@@ -13,6 +13,7 @@ import {
   signingInput,
   type Typed,
   utf8Encode,
+  verifySignedBytes,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import { type OrgKeyInfo, OrgSignerError, type OrgSignerShape, type StagedOrgKeyRotation } from "./org-signer";
@@ -145,11 +146,19 @@ export function makeExternalOrgSigner(
       if (base64urlDecode(entry.info.publicKey).length !== ML_DSA_87.publicKeyLength) {
         return yield* new OrgSignerError({ reason: "backend-error", message: "Stored public key length mismatch" });
       }
-      return {
+      const signature: Signature = {
         alg: SIGNATURE_ALGORITHM,
         keyId: entry.info.keyId,
         sig: base64urlEncode(rawSig) as Signature["sig"],
       };
+      // A backend handle bound to a different key would sign under the wrong key ID: verify before returning.
+      if (!verifySignedBytes(crypto, message, [signature], entry.info.publicKey)) {
+        return yield* new OrgSignerError({
+          reason: "backend-error",
+          message: `External signer's signature does not verify under key ${entry.info.keyId}`,
+        });
+      }
+      return signature;
     });
 
   return {
@@ -236,9 +245,13 @@ export function makeExternalOrgSigner(
           validFrom,
         };
         const msg = signingInput(body);
-        const oldSig = yield* signWithEntry(active, msg);
-        const newSig = yield* signWithEntry(successor, msg);
+        // Until the staged rotation is returned, nobody else can release the provisioned successor.
+        const disableSuccessor = backend.disableKey ? backend.disableKey(handle) : Effect.void;
+        const [oldSig, newSig] = yield* Effect.all([signWithEntry(active, msg), signWithEntry(successor, msg)]).pipe(
+          Effect.onError(() => disableSuccessor.pipe(Effect.catch(() => Effect.void))),
+        );
         const statement: Signed<OrgKeyRotation> = { body, signatures: [oldSig, newSig] };
+        let state: "staged" | "committed" | "aborted" = "staged";
 
         const staged: StagedOrgKeyRotation = {
           statement,
@@ -246,6 +259,13 @@ export function makeExternalOrgSigner(
           oldKeyId: active.info.keyId,
           commit: () =>
             Effect.gen(function* () {
+              // A stale callback (after abort, or a second commit) never changes custody.
+              if (state !== "staged") {
+                return yield* new OrgSignerError({
+                  reason: "key-not-found",
+                  message: `Rotation to ${newKeyId} is no longer staged`,
+                });
+              }
               const current = yield* getActive(organizationId);
               if (current.info.keyId !== expectedActiveKeyId) {
                 return yield* new OrgSignerError({
@@ -257,14 +277,17 @@ export function makeExternalOrgSigner(
               const list = byOrg.get(organizationId) ?? [];
               list.push(successor);
               byOrg.set(organizationId, list);
+              state = "committed";
             }),
           abort: () =>
             Effect.gen(function* () {
+              if (state !== "staged") return;
+              state = "aborted";
               byOrg.set(
                 organizationId,
                 (byOrg.get(organizationId) ?? []).filter((e) => e.info.keyId !== successor.info.keyId),
               );
-              if (backend.disableKey) yield* backend.disableKey(handle);
+              yield* disableSuccessor;
             }),
         };
         return staged;

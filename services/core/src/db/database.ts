@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
@@ -50,8 +50,12 @@ export function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, 
  * PostgreSQL client layer powered by `@effect/sql-pg` (ADR-0008 §2).
  */
 export function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+  // `@effect/sql-pg` reads `sslmode` from the URL but not `sslrootcert`: a private CA is passed explicitly,
+  // with certificate and host name verification left on.
+  const sslrootcert = new URL(connectionString).searchParams.get("sslrootcert");
   return PgClient.layer({
     url: Redacted.make(connectionString),
+    ...(sslrootcert ? { ssl: { ca: readFileSync(sslrootcert), rejectUnauthorized: true } } : {}),
   });
 }
 

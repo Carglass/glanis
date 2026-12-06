@@ -129,9 +129,8 @@ export function splitSqlStatements(script: string): string[] {
 }
 
 function isCommentOnly(stmt: string): boolean {
-  const withoutLine = stmt.replace(/--[^\n]*/g, "");
-  const withoutBlock = withoutLine.replace(/\/\*[\s\S]*?\*\//g, "");
-  return withoutBlock.trim().length === 0;
+  // One left-to-right pass, so `--` inside a block comment (or `/*` after `--`) is never taken for the other.
+  return stmt.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, "").trim().length === 0;
 }
 
 /**

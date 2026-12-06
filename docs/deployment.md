@@ -83,9 +83,10 @@ server {
 `services/core/dist/main.mjs` can terminate TLS 1.3 directly via Node 26's OpenSSL 3.5 stack:
 
 ```sh
+# GLANIS_TLS_PROFILE: "client", or "node-to-node" for SecP384r1MLKEM1024 only
 GLANIS_TLS_CERT=/etc/glanis/tls/cert.pem \
 GLANIS_TLS_KEY=/etc/glanis/tls/key.pem \
-GLANIS_TLS_PROFILE=client \        # or "node-to-node" for SecP384r1MLKEM1024 only
+GLANIS_TLS_PROFILE=client \
 node dist/main.mjs
 ```
 
@@ -125,9 +126,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE glanis_owner IN SCHEMA public
 Run migrations with `MIGRATION_DATABASE_URL` (as `glanis_owner`) and serve traffic with `DATABASE_URL` (as `glanis_app`):
 
 ```sh
-MIGRATION_DATABASE_URL="postgres://glanis_owner:<pw>@db:5432/glanis?sslmode=verify-full"
-DATABASE_URL="postgres://glanis_app:<pw>@db:5432/glanis?sslmode=verify-full"
+export MIGRATION_DATABASE_URL="postgres://glanis_owner:<pw>@db:5432/glanis?sslmode=verify-full"
+export DATABASE_URL="postgres://glanis_app:<pw>@db:5432/glanis?sslmode=verify-full"
 ```
+
+For a database certificate issued by a private CA, add `&sslrootcert=/etc/glanis/db-ca.pem` to both URLs; the node passes that CA to the driver and keeps certificate and host name verification on.
 
 Migrations run over a dedicated owner connection that is closed before the node serves; the runtime pool connects only as `glanis_app`, which owns no tables. A production node refuses to start without `MIGRATION_DATABASE_URL` (or `GLANIS_SKIP_MIGRATIONS=1` when migrations run as a release step), and refuses to serve as a superuser, a `BYPASSRLS` role or a role that owns tables. The lookup functions are not executable by `PUBLIC`; `glanis_app` gets `EXECUTE` through the default privileges above. The test suite runs the same layout: with `TEST_DATABASE_URL` set, every test node is migrated by a non-superuser owner and served by a non-owner `NOBYPASSRLS` role.
 
@@ -145,11 +148,11 @@ Keep the sealed keyfile **outside** PostgreSQL's data directory (e.g. `/var/lib/
 
 - **With TPM 2.0 (recommended):** seal the 32-byte KEK to the host TPM with `systemd-creds`:
   ```sh
-  openssl rand 32 | systemd-creds encrypt --with-key=tpm2 - /etc/glanis/kek.cred
+  openssl rand 32 | systemd-creds encrypt --with-key=tpm2 --name=kek - /etc/glanis/kek.cred
   ```
-  Pass the decrypted credential directory (`$CREDENTIALS_DIRECTORY/kek`) via `GLANIS_KEK_FILE` and set `GLANIS_KEYFILE_PATH=/var/lib/glanis/keys/org-keys.sealed.json`.
+  Load it in the unit with `LoadCredentialEncrypted=kek:/etc/glanis/kek.cred` (the name must match the one embedded by `--name=kek`), set `GLANIS_KEK_FILE=%d/kek` (the decrypted `$CREDENTIALS_DIRECTORY/kek`) and `GLANIS_KEYFILE_PATH=/var/lib/glanis/keys/org-keys.sealed.json`.
 - **Without a TPM:** set `GLANIS_KEYFILE_PATH` and provide `GLANIS_KEYFILE_PASSPHRASE` (Argon2id `t=3, m=64 MiB, p=4`).
-- **Operator Recovery on Replacement Hardware:** generate a 256-bit offline recovery secret `R_op` (printed or split between two custodians) to attach a `glanis-kek-envelope/v1` envelope (`ML-KEM-1024 + AES-256-GCM + Argon2id`) to the keyfile backup. On a replacement host, recover the 32-byte KEK with `recoverKekFromEnvelope` using `R_op` and re-seal it to the new host's TPM.
+- **Operator Recovery on Replacement Hardware:** generate a 256-bit offline recovery secret `R_op` (`openssl rand 32`, printed or split between two custodians) and point `GLANIS_RECOVERY_SECRET_FILE` at it for the **first** start, which creates the keyfile with a `glanis-kek-envelope/v1` recovery envelope (`ML-KEM-1024 + AES-256-GCM + Argon2id`). The envelope is only written when the keyfile is created; remove the secret from the host afterwards. Before relying on a keyfile backup, check it carries the envelope (`jq -e .recoveryEnvelope org-keys.sealed.json`). On a replacement host, recover the 32-byte KEK with `recoverKekFromEnvelope` using `R_op` and re-seal it to the new host's TPM; an operator command around it ships with backup/restore in Phase 5.
 
 ### Hospital Tier (`ExternalSignerBackend` — KMS / PKCS#11 HSM)
 

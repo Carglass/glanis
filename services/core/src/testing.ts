@@ -94,6 +94,9 @@ export function roleUrl(baseUrl: string, role: string, schema: string, password 
   const u = new URL(baseUrl);
   u.username = role;
   u.password = password;
+  // Query credentials would override the role set in the authority.
+  u.searchParams.delete("user");
+  u.searchParams.delete("password");
   u.searchParams.set("options", `-c search_path=${schema}`);
   return u.toString();
 }
