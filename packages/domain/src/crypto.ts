@@ -1,123 +1,316 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { canonicalize } from "./canonical";
+import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as Schema from "effect/Schema";
+import { canonicalBytes } from "./canonical";
+import { randomBytes } from "@noble/hashes/utils.js";
+import { base64urlDecode, base64urlEncode, bytesToHex, concatBytes, utf8Encode } from "./encoding";
+import { type Digest, KeyId, type PublicKey, SignatureValue, type SigningSeed } from "./primitives";
 
-/** Hex-encoded Ed25519 public key. The key itself is its identifier. */
-export type PublicKey = string;
-/** Hex-encoded Ed25519 secret key. Never leaves the device or node that made it. */
-export type SecretKey = string;
+/** The one signature algorithm on the allow-list (ADR-0009 §1, §3). Anything else is rejected, never downgraded. */
+export const SIGNATURE_ALGORITHM = "ML-DSA-87" as const;
+export type SignatureAlgorithm = typeof SIGNATURE_ALGORITHM;
 
-export interface KeyPair {
-  publicKey: PublicKey;
-  secretKey: SecretKey;
-}
+export const ML_DSA_87 = { seedLength: 32, publicKeyLength: 2592, signatureLength: 4627 } as const;
+export const ML_KEM_1024 = { seedLength: 64, publicKeyLength: 1568, ciphertextLength: 1568, sharedSecretLength: 32 } as const;
+export const SHA_384_LENGTH = 48;
+export const AES_256_GCM = { keyLength: 32, nonceLength: 12, tagLength: 16 } as const;
 
-export interface Signature {
-  /** Public key of the signer. */
-  keyId: PublicKey;
-  /** Hex-encoded Ed25519 signature. */
-  sig: string;
-}
+/** Domain-separation label of the key ID (ADR-0009 §3). */
+export const KEY_ID_LABEL = "glanis/keyid/v1";
+/** Version prefix of every signing input: `glanis/v2/<type>\n` (ADR-0009 §3). */
+export const SIGNING_DOMAIN = "glanis/v2";
 
-/** Every signed object carries a `type` that is bound into the signature. */
+export const Signature = Schema.Struct({
+  alg: Schema.Literal(SIGNATURE_ALGORITHM),
+  keyId: KeyId,
+  sig: SignatureValue,
+});
+export type Signature = typeof Signature.Type;
+
+/** Every signed object carries a `type` that is bound into the signing input. */
 export interface Typed {
-  type: string;
+  readonly type: string;
+}
+
+/** A signed object: the body is signed as `glanis/v2/<type>\n` ‖ JCS(body). */
+export interface Signed<T extends Typed> {
+  readonly body: T;
+  readonly signatures: readonly Signature[];
+}
+
+/** Schema of a signed object with the given body. A delivery binding carries two signatures; at most four are accepted. */
+export const Signed = <S extends Schema.Top>(body: S) =>
+  Schema.Struct({ body, signatures: Schema.Array(Signature).check(Schema.isMinLength(1), Schema.isMaxLength(4)) });
+
+export interface SigningKeyPair {
+  readonly seed: SigningSeed;
+  readonly publicKey: PublicKey;
+}
+
+export interface KemKeyPair {
+  /** The 64-byte `d ‖ z` seed. */
+  readonly seed: Uint8Array;
+  readonly publicKey: Uint8Array;
+}
+
+export class CryptoError extends Data.TaggedError("CryptoError")<{ readonly reason: string; readonly message: string }> {}
+
+/**
+ * Raw primitives a backend provides. `makeCrypto` adds length checks,
+ * encodings, the Glanis signing input, key IDs and the verification cache,
+ * so both backends share every protocol rule.
+ */
+export interface CryptoBackend {
+  readonly name: string;
+  sha384(data: Uint8Array): Uint8Array;
+  hkdfSha384(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, length: number): Uint8Array;
+  randomBytes(length: number): Uint8Array;
+  mlDsa87PublicKey(seed: Uint8Array): Uint8Array;
+  /** Pure ML-DSA-87 with an empty context string, hedged. */
+  mlDsa87Sign(seed: Uint8Array, message: Uint8Array): Uint8Array;
+  mlDsa87Verify(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean;
+  mlKem1024PublicKey(seed: Uint8Array): Uint8Array;
+  mlKem1024Encapsulate(publicKey: Uint8Array): { sharedSecret: Uint8Array; ciphertext: Uint8Array };
+  mlKem1024Decapsulate(seed: Uint8Array, ciphertext: Uint8Array): Uint8Array;
+  /** Returns `ciphertext ‖ tag`. */
+  aes256GcmEncrypt(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array;
+  /** Throws when authentication fails. */
+  aes256GcmDecrypt(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array;
+}
+
+/** The Glanis cryptography service (ADR-0008 §3, ADR-0009 §6). All operations are synchronous. */
+export interface CryptoShape {
+  readonly backend: string;
+  /** SHA-384. */
+  hash(data: Uint8Array): Uint8Array;
+  /** HKDF-SHA-384 (RFC 5869). */
+  hkdf(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, length: number): Uint8Array;
+  /** CSPRNG output. */
+  randomBytes(length: number): Uint8Array;
+  /** Key ID of an ML-DSA-87 public key (raw bytes or base64url). */
+  keyIdOf(publicKey: Uint8Array | PublicKey): KeyId;
+  /** A fresh ML-DSA-87 key pair, or the one derived from `seed`. */
+  generateSigningKeyPair(seed?: Uint8Array): SigningKeyPair;
+  publicKeyFromSeed(seed: SigningSeed | Uint8Array): PublicKey;
+  /** Raw ML-DSA-87 signature over `message`, empty context. */
+  signMessage(seed: SigningSeed | Uint8Array, message: Uint8Array): Uint8Array;
+  /** Raw ML-DSA-87 verification. Wrong lengths are a failed verification, not an error. */
+  verifyMessage(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean;
+  /** Signs `body` with the Glanis signing input (ADR-0009 §3). */
+  sign(body: Typed, seed: SigningSeed): Signature;
+  /** Applies every verification rule of ADR-0009 §3 to one signature over `body` by `publicKey`. */
+  verify(body: Typed, signature: Signature, publicKey: PublicKey): boolean;
+  /** A fresh ML-KEM-1024 key pair, or the one derived from a 64-byte seed. */
+  generateKemKeyPair(seed?: Uint8Array): KemKeyPair;
+  encapsulate(publicKey: Uint8Array): { sharedSecret: Uint8Array; ciphertext: Uint8Array };
+  decapsulate(seed: Uint8Array, ciphertext: Uint8Array): Uint8Array;
+  /** AES-256-GCM, 96-bit nonce, 128-bit tag. Returns `ciphertext ‖ tag`. */
+  aeadEncrypt(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, aad?: Uint8Array): Uint8Array;
+  /** Fails with `CryptoError` when the tag, nonce, key or AAD do not authenticate. */
+  aeadDecrypt(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad?: Uint8Array): Uint8Array;
+}
+
+/** The `Crypto` service tag. Layers: `CryptoNobleLive` (here), `CryptoNodeLive` (`services/core`). */
+export class Crypto extends Context.Service<Crypto, CryptoShape>()("glanis/Crypto") {}
+
+/** The bytes that are signed for `body`: `UTF8("glanis/v2/" + type + "\n") ‖ JCS(body)`. */
+export function signingInput(body: Typed): Uint8Array {
+  return concatBytes(utf8Encode(`${SIGNING_DOMAIN}/${body.type}\n`), canonicalBytes(body));
 }
 
 /**
- * A signed object. The body is signed as canonical JSON, prefixed with a
- * domain-separation tag, so a signature for one object type can never be
- * replayed as another.
+ * A bounded set with least-recently-used eviction. Only successful
+ * verifications are inserted, so a flood of invalid signatures cannot evict
+ * anything, and lookups never return a cached failure.
  */
-export interface Signed<T extends Typed> {
-  body: T;
-  signatures: Signature[];
+export class LruSet {
+  private readonly entries = new Map<string, true>();
+  constructor(readonly capacity: number) {}
+  has(key: string): boolean {
+    if (!this.entries.has(key)) return false;
+    this.entries.delete(key);
+    this.entries.set(key, true);
+    return true;
+  }
+  add(key: string): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    else if (this.entries.size >= this.capacity) {
+      const oldest = this.entries.keys().next();
+      if (!oldest.done) this.entries.delete(oldest.value);
+    }
+    this.entries.set(key, true);
+  }
+  get size(): number {
+    return this.entries.size;
+  }
 }
 
-const SIGNING_DOMAIN = "glanis/v1";
-
-export function generateKeyPair(): KeyPair {
-  const secret = ed25519.utils.randomSecretKey();
-  return { secretKey: bytesToHex(secret), publicKey: bytesToHex(ed25519.getPublicKey(secret)) };
+export interface CryptoOptions {
+  /** Successful verifications remembered (default 10 000). */
+  verifyCacheSize?: number;
 }
 
-export function publicKeyOf(secretKey: SecretKey): PublicKey {
-  return bytesToHex(ed25519.getPublicKey(hexToBytes(secretKey)));
+const fail = (reason: string, message: string): never => {
+  throw new CryptoError({ reason, message });
+};
+
+function expectLength(bytes: Uint8Array, length: number, what: string): Uint8Array {
+  if (bytes.length !== length) fail("invalid-length", `${what} must be ${length} bytes, got ${bytes.length}`);
+  return bytes;
 }
 
-export function sha256Hex(data: string): string {
-  return bytesToHex(sha256(utf8ToBytes(data)));
+function decodeSeed(seed: SigningSeed | Uint8Array): Uint8Array {
+  return expectLength(
+    typeof seed === "string" ? base64urlDecode(seed) : seed,
+    ML_DSA_87.seedLength,
+    "ML-DSA-87 seed",
+  );
 }
 
-/** SHA-256 of the canonical serialization of `value`. */
-export function hashCanonical(value: unknown): string {
-  return sha256Hex(canonicalize(value));
-}
+/** Builds the `Crypto` service on top of one backend. */
+export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}): CryptoShape {
+  const verified = new LruSet(options.verifyCacheSize ?? 10_000);
+  const keyIdLabel = utf8Encode(KEY_ID_LABEL);
+  const zero = new Uint8Array([0]);
 
-function signingMessage(body: Typed): Uint8Array {
-  return utf8ToBytes(`${SIGNING_DOMAIN}/${body.type}\n${canonicalize(body)}`);
-}
+  const keyIdOf = (publicKey: Uint8Array | PublicKey): KeyId => {
+    const raw = typeof publicKey === "string" ? base64urlDecode(publicKey) : publicKey;
+    const digest = backend.sha384(concatBytes(keyIdLabel, zero, utf8Encode(SIGNATURE_ALGORITHM), zero, raw));
+    return base64urlEncode(digest) as KeyId;
+  };
 
-function signatureOver(body: Typed, secretKey: SecretKey): Signature {
-  const secret = hexToBytes(secretKey);
+  const publicKeyFromSeed = (seed: SigningSeed | Uint8Array): PublicKey =>
+    base64urlEncode(backend.mlDsa87PublicKey(decodeSeed(seed))) as PublicKey;
+
+  const verifyMessage = (publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean => {
+    if (publicKey.length !== ML_DSA_87.publicKeyLength || signature.length !== ML_DSA_87.signatureLength) return false;
+    // Keyed by SHA-384(publicKey ‖ sig ‖ M); both fixed-length, so the concatenation is unambiguous.
+    const cacheKey = bytesToHex(backend.sha384(concatBytes(publicKey, signature, message)));
+    if (verified.has(cacheKey)) return true;
+    let ok = false;
+    try {
+      ok = backend.mlDsa87Verify(publicKey, message, signature);
+    } catch {
+      ok = false;
+    }
+    if (ok) verified.add(cacheKey);
+    return ok;
+  };
+
+  const aad = (bytes: Uint8Array | undefined) => bytes ?? new Uint8Array(0);
+  const checkAead = (key: Uint8Array, nonce: Uint8Array) => {
+    expectLength(key, AES_256_GCM.keyLength, "AES-256-GCM key");
+    expectLength(nonce, AES_256_GCM.nonceLength, "AES-256-GCM nonce");
+  };
+  const kemSeed = (seed: Uint8Array) => expectLength(seed, ML_KEM_1024.seedLength, "ML-KEM-1024 seed");
+
   return {
-    keyId: bytesToHex(ed25519.getPublicKey(secret)),
-    sig: bytesToHex(ed25519.sign(signingMessage(body), secret)),
+    backend: backend.name,
+    hash: (data) => backend.sha384(data),
+    hkdf: (ikm, salt, info, length) => backend.hkdfSha384(ikm, salt, info, length),
+    randomBytes: (length) => backend.randomBytes(length),
+    keyIdOf,
+    generateSigningKeyPair(seed) {
+      const raw = seed ? decodeSeed(seed) : backend.randomBytes(ML_DSA_87.seedLength);
+      return { seed: base64urlEncode(raw) as SigningSeed, publicKey: publicKeyFromSeed(raw) };
+    },
+    publicKeyFromSeed,
+    signMessage: (seed, message) => backend.mlDsa87Sign(decodeSeed(seed), message),
+    verifyMessage,
+    sign(body, seed) {
+      const raw = decodeSeed(seed);
+      return {
+        alg: SIGNATURE_ALGORITHM,
+        keyId: keyIdOf(backend.mlDsa87PublicKey(raw)),
+        sig: base64urlEncode(backend.mlDsa87Sign(raw, signingInput(body))),
+      };
+    },
+    verify(body, signature, publicKey) {
+      try {
+        if ((signature.alg as string) !== SIGNATURE_ALGORITHM) return false;
+        const raw = base64urlDecode(publicKey);
+        if (raw.length !== ML_DSA_87.publicKeyLength) return false;
+        if (keyIdOf(raw) !== signature.keyId) return false;
+        return verifyMessage(raw, signingInput(body), base64urlDecode(signature.sig));
+      } catch {
+        // Undecodable key or signature, or a body that is not canonical JSON.
+        return false;
+      }
+    },
+    generateKemKeyPair(seed) {
+      const raw = seed ? kemSeed(seed) : backend.randomBytes(ML_KEM_1024.seedLength);
+      return { seed: raw, publicKey: backend.mlKem1024PublicKey(raw) };
+    },
+    encapsulate: (publicKey) =>
+      backend.mlKem1024Encapsulate(expectLength(publicKey, ML_KEM_1024.publicKeyLength, "ML-KEM-1024 public key")),
+    decapsulate: (seed, ciphertext) =>
+      backend.mlKem1024Decapsulate(
+        kemSeed(seed),
+        expectLength(ciphertext, ML_KEM_1024.ciphertextLength, "ML-KEM-1024 ciphertext"),
+      ),
+    aeadEncrypt(key, nonce, plaintext, associated) {
+      checkAead(key, nonce);
+      return backend.aes256GcmEncrypt(key, nonce, plaintext, aad(associated));
+    },
+    aeadDecrypt(key, nonce, sealed, associated) {
+      checkAead(key, nonce);
+      if (sealed.length < AES_256_GCM.tagLength) fail("aead-open", "AES-256-GCM: ciphertext too short");
+      try {
+        return backend.aes256GcmDecrypt(key, nonce, sealed, aad(associated));
+      } catch {
+        return fail("aead-open", "AES-256-GCM: authentication failed");
+      }
+    },
   };
 }
 
+// ── Domain helpers over the service ──────────────────────────────────────
+
 /** Sign `body` with one or more keys (a delivery binding needs two). */
-export function sign<T extends Typed>(body: T, ...secretKeys: SecretKey[]): Signed<T> {
-  if (secretKeys.length === 0) throw new Error("sign: at least one key is required");
-  return { body, signatures: secretKeys.map((key) => signatureOver(body, key)) };
+export function sign<T extends Typed>(crypto: CryptoShape, body: T, ...seeds: SigningSeed[]): Signed<T> {
+  if (seeds.length === 0) fail("no-key", "sign: at least one key is required");
+  return { body, signatures: seeds.map((seed) => crypto.sign(body, seed)) };
 }
 
 /**
- * A usable Ed25519 public key: canonical encoding of a point that is not of
- * small order. Small-order keys let anyone forge "valid" signatures, so they are
- * refused everywhere a key is accepted.
+ * True when `signed` carries a valid signature by `publicKey`. Any signature
+ * with the key's ID may be the valid one: never stops at the first match.
  */
-export function isValidPublicKey(publicKey: string): boolean {
-  if (!/^[0-9a-f]{64}$/.test(publicKey)) return false;
+export function isSignedBy<T extends Typed>(
+  crypto: CryptoShape,
+  signed: Signed<T>,
+  publicKey: PublicKey | undefined,
+): boolean {
+  if (!publicKey) return false;
+  let keyId: KeyId;
   try {
-    const point = ed25519.Point.fromHex(publicKey, false);
-    return !point.isSmallOrder() && bytesToHex(point.toBytes()) === publicKey;
+    keyId = crypto.keyIdOf(publicKey);
+  } catch {
+    return false;
+  }
+  return signed.signatures.some((s) => s.keyId === keyId && crypto.verify(signed.body, s, publicKey));
+}
+
+/** True for a well-formed ML-DSA-87 public key encoding (2592 bytes, strict base64url). */
+export function isValidPublicKey(publicKey: string): publicKey is PublicKey {
+  try {
+    return base64urlDecode(publicKey).length === ML_DSA_87.publicKeyLength;
   } catch {
     return false;
   }
 }
 
-/** Verified (signature, key, message) triples. Verification is pure, so results can be reused. */
-const verified = new Map<string, boolean>();
-const VERIFY_CACHE_LIMIT = 50_000;
-
-function verifyStrict(sig: string, message: Uint8Array, publicKey: PublicKey): boolean {
-  const key = `${publicKey}:${sig}:${bytesToHex(sha256(message))}`;
-  const hit = verified.get(key);
-  if (hit !== undefined) return hit;
-  let ok = false;
-  try {
-    // RFC 8032 strict decoding (not ZIP-215), and never a small-order key.
-    ok =
-      isValidPublicKey(publicKey) && ed25519.verify(hexToBytes(sig), message, hexToBytes(publicKey), { zip215: false });
-  } catch {
-    ok = false;
-  }
-  if (verified.size >= VERIFY_CACHE_LIMIT) verified.clear();
-  verified.set(key, ok);
-  return ok;
+/** SHA-384 of `bytes`, base64url. */
+export function digest(crypto: CryptoShape, bytes: Uint8Array): Digest {
+  return base64urlEncode(crypto.hash(bytes)) as Digest;
 }
 
-/** True when `signed` carries a valid signature by `publicKey`. */
-export function isSignedBy<T extends Typed>(signed: Signed<T>, publicKey: PublicKey | undefined): boolean {
-  if (!publicKey) return false;
-  const message = signingMessage(signed.body);
-  // Any signature by this key may be the valid one: never stop at the first with a matching key ID.
-  return signed.signatures.some((s) => s.keyId === publicKey && verifyStrict(s.sig, message, publicKey));
+/** SHA-384 of the canonical serialization of `value`, base64url. */
+export function hashCanonical(crypto: CryptoShape, value: unknown): Digest {
+  return digest(crypto, canonicalBytes(value));
 }
 
-/** A random, unguessable identifier (UUID v4 layout). */
+/** A random, unguessable identifier (UUID v4 layout), from the platform CSPRNG. */
 export function newId(): string {
   const b = randomBytes(16);
   b[6] = ((b[6] ?? 0) & 0x0f) | 0x40;

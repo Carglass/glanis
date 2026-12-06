@@ -1,5 +1,5 @@
 import type { Grant } from "./consent";
-import type { OrganizationId } from "./records";
+import type { OrganizationId } from "./primitives";
 import {
   CATEGORIES,
   CATEGORY_IDS,

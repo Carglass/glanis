@@ -1,0 +1,236 @@
+{
+  "valid": [
+    {
+      "name": "empty object",
+      "input": "7b7d",
+      "canonical": "7b7d"
+    },
+    {
+      "name": "empty array with whitespace",
+      "input": "205b205d20",
+      "canonical": "5b5d"
+    },
+    {
+      "name": "literals",
+      "input": "5b6e756c6c2c747275652c66616c73655d",
+      "canonical": "5b6e756c6c2c747275652c66616c73655d"
+    },
+    {
+      "name": "RFC 8785 §3.2.2 numbers (without 1E30, an unsafe integer here)",
+      "input": "5b3333333333333333332e33333333333332392c342e35302c32652d332c302e3030303030303030303030303030303030303030303030303030315d",
+      "canonical": "5b3333333333333333332e333333333333332c342e352c302e3030322c31652d32375d"
+    },
+    {
+      "name": "RFC 8785 §3.2.2 strings",
+      "input": "7b22737472696e67223a225c7532306163245c75303030465c753030306141275c75303034325c75303032325c75303035635c5c5c225c2f227d",
+      "canonical": "7b22737472696e67223a22e282ac245c75303030665c6e4127425c225c5c5c5c5c222f227d"
+    },
+    {
+      "name": "RFC 8785 §3.2.3 member sorting by UTF-16 code units",
+      "input": "7b225c7532306163223a224575726f205369676e222c225c72223a2243617272696167652052657475726e222c225c7566623333223a22486562726577204c65747465722044616c6574205769746820446167657368222c2231223a224f6e65222c225c75643833645c7564653030223a22456d6f6a693a204772696e6e696e672046616365222c225c7530303830223a22436f6e74726f6c222c225c7530306636223a224c6174696e20536d616c6c204c6574746572204f205769746820446961657265736973227d",
+      "canonical": "7b225c72223a2243617272696167652052657475726e222c2231223a224f6e65222c22c280223a22436f6e74726f6c222c22c3b6223a224c6174696e20536d616c6c204c6574746572204f205769746820446961657265736973222c22e282ac223a224575726f205369676e222c22f09f9880223a22456d6f6a693a204772696e6e696e672046616365222c22efacb3223a22486562726577204c65747465722044616c6574205769746820446167657368227d"
+    },
+    {
+      "name": "nested objects are sorted recursively",
+      "input": "7b2262223a312c2261223a7b2264223a5b312c2278225d2c2263223a6e756c6c7d7d",
+      "canonical": "7b2261223a7b2263223a6e756c6c2c2264223a5b312c2278225d7d2c2262223a317d"
+    },
+    {
+      "name": "FHIR-style decimal quantity",
+      "input": "7b2276616c7565223a312e31302c22756e6974223a226d67227d",
+      "canonical": "7b22756e6974223a226d67222c2276616c7565223a312e317d"
+    },
+    {
+      "name": "decimals and exponents",
+      "input": "5b302e312c31652d372c2d312e356531302c3132333435363738392e3132332c35652d3332342c343530333539393632373337303439352e352c31652d365d",
+      "canonical": "5b302e312c31652d372c2d31353030303030303030302c3132333435363738392e3132332c35652d3332342c343530333539393632373337303439352e352c302e3030303030315d"
+    },
+    {
+      "name": "negative zero serializes as 0",
+      "input": "5b2d302c2d302e305d",
+      "canonical": "5b302c305d"
+    },
+    {
+      "name": "largest safe integers",
+      "input": "5b393030373139393235343734303939312c2d393030373139393235343734303939315d",
+      "canonical": "5b393030373139393235343734303939312c2d393030373139393235343734303939315d"
+    },
+    {
+      "name": "control characters are escaped",
+      "input": "5b225c75303030315c625c745c6e5c665c725c7530303166225d",
+      "canonical": "5b225c75303030315c625c745c6e5c665c725c7530303166225d"
+    },
+    {
+      "name": "non-BMP character as a surrogate pair escape",
+      "input": "5b225c75643833645c7564653030225d",
+      "canonical": "5b22f09f9880225d"
+    },
+    {
+      "name": "raw UTF-8 input",
+      "input": "5b22c3a9e282acf09f9880225d",
+      "canonical": "5b22c3a9e282acf09f9880225d"
+    },
+    {
+      "name": "a member named __proto__ is an ordinary member",
+      "input": "7b225f5f70726f746f5f5f223a312c2261223a327d",
+      "canonical": "7b225f5f70726f746f5f5f223a312c2261223a327d"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "lone high surrogate in a value",
+      "input": "5b225c7564383030225d",
+      "error": "lone-surrogate"
+    },
+    {
+      "name": "lone low surrogate in a value",
+      "input": "5b22615c756463303062225d",
+      "error": "lone-surrogate"
+    },
+    {
+      "name": "reversed surrogate pair",
+      "input": "5b225c75646530305c7564383364225d",
+      "error": "lone-surrogate"
+    },
+    {
+      "name": "lone surrogate in a member name",
+      "input": "7b225c7564383030223a317d",
+      "error": "lone-surrogate"
+    },
+    {
+      "name": "noncharacter U+FFFE",
+      "input": "5b225c7566666665225d",
+      "error": "noncharacter"
+    },
+    {
+      "name": "noncharacter U+FDD0",
+      "input": "5b225c7566646430225d",
+      "error": "noncharacter"
+    },
+    {
+      "name": "noncharacter U+1FFFF",
+      "input": "5b225c75643833665c7564666666225d",
+      "error": "noncharacter"
+    },
+    {
+      "name": "noncharacter U+10FFFF in a member name",
+      "input": "7b225c75646266665c7564666666223a317d",
+      "error": "noncharacter"
+    },
+    {
+      "name": "raw UTF-8 noncharacter U+FFFF",
+      "input": "5b22efbfbf225d",
+      "error": "noncharacter"
+    },
+    {
+      "name": "U+0000 in a value",
+      "input": "5b22615c7530303030225d",
+      "error": "nul"
+    },
+    {
+      "name": "U+0000 in a member name",
+      "input": "7b225c7530303030223a317d",
+      "error": "nul"
+    },
+    {
+      "name": "integer above 2^53 - 1",
+      "input": "5b393030373139393235343734303939325d",
+      "error": "unsafe-integer"
+    },
+    {
+      "name": "integer below -(2^53 - 1)",
+      "input": "5b2d393030373139393235343734303939325d",
+      "error": "unsafe-integer"
+    },
+    {
+      "name": "1E30 (an integer-valued double)",
+      "input": "5b314533305d",
+      "error": "unsafe-integer"
+    },
+    {
+      "name": "largest double (every double at or above 2^53 is an integer)",
+      "input": "5b312e37393736393331333438363233313537653330385d",
+      "error": "unsafe-integer"
+    },
+    {
+      "name": "number overflowing to Infinity",
+      "input": "5b31653430305d",
+      "error": "non-finite-number"
+    },
+    {
+      "name": "duplicate member name",
+      "input": "7b2261223a312c2261223a327d",
+      "error": "duplicate-key"
+    },
+    {
+      "name": "duplicate member name, nested",
+      "input": "7b2278223a7b2262223a312c2262223a317d7d",
+      "error": "duplicate-key"
+    },
+    {
+      "name": "duplicate member name after unescaping",
+      "input": "7b2261223a312c225c7530303631223a327d",
+      "error": "duplicate-key"
+    },
+    {
+      "name": "overlong UTF-8 encoding",
+      "input": "5b22c0af225d",
+      "error": "invalid-utf8"
+    },
+    {
+      "name": "UTF-8-encoded surrogate",
+      "input": "5b22eda080225d",
+      "error": "invalid-utf8"
+    },
+    {
+      "name": "truncated UTF-8 sequence",
+      "input": "5b22e282225d",
+      "error": "invalid-utf8"
+    },
+    {
+      "name": "lone UTF-8 continuation byte",
+      "input": "5b2280225d",
+      "error": "invalid-utf8"
+    },
+    {
+      "name": "byte 0xFF",
+      "input": "5b22ff225d",
+      "error": "invalid-utf8"
+    },
+    {
+      "name": "code point above U+10FFFF",
+      "input": "5b22f4908080225d",
+      "error": "invalid-utf8"
+    },
+    {
+      "name": "byte order mark",
+      "input": "efbbbf5b5d",
+      "error": "invalid-json"
+    },
+    {
+      "name": "trailing comma",
+      "input": "5b312c5d",
+      "error": "invalid-json"
+    },
+    {
+      "name": "leading zero",
+      "input": "5b30315d",
+      "error": "invalid-json"
+    },
+    {
+      "name": "NaN literal",
+      "input": "5b4e614e5d",
+      "error": "invalid-json"
+    },
+    {
+      "name": "unescaped control character",
+      "input": "5b22610962225d",
+      "error": "invalid-json"
+    },
+    {
+      "name": "trailing data",
+      "input": "7b7d207b7d",
+      "error": "invalid-json"
+    }
+  ]
+}

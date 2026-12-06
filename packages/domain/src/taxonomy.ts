@@ -1,8 +1,12 @@
+import * as Schema from "effect/Schema";
+
 /**
  * Health data category taxonomy and sensitivity labels (ADR-0004).
  * IDs are stable; display names are localized separately.
  */
 export const TAXONOMY_VERSION = "1.0.0";
+/** A taxonomy version string carried in signed objects. */
+export const TaxonomyVersion = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32));
 
 export const CATEGORY_IDS = [
   "allergies",
@@ -21,7 +25,8 @@ export const CATEGORY_IDS = [
   "advance-directives",
   "encounters",
 ] as const;
-export type CategoryId = (typeof CATEGORY_IDS)[number];
+export const CategoryId = Schema.Literals(CATEGORY_IDS);
+export type CategoryId = typeof CategoryId.Type;
 
 export interface CategoryDefinition {
   id: CategoryId;
@@ -45,12 +50,14 @@ export const CLINICIAN_LABELS = [
   "genetic",
   "violence-abuse",
 ] as const;
-export type ClinicianLabel = (typeof CLINICIAN_LABELS)[number];
+export const ClinicianLabel = Schema.Literals(CLINICIAN_LABELS);
+export type ClinicianLabel = typeof ClinicianLabel.Type;
 
 /** `patient-restricted` is a per-record exclusion only the patient can apply. */
 export const PATIENT_RESTRICTED = "patient-restricted" as const;
-export type SensitivityLabel = ClinicianLabel | typeof PATIENT_RESTRICTED;
-export const SENSITIVITY_LABELS: readonly SensitivityLabel[] = [...CLINICIAN_LABELS, PATIENT_RESTRICTED];
+export const SENSITIVITY_LABELS = [...CLINICIAN_LABELS, PATIENT_RESTRICTED] as const;
+export const SensitivityLabel = Schema.Literals(SENSITIVITY_LABELS);
+export type SensitivityLabel = typeof SensitivityLabel.Type;
 
 const def = (
   id: CategoryId,

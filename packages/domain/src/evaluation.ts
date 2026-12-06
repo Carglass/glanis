@@ -1,7 +1,8 @@
 import type { DeliveryBundle, DenialReason, EvaluationContext, EvaluationMode, Grant } from "./consent";
-import { isSignedBy, type PublicKey, type Signed } from "./crypto";
+import { isSignedBy, type Signed } from "./crypto";
 import { verifyDeliveryBinding, verifyLinkStatement } from "./identity";
-import { type ClinicianId, type OrganizationId, type RecordVersion, verifyRecordVersion } from "./records";
+import type { ClinicianId, OrganizationId, PublicKey } from "./primitives";
+import { type RecordVersion, verifyRecordVersion } from "./records";
 import { PATIENT_RESTRICTED, type SensitivityLabel } from "./taxonomy";
 
 export interface Evaluation {
@@ -14,7 +15,7 @@ const before = (a: string, b: string) => Date.parse(a) < Date.parse(b);
 /** K_B: the patient's key for the grantee organization, if the grantee link checks out. */
 function granteeKey(grant: Signed<Grant>, ctx: EvaluationContext): PublicKey | undefined {
   const org = grant.body.grantee.organizationId;
-  const ok = verifyLinkStatement(ctx.granteeLink, ctx.organizationKeys[org], {
+  const ok = verifyLinkStatement(ctx.crypto, ctx.granteeLink, ctx.organizationKeys[org], {
     organizationId: org,
     subject: grant.body.patientRef,
   });
@@ -28,7 +29,7 @@ export function grantActivity(grant: Signed<Grant>, ctx: EvaluationContext): Den
   const g = grant.body;
   if (!before(ctx.now, g.expiresAt)) reasons.push("grant-expired");
   if (
-    ctx.revocations.some((r) => r.body.grantId === g.id && r.body.patientRef === g.patientRef && isSignedBy(r, key))
+    ctx.revocations.some((r) => r.body.grantId === g.id && r.body.patientRef === g.patientRef && isSignedBy(ctx.crypto, r, key))
   ) {
     reasons.push("grant-revoked");
   }
@@ -38,7 +39,7 @@ export function grantActivity(grant: Signed<Grant>, ctx: EvaluationContext): Den
         r.body.replaces === g.id &&
         r.body.patientRef === g.patientRef &&
         r.body.grantee.organizationId === g.grantee.organizationId &&
-        isSignedBy(r, key),
+        isSignedBy(ctx.crypto, r, key),
     )
   ) {
     reasons.push("grant-replaced");
@@ -50,28 +51,28 @@ export function grantActivity(grant: Signed<Grant>, ctx: EvaluationContext): Den
 export function verifyGrant(grant: Signed<Grant>, ctx: EvaluationContext): DenialReason[] {
   const key = granteeKey(grant, ctx);
   if (!key) return ["grantee-link-invalid"];
-  return isSignedBy(grant, key) ? [] : ["grant-signature-invalid"];
+  return isSignedBy(ctx.crypto, grant, key) ? [] : ["grant-signature-invalid"];
 }
 
 /** Labels in force on a version: clinician labels, later label assertions and active patient restrictions. */
 export function effectiveLabels(
   version: RecordVersion,
-  ctx: Pick<EvaluationContext, "organizationKeys" | "labelAssertions" | "restrictions" | "restrictionLifts">,
+  ctx: Pick<EvaluationContext, "crypto" | "organizationKeys" | "labelAssertions" | "restrictions" | "restrictionLifts">,
   restrictionKey: PublicKey | undefined,
 ): Set<SensitivityLabel> {
   const h = version.header.body;
   const orgKey = ctx.organizationKeys[h.organizationId];
   const labels = new Set<SensitivityLabel>(h.labels);
   for (const a of ctx.labelAssertions) {
-    if (a.body.versionId === h.versionId && a.body.organizationId === h.organizationId && isSignedBy(a, orgKey)) {
+    if (a.body.versionId === h.versionId && a.body.organizationId === h.organizationId && isSignedBy(ctx.crypto, a, orgKey)) {
       for (const l of a.body.labels) labels.add(l);
     }
   }
   const lifted = new Set(
-    ctx.restrictionLifts.filter((l) => isSignedBy(l, restrictionKey)).map((l) => l.body.restrictionId),
+    ctx.restrictionLifts.filter((l) => isSignedBy(ctx.crypto, l, restrictionKey)).map((l) => l.body.restrictionId),
   );
   for (const r of ctx.restrictions) {
-    if (r.body.recordId === h.recordId && !lifted.has(r.body.id) && isSignedBy(r, restrictionKey)) {
+    if (r.body.recordId === h.recordId && !lifted.has(r.body.id) && isSignedBy(ctx.crypto, r, restrictionKey)) {
       for (const l of r.body.labels) labels.add(l);
     }
   }
@@ -84,7 +85,7 @@ export function versionValidity(version: RecordVersion, ctx: EvaluationContext):
   const orgKey = ctx.organizationKeys[h.organizationId];
   const reasons: DenialReason[] = [];
   const fromAuthor = <T extends { organizationId: OrganizationId }>(s: Signed<T & { type: string }>) =>
-    s.body.organizationId === h.organizationId && isSignedBy(s, orgKey);
+    s.body.organizationId === h.organizationId && isSignedBy(ctx.crypto, s, orgKey);
 
   if (
     ctx.retractedRecordIds.has(h.recordId) ||
@@ -107,7 +108,7 @@ export function versionValidity(version: RecordVersion, ctx: EvaluationContext):
       (v) =>
         v.header.body.previousVersionId === h.versionId &&
         v.header.body.recordId === h.recordId &&
-        verifyRecordVersion(v, orgKey),
+        verifyRecordVersion(ctx.crypto, v, orgKey),
     );
   if (superseded) reasons.push("version-superseded");
   return reasons;
@@ -131,10 +132,10 @@ export function evaluateGrant(
   reasons.push(...verifyGrant(grant, ctx));
   const kB = granteeKey(grant, ctx);
   if (h.organizationId === g.grantee.organizationId) reasons.push("own-record");
-  if (!verifyRecordVersion(bundle.version, ctx.organizationKeys[h.organizationId])) {
+  if (!verifyRecordVersion(ctx.crypto, bundle.version, ctx.organizationKeys[h.organizationId])) {
     reasons.push("record-signature-invalid");
   }
-  const sourceLinkOk = verifyLinkStatement(bundle.sourceLink, ctx.organizationKeys[h.organizationId], {
+  const sourceLinkOk = verifyLinkStatement(ctx.crypto, bundle.sourceLink, ctx.organizationKeys[h.organizationId], {
     organizationId: h.organizationId,
     subject: h.subject,
   });
@@ -142,6 +143,7 @@ export function evaluateGrant(
     sourceLinkOk &&
     kB !== undefined &&
     verifyDeliveryBinding(
+      ctx.crypto,
       bundle.binding,
       { organizationId: h.organizationId, subject: h.subject, patientKey: bundle.sourceLink.body.patientKey },
       { organizationId: g.grantee.organizationId, subject: g.patientRef, patientKey: kB },
@@ -167,7 +169,7 @@ export function evaluateGrant(
   );
   if (labels.has(PATIENT_RESTRICTED)) reasons.push("patient-restricted");
   for (const label of labels) {
-    if (label !== PATIENT_RESTRICTED && !(g.includeSensitive as SensitivityLabel[]).includes(label)) {
+    if (label !== PATIENT_RESTRICTED && !(g.includeSensitive as readonly SensitivityLabel[]).includes(label)) {
       reasons.push("sensitivity-not-granted");
       break;
     }
