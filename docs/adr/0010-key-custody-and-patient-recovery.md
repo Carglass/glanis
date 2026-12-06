@@ -51,7 +51,11 @@ Rules:
   - An organization has one active signing key and any number of retired keys that remain valid for verification.
   - Rotating creates a new key and publishes an **organization key-rotation statement**, a signed object: `{ type: "org-key-rotation", organizationId, newKeyId, newPublicKey, validFrom }`. It is signed by the current key and by the new key, which proves possession.
   - A patient app that pinned an organization key at link time ([ADR-0007](./0007-interim-linking-and-key-directory.md) §5) follows this chain from its pinned key. It never accepts a replacement key that is not chained to it.
-- **Compromise.** A revoked key records `revokedAt`, and signatures by it dated after that time are rejected. Which earlier signatures remain trustworthy after a compromise belongs to the still-pending organization key distribution and trust ADR. This ADR provides the custody and rotation mechanics it will build on.
+- **Retirement is not revocation.**
+  - A **retired** key stops signing but stays valid for verifying what it signed.
+  - A **revoked** (compromised) key records `revokedAt` and is rejected from then on.
+  - Signed objects carry only timestamps the signer chose, so a stolen key can backdate. "Dated before `revokedAt`" therefore proves nothing on its own.
+  - Which signatures from before a compromise stay trustworthy, for example those covered by checkpoints witnessed earlier (ADR-0002 §5), belongs to the still-pending organization key distribution and trust ADR. This ADR provides the custody and rotation mechanics it will build on.
 - **Signing is audited.** Each operation goes through the core's transaction, which writes the audit event (ADR-0008 §4: the core stays the only signer).
 
 ### 2. Patient keys on the device
@@ -59,9 +63,14 @@ Rules:
 **Device master key (DMK).** On first launch the app generates a random 256-bit DMK. It is stored with `expo-secure-store` (58.0.3) as follows:
 
 - **Options:** `requireAuthentication: true` and `keychainAccessible: WHEN_PASSCODE_SET_THIS_DEVICE_ONLY`.
-- **Hardware backing.** On Android, the stored value is encrypted by an Android Keystore AES key created with `setUserAuthenticationRequired`, which uses TEE or StrongBox hardware where available. On iOS, the Keychain item carries a `.biometryCurrentSet` access control. Both were verified in the 58.0.3 sources.
+- **Hardware backing.** On Android, the stored value is encrypted by an Android Keystore AES key created with `setUserAuthenticationRequired`, which uses TEE or StrongBox hardware where available, and is unlocked through a `BiometricPrompt` `CryptoObject`. On iOS, the Keychain item carries a `.biometryCurrentSet` access control. Both were verified in the 58.0.3 sources.
+- **Biometric only.**
+  - In 58.0.3 the gate is **biometric only** on both platforms: there is no fallback to the device passcode.
+  - A patient with no enrolled biometrics (`canUseBiometricAuthentication()` returns `false`) cannot use this option.
+  - Phase 4 must therefore add passcode fallback through a thin native Expo module or an upstream option: iOS `.userPresence`, and Android `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL)`.
+  - Until then, a device without enrolled biometrics cannot hold a production wallet.
 - **Never synced.** `THIS_DEVICE_ONLY` keeps the DMK out of iCloud Keychain sync and out of device backups.
-- **Lost when biometrics change.** The platform invalidates the value when biometric enrollment changes. §3's local recovery envelope covers that case.
+- **Lost when biometrics or the passcode change.** The platform invalidates the value when biometric enrollment changes, and `WHEN_PASSCODE_SET_THIS_DEVICE_ONLY` deletes it if the device passcode is removed. §3's local recovery envelope covers both cases.
 
 **Derived keys.** Working keys are derived from the DMK with HKDF-SHA-384, each under a distinct `info` label:
 
@@ -80,7 +89,7 @@ Rules:
 
 **Lock and unlock.**
 
-- **Unlock** happens when the app opens, or returns to the foreground after a lock. A biometric or passcode prompt releases the DMK, and the app then opens the database.
+- **Unlock** happens when the app opens, or returns to the foreground after a lock. A biometric prompt releases the DMK, as does a passcode prompt once Phase 4 adds the fallback. The app then opens the database.
 - **Auto-lock in the background.** After **30 seconds in the background** by default (configurable down to 0), and on explicit lock, the app:
   - closes the database connection;
   - drops the DMK and every derived key from memory.
@@ -103,7 +112,7 @@ seed64        = Argon2id(R, salt, t = 3, m = 64 MiB, p = 4, length = 64)   // RF
 - **The device keeps only the public parts:** `rpk`, `salt` and the Argon2id parameters, never `rsk`. Because it holds `rpk`, it can make new backups at any time **without asking for the code**: each backup only encapsulates to `rpk`.
 - **Argon2id runs twice in the wallet's life:** at setup and at restore.
 - **Argon2id cost on the device.**
-  - In the spike, noble's pure-JS Argon2id with t = 3 and m = 64 MiB took **15.2 s on the Hermes CLI** (desktop x86), against 119 ms with `node:crypto`. The outputs were byte-identical.
+  - In the spike, at exactly these parameters (t = 3, m = 64 MiB, p = 4, 64-byte output), noble's pure-JS Argon2id took **15.5 s on the Hermes CLI** (desktop x86, bytecode), 666 ms in noble on Node, and 57 ms with `node:crypto` `argon2Sync`. All three outputs were byte-identical.
   - Phase 4 therefore adopts a native Argon2id implementation for the device, and must verify it against the vectors. Pure JS is only a fallback.
 - **Why Argon2id at all.** `R` already has full entropy. Argon2id keeps the format safe if a patient-chosen passphrase is ever allowed, and since it runs only twice it costs little. Confidentiality still rests only on ML-KEM-1024 and AES-256-GCM ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §1).
 
@@ -140,12 +149,12 @@ A lost or stolen device may still hold the old keys, and anyone who gets past it
 2. **Signs a patient key-rotation object** `{ type: "patient-key-rotation", organizationId, subject, oldKeyId, newPublicKey, issuedAt }` with `K'_O`, which proves possession. If the old seed came back from a backup, it signs with `K_O` as well, which proves continuity.
 3. **Re-proves identity at O.** O accepts the rotation **only together with fresh identity proofing**. Today that is a link code a clinician issues in person ([ADR-0007](./0007-interim-linking-and-key-directory.md) §2). Later it will be whatever the identity and linking ADR defines. A signature by the old key is never sufficient on its own.
 4. **O applies the rotation in one transaction, with its audit event.** O:
-   - retires `K_O` from that moment, after which any new object signed by `K_O` is rejected;
+   - retires `K_O` from that moment. From then on, O accepts nothing signed by `K_O`, whatever `issuedAt` it claims. Key status at O when an object arrives is what counts, never the signer's timestamp ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §9);
    - revokes every device token for (O, subject);
    - signs a new link statement binding the subject to `K'_O`;
    - issues a new device token.
 
-**Grants and restrictions already signed with `K_O`** stay valid, because they were valid when they were made. The patient can revoke or replace them from the new device with `K'_O`. O accepts consent changes for that subject signed by the subject's current key.
+**Grants and restrictions that O had already accepted under `K_O`** stay valid, because they were valid when O accepted them. The patient can revoke or replace them from the new device with `K'_O`. O accepts consent changes for that subject signed by the subject's current key.
 
 **Without a backup**, the same flow runs without the old-key signature. O resends its records through the feed from the beginning, and grants and restrictions that were already acknowledged survive on O's node. Pending changes and patient annotations are lost, as ADR-0002 already says.
 

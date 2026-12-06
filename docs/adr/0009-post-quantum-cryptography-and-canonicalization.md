@@ -114,7 +114,7 @@ Signed bodies are **I-JSON** (RFC 7493), serialized with the **JSON Canonicaliza
 - **Lone surrogates are rejected.** A string value or member name that is not well-formed UTF-16 is rejected with an error, never repaired.
   - A UTF-8 encoder silently replaces a lone surrogate with U+FFFD. The spike's `TextEncoder` turned `"\uD800"` into `EF BF BD`. Two different strings could then sign the same bytes, or two runtimes could sign different ones.
   - The check uses `String.prototype.isWellFormed`, which is available on Node 26, Chromium 143 and Hermes (verified).
-- **Numbers are limited.** Glanis restricts signed bodies to integers within ±(2⁵³−1). Non-integer quantities travel as strings. Non-finite numbers are rejected, as today.
+- **Numbers follow I-JSON.** They must be finite IEEE-754 doubles, which JCS serializes byte-exactly, including decimals. Non-finite numbers are rejected, as today, and so are integers outside ±(2⁵³−1), which I-JSON excludes because other languages cannot read them back exactly. This is a canonicalization rule only. Modeling is separate: a clinical decimal whose written precision matters, such as FHIR `decimal` `1.10`, should be carried as a string, because a double cannot keep its trailing zero.
 - **Duplicate member names are rejected** when an inbound signed object is parsed, as I-JSON requires. `JSON.parse` keeps the last duplicate silently, so the inbound parser must detect them.
 - Properties whose value is `undefined` are omitted, which is the same as being absent. `undefined` inside an array, and every other non-JSON value, is rejected.
 
@@ -218,7 +218,9 @@ Today `ingestDelivery` verifies every signature chain while holding the organiza
 
    The result is the verified objects plus the set of key IDs they rely on. Verified results may be cached, keyed by SHA-384 of `keyId || sig || M`.
 2. **Commit, inside `orgTransaction`, with the audit head locked first.** The node:
-   - **re-checks each relied-on key ID**: it must still be valid for the time of signing and must not be revoked or retired before that time. This is an indexed lookup, with no signature re-verification. It closes the time-of-check/time-of-use window around key rotation and revocation;
+   - **re-checks the status of each relied-on key ID** at commit time. This is an indexed lookup, with no signature re-verification. It closes the time-of-check/time-of-use window around key rotation and revocation. The check never trusts a timestamp written by the signer (`issuedAt` and similar), because a holder of a stolen key can backdate:
+     - **Patient keys:** the key must be the subject's **current** key at this node when the commit happens. Once a patient key is retired (ADR-0010 §4), nothing it signed is accepted any more, whatever date the object claims.
+     - **Organization keys** on delivered records: a **retired** key stays valid for verification, because retirement is not compromise. A **revoked** key is rejected. Whether anything signed before a compromise stays trustworthy is left to the organization key distribution and trust ADR (ADR-0010 §1);
    - re-loads the grant with a row lock;
    - re-runs `grantCovers`, which is pure and cheap;
    - writes the delivery as today.
