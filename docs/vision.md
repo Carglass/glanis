@@ -44,6 +44,13 @@ The long-term goal is a **complete EHR**, achieved without collapsing into an un
 ### 7. Open Source by Design
 Being open source is foundational to the mission, not incidental: it prevents vendor lock-in, makes privacy and security guarantees auditable, and enables global communities to build modules and local adapters for their countries.
 
+### 8. Local, Patient-Controlled, Human-in-the-Loop AI
+Glanis is designed to explore how assistive AI agents can meaningfully reduce administrative burden and clarify complex health information for clinicians, clinic staff, and patients alike—without compromising privacy, sovereignty, or clinical accountability:
+- **Local inference only:** AI runs on locally deployed, self-hosted or on-device models inside the clinic’s or patient’s own trust boundary—never shipping protected health information to remote third-party model APIs.
+- **Patient-controlled & audited access:** Patients control whether clinic AI agents may access their health data, and every agent read is logged in the tamper-evident audit trail and surfaced to the patient alongside clinician accesses.
+- **Human-in-the-loop & assistive:** Agents may summarize, draft, extract, triage, and explain with verifiable citations back to source records, but never sign or silently mutate the medical record.
+- **Strictly optional:** Every core clinical and patient workflow must remain fast and complete with AI turned off.
+
 ---
 
 ## Conceptual Architecture

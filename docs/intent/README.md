@@ -20,6 +20,7 @@ Glanis starts with **ambulatory primary care** (small outpatient practices, roug
 - **Clinical core first, billing separate** (the core focuses on capturing structured medical data; billing and minimal RCM live in a separate module anchored on signed encounters).
 - **Borderless by default (US & EU ready)** (no single country’s billing system, payer network, or regulatory regime baked into the clinical core—regional networks, terminologies, and compliance plug in at the edges).
 - **Provider-grade daily UX** (fast, structured, low-click workflows clinicians adopt on their own merits).
+- **Local, patient-controlled assistive AI** (optional self-hosted/on-device AI agents accelerate workflows for clinicians, staff, and patients under explicit patient consent, full auditability, and human-in-the-loop sign-off).
 
 ## Index
 
@@ -29,5 +30,6 @@ Glanis starts with **ambulatory primary care** (small outpatient practices, roug
 | [structured-clinical-record.md](./structured-clinical-record.md) | Structured, coded clinical data from day one (vitals, problems, allergies, medications, notes), US & EU terminology strategy, unified chart summary UX, and patient release expectations. |
 | [orders-prescribing-and-in-basket.md](./orders-prescribing-and-in-basket.md) | Lab/imaging/referral orders, prescribing & medication safety, inbound results & reconciliation, audited acknowledgement, and the unified clinic in-basket. |
 | [billing-and-rcm.md](./billing-and-rcm.md) | Separate, encounter-based minimal RCM: coverage/entitlement tracking, charge capture, biller queue, US/EU claim or invoice output, and external PM export. |
+| [ai-agents-and-assistance.md](./ai-agents-and-assistance.md) | Optional, strictly local, patient-controlled assistive AI agents for clinicians, clinic staff, and patients—with human-in-the-loop authorship, citations, and auditability. |
 | [interoperability-and-localization.md](./interoperability-and-localization.md) | Buy-vs-build external networks, US & EU cross-border sharing, P1 document/fax intake, and regional localization axes. |
 | [clinic-operations-and-reliability.md](./clinic-operations-and-reliability.md) | Clinic security hygiene (US & EU compliance expectations), audit transparency, break-glass & medico-legal access, downtime continuity, responsiveness budgets, and pilot success criteria. |

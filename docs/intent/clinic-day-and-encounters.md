@@ -69,5 +69,5 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 
 - Inpatient admissions, emergency department tracking boards, and surgical/specialty-specific charting templates.
 - Patient self-scheduling portals (handled later via Patient App capabilities rather than a separate web portal).
-- Ambient AI scribing (future optional extension once core manual documentation is fast and reliable).
+- Ambient AI drafting and other assistive agents (captured separately as optional, local, human-in-the-loop capabilities; see [ai-agents-and-assistance.md](./ai-agents-and-assistance.md)).
 - Billing codes, insurance eligibility checks, and claim lifecycle states (handled separately on top of signed encounters; see [billing-and-rcm.md](./billing-and-rcm.md)).
