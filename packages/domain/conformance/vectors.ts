@@ -1,5 +1,7 @@
+import type { BackupVectors } from "./backup-runner";
 import aes256Gcm from "./vectors/aes-256-gcm.json";
 import audit from "./vectors/audit-chain.json";
+import backup from "./vectors/backup.json";
 import base64url from "./vectors/base64url.json";
 import evaluation from "./vectors/evaluation.json";
 import hkdf from "./vectors/hkdf-sha-384.json";
@@ -50,6 +52,7 @@ export interface ConformanceVectors {
     inputs: unknown[];
     expected: { seq: number; prevHash: string; hash: string; preimage: string }[];
   }[];
+  backup: BackupVectors;
   evaluation: {
     organizationKeys: Record<string, string>;
     objects: Record<string, unknown>;
@@ -92,4 +95,5 @@ export const vectors: ConformanceVectors = {
   aes256Gcm,
   audit,
   evaluation,
+  backup: backup as BackupVectors,
 };

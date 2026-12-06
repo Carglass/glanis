@@ -39,6 +39,112 @@ export function verifyOrgKeyRotation(
   return isSignedBy(crypto, rotation, oldPublicKey) && isSignedBy(crypto, rotation, rotation.body.newPublicKey);
 }
 
+/** Key status as the organization's directory reports it (ADR-0010 §1). */
+export const OrgKeyStatus = Schema.Literals(["active", "retired", "revoked"]);
+export type OrgKeyStatus = typeof OrgKeyStatus.Type;
+
+export interface ChainedOrgKey {
+  readonly keyId: KeyId;
+  readonly publicKey: PublicKey;
+  readonly status: OrgKeyStatus;
+  /** The rotation statement that introduced this key; `null` for the pinned key. */
+  readonly rotation: Signed<OrgKeyRotation> | null;
+}
+
+export class OrgKeyChainError extends Error {
+  constructor(
+    readonly reason: "fork" | "wrong-organization",
+    message: string,
+  ) {
+    super(message);
+    this.name = "OrgKeyChainError";
+  }
+}
+
+/**
+ * Follows an organization's key-rotation chain from the key the patient pinned at link time
+ * (ADR-0010 §1, ADR-0007 §5). A successor is accepted only through a rotation statement signed by
+ * the current chain key and by the successor itself; a key never reached that way is never trusted.
+ *
+ * - The last key reached is the active one; every earlier one is retired (still valid to verify).
+ * - A key the directory reports as revoked is revoked, and the chain is not followed past it:
+ *   a stolen key could sign a rotation, so trust after a compromise needs a new link.
+ * - Two different successors of one key (a fork) fail closed.
+ *
+ * Revocation is unsigned on purpose: it only ever removes trust.
+ */
+export function followOrgKeyChain(
+  crypto: CryptoShape,
+  organizationId: OrganizationId,
+  pinned: PublicKey,
+  rotations: readonly Signed<OrgKeyRotation>[],
+  revokedKeyIds: ReadonlySet<string> = new Set(),
+): ChainedOrgKey[] {
+  const chain: { keyId: KeyId; publicKey: PublicKey; rotation: Signed<OrgKeyRotation> | null }[] = [
+    { keyId: crypto.keyIdOf(pinned), publicKey: pinned, rotation: null },
+  ];
+  const seen = new Set<string>([chain[0]?.keyId as string]);
+  for (;;) {
+    const current = chain[chain.length - 1] as (typeof chain)[number];
+    if (revokedKeyIds.has(current.keyId)) break;
+    const successors = new Map<string, Signed<OrgKeyRotation>>();
+    for (const r of rotations) {
+      if (r.body.organizationId !== organizationId) continue;
+      if (seen.has(r.body.newKeyId)) continue;
+      if (verifyOrgKeyRotation(crypto, r, current.publicKey)) successors.set(r.body.newKeyId, r);
+    }
+    if (successors.size === 0) break;
+    if (successors.size > 1) {
+      throw new OrgKeyChainError("fork", `Key ${current.keyId} of ${organizationId} has more than one successor`);
+    }
+    const [next] = [...successors.values()] as [Signed<OrgKeyRotation>];
+    seen.add(next.body.newKeyId);
+    chain.push({ keyId: next.body.newKeyId, publicKey: next.body.newPublicKey, rotation: next });
+  }
+  return chain.map((k, i) => ({
+    ...k,
+    status: revokedKeyIds.has(k.keyId) ? "revoked" : i === chain.length - 1 ? "active" : "retired",
+  }));
+}
+
+/** Keys that may verify an organization's signatures: active and retired, never revoked. */
+export function trustedOrgKeys(chain: readonly ChainedOrgKey[]): PublicKey[] {
+  return chain.filter((k) => k.status !== "revoked").map((k) => k.publicKey);
+}
+
+/**
+ * Transfers a patient's authority at an organization to a fresh key K'_O after device loss
+ * (ADR-0010 §4). Always signed by `newPublicKey` (proof of possession); may also carry a
+ * historical signature by the old key restored from a backup, which is evidence only.
+ */
+export const PatientKeyRotation = Schema.Struct({
+  type: Schema.Literal("patient-key-rotation"),
+  organizationId: OrganizationId,
+  subject: Subject,
+  linkGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  oldKeyId: KeyId,
+  newPublicKey: PublicKey,
+  issuedAt: IsoDateTime,
+});
+export type PatientKeyRotation = typeof PatientKeyRotation.Type;
+
+export function verifyPatientKeyRotation(crypto: CryptoShape, rotation: Signed<PatientKeyRotation>): boolean {
+  return isSignedBy(crypto, rotation, rotation.body.newPublicKey);
+}
+
+/**
+ * Remote kill (ADR-0010 §4): revokes the device credentials of one link generation at once. It only
+ * ever removes authority, so a key restored from a backup may sign it before any new device is set up.
+ */
+export const DeviceRevocation = Schema.Struct({
+  type: Schema.Literal("device-revocation"),
+  organizationId: OrganizationId,
+  subject: Subject,
+  linkGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  issuedAt: IsoDateTime,
+});
+export type DeviceRevocation = typeof DeviceRevocation.Type;
+
 export const BindingParty = Schema.Struct({
   organizationId: OrganizationId,
   subject: Subject,

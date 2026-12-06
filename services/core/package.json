@@ -8,7 +8,8 @@
     "build": "node scripts/build.mjs",
     "dev": "GLANIS_DEV=1 tsx watch src/main.ts",
     "start": "node dist/main.mjs",
-    "vectors": "tsx src/crypto/generate-vectors.ts"
+    "vectors": "tsx src/crypto/generate-vectors.ts",
+    "vectors:backup": "tsx src/crypto/generate-backup-vectors.ts"
   },
   "dependencies": {
     "@effect/platform-node": "4.2.0",

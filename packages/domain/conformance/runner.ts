@@ -19,6 +19,8 @@ import { canRead, evaluateGrant } from "../src/evaluation";
 import type { LinkStatement } from "../src/identity";
 import type { ClinicianId, OrganizationId, PublicKey, RecordId } from "../src/primitives";
 import type { RecordVersion } from "../src/records";
+import { argon2idNobleSync } from "../src/recovery";
+import { type Argon2idSync, runBackupVectors } from "./backup-runner";
 import { type ConformanceVectors, vectors as defaultVectors } from "./vectors";
 
 export interface CaseResult {
@@ -37,7 +39,16 @@ export interface ConformanceReport {
 
 type Obj = Record<string, unknown>;
 
-export function runConformance(crypto: CryptoShape, v: ConformanceVectors = defaultVectors): ConformanceReport {
+export interface ConformanceOptions {
+  /** The Argon2id implementation under test (default: `@noble/hashes`). */
+  argon2id?: Argon2idSync;
+}
+
+export function runConformance(
+  crypto: CryptoShape,
+  v: ConformanceVectors = defaultVectors,
+  options: ConformanceOptions = {},
+): ConformanceReport {
   const results: CaseResult[] = [];
   const check = (set: string, name: string, fn: () => true | string) => {
     try {
@@ -227,6 +238,9 @@ export function runConformance(crypto: CryptoShape, v: ConformanceVectors = defa
       return ok === c.expected || `expected ${c.expected}, got ${ok}`;
     });
   }
+
+  // ── Backups, recovery and organization key chains (ADR-0010) ──
+  runBackupVectors(crypto, v.backup, check, options.argon2id ?? argon2idNobleSync);
 
   const failed = results.filter((r) => !r.ok);
   return { backend: crypto.backend, passed: results.length - failed.length, failed, results };

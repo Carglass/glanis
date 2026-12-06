@@ -1,4 +1,5 @@
 export * from "./audit";
+export * from "./backup";
 export * from "./canonical";
 export * from "./consent";
 export * from "./crypto";
@@ -9,4 +10,5 @@ export * from "./evaluation";
 export * from "./identity";
 export * from "./primitives";
 export * from "./records";
+export * from "./recovery";
 export * from "./taxonomy";
