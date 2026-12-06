@@ -102,7 +102,8 @@ Rules:
   - closes the database connection;
   - drops the DMK and every derived key from memory.
 
-  There is no grace timer. iOS may suspend the app before a timer fires, which would leave the keys in a suspended process. - **iOS:** system sheets such as the share sheet only make the app `inactive`, not backgrounded, so they don't trigger a lock.
+  There is no grace timer. iOS may suspend the app before a timer fires, which would leave the keys in a suspended process.
+  - **iOS:** system sheets such as the share sheet only make the app `inactive`, not backgrounded, so they don't trigger a lock.
   - **Android:** a system activity such as the document picker or the camera can move the app to `background`, which locks it. A flow that hands data to such an activity finishes all key use first. A backup export, for example, writes the complete encrypted backup file to app storage before it opens the picker, and the file needs no keys afterwards. A lock on return only means another biometric prompt.
 - **Invalidation depends on the mode.** Biometric-only items (`.biometryCurrentSet`, or an Android key invalidated by biometric enrollment) are lost when enrollment changes. The planned passcode-capable mode (`.userPresence`, or `AUTH_DEVICE_CREDENTIAL`) behaves differently. Phase 4 documents and tests each mode, and in every case the recovery envelope (§3) is the way back.
 - **No sync while locked.** Background sync does not run while the wallet is locked. Push notifications are opaque wake-ups (ADR-0002 §3), and the pull happens at the next unlock.
