@@ -22,6 +22,8 @@ The stack and its reasons are in [ADR-0008](docs/adr/0008-effect-architecture-an
 
 ## Development
 
+Repository instructions for coding agents are in [`AGENTS.md`](AGENTS.md).
+
 Tool versions (Node.js, pnpm) are pinned in [`mise.toml`](mise.toml). Install [mise](https://mise.jdx.dev), then `mise install` in the repository; `mise outdated` shows newer releases and `mise upgrade --bump` moves the pins.
 
 ```sh
