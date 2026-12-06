@@ -428,8 +428,15 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     );
     // The rolled-back rotation leaves its successor active in custody; revoking the committed key
     // then leaves the database with no active key.
-    await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch(() => undefined);
+    const failed = await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch((e: unknown) => e);
+    expect(errorDetail(failed)).toMatch(/simulated commit failure/);
     await node.runEffect(revokeOrganizationKey(harbor, before.keyId));
+    const custody = await node.runEffect(node.orgSigner.keys(harbor));
+    const successor = must(
+      custody.find((k) => k.status === "active"),
+      "successor active in custody",
+    );
+    expect(successor.keyId).not.toBe(before.keyId);
     const refused = await signOffNewRecord(t).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(Error);
     const versions = await node.runEffect(
