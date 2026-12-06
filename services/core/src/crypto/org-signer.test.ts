@@ -313,6 +313,12 @@ describe("Migration statement splitting", () => {
     ]);
   });
 
+  it("keeps a statement after a nested block comment that contains a line-comment marker", () => {
+    expect(
+      splitSqlStatements("/* outer /* inner */ -- note */ CREATE TABLE example (id integer);\n/* a /* b */ c */;"),
+    ).toEqual(["/* outer /* inner */ -- note */ CREATE TABLE example (id integer)"]);
+  });
+
   it("keeps a statement whose comments contain the other comment syntax, and drops comment-only slices", () => {
     expect(
       splitSqlStatements(

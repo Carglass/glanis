@@ -22,10 +22,13 @@ export function splitSqlStatements(script: string): string[] {
   let inDouble = false;
   let blockCommentDepth = 0;
   let dollarTag: string | null = null;
+  // Whether the current slice has any token outside comments: comment-only slices are dropped.
+  let hasSql = false;
 
   const pushSlice = (end: number) => {
     const trimmed = script.slice(start, end).trim();
-    if (trimmed.length > 0 && !isCommentOnly(trimmed)) statements.push(trimmed);
+    if (hasSql && trimmed.length > 0) statements.push(trimmed);
+    hasSql = false;
   };
 
   while (i < len) {
@@ -99,6 +102,15 @@ export function splitSqlStatements(script: string): string[] {
       continue;
     }
 
+    if (ch === ";") {
+      pushSlice(i);
+      start = i + 1;
+      i++;
+      continue;
+    }
+
+    if (!/\s/.test(ch ?? "")) hasSql = true;
+
     if (ch === "'") {
       inSingle = true;
       inEscapeString = /[Ee]/.test(script[i - 1] ?? "") && !/[A-Za-z0-9_$]/.test(script[i - 2] ?? "");
@@ -121,23 +133,11 @@ export function splitSqlStatements(script: string): string[] {
       }
     }
 
-    if (ch === ";") {
-      pushSlice(i);
-      start = i + 1;
-      i++;
-      continue;
-    }
-
     i++;
   }
 
   pushSlice(len);
   return statements;
-}
-
-function isCommentOnly(stmt: string): boolean {
-  // One left-to-right pass, so `--` inside a block comment (or `/*` after `--`) is never taken for the other.
-  return stmt.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, "").trim().length === 0;
 }
 
 /**
