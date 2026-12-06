@@ -1,3 +1,4 @@
+import { parseJson } from "@glanis/domain";
 import type { z } from "zod";
 import { type RouteDef, type RouteName, type Routes, routes } from "./routes";
 
@@ -69,7 +70,16 @@ export function createClient(options: ClientOptions) {
       body: i.body === undefined ? undefined : JSON.stringify(i.body),
     });
     const text = await res.text();
-    const json: unknown = text ? JSON.parse(text) : null;
+    // Strict I-JSON: responses carry signed objects, and duplicate member names
+    // must be refused rather than resolved last-wins (ADR-0009 §4).
+    let json: unknown = null;
+    if (text) {
+      try {
+        json = parseJson(text);
+      } catch (error) {
+        if (res.ok) throw new ApiError(502, "invalid_response", `Response is not I-JSON: ${(error as Error).message}`);
+      }
+    }
     if (!res.ok) {
       const err = (json as ErrorBody | null)?.error;
       throw new ApiError(res.status, err?.code ?? "http_error", err?.message ?? res.statusText, err?.details);

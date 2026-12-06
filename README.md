@@ -46,7 +46,7 @@ pnpm db:up           # PostgreSQL 19 on localhost:55432 via podman or docker
 pnpm test:postgres
 ```
 
-A development database written before ML-DSA-87 (ADR-0009) is refused at startup: delete `services/core/.data` and start again. Patient apps reset their wallet the same way. To regenerate the conformance vectors after a deliberate format change, run `pnpm --filter @glanis/core vectors`.
+A development database written before ML-DSA-87 (ADR-0009) is refused at startup: delete `services/core/.data` and start again. Patient apps reset their wallet the same way. To regenerate the conformance vectors after a deliberate format change, run `pnpm --filter @glanis/core vectors`: keys and expected results are fixed, but signatures and KEM ciphertexts are made by Node's OpenSSL with fresh randomness (ML-DSA-87 signing is hedged), so those values change on every run.
 
 `pnpm dev:core` runs the node with `GLANIS_DEV=1`. Without it (in production) the node requires `DATABASE_URL=postgres://…`, never seeds development accounts and does not expose the development endpoints.
 

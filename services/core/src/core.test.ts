@@ -268,6 +268,30 @@ describe("persistence invariants (ADR-0006)", () => {
     }
   });
 
+  it("parses bodies and responses as strict I-JSON (ADR-0009 §4)", async () => {
+    const post = (body: string | Uint8Array) =>
+      fetch(`${t.url}/v1/patients`, {
+        method: "POST",
+        headers: { authorization: "Bearer dev-okafor", "content-type": "application/json" },
+        body,
+      });
+    // JSON.parse would keep the last "displayName" and register "Mallory".
+    const dup = await post('{"displayName":"Alice","displayName":"Mallory","birthDate":"1990-01-01"}');
+    expect(dup.status).toBe(400);
+    const issue = async (res: Response) =>
+      ((await res.json()) as { error: { details: { code: string }[] } }).error.details[0]?.code;
+    expect(await issue(dup)).toBe("duplicate-key");
+    const badUtf8 = await post(new Uint8Array([...new TextEncoder().encode('{"displayName":"'), 0xff, 0x22, 0x7d]));
+    expect(await issue(badUtf8)).toBe("invalid-utf8");
+    expect((await harbor().call("listPatients")).patients.map((p) => p.displayName)).not.toContain("Mallory");
+
+    const forged = createClient({
+      baseUrl: t.url,
+      fetch: async () => new Response('{"ok":true,"ok":true}', { status: 200 }),
+    });
+    await expect(forged.call("health")).rejects.toMatchObject({ status: 502, code: "invalid_response" });
+  });
+
   it("rejects requests that don't match the contract", async () => {
     const res = await fetch(`${t.url}/v1/patients`, {
       method: "POST",

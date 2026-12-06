@@ -80,7 +80,7 @@
                 },
                 "patterns": [
                   {
-                    "group": ["effect/*/**"],
+                    "group": ["effect/*/index", "effect/**/internal/**"],
                     "message": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`."
                   }
                 ]

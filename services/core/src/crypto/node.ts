@@ -67,4 +67,4 @@ export const makeCryptoNode = (options?: CryptoOptions): CryptoShape => makeCryp
 export const coreCrypto: CryptoShape = makeCryptoNode();
 
 /** `Crypto` on Node's OpenSSL: the core's layer (ADR-0008 §3). */
-export const CryptoNodeLive: Layer.Layer<Crypto> = Layer.sync(Crypto, () => makeCryptoNode());
+export const CryptoNodeLive: Layer.Layer<Crypto> = Layer.succeed(Crypto, coreCrypto);
