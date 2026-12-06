@@ -4,7 +4,7 @@ import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS } from "./clock";
 import { listAudit } from "./repos/audit";
-import { getHostedOrganization } from "./repos/organizations";
+import { assertPostQuantumKeys, getHostedOrganization } from "./repos/organizations";
 import { startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;
@@ -202,6 +202,29 @@ describe("care team and named clinicians (ADR-0003 §5)", () => {
     const types = wallet.activity("org-northside").map((e) => e.type);
     expect(types).toContain("access-denied");
     expect(types).toContain("record-accessed");
+  });
+});
+
+describe("post-quantum keys (ADR-0009)", () => {
+  it("refuses a database that still holds pre-ML-DSA-87 organization keys", async () => {
+    await expect(assertPostQuantumKeys(t.node.deps.db)).resolves.toBeUndefined();
+    await t.node.deps.db.query(
+      "INSERT INTO organizations (id, name, public_key, hosted) VALUES ('org-legacy', 'Legacy', $1, false)",
+      ["11".repeat(32)],
+    );
+    await expect(assertPostQuantumKeys(t.node.deps.db)).rejects.toThrow(/org-legacy.*reset this development database/);
+  });
+
+  it("keys a patient link by key ID, so a 2592-byte key never needs a B-tree entry", async () => {
+    const p = await harbor().call("registerPatient", { body: { displayName: "Ari", birthDate: "1990-01-01" } });
+    const { code } = await harbor().call("issueLinkCode", { params: { subject: p.subject } });
+    const patientKey = newPatientKey();
+    await createClient({ baseUrl: t.url }).call("link", { body: { code, patientKey } });
+    const [row] = await t.node.deps.db.query<{ patient_key_id: string }>(
+      "SELECT patient_key_id FROM patient_links WHERE subject = $1",
+      [p.subject],
+    );
+    expect(row?.patient_key_id).toBe(t.node.deps.crypto.keyIdOf(patientKey));
   });
 });
 
