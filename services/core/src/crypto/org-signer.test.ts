@@ -33,6 +33,44 @@ afterEach(() => {
   }
 });
 
+function makeMockKmsBackend(corruptSignature = false): ExternalSignerBackend {
+  const keys = new Map<string, { seed: Uint8Array; pub: Uint8Array; disabled: boolean }>();
+  let n = 0;
+  return {
+    tier: "kms",
+    createKey: (orgId) =>
+      Effect.sync(() => {
+        const pair = coreCrypto.generateSigningKeyPair();
+        const handle = `arn:aws:kms:eu-west-1:000000000000:key/${orgId}-${++n}`;
+        const seed = base64urlDecode(pair.seed);
+        const pub = base64urlDecode(pair.publicKey);
+        keys.set(handle, { seed, pub, disabled: false });
+        return { handle, publicKey: pub };
+      }),
+    signRaw: (handle, message) =>
+      Effect.gen(function* () {
+        const entry = keys.get(handle);
+        if (!entry || entry.disabled) {
+          return yield* new OrgSignerError({ reason: "backend-error", message: `Key ${handle} unavailable` });
+        }
+        const sig = coreCrypto.signMessage(entry.seed, message);
+        if (corruptSignature) sig[0] = (sig[0] ?? 0) ^ 0xff;
+        return sig;
+      }),
+    getPublicKey: (handle) =>
+      Effect.gen(function* () {
+        const entry = keys.get(handle);
+        if (!entry) return yield* new OrgSignerError({ reason: "key-not-found", message: `No key ${handle}` });
+        return entry.pub;
+      }),
+    disableKey: (handle) =>
+      Effect.sync(() => {
+        const entry = keys.get(handle);
+        if (entry) entry.disabled = true;
+      }),
+  };
+}
+
 describe("OrgSignerMemory (ADR-0010 §1)", () => {
   it("refuses to start when allowInMemory is false", async () => {
     const exit = await Effect.runPromiseExit(makeOrgSignerMemory(coreCrypto, { allowInMemory: false }));
@@ -223,6 +261,34 @@ describe("Replacement-host recovery (ADR-0010 §1)", () => {
 });
 
 describe("Stale rotation callbacks (ADR-0010 §1)", () => {
+  it("keeps the committed successor active when abort follows commit, in every custody tier", async () => {
+    const dir = makeTempDir();
+    const tiers = [
+      ["memory", await Effect.runPromise(makeOrgSignerMemory(coreCrypto, { allowInMemory: true }))],
+      [
+        "sealed-file",
+        await Effect.runPromise(
+          makeOrgSignerSealedFile(coreCrypto, {
+            path: join(dir, "org-keys.sealed.json"),
+            kekSource: { mode: "raw-kek", kek: new Uint8Array(32) },
+          }),
+        ),
+      ],
+      ["kms", makeExternalOrgSigner(makeMockKmsBackend(false), coreCrypto)],
+    ] as const;
+    for (const [tier, signer] of tiers) {
+      const orgId = OrganizationId.make(`org-${tier}`);
+      const k1 = await Effect.runPromise(signer.createKey(orgId, "2026-06-01T09:00:00.000Z"));
+      const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T09:00:00.000Z"));
+      await Effect.runPromise(staged.commit());
+      await Effect.runPromise(staged.abort());
+      const keys = await Effect.runPromise(signer.keys(orgId));
+      expect(keys.find((k) => k.status === "active")?.keyId, tier).toBe(staged.newKey.keyId);
+      const doc = await Effect.runPromise(signer.sign(orgId, { type: "test-doc", tier }));
+      expect(isSignedBy(coreCrypto, doc, staged.newKey.publicKey), tier).toBe(true);
+    }
+  });
+
   it("never changes sealed-file custody from a commit after abort, or a second commit", async () => {
     const dir = makeTempDir();
     const keyfilePath = join(dir, "org-keys.sealed.json");
@@ -258,44 +324,6 @@ describe("Stale rotation callbacks (ADR-0010 §1)", () => {
 });
 
 describe("External KMS / PKCS#11 Signer seam (ADR-0010 §1)", () => {
-  function makeMockKmsBackend(corruptSignature = false): ExternalSignerBackend {
-    const keys = new Map<string, { seed: Uint8Array; pub: Uint8Array; disabled: boolean }>();
-    let n = 0;
-    return {
-      tier: "kms",
-      createKey: (orgId) =>
-        Effect.sync(() => {
-          const pair = coreCrypto.generateSigningKeyPair();
-          const handle = `arn:aws:kms:eu-west-1:000000000000:key/${orgId}-${++n}`;
-          const seed = base64urlDecode(pair.seed);
-          const pub = base64urlDecode(pair.publicKey);
-          keys.set(handle, { seed, pub, disabled: false });
-          return { handle, publicKey: pub };
-        }),
-      signRaw: (handle, message) =>
-        Effect.gen(function* () {
-          const entry = keys.get(handle);
-          if (!entry || entry.disabled) {
-            return yield* new OrgSignerError({ reason: "backend-error", message: `Key ${handle} unavailable` });
-          }
-          const sig = coreCrypto.signMessage(entry.seed, message);
-          if (corruptSignature) sig[0] = (sig[0] ?? 0) ^ 0xff;
-          return sig;
-        }),
-      getPublicKey: (handle) =>
-        Effect.gen(function* () {
-          const entry = keys.get(handle);
-          if (!entry) return yield* new OrgSignerError({ reason: "key-not-found", message: `No key ${handle}` });
-          return entry.pub;
-        }),
-      disableKey: (handle) =>
-        Effect.sync(() => {
-          const entry = keys.get(handle);
-          if (entry) entry.disabled = true;
-        }),
-    };
-  }
-
   it("passes onboarding check for conformant pure ML-DSA-87 empty-context backend and signs/rotates", async () => {
     const backend = makeMockKmsBackend(false);
     const probe = await Effect.runPromise(verifyExternalSignerOnboarding(backend, coreCrypto));

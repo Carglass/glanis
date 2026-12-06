@@ -193,13 +193,10 @@ export function makeOrgSignerMemory(
               byOrg.set(organizationId, entries);
               staged.delete(stageKey);
             }),
+          // Before commit the successor exists only in `staged`; after commit abort does nothing (contract).
           abort: () =>
             Effect.sync(() => {
               staged.delete(stageKey);
-              byOrg.set(
-                organizationId,
-                getEntries(organizationId).filter((e) => e.info.keyId !== successor.info.keyId),
-              );
             }),
         };
         return stagedRotation;
