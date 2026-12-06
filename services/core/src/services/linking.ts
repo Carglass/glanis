@@ -1,4 +1,4 @@
-import { isValidPublicKey, type LinkStatement, newId, type Signed, sign } from "@glanis/domain";
+import { isValidPublicKey, type LinkStatement, newId, PublicKey, type Signed, Subject, sign } from "@glanis/domain";
 import { conflict, DomainError, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getHostedOrganization } from "../repos/organizations";
@@ -26,11 +26,11 @@ export async function registerPatient(
   clinician: ClinicianPrincipal,
   input: { displayName: string; birthDate: string },
 ): Promise<Patient> {
-  const subject = newId();
+  const subject = Subject.make(newId());
   return orgTransaction(deps, clinician.organizationId, async (tx) => {
     const at = nowIso(deps);
     await insertPatient(tx, { organizationId: clinician.organizationId, subject, ...input, createdAt: at });
-    await appendAudit(tx, clinician.organizationId, {
+    await appendAudit(deps.crypto, tx, clinician.organizationId, {
       type: "patient-registered",
       at,
       actor: clinicianActor(clinician),
@@ -54,14 +54,14 @@ export async function issueLinkCode(deps: NodeDeps, clinician: ClinicianPrincipa
     await insertLinkCode(tx, {
       codeHash: hashSecret(code),
       organizationId: clinician.organizationId,
-      subject,
+      subject: patient.subject,
       expiresAt,
     });
-    await appendAudit(tx, clinician.organizationId, {
+    await appendAudit(deps.crypto, tx, clinician.organizationId, {
       type: "link-code-issued",
       at: now.toISOString(),
       actor: clinicianActor(clinician),
-      subject,
+      subject: patient.subject,
       details: { expiresAt },
     });
     return { code, expiresAt };
@@ -71,7 +71,10 @@ export async function issueLinkCode(deps: NodeDeps, clinician: ClinicianPrincipa
 /** The patient app links with a code and a fresh per-organization key (ADR-0002 §6, ADR-0003 §2). */
 export async function linkDevice(deps: NodeDeps, input: { code: string; patientKey: string }) {
   // Small-order or non-canonical keys would let signatures verify without the secret.
-  if (!isValidPublicKey(input.patientKey)) throw invalid("Patient key is not a valid Ed25519 public key");
+  // A well-formed ML-DSA-87 key: 2592 bytes, as canonical base64url (ADR-0009 §2).
+  if (!isValidPublicKey(input.patientKey)) throw invalid("Patient key is not a valid ML-DSA-87 public key");
+  const patientKey = PublicKey.make(input.patientKey);
+  const patientKeyId = deps.crypto.keyIdOf(patientKey);
   const codeHash = hashSecret(input.code.trim().toUpperCase());
   return deps.db.transaction(async (tx) => {
     const code = await lockLinkCode(tx, codeHash);
@@ -85,23 +88,25 @@ export async function linkDevice(deps: NodeDeps, input: { code: string; patientK
     await tx.query("SELECT 1 FROM audit_heads WHERE organization_id = $1 FOR UPDATE", [organizationId]);
     const at = nowIso(deps);
     if (await getLink(tx, organizationId, subject)) throw conflict("Patient is already linked");
-    if (await patientKeyInUse(tx, input.patientKey)) throw conflict("Patient keys are never reused across links");
+    if (await patientKeyInUse(tx, patientKeyId)) throw conflict("Patient keys are never reused across links");
     const org = await getHostedOrganization(tx, organizationId);
     const linkStatement: Signed<LinkStatement> = sign(
-      { type: "link-statement", organizationId, subject, patientKey: input.patientKey, issuedAt: at },
-      org.secretKey,
+      deps.crypto,
+      { type: "link-statement", organizationId, subject, patientKey, issuedAt: at },
+      org.seed,
     );
     const deviceToken = randomToken();
     await insertLink(tx, {
       organizationId,
       subject,
-      patientKey: input.patientKey,
+      patientKey,
+      patientKeyId,
       linkStatement,
       deviceTokenHash: hashSecret(deviceToken),
       linkedAt: at,
     });
     await markLinkCodeUsed(tx, codeHash, at);
-    await appendAudit(tx, organizationId, {
+    await appendAudit(deps.crypto, tx, organizationId, {
       type: "patient-linked",
       at,
       actor: { kind: "patient", id: subject },

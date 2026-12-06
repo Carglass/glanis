@@ -1,3 +1,4 @@
+import { parseJson } from "@glanis/domain";
 import type { z } from "zod";
 import { type RouteDef, type RouteName, type Routes, routes } from "./routes";
 
@@ -68,8 +69,24 @@ export function createClient(options: ClientOptions) {
       headers,
       body: i.body === undefined ? undefined : JSON.stringify(i.body),
     });
-    const text = await res.text();
-    const json: unknown = text ? JSON.parse(text) : null;
+    // Bytes, not res.text(): that would replace invalid UTF-8 before the strict parser saw it.
+    const body = new Uint8Array(await res.arrayBuffer());
+    // Strict I-JSON: responses carry signed objects, and duplicate member names
+    // must be refused rather than resolved last-wins (ADR-0009 §4).
+    let json: unknown = null;
+    if (body.length > 0) {
+      try {
+        json = parseJson(body);
+      } catch (error) {
+        // Not the node speaking (a proxy's HTML page, a mangled body): report it as a bad gateway
+        // whatever the status, so callers never mistake it for the node refusing their request.
+        throw new ApiError(
+          502,
+          "invalid_response",
+          `HTTP ${res.status} response is not I-JSON: ${(error as Error).message}`,
+        );
+      }
+    }
     if (!res.ok) {
       const err = (json as ErrorBody | null)?.error;
       throw new ApiError(res.status, err?.code ?? "http_error", err?.message ?? res.statusText, err?.details);

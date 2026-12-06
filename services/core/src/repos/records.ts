@@ -1,12 +1,22 @@
-import type { CategoryId, ClinicianLabel, RecordContent, RecordVersion } from "@glanis/domain";
+import type {
+  CategoryId,
+  ClinicianId,
+  ClinicianLabel,
+  OrganizationId,
+  RecordContent,
+  RecordId,
+  RecordVersion,
+  Subject,
+} from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { iso, json } from "./rows";
 
 export interface Draft {
-  id: string;
-  organizationId: string;
-  subject: string;
-  authorId: string;
+  /** A draft's ID becomes its record's ID at sign-off. */
+  id: RecordId;
+  organizationId: OrganizationId;
+  subject: Subject;
+  authorId: ClinicianId;
   category: CategoryId;
   labels: ClinicianLabel[];
   content: RecordContent;

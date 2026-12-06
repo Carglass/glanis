@@ -1,21 +1,25 @@
+import { ClinicianId, GrantId, OrganizationId, PublicKey, RecordId, Subject, VersionId } from "@glanis/domain";
 import { z } from "zod";
 import {
   accessRequest,
-  auditCheckpoint,
   categoryId,
   clinicianLabel,
   deliveryBundle,
-  discoveryManifest,
   feedEntry,
-  grant,
-  linkStatement,
+  fromSchema,
   purpose,
   recordContent,
   recordVersion,
-  requestDecline,
-  revocation,
-  signed,
+  signedAuditCheckpoint,
+  signedDiscoveryManifest,
+  signedGrant,
+  signedLinkStatement,
+  signedRequestDecline,
+  signedRevocation,
 } from "./schemas";
+
+const organizationId = fromSchema(OrganizationId);
+const subject = fromSchema(Subject);
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH";
 /** Who may call a route: anyone, an authenticated clinician, or a linked patient device. */
@@ -30,17 +34,17 @@ export interface RouteDef {
   response: z.ZodType;
 }
 
-const organizationSummary = z.object({ id: z.string(), name: z.string(), publicKey: z.string() });
+const organizationSummary = z.object({ id: organizationId, name: z.string(), publicKey: fromSchema(PublicKey) });
 
 const clinician = z.object({
-  id: z.string(),
+  id: fromSchema(ClinicianId),
   displayName: z.string(),
   role: z.string(),
   organization: organizationSummary,
 });
 
 const patient = z.object({
-  subject: z.string(),
+  subject,
   displayName: z.string(),
   birthDate: z.string(),
   linked: z.boolean(),
@@ -49,7 +53,7 @@ const patient = z.object({
 
 const draft = z.object({
   id: z.string(),
-  subject: z.string(),
+  subject,
   category: categoryId,
   labels: z.array(clinicianLabel),
   content: recordContent,
@@ -64,18 +68,18 @@ const draftInput = z.object({
 
 /** Received records are listed with metadata only: listing is not access (ADR-0003 §7). */
 const receivedSummary = z.object({
-  versionId: z.string(),
-  recordId: z.string(),
+  versionId: fromSchema(VersionId),
+  recordId: fromSchema(RecordId),
   category: categoryId,
-  sourceOrganization: z.object({ id: z.string(), name: z.string() }),
+  sourceOrganization: z.object({ id: organizationId, name: z.string() }),
   signedOffAt: z.string(),
   receivedAt: z.string(),
 });
 
 const grantSummary = z.object({
-  id: z.string(),
-  categories: z.array(categoryId),
-  includeSensitive: z.array(clinicianLabel),
+  id: fromSchema(GrantId),
+  categories: z.array(categoryId).readonly(),
+  includeSensitive: z.array(clinicianLabel).readonly(),
   clinicianId: z.string().nullable(),
   status: z.enum(["active", "revoked", "expired", "replaced"]),
   issuedAt: z.string(),
@@ -86,8 +90,8 @@ const grantSummary = z.object({
 
 const requestSummary = z.object({
   id: z.string(),
-  categories: z.array(categoryId),
-  sensitivityScopes: z.array(clinicianLabel),
+  categories: z.array(categoryId).readonly(),
+  sensitivityScopes: z.array(clinicianLabel).readonly(),
   purpose,
   requestedDurationDays: z.number().int(),
   status: z.enum(["pending", "declined", "granted"]),
@@ -164,7 +168,7 @@ export const routes = {
       drafts: z.array(draft),
       received: z.array(receivedSummary),
       grants: z.array(grantSummary),
-      manifest: z.object({ categories: z.array(categoryId), issuedAt: z.string() }).nullable(),
+      manifest: z.object({ categories: z.array(categoryId).readonly(), issuedAt: z.string() }).nullable(),
       requests: z.array(requestSummary),
     }),
   },
@@ -186,8 +190,8 @@ export const routes = {
     auth: "clinician",
     response: z.object({
       version: recordVersion,
-      sourceOrganization: z.object({ id: z.string(), name: z.string() }),
-      grantId: z.string(),
+      sourceOrganization: z.object({ id: organizationId, name: z.string() }),
+      grantId: fromSchema(GrantId),
     }),
   },
 
@@ -196,12 +200,12 @@ export const routes = {
     method: "POST",
     path: "/v1/links",
     auth: "none",
-    body: z.object({ code: z.string().min(4).max(64), patientKey: z.string().regex(/^[0-9a-f]{64}$/) }),
+    body: z.object({ code: z.string().min(4).max(64), patientKey: fromSchema(PublicKey) }),
     response: z.object({
       organization: organizationSummary,
       nodeId: z.string(),
-      subject: z.string(),
-      linkStatement: signed(linkStatement),
+      subject,
+      linkStatement: signedLinkStatement,
       deviceToken: z.string(),
     }),
   },
@@ -210,41 +214,41 @@ export const routes = {
     path: "/v1/feed",
     auth: "device",
     query: z.object({ after: z.coerce.number().int().nonnegative().default(0) }),
-    response: z.object({ entries: z.array(feedEntry), checkpoint: signed(auditCheckpoint) }),
+    response: z.object({ entries: z.array(feedEntry), checkpoint: signedAuditCheckpoint }),
   },
   putManifest: {
     method: "PUT",
     path: "/v1/manifest",
     auth: "device",
-    body: z.object({ manifest: signed(discoveryManifest) }),
+    body: z.object({ manifest: signedDiscoveryManifest }),
     response: z.object({ appliedAt: z.string() }),
   },
   submitGrant: {
     method: "POST",
     path: "/v1/grants",
     auth: "device",
-    body: z.object({ grant: signed(grant) }),
+    body: z.object({ grant: signedGrant }),
     response: z.object({ appliedAt: z.string() }),
   },
   submitRevocation: {
     method: "POST",
     path: "/v1/revocations",
     auth: "device",
-    body: z.object({ revocation: signed(revocation) }),
+    body: z.object({ revocation: signedRevocation }),
     response: z.object({ appliedAt: z.string(), sealed: z.array(z.string()), deleted: z.array(z.string()) }),
   },
   submitDecline: {
     method: "POST",
     path: "/v1/declines",
     auth: "device",
-    body: z.object({ decline: signed(requestDecline) }),
+    body: z.object({ decline: signedRequestDecline }),
     response: z.object({ appliedAt: z.string() }),
   },
   deliver: {
     method: "POST",
     path: "/v1/deliveries",
     auth: "device",
-    body: z.object({ grantId: z.string(), bundles: z.array(deliveryBundle).max(500) }),
+    body: z.object({ grantId: fromSchema(GrantId), bundles: z.array(deliveryBundle).max(500) }),
     response: z.object({
       accepted: z.array(z.string()),
       rejected: z.array(z.object({ versionId: z.string(), reasons: z.array(z.string()) })),

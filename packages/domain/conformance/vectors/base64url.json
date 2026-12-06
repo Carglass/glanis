@@ -1,0 +1,76 @@
+{
+  "valid": [
+    {
+      "name": "empty",
+      "bytes": "",
+      "text": ""
+    },
+    {
+      "name": "f",
+      "bytes": "66",
+      "text": "Zg"
+    },
+    {
+      "name": "fo",
+      "bytes": "666f",
+      "text": "Zm8"
+    },
+    {
+      "name": "foo",
+      "bytes": "666f6f",
+      "text": "Zm9v"
+    },
+    {
+      "name": "foob",
+      "bytes": "666f6f62",
+      "text": "Zm9vYg"
+    },
+    {
+      "name": "all URL-safe alphabet characters",
+      "bytes": "fbff",
+      "text": "-_8"
+    },
+    {
+      "name": "high bytes",
+      "bytes": "fffefdfcfb",
+      "text": "__79_Ps"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "padding",
+      "text": "Zg==",
+      "error": "base64url-padding"
+    },
+    {
+      "name": "standard base64 '+'",
+      "text": "-+8",
+      "error": "base64url-character"
+    },
+    {
+      "name": "standard base64 '/'",
+      "text": "_/8",
+      "error": "base64url-character"
+    },
+    {
+      "name": "whitespace",
+      "text": "Zm 9",
+      "error": "base64url-character"
+    },
+    {
+      "name": "non-zero trailing bits (one byte)",
+      "text": "Zh",
+      "error": "base64url-trailing-bits"
+    },
+    {
+      "name": "non-zero trailing bits (two bytes)",
+      "text": "Zm9",
+      "error": "base64url-trailing-bits"
+    },
+    {
+      "name": "impossible length",
+      "text": "Zm9vY",
+      "error": "base64url-length"
+    }
+  ]
+}

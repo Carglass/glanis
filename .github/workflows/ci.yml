@@ -45,3 +45,50 @@ jobs:
         run: |
           pnpm exec expo export --platform android --output-dir /tmp/export-android
           pnpm exec expo export --platform ios --output-dir /tmp/export-ios
+      # Effect barrels pull the whole library into Metro's bundle (~21 MB instead of ~4.4 MB,
+      # ADR-0008 §2); Biome's noRestrictedImports stops them at the source, this catches the rest.
+      - name: Patient app bundle size
+        run: node scripts/check-bundle-size.mjs /tmp/export-android /tmp/export-ios
+
+  hermes:
+    name: Conformance on Hermes
+    # The image is part of the cache key: the cached VM links against this release's ICU.
+    runs-on: ubuntu-24.04
+    env:
+      HERMES_TAG: hermes-v260318099.0.5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - name: Restore Hermes
+        id: hermes-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/hermes-bin
+          key: ${{ env.HERMES_TAG }}-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04
+      # The Hermes VM the app ships (React Native's), built once per tag and cached.
+      - name: Build Hermes
+        if: steps.hermes-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build libicu-dev
+          git clone --depth 1 --branch "$HERMES_TAG" https://github.com/facebook/hermes.git "$RUNNER_TEMP/hermes-src"
+          cmake -S "$RUNNER_TEMP/hermes-src" -B "$RUNNER_TEMP/hermes-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DHERMES_ENABLE_TEST_SUITE=OFF
+          cmake --build "$RUNNER_TEMP/hermes-build" --target hermes hermesc
+          mkdir -p ~/hermes-bin
+          cp "$RUNNER_TEMP/hermes-build/bin/hermes" "$RUNNER_TEMP/hermes-build/bin/hermesc" ~/hermes-bin/
+      - name: Bundle the conformance runner
+        run: pnpm conformance:hermes
+      # Golden vectors (ADR-0008 §4) on @noble/*, from source and as optimised bytecode.
+      - name: Run vectors (source)
+        run: |
+          out="$(~/hermes-bin/hermes dist/hermes/conf.js)"
+          echo "$out"
+          grep -q '^CONFORMANCE OK ' <<<"$out"
+      - name: Run vectors (hermesc -O bytecode)
+        run: |
+          ~/hermes-bin/hermesc -O -emit-binary -out dist/hermes/conf.hbc dist/hermes/conf.js
+          out="$(~/hermes-bin/hermes -b dist/hermes/conf.hbc)"
+          echo "$out"
+          grep -q '^CONFORMANCE OK ' <<<"$out"

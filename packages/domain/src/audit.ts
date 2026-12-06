@@ -1,5 +1,7 @@
-import { hashCanonical, isSignedBy, type PublicKey, type Signed } from "./crypto";
-import type { OrganizationId, Subject } from "./records";
+import * as Schema from "effect/Schema";
+import { canonicalBytes } from "./canonical";
+import { type CryptoShape, digest, isSignedBy, type Signed } from "./crypto";
+import { Digest, IsoDateTime, OrganizationId, type PublicKey, Subject } from "./primitives";
 
 export const AUDIT_EVENT_TYPES = [
   "patient-registered",
@@ -23,41 +25,53 @@ export const AUDIT_EVENT_TYPES = [
   "record-unsealed",
   "feed-pulled",
 ] as const;
-export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number];
+export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
+export type AuditEventType = typeof AuditEventType.Type;
 
 /** Events the patient sees in their app (ADR-0003 §8). Sync pulls stay on the node. */
 export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
   AUDIT_EVENT_TYPES.filter((t) => t !== "feed-pulled" && t !== "patient-registered"),
 );
 
-export interface AuditActor {
-  kind: "clinician" | "patient" | "system";
-  id: string;
-}
+export const AuditActor = Schema.Struct({
+  kind: Schema.Literals(["clinician", "patient", "system"]),
+  id: Schema.String,
+});
+export type AuditActor = typeof AuditActor.Type;
 
-export interface AuditEventInput {
-  type: AuditEventType;
-  at: string;
-  actor: AuditActor;
-  subject: Subject | null;
-  details: Record<string, unknown>;
-}
+export const AuditEventInput = Schema.Struct({
+  type: AuditEventType,
+  at: IsoDateTime,
+  actor: AuditActor,
+  subject: Schema.NullOr(Subject),
+  details: Schema.Record(Schema.String, Schema.Unknown),
+});
+export type AuditEventInput = typeof AuditEventInput.Type;
 
 /** One entry of an organization's append-only, hash-chained audit log (ADR-0002 §5). */
-export interface AuditEvent extends AuditEventInput {
-  organizationId: OrganizationId;
-  seq: number;
-  prevHash: string;
-  hash: string;
+export const AuditEvent = Schema.Struct({
+  ...AuditEventInput.fields,
+  organizationId: OrganizationId,
+  seq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  prevHash: Digest,
+  hash: Digest,
+});
+export type AuditEvent = typeof AuditEvent.Type;
+
+/** The `prevHash` of an organization's first event: 48 zero bytes, 64 `A`s in base64url (ADR-0009 §8). */
+export const GENESIS_HASH = "A".repeat(64) as Digest;
+
+/** The canonical preimage of an event's hash: `JCS(event without hash)` (ADR-0009 §8). */
+export function auditEventPreimage(e: Omit<AuditEvent, "hash">): Uint8Array {
+  return canonicalBytes(e);
 }
 
-export const GENESIS_HASH = "0".repeat(64);
-
-function eventHash(e: Omit<AuditEvent, "hash">): string {
-  return hashCanonical(e);
+function eventHash(crypto: CryptoShape, e: Omit<AuditEvent, "hash">): Digest {
+  return digest(crypto, auditEventPreimage(e));
 }
 
 export function appendAuditEvent(
+  crypto: CryptoShape,
   organizationId: OrganizationId,
   previous: Pick<AuditEvent, "seq" | "hash"> | null,
   input: AuditEventInput,
@@ -72,40 +86,47 @@ export function appendAuditEvent(
     seq: previous ? previous.seq + 1 : 1,
     prevHash: previous ? previous.hash : GENESIS_HASH,
   };
-  return { ...unhashed, hash: eventHash(unhashed) };
+  return { ...unhashed, hash: eventHash(crypto, unhashed) };
 }
 
 /** Index of the first event that breaks the chain, or -1 when the whole log verifies. */
-export function findChainBreak(events: readonly AuditEvent[]): number {
+export function findChainBreak(crypto: CryptoShape, events: readonly AuditEvent[]): number {
   let prev: AuditEvent | null = null;
   for (const [i, e] of events.entries()) {
     const { hash, ...rest } = e;
     const expectedSeq = prev ? prev.seq + 1 : 1;
     const expectedPrev = prev ? prev.hash : GENESIS_HASH;
-    if (e.seq !== expectedSeq || e.prevHash !== expectedPrev || eventHash(rest) !== hash) return i;
+    if (e.seq !== expectedSeq || e.prevHash !== expectedPrev) return i;
+    try {
+      if (eventHash(crypto, rest) !== hash) return i;
+    } catch {
+      return i;
+    }
     prev = e;
   }
   return -1;
 }
 
 /** Signed by the organization and kept by the patient's device as evidence (ADR-0002 §5). */
-export interface AuditCheckpoint {
-  type: "audit-checkpoint";
-  organizationId: OrganizationId;
-  seq: number;
-  head: string;
-  at: string;
-}
+export const AuditCheckpoint = Schema.Struct({
+  type: Schema.Literal("audit-checkpoint"),
+  organizationId: OrganizationId,
+  seq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  head: Digest,
+  at: IsoDateTime,
+});
+export type AuditCheckpoint = typeof AuditCheckpoint.Type;
 
 /** Does `events` agree with a checkpoint the patient kept, signed by the organization? */
 export function matchesCheckpoint(
+  crypto: CryptoShape,
   events: readonly AuditEvent[],
   checkpoint: Signed<AuditCheckpoint>,
   organizationKey: PublicKey,
 ): boolean {
   const cp = checkpoint.body;
-  if (!isSignedBy(checkpoint, organizationKey)) return false;
-  if (events.some((e) => e.organizationId !== cp.organizationId) || findChainBreak(events) !== -1) return false;
+  if (!isSignedBy(crypto, checkpoint, organizationKey)) return false;
+  if (events.some((e) => e.organizationId !== cp.organizationId) || findChainBreak(crypto, events) !== -1) return false;
   if (cp.seq === 0) return cp.head === GENESIS_HASH;
   return events.find((x) => x.seq === cp.seq)?.hash === cp.head;
 }

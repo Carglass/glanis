@@ -1,4 +1,4 @@
-import { generateKeyPair } from "@glanis/domain";
+import { ClinicianId, type CryptoShape, OrganizationId } from "@glanis/domain";
 import type { Database } from "./db/database";
 import { createClinician, createHostedOrganization, listOrganizations } from "./repos/organizations";
 import { hashSecret } from "./tokens";
@@ -24,15 +24,19 @@ export const DEV_ORGANIZATIONS = [
   },
 ] as const;
 
-export async function seedDevelopmentData(db: Database): Promise<boolean> {
+export async function seedDevelopmentData(db: Database, crypto: CryptoShape): Promise<boolean> {
   if ((await listOrganizations(db)).length > 0) return false;
   await db.transaction(async (tx) => {
     for (const org of DEV_ORGANIZATIONS) {
-      await createHostedOrganization(tx, { id: org.id, name: org.name, keys: generateKeyPair() });
+      await createHostedOrganization(tx, {
+        id: OrganizationId.make(org.id),
+        name: org.name,
+        keys: crypto.generateSigningKeyPair(),
+      });
       for (const c of org.clinicians) {
         await createClinician(tx, {
-          id: c.id,
-          organizationId: org.id,
+          id: ClinicianId.make(c.id),
+          organizationId: OrganizationId.make(org.id),
           displayName: c.displayName,
           role: c.role,
           tokenHash: hashSecret(c.token),

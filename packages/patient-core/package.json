@@ -12,8 +12,7 @@
   "dependencies": {
     "@glanis/api-contract": "workspace:*",
     "@glanis/domain": "workspace:*",
-    "@noble/ciphers": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
+    "effect": "4.2.0",
     "zod": "^4.6.7"
   }
 }

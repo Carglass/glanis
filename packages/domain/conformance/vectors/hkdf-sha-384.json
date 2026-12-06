@@ -1,0 +1,34 @@
+[
+  {
+    "name": "salted, with info",
+    "ikm": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "salt": "000102030405060708090a0b0c",
+    "info": "f0f1f2f3f4f5f6f7f8f9",
+    "length": 42,
+    "okm": "9b5097a86038b805309076a44b3a9f38063e25b516dcbf369f394cfab43685f748b6457763e4f0204fc5"
+  },
+  {
+    "name": "empty salt and info",
+    "ikm": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "salt": "",
+    "info": "",
+    "length": 48,
+    "okm": "c8c96e710f89b0d7990bca68bcdec8cf854062e54c73a7abc743fade9b242daacc1cea5670415b52849c97c4e787c1f2"
+  },
+  {
+    "name": "device SQLCipher key label (ADR-0010 §2)",
+    "ikm": "1111111111111111111111111111111111111111111111111111111111111111",
+    "salt": "",
+    "info": "676c616e69732f6465766963652f76312f73716c636970686572",
+    "length": 32,
+    "okm": "88d85f31ece0ae079807f3a0a80cf7d11721e3040353b5a68df721d8f14e87dc"
+  },
+  {
+    "name": "device key-vault key label (ADR-0010 §2)",
+    "ikm": "1111111111111111111111111111111111111111111111111111111111111111",
+    "salt": "",
+    "info": "676c616e69732f6465766963652f76312f6b65797661756c74",
+    "length": 32,
+    "okm": "9edfd691b87da1b8151b0c1f17db8ca4bb85a2bfb8a79bcb9edbead45ceeb664"
+  }
+]

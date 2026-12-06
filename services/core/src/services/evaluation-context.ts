@@ -1,4 +1,4 @@
-import type { DeliveryBundle, EvaluationContext, RecordVersion } from "@glanis/domain";
+import type { CryptoShape, DeliveryBundle, EvaluationContext, RecordVersion } from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { listGrants, type StoredGrant } from "../repos/consent";
 import { organizationKeys } from "../repos/organizations";
@@ -11,6 +11,7 @@ import { listAttachments } from "../repos/received";
  * revocation and replacement on file, and the assertions carried by the bundles.
  */
 export async function nodeEvaluationContext(
+  crypto: CryptoShape,
   q: Queryable,
   organizationId: string,
   subject: string,
@@ -26,6 +27,7 @@ export async function nodeEvaluationContext(
   if (!link) throw new Error("patient is not linked");
   const knownVersions: RecordVersion[] = bundles.map((b) => b.version);
   const ctx: EvaluationContext = {
+    crypto,
     now,
     organizationKeys: keys,
     granteeLink: link.linkStatement,
