@@ -1,12 +1,31 @@
-import type { Conflict, Invalid, NotFound } from "@glanis/api-contract";
-import { Crypto, isValidPublicKey, type LinkStatement, newId, PublicKey, Subject } from "@glanis/domain";
+import type { Conflict, Forbidden, Invalid, LinkResult, NotFound, RelinkTicket } from "@glanis/api-contract";
+import {
+  Crypto,
+  type DeviceRevocation,
+  isSignedBy,
+  isValidPublicKey,
+  type LinkStatement,
+  newId,
+  OrganizationId,
+  type PatientKeyRotation,
+  PublicKey,
+  type Signed,
+  Subject,
+  signingInput,
+  verifyPatientKeyRotation,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, invalid, invalidLinkCode, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
-import { getHostedOrganization } from "../repos/organizations";
+import {
+  getHostedOrganization,
+  getOrganizationPublic,
+  listOrganizationKeyRotations,
+  listOrganizationKeys,
+} from "../repos/organizations";
 import {
   getLink,
   getPatient,
@@ -17,13 +36,18 @@ import {
   lookupLinkCodeOrg,
   markLinkCodeUsed,
   type Patient,
+  type PatientLink,
   patientKeyInUse,
+  revokeDeviceToken,
+  rotateLink,
 } from "../repos/patients";
 import { hashSecret, randomLinkCode, randomToken } from "../tokens";
-import { type ClinicianPrincipal, NodeIdentity, nowIso, nowMillis, orgTransaction } from "./context";
+import { type ClinicianPrincipal, NodeIdentity, nowIso, nowMillis, orgRead, orgTransaction } from "./context";
 import { signAsOrganization } from "./org-keys";
 
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
+/** How far ahead of the node's clock a patient-signed `issuedAt` may be. */
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 const clinicianActor = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 
@@ -72,6 +96,8 @@ export const issueLinkCode = (
         organizationId: clinician.organizationId,
         subject: patient.subject,
         expiresAt,
+        purpose: "link",
+        linkGeneration: null,
       });
       yield* appendAudit(clinician.organizationId, {
         type: "link-code-issued",
@@ -89,17 +115,7 @@ export const linkDevice = (input: {
   readonly code: string;
   readonly patientKey: string;
 }): Effect.Effect<
-  {
-    organization: {
-      id: ReturnType<typeof PublicKey.make> extends never ? never : import("@glanis/domain").OrganizationId;
-      name: string;
-      publicKey: PublicKey;
-    };
-    nodeId: import("@glanis/domain").NodeId;
-    subject: Subject;
-    linkStatement: import("@glanis/domain").Signed<LinkStatement>;
-    deviceToken: string;
-  },
+  LinkResult,
   Invalid | NotFound | Conflict | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
 > =>
@@ -124,8 +140,8 @@ export const linkDevice = (input: {
       Effect.gen(function* () {
         const code = yield* lockLinkCode(codeRef.organizationId, codeHash);
         const nowMs = yield* nowMillis;
-        // One error for unknown, used and expired codes: no oracle for guessing.
-        if (!code || code.used_at || new Date(code.expires_at).getTime() <= nowMs) {
+        // One error for unknown, used, expired and re-link codes: no oracle for guessing.
+        if (code?.purpose !== "link" || code.used_at || new Date(code.expires_at).getTime() <= nowMs) {
           return yield* invalidLinkCode();
         }
         const organizationId = code.organization_id;
@@ -165,9 +181,308 @@ export const linkDevice = (input: {
           organization: { id: org.id, name: org.name, publicKey: org.publicKey },
           nodeId,
           subject,
+          linkGeneration: 1,
           linkStatement,
           deviceToken,
         };
       }),
     );
+  });
+
+// ── Device loss: re-link, key rotation and remote kill (ADR-0010 §4) ────
+
+/**
+ * A re-link code, issued after in-person proofing for a patient who is already linked (ADR-0010 §4).
+ * Bound to the subject's current link generation, single-use, stored hashed, valid for 15 minutes.
+ */
+export const issueRelinkCode = (
+  clinician: ClinicianPrincipal,
+  subject: string,
+): Effect.Effect<{ code: string; expiresAt: string }, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
+  orgTransaction(
+    clinician.organizationId,
+    Effect.gen(function* () {
+      const crypto = yield* Crypto;
+      const patient = yield* getPatient(clinician.organizationId, subject);
+      if (!patient) return yield* notFound("Patient");
+      const link = yield* getLink(clinician.organizationId, patient.subject, { lock: "share" });
+      if (!link) return yield* conflict("Patient is not linked yet: issue a link code");
+      const code = randomLinkCode(crypto);
+      const nowMs = yield* nowMillis;
+      const at = new Date(nowMs).toISOString();
+      const expiresAt = new Date(nowMs + LINK_CODE_TTL_MS).toISOString();
+      yield* insertLinkCode({
+        codeHash: hashSecret(crypto, code),
+        organizationId: clinician.organizationId,
+        subject: patient.subject,
+        expiresAt,
+        purpose: "relink",
+        linkGeneration: link.linkGeneration,
+      });
+      yield* appendAudit(clinician.organizationId, {
+        type: "relink-code-issued",
+        at,
+        actor: clinicianActor(clinician),
+        subject: patient.subject,
+        details: { expiresAt, linkGeneration: link.linkGeneration },
+      });
+      return { code, expiresAt };
+    }),
+  );
+
+/** A usable re-link code for the subject's current link, or the one error for every other case. */
+const usableRelinkCode = (
+  organizationId: string,
+  codeHash: string,
+  link: PatientLink | undefined,
+  lock: boolean,
+): Effect.Effect<import("../repos/patients").LinkCodeRow, NotFound | SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const code = yield* lockLinkCode(organizationId, codeHash, lock);
+    const nowMs = yield* nowMillis;
+    // One error for unknown, used, expired, stale and first-link codes: no oracle for guessing.
+    if (
+      code?.purpose !== "relink" ||
+      code.used_at ||
+      new Date(code.expires_at).getTime() <= nowMs ||
+      !link ||
+      link.subject !== code.subject ||
+      code.link_generation !== link.linkGeneration
+    ) {
+      return yield* invalidLinkCode();
+    }
+    return code;
+  });
+
+/**
+ * Tells the device what a re-link code is bound to, so it can sign its key rotation (ADR-0010 §4).
+ * Does not consume the code: the rotation does, after checking these values again.
+ */
+export const redeemRelinkCode = (
+  rawCode: string,
+): Effect.Effect<RelinkTicket, NotFound | SqlError, SqlClient.SqlClient | Crypto | NodeIdentity> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const { nodeId } = yield* NodeIdentity;
+    const codeHash = hashSecret(crypto, rawCode.trim().toUpperCase());
+    const codeRef = yield* lookupLinkCodeOrg(codeHash);
+    if (!codeRef) return yield* invalidLinkCode();
+    return yield* orgRead(
+      codeRef.organizationId,
+      Effect.gen(function* () {
+        const link = yield* getLink(codeRef.organizationId, codeRef.subject);
+        const code = yield* usableRelinkCode(codeRef.organizationId, codeHash, link, false);
+        const org = yield* getHostedOrganization(code.organization_id);
+        const current = link as PatientLink;
+        return {
+          organization: { id: org.id, name: org.name, publicKey: org.publicKey },
+          nodeId,
+          subject: current.subject,
+          linkGeneration: current.linkGeneration,
+          oldKeyId: current.patientKeyId,
+          expiresAt: new Date(code.expires_at).toISOString(),
+        };
+      }),
+    );
+  });
+
+/**
+ * Applies a patient key rotation in one transaction with its audit event (ADR-0010 §4). Holding the
+ * audit head, then the subject's link row `FOR UPDATE`, it consumes the re-link code, checks that
+ * `linkGeneration` and `oldKeyId` still name the current link, retires K_O (nothing it signs is
+ * accepted from then on), revokes every device credential, signs a new link statement for K'_O at
+ * the next generation, and issues a new device token.
+ */
+export const relinkDevice = (input: {
+  readonly code: string;
+  readonly rotation: Signed<PatientKeyRotation>;
+}): Effect.Effect<
+  LinkResult,
+  Invalid | NotFound | Conflict | SqlError | OrgSignerError,
+  SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
+> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const { nodeId } = yield* NodeIdentity;
+    const r = input.rotation.body;
+    if (!isValidPublicKey(r.newPublicKey)) return yield* invalid("The new key is not a valid ML-DSA-87 public key");
+    // Proof of possession of K'_O, verified before any lock is taken (ADR-0009 §9).
+    if (!verifyPatientKeyRotation(crypto, input.rotation)) {
+      return yield* invalid("The key rotation is not signed by its new key");
+    }
+    const newKeyId = crypto.keyIdOf(r.newPublicKey);
+    const codeHash = hashSecret(crypto, input.code.trim().toUpperCase());
+    const codeRef = yield* lookupLinkCodeOrg(codeHash);
+    if (!codeRef) return yield* invalidLinkCode();
+
+    return yield* orgTransaction(
+      codeRef.organizationId,
+      Effect.gen(function* () {
+        const link = yield* getLink(codeRef.organizationId, codeRef.subject, { lock: "update" });
+        yield* usableRelinkCode(codeRef.organizationId, codeHash, link, true);
+        const current = link as PatientLink;
+        const nowMs = yield* nowMillis;
+        const at = new Date(nowMs).toISOString();
+        if (r.organizationId !== current.organizationId || r.subject !== current.subject) {
+          return yield* invalid("The key rotation is for another link");
+        }
+        // Two recoveries cannot race: the second one names a generation or key that is gone.
+        if (r.linkGeneration !== current.linkGeneration || r.oldKeyId !== current.patientKeyId) {
+          return yield* conflict("The link changed since this re-link code was redeemed");
+        }
+        if (Date.parse(r.issuedAt) > nowMs + MAX_CLOCK_SKEW_MS) {
+          return yield* invalid("The key rotation is dated in the future");
+        }
+        // Any other signature must be the optional historical one by the old key: evidence only.
+        const extra = input.rotation.signatures.filter((s) => s.keyId !== newKeyId);
+        if (extra.some((s) => s.keyId !== current.patientKeyId)) {
+          return yield* invalid("The key rotation carries a signature by an unknown key");
+        }
+        const oldKeySigned = extra.length > 0 && isSignedBy(crypto, input.rotation, current.patientKey);
+        if (extra.length > 0 && !oldKeySigned) return yield* invalid("The old key's signature does not verify");
+        if (yield* patientKeyInUse(newKeyId)) return yield* conflict("Patient keys are never reused across links");
+
+        const org = yield* getHostedOrganization(current.organizationId);
+        const newKey = PublicKey.make(r.newPublicKey);
+        const linkStatement = yield* signAsOrganization<LinkStatement>(current.organizationId, {
+          type: "link-statement",
+          organizationId: current.organizationId,
+          subject: current.subject,
+          patientKey: newKey,
+          issuedAt: at,
+        });
+        const deviceToken = randomToken(crypto);
+        yield* rotateLink({
+          current,
+          linkedAt: at,
+          retiredAt: at,
+          rotationSignedBytes: signingInput(r),
+          rotationSignatures: input.rotation.signatures,
+          patientKey: newKey,
+          patientKeyId: newKeyId,
+          linkStatement,
+          deviceTokenHash: hashSecret(crypto, deviceToken),
+        });
+        yield* markLinkCodeUsed(current.organizationId, codeHash, at);
+        yield* appendAudit(current.organizationId, {
+          type: "patient-key-rotated",
+          at,
+          actor: { kind: "patient", id: current.subject },
+          subject: current.subject,
+          details: {
+            oldKeyId: current.patientKeyId,
+            newKeyId,
+            linkGeneration: current.linkGeneration + 1,
+            oldKeySigned,
+          },
+        });
+        return {
+          organization: { id: org.id, name: org.name, publicKey: org.publicKey },
+          nodeId,
+          subject: current.subject,
+          linkGeneration: current.linkGeneration + 1,
+          linkStatement,
+          deviceToken,
+        };
+      }),
+    );
+  });
+
+/** Revokes the device credential of a link, under the organization lock. Idempotent. */
+const revokeLinkDevice = (
+  organizationId: OrganizationId,
+  subject: string,
+  actor: { kind: "clinician" | "patient"; id: string },
+  check: (link: PatientLink) => Effect.Effect<void, Invalid | Conflict>,
+): Effect.Effect<
+  { revokedAt: string; linkGeneration: number },
+  NotFound | Invalid | Conflict | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  orgTransaction(
+    organizationId,
+    Effect.gen(function* () {
+      const link = yield* getLink(organizationId, subject, { lock: "update" });
+      if (!link) return yield* notFound("Linked patient");
+      yield* check(link);
+      if (link.deviceRevokedAt !== null)
+        return { revokedAt: link.deviceRevokedAt, linkGeneration: link.linkGeneration };
+      const at = yield* nowIso;
+      yield* revokeDeviceToken(organizationId, subject, at);
+      yield* appendAudit(organizationId, {
+        type: "device-revoked",
+        at,
+        actor,
+        subject: link.subject,
+        details: { linkGeneration: link.linkGeneration },
+      });
+      return { revokedAt: at, linkGeneration: link.linkGeneration };
+    }),
+  );
+
+/** Remote kill by a clinician, at the patient's request after proofing (ADR-0010 §4). */
+export const revokeDeviceForPatient = (
+  clinician: ClinicianPrincipal,
+  subject: string,
+): Effect.Effect<
+  { revokedAt: string; linkGeneration: number },
+  NotFound | Invalid | Conflict | SqlError,
+  SqlClient.SqlClient | Crypto
+> => revokeLinkDevice(clinician.organizationId, subject, clinicianActor(clinician), () => Effect.void);
+
+/**
+ * Remote kill by the patient (ADR-0010 §4), signed with the link's current key, typically restored
+ * from a backup on a new device. It only removes authority, and it names its link generation, so a
+ * replayed one never reaches a later device.
+ */
+export const revokeDeviceBySignature = (
+  revocation: Signed<DeviceRevocation>,
+): Effect.Effect<
+  { revokedAt: string; linkGeneration: number },
+  NotFound | Invalid | Conflict | Forbidden | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const r = revocation.body;
+    const org = yield* getOrganizationPublic(r.organizationId);
+    if (!org?.hosted) return yield* notFound("Linked patient");
+    // Verified against a snapshot before the lock (ADR-0009 §9); the lock re-checks the key.
+    const snapshot = yield* orgRead(r.organizationId, getLink(r.organizationId, r.subject));
+    if (!snapshot) return yield* notFound("Linked patient");
+    if (!isSignedBy(crypto, revocation, snapshot.patientKey)) {
+      return yield* invalid("The device revocation is not signed by the link's current key");
+    }
+    if (Date.parse(r.issuedAt) > (yield* nowMillis) + MAX_CLOCK_SKEW_MS) {
+      return yield* invalid("The device revocation is dated in the future");
+    }
+    return yield* revokeLinkDevice(r.organizationId, r.subject, { kind: "patient", id: r.subject }, (link) =>
+      link.patientKeyId !== snapshot.patientKeyId || link.linkGeneration !== r.linkGeneration
+        ? Effect.fail(conflict("The device revocation is for an earlier link"))
+        : Effect.void,
+    );
+  });
+
+/** An organization's public keys and rotation statements (ADR-0010 §1). */
+export const organizationKeys = (
+  organizationId: string,
+): Effect.Effect<import("@glanis/api-contract").OrganizationKeys, NotFound | SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const org = yield* getOrganizationPublic(organizationId);
+    if (!org?.hosted) return yield* notFound("Organization");
+    const id = OrganizationId.make(organizationId);
+    const keys = (yield* listOrganizationKeys).filter((k) => k.organizationId === id);
+    const rotations = yield* orgRead(id, listOrganizationKeyRotations(id));
+    return {
+      organizationId: id,
+      keys: keys.map((k) => ({
+        keyId: k.keyId,
+        publicKey: k.publicKey,
+        status: k.status,
+        validFrom: k.validFrom,
+        retiredAt: k.retiredAt,
+        revokedAt: k.revokedAt,
+      })),
+      rotations: rotations.map((x) => x.statement),
+    };
   });

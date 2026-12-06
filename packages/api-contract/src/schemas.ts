@@ -6,15 +6,20 @@ import {
   ClinicianId,
   ClinicianLabel,
   DeliveryBundle,
+  DeviceRevocation,
   DiscoveryManifest,
   Grant,
   GrantId,
   Identifier,
   IsoDate,
   IsoDateTime,
+  KeyId,
   LinkStatement,
   NodeId,
   OrganizationId,
+  OrgKeyRotation,
+  OrgKeyStatus,
+  PatientKeyRotation,
   PublicKey,
   Purpose,
   RecordContent,
@@ -41,6 +46,9 @@ export const SignedRevocation = Signed(Revocation);
 export const SignedRequestDecline = Signed(RequestDecline);
 export const SignedDiscoveryManifest = Signed(DiscoveryManifest);
 export const SignedAuditCheckpoint = Signed(AuditCheckpoint);
+export const SignedOrgKeyRotation = Signed(OrgKeyRotation);
+export const SignedPatientKeyRotation = Signed(PatientKeyRotation);
+export const SignedDeviceRevocation = Signed(DeviceRevocation);
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
@@ -62,6 +70,8 @@ export const Patient = Schema.Struct({
   displayName: Schema.String,
   birthDate: IsoDate,
   linked: Schema.Boolean,
+  /** Set while the linked device's credential is revoked (a remote kill), until a re-link. */
+  deviceRevokedAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
 });
 export type Patient = typeof Patient.Type;
@@ -157,13 +167,60 @@ export const LinkInput = Schema.Struct({
   patientKey: PublicKey,
 });
 
+const LinkGeneration = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
 export const LinkResult = Schema.Struct({
   organization: OrganizationSummary,
   nodeId: NodeId,
   subject: Subject,
+  linkGeneration: LinkGeneration,
   linkStatement: SignedLinkStatement,
   deviceToken: Schema.String,
 });
+export type LinkResult = typeof LinkResult.Type;
+
+/** One organization signing key in the public directory (ADR-0010 §1). */
+export const OrganizationKey = Schema.Struct({
+  keyId: KeyId,
+  publicKey: PublicKey,
+  status: OrgKeyStatus,
+  validFrom: IsoDateTime,
+  retiredAt: Schema.NullOr(IsoDateTime),
+  revokedAt: Schema.NullOr(IsoDateTime),
+});
+
+/** An organization's keys and the dual-signed rotation statements that chain them (ADR-0010 §1). */
+export const OrganizationKeys = Schema.Struct({
+  organizationId: OrganizationId,
+  keys: Schema.Array(OrganizationKey),
+  rotations: Schema.Array(SignedOrgKeyRotation),
+});
+export type OrganizationKeys = typeof OrganizationKeys.Type;
+
+const OneTimeCode = Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(64));
+
+export const RelinkRedeemInput = Schema.Struct({ code: OneTimeCode });
+
+/**
+ * What a re-link code is bound to (ADR-0010 §4): the device needs `linkGeneration` and `oldKeyId` to
+ * sign its key rotation. Redeeming does not consume the code; the rotation does.
+ */
+export const RelinkTicket = Schema.Struct({
+  organization: OrganizationSummary,
+  nodeId: NodeId,
+  subject: Subject,
+  linkGeneration: LinkGeneration,
+  oldKeyId: KeyId,
+  expiresAt: IsoDateTime,
+});
+export type RelinkTicket = typeof RelinkTicket.Type;
+
+export const RelinkInput = Schema.Struct({ code: OneTimeCode, rotation: SignedPatientKeyRotation });
+
+export const DeviceRevocationInput = Schema.Struct({ revocation: SignedDeviceRevocation });
+
+/** A remote kill: every device credential of this link generation is revoked (ADR-0010 §4). */
+export const DeviceRevoked = Schema.Struct({ revokedAt: IsoDateTime, linkGeneration: LinkGeneration });
 
 export const ConsentAck = Schema.Struct({
   objectType: Schema.Literals(["grant", "revocation", "decline", "manifest"]),

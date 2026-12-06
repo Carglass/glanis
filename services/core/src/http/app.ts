@@ -225,6 +225,10 @@ const handlers = (options: AppOptions) =>
             ? toHandler(Effect.map(devClinicians, (clinicians) => ({ clinicians })))
             : Effect.fail(new NotFound({ code: "not_found", message: "No such route" })),
         link: ({ payload }) => toHandler(linking.linkDevice(payload)),
+        organizationKeys: ({ params }) => toHandler(linking.organizationKeys(params.organizationId)),
+        redeemRelink: ({ payload }) => toHandler(linking.redeemRelinkCode(payload.code)),
+        relink: ({ payload }) => toHandler(linking.relinkDevice(payload)),
+        revokeDevice: ({ payload }) => toHandler(linking.revokeDeviceBySignature(payload.revocation)),
       }),
     ),
     HttpApiBuilder.group(GlanisApi, "clinician", (h) =>
@@ -248,6 +252,8 @@ const handlers = (options: AppOptions) =>
           ),
         registerPatient: ({ payload }) => asClinician((p) => toHandler(linking.registerPatient(p, payload))),
         issueLinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueLinkCode(p, params.subject))),
+        issueRelinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueRelinkCode(p, params.subject))),
+        revokeDevice: ({ params }) => asClinician((p) => toHandler(linking.revokeDeviceForPatient(p, params.subject))),
         createDraft: ({ params, payload }) =>
           asClinician((p) => toHandler(clinical.createDraft(p, params.subject, payload))),
         updateDraft: ({ params, payload }) =>

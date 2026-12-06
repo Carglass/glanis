@@ -16,7 +16,6 @@ import {
   type VersionId,
   verifyOrgKeyRotation,
 } from "@glanis/domain";
-import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -37,6 +36,7 @@ import {
   createRoleSchema,
   ensureTestRoles,
   ManualEffectClock,
+  openMemoryWallet,
   roleUrl,
   runAdminPostgresSql,
   startTestNode,
@@ -98,7 +98,7 @@ async function signOffNewRecord(t: TestNode) {
 async function setupSharedFlow(t: TestNode) {
   const harbor = t.clinician("dev-okafor");
   const northside = t.clinician("dev-brandt");
-  const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: t.fetch });
+  const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
   const a = await harbor.clinician.registerPatient({
     payload: { displayName: "Elena Vance", birthDate: "1982-09-14" },
   });
@@ -695,7 +695,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
             kind: "device",
             organizationId: OrganizationId.make("org-northside"),
             subject: b.subject,
-            patientKey: northsideConn.keys.publicKey,
+            patientKey: northsideConn.publicKey,
           },
           grantId,
           [bundle],
@@ -799,7 +799,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
       const fetchFn: typeof globalThis.fetch = (input, init) => node.fetch(new Request(input, init));
       const harbor = createClient({ baseUrl: url, token: "dev-okafor", fetch: fetchFn });
       const northside = createClient({ baseUrl: url, token: "dev-brandt", fetch: fetchFn });
-      const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => clock.now(), fetch: fetchFn });
+      const wallet = await openMemoryWallet({ now: () => clock.now(), fetch: fetchFn });
 
       // Full end-to-end flow running strictly under the non-superuser, NOBYPASSRLS app role!
       const a = await harbor.clinician.registerPatient({

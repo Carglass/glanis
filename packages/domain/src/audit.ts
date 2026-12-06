@@ -27,6 +27,9 @@ export const AUDIT_EVENT_TYPES = [
   "feed-pulled",
   "org-key-rotated",
   "org-key-revoked",
+  "relink-code-issued",
+  "patient-key-rotated",
+  "device-revoked",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;

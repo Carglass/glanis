@@ -1,5 +1,6 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
 import { createClient } from "@glanis/api-contract";
+import { makeMemoryWalletBackend, PatientWallet, type WalletOptions } from "@glanis/patient-core";
 import type * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -153,7 +154,7 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z", override
     schema,
     url,
     fetch,
-    client: (token?: string) => createClient({ baseUrl: url, token, fetch }),
+    client: (token?: string | null) => createClient({ baseUrl: url, token: token ?? undefined, fetch }),
     clinician: (token: string) => createClient({ baseUrl: url, token, fetch }),
     async close() {
       await node.close();
@@ -163,3 +164,19 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z", override
 }
 
 export type TestNode = Awaited<ReturnType<typeof startTestNode>>;
+
+/** A wallet on fresh in-memory services, for tests. */
+export async function openMemoryWallet(options: WalletOptions = {}): Promise<PatientWallet> {
+  return PatientWallet.open(makeMemoryWalletBackend({ crypto: options.crypto }), options);
+}
+
+/**
+ * The seed of a wallet's active key for an organization. Tests use it to forge objects the wallet
+ * itself would refuse to sign; the app never takes a seed out of its vault.
+ */
+export async function walletSeed(wallet: PatientWallet, organizationId: string): Promise<string> {
+  const seeds = await Effect.runPromise(wallet.internals.services.vault.exportSeeds);
+  const seed = seeds.find((s) => s.organizationId === organizationId && s.status === "active");
+  if (!seed) throw new Error(`No active wallet key for ${organizationId}`);
+  return seed.seed;
+}

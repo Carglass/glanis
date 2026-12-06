@@ -1,0 +1,233 @@
+import {
+  AES_256_GCM,
+  base64urlDecode,
+  base64urlEncode,
+  type CryptoShape,
+  type KeyId,
+  ML_DSA_87,
+  type OrganizationId,
+  type PublicKey,
+  type SigningSeed,
+  utf8Encode,
+} from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import {
+  type ExportedSeed,
+  KeyVaultError,
+  type KeyVaultShape,
+  RETIRED_KEY_TYPES,
+  type RecoveryMaterial,
+  type VaultKeyInfo,
+  type VaultKeyStatus,
+} from "./services";
+
+/** A seed sealed with AES-256-GCM under the vault key, with `organizationId ‖ keyId` as AAD. */
+export interface SealedVaultKey {
+  readonly organizationId: string;
+  readonly keyId: string;
+  readonly publicKey: string;
+  readonly status: VaultKeyStatus;
+  readonly nonce: Uint8Array;
+  readonly sealed: Uint8Array;
+  readonly createdAt: string;
+}
+
+export interface SealedRecovery {
+  readonly publicKey: Uint8Array;
+  readonly salt: Uint8Array;
+  readonly nonce: Uint8Array;
+  readonly sealedPsk: Uint8Array;
+  readonly createdAt: string;
+}
+
+/** Where sealed vault entries are kept: the SQLCipher database on a device, memory in tests. */
+export interface VaultStore {
+  listKeys(): Promise<SealedVaultKey[]>;
+  /** Writes `keys` and removes `remove`, atomically. */
+  putKeys(
+    keys: readonly SealedVaultKey[],
+    remove?: readonly { organizationId: string; keyId: string }[],
+  ): Promise<void>;
+  getRecovery(): Promise<SealedRecovery | null>;
+  putRecovery(recovery: SealedRecovery): Promise<void>;
+}
+
+export function memoryVaultStore(): VaultStore & { readonly entries: Map<string, SealedVaultKey> } {
+  const entries = new Map<string, SealedVaultKey>();
+  let recovery: SealedRecovery | null = null;
+  return {
+    entries,
+    listKeys: async () => [...entries.values()],
+    putKeys: async (keys, remove = []) => {
+      for (const k of remove) entries.delete(`${k.organizationId}\u0000${k.keyId}`);
+      for (const k of keys) entries.set(`${k.organizationId}\u0000${k.keyId}`, k);
+    },
+    getRecovery: async () => recovery,
+    putRecovery: async (r) => {
+      recovery = r;
+    },
+  };
+}
+
+const RECOVERY_PSK_AAD = utf8Encode("glanis/vault/v1/recovery-psk");
+
+const fail = (reason: KeyVaultError["reason"], message: string) => new KeyVaultError({ reason, message });
+
+/**
+ * The `KeyVault` over a `VaultStore` and the vault key derived from the device master key
+ * (ADR-0010 §2). Seeds are decrypted only for the operation that needs them; zeroization in
+ * JavaScript is best effort.
+ */
+export function makeKeyVault(
+  store: VaultStore,
+  vaultKey: Uint8Array,
+  crypto: CryptoShape,
+  now: () => Date = () => new Date(),
+): KeyVaultShape {
+  if (vaultKey.length !== AES_256_GCM.keyLength) throw new Error("The vault key is 32 bytes");
+  const key = vaultKey.slice();
+  const aad = (organizationId: string, keyId: string) => utf8Encode(organizationId + keyId);
+  const io = <A>(what: string, f: () => Promise<A>) =>
+    Effect.tryPromise({ try: f, catch: (e) => fail("storage", `${what}: ${e instanceof Error ? e.message : e}`) });
+
+  const seal = (organizationId: string, seed: Uint8Array, status: VaultKeyStatus): SealedVaultKey => {
+    const publicKey = crypto.publicKeyFromSeed(seed);
+    const keyId = crypto.keyIdOf(publicKey);
+    const nonce = crypto.randomBytes(AES_256_GCM.nonceLength);
+    return {
+      organizationId,
+      keyId,
+      publicKey,
+      status,
+      nonce,
+      sealed: crypto.aeadEncrypt(key, nonce, seed, aad(organizationId, keyId)),
+      createdAt: now().toISOString(),
+    };
+  };
+  const open = (k: SealedVaultKey): Uint8Array => {
+    try {
+      const seed = crypto.aeadDecrypt(key, k.nonce, k.sealed, aad(k.organizationId, k.keyId));
+      if (seed.length !== ML_DSA_87.seedLength) throw new Error("wrong seed length");
+      return seed;
+    } catch {
+      throw fail("corrupt", `Vault key ${k.keyId} of ${k.organizationId} does not open under this vault key`);
+    }
+  };
+  const info = (k: SealedVaultKey): VaultKeyInfo => ({
+    organizationId: k.organizationId as OrganizationId,
+    keyId: k.keyId as KeyId,
+    publicKey: k.publicKey as PublicKey,
+    status: k.status,
+    createdAt: k.createdAt,
+  });
+  const find = (organizationId: string, keyId: string) =>
+    io("vault read", () => store.listKeys()).pipe(
+      Effect.flatMap((all) => {
+        const k = all.find((x) => x.organizationId === organizationId && x.keyId === keyId);
+        return k ? Effect.succeed(k) : Effect.fail(fail("unknown-key", `No vault key ${keyId} for ${organizationId}`));
+      }),
+    );
+
+  return {
+    generate: (organizationId, status) =>
+      Effect.gen(function* () {
+        const seed = crypto.randomBytes(ML_DSA_87.seedLength);
+        const sealed = seal(organizationId, seed, status);
+        seed.fill(0);
+        const others =
+          status === "active"
+            ? (yield* io("vault read", () => store.listKeys()))
+                .filter((k) => k.organizationId === organizationId && k.status !== "retired")
+                .map((k) => ({ ...k, status: "retired" as const }))
+            : [];
+        yield* io("vault write", () => store.putKeys([...others, sealed]));
+        return info(sealed);
+      }),
+    bind: (from, keyId, to) =>
+      Effect.gen(function* () {
+        const source = yield* find(from, keyId);
+        const seed = yield* Effect.try({ try: () => open(source), catch: (e) => e as KeyVaultError });
+        const sealed = { ...seal(to, seed, "active"), createdAt: source.createdAt };
+        seed.fill(0);
+        const others = (yield* io("vault read", () => store.listKeys()))
+          .filter((k) => k.organizationId === to && k.status !== "retired")
+          .map((k) => ({ ...k, status: "retired" as const }));
+        yield* io("vault write", () => store.putKeys([...others, sealed], [{ organizationId: from, keyId }]));
+        return info(sealed);
+      }),
+    activate: (organizationId, keyId) =>
+      Effect.gen(function* () {
+        const target = yield* find(organizationId, keyId);
+        const all = yield* io("vault read", () => store.listKeys());
+        const changed = all
+          .filter((k) => k.organizationId === organizationId && k.keyId !== keyId && k.status !== "retired")
+          .map((k) => ({ ...k, status: "retired" as const }));
+        yield* io("vault write", () => store.putKeys([...changed, { ...target, status: "active" }]));
+      }),
+    sign: (organizationId, keyId, body) =>
+      Effect.gen(function* () {
+        const k = yield* find(organizationId, keyId);
+        if (k.status === "retired" && !RETIRED_KEY_TYPES.includes(body.type)) {
+          return yield* fail("not-allowed", `A retired key never signs a ${body.type} (ADR-0010 §4)`);
+        }
+        const seed = yield* Effect.try({ try: () => open(k), catch: (e) => e as KeyVaultError });
+        try {
+          return crypto.sign(body, base64urlEncode(seed) as SigningSeed);
+        } finally {
+          seed.fill(0);
+        }
+      }),
+    keys: io("vault read", () => store.listKeys()).pipe(Effect.map((all) => all.map(info))),
+    setRecovery: (material) =>
+      Effect.gen(function* () {
+        const nonce = crypto.randomBytes(AES_256_GCM.nonceLength);
+        const sealed: SealedRecovery = {
+          publicKey: material.publicKey.slice(),
+          salt: material.salt.slice(),
+          nonce,
+          sealedPsk: crypto.aeadEncrypt(key, nonce, material.psk, RECOVERY_PSK_AAD),
+          createdAt: material.createdAt,
+        };
+        yield* io("vault write", () => store.putRecovery(sealed));
+      }),
+    recovery: Effect.gen(function* () {
+      const r = yield* io("vault read", () => store.getRecovery());
+      if (!r) return null;
+      const psk = yield* Effect.try({
+        try: () => crypto.aeadDecrypt(key, r.nonce, r.sealedPsk, RECOVERY_PSK_AAD),
+        catch: () => fail("corrupt", "The recovery material does not open under this vault key"),
+      });
+      return { publicKey: r.publicKey, salt: r.salt, psk, createdAt: r.createdAt } satisfies RecoveryMaterial;
+    }),
+    exportSeeds: Effect.gen(function* () {
+      const all = yield* io("vault read", () => store.listKeys());
+      return yield* Effect.try({
+        try: () =>
+          all
+            .filter((k) => k.status !== "pending")
+            .map(
+              (k): ExportedSeed => ({
+                organizationId: k.organizationId as OrganizationId,
+                keyId: k.keyId as KeyId,
+                status: k.status,
+                seed: base64urlEncode(open(k)) as SigningSeed,
+              }),
+            ),
+        catch: (e) => e as KeyVaultError,
+      });
+    }),
+    importSeed: (exported) =>
+      Effect.gen(function* () {
+        const seed = yield* Effect.try({
+          try: () => base64urlDecode(exported.seed),
+          catch: () => fail("corrupt", "A restored seed is not base64url"),
+        });
+        if (seed.length !== ML_DSA_87.seedLength) return yield* fail("corrupt", "A restored seed is not 32 bytes");
+        const sealed = seal(exported.organizationId, seed, "retired");
+        seed.fill(0);
+        if (sealed.keyId !== exported.keyId) return yield* fail("corrupt", "A restored seed does not match its key ID");
+        yield* io("vault write", () => store.putKeys([sealed]));
+        return info(sealed);
+      }),
+  };
+}

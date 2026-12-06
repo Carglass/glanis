@@ -22,6 +22,9 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "record-sealed": "A record was sealed (kept only for legal retention)",
   "record-deleted": "A record was deleted",
   "record-unsealed": "A sealed record became visible again",
+  "relink-code-issued": "A clinician issued a re-link code for you",
+  "patient-key-rotated": "A new device took over your link (your previous device can no longer act for you)",
+  "device-revoked": "A device's access was revoked",
 };
 
 export function ActivityScreen() {
