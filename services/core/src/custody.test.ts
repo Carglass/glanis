@@ -527,6 +527,205 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     const rev = await freshPhone.revoke(grantId);
     expect(rev.applied).toBe(true);
   });
+
+  it("keeps recovery proof retryable when the key directory fails during fresh-phone re-link", async () => {
+    const { b, grantId } = await sharedPatient();
+    await t.node.runEffect(rotateOrganizationKey(northsideId));
+    const code = await relinkCode(b.subject);
+
+    let failDirectory = true;
+    const flakyDirFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (failDirectory && url.includes(`/organizations/${northsideId}/keys`)) {
+        return new Response(JSON.stringify({ message: "directory temporarily unavailable" }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return t.fetch(input, init);
+    };
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    const phone = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: flakyDirFetch,
+    });
+    // First attempt commits POST /relinks on Core, then fails fetching the key directory: must NOT
+    // clear `pendingRelinks` or drop the historical O1-signed grant.
+    await expect(phone.relink(t.url, code)).rejects.toThrow();
+    expect(phone.meta.pendingRelinks?.length).toBe(1);
+    expect(phone.connections()).toHaveLength(0);
+
+    // Once the directory endpoint recovers, retrying re-link reconciles the historical grant cleanly.
+    failDirectory = false;
+    const recovered = await phone.relink(t.url, code);
+    expect(recovered.linkGeneration).toBe(2);
+    expect(phone.meta.pendingRelinks ?? []).toHaveLength(0);
+    expect(phone.grants().some((g) => g.grant.body.id === grantId && g.status === "active")).toBe(true);
+    await phone.close();
+  });
+
+  it("ignores unauthenticated revocations served by a relaying candidate replacement endpoint", async () => {
+    const { wallet, b } = await sharedPatient();
+    const code = await relinkCode(b.subject);
+    const relayUrl = "https://relay.test";
+    // Capture a genuine A-signed ticket + re-link response BEFORE the clinic rotates A -> B.
+    const realTicket = await t.client().public.redeemRelink({ payload: { code } });
+    let capturedRelinkResponse: string | null = null;
+    let rotatedKeyId = "";
+    let relayPhase: "capture" | "replay" = "capture";
+    const relayFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const rewritten = url.startsWith(relayUrl) ? `${t.url}${url.slice(relayUrl.length)}` : url;
+      if (url.startsWith(relayUrl) && url.endsWith("/relinks/redeem")) {
+        return new Response(JSON.stringify(realTicket), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.startsWith(relayUrl) && url.endsWith("/relinks")) {
+        if (relayPhase === "capture") {
+          const upstream = await t.fetch(rewritten, init);
+          capturedRelinkResponse = await upstream.text();
+          throw new Error("Relay dropped response");
+        }
+        return new Response(capturedRelinkResponse ?? "{}", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.startsWith(relayUrl) && url.includes(`/organizations/${northsideId}/keys`)) {
+        const upstream = await t.fetch(rewritten, init);
+        const dir = (await upstream.json()) as {
+          organizationId: string;
+          keys: { keyId: string; status: string; revokedAt: string | null }[];
+          rotations: unknown[];
+        };
+        if (relayPhase === "replay" && rotatedKeyId) {
+          // Malicious candidate falsifies status: "revoked" on rotated key B while replaying A's response.
+          for (const k of dir.keys) {
+            if (k.keyId === rotatedKeyId) {
+              k.status = "revoked";
+              k.revokedAt = t.clock.now().toISOString();
+            }
+          }
+        }
+        return new Response(JSON.stringify(dir), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return t.fetch(rewritten, init);
+    };
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    // Hydrate a wallet sharing `wallet`'s state so we can supply `relayFetch`.
+    const snap = wallet.snapshot;
+    for (const [k, v] of Object.entries(snap.connections)) {
+      await Effect.runPromise(backend.repo.commit([{ table: "connections", key: k, value: v }]));
+    }
+    for (const seed of await Effect.runPromise(wallet.internals.services.vault.exportSeeds)) {
+      await Effect.runPromise(backend.vault.importSeed(seed));
+    }
+    const w = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: relayFetch,
+    });
+
+    // Attempt 1: relay forwards to real clinic under key A, captures response, drops it.
+    await expect(w.relink(relayUrl, code)).rejects.toThrow("Relay dropped response");
+    // Clinic legitimately rotates A -> B before the patient retries.
+    const rotated = await t.node.runEffect(rotateOrganizationKey(northsideId));
+    rotatedKeyId = rotated.newKey.keyId;
+
+    // Attempt 2: relay replays A-signed response + falsely marks B revoked in directory.
+    relayPhase = "replay";
+    const adopted = await w.relink(relayUrl, code);
+    expect(adopted.linkGeneration).toBe(2);
+    // Unauthenticated revocation of B from the candidate directory MUST NOT be persisted.
+    expect(adopted.revokedOrgKeys ?? []).not.toContain(rotatedKeyId);
+    expect(w.organizationKeys(northsideId).find((k) => k.keyId === rotatedKeyId)?.status).not.toBe("revoked");
+    await w.close();
+  });
+
+  it("retains pendingRelinks on failed final flush and undoes unacknowledged grants in one atomic commit", async () => {
+    const { wallet, b } = await sharedPatient();
+    // Create a pending access request and approve it offline (unacknowledged grant).
+    const req = await northside().clinician.createAccessRequest({
+      params: { subject: b.subject },
+      payload: {
+        categories: ["allergies"],
+        sensitivityScopes: [],
+        purpose: { code: "other", text: "Unacked grant test" },
+        requestedDurationDays: 7,
+      },
+    });
+    await wallet.sync();
+    // Simulate offline approval so the grant stays unacknowledged (`appliedAt === null`).
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    for (const [k, v] of Object.entries(wallet.snapshot.connections)) {
+      await Effect.runPromise(backend.repo.commit([{ table: "connections", key: k, value: v }]));
+    }
+    for (const [k, v] of Object.entries(wallet.snapshot.requests)) {
+      await Effect.runPromise(backend.repo.commit([{ table: "requests", key: k, value: v }]));
+    }
+    for (const seed of await Effect.runPromise(wallet.internals.services.vault.exportSeeds)) {
+      await Effect.runPromise(backend.vault.importSeed(seed));
+      if (seed.organizationId === northsideId) {
+        await Effect.runPromise(backend.vault.activate(seed.organizationId, seed.keyId));
+      }
+    }
+    let failNextConnectionCommit = false;
+    let failedBatchTables: string[] = [];
+    const origCommit = backend.repo.commit;
+    const wrappedRepo = {
+      ...backend.repo,
+      commit: (changes: Parameters<typeof origCommit>[0]) => {
+        if (failNextConnectionCommit && changes.some((c) => c.table === "connections")) {
+          failNextConnectionCommit = false;
+          failedBatchTables = [...new Set(changes.map((c) => c.table))];
+          return Effect.fail(new Error("Simulated disk write failure") as never);
+        }
+        return origCommit(changes);
+      },
+    };
+    let offline = true;
+    const toggleFetch: typeof globalThis.fetch = (input, init) => {
+      if (offline) return Promise.reject(new Error("Offline"));
+      return t.fetch(input, init);
+    };
+    const w = await PatientWallet.open(
+      { repo: wrappedRepo, vault: backend.vault, attachments: backend.attachments },
+      { crypto: t.node.crypto, now: () => t.clock.now(), fetch: toggleFetch },
+    );
+    const pendingGrantId = await w.approve(req.id, {
+      categories: ["allergies"],
+      includeSensitive: [],
+      durationDays: 7,
+    });
+    expect(w.grants().find((g) => g.grant.body.id === pendingGrantId)?.appliedAt).toBeNull();
+
+    // Go online and re-link, injecting a failure on the final atomic adoption commit.
+    offline = false;
+    const code = await relinkCode(b.subject);
+    failNextConnectionCommit = true;
+    await expect(w.relink(t.url, code)).rejects.toThrow("Simulated disk write failure");
+    // Connection adoption, unacknowledged grant undo, and proof removal were batched in ONE commit
+    // (no intermediate flush before adoption finished).
+    expect(failedBatchTables).toEqual(expect.arrayContaining(["connections", "grants", "requests", "meta"]));
+    // In-memory state and persisted proof must stay rolled back so retrying in the same session succeeds.
+    expect(w.meta.pendingRelinks?.length).toBe(1);
+    expect(conn(w, "org-northside").linkGeneration).toBe(1);
+    expect(w.grants().some((g) => g.grant.body.id === pendingGrantId)).toBe(true);
+
+    // Retry in the same session: succeeds cleanly, clears proof, and undoes the unacknowledged grant.
+    const adopted = await w.relink(t.url, code);
+    expect(adopted.linkGeneration).toBe(2);
+    expect(w.meta.pendingRelinks ?? []).toHaveLength(0);
+    expect(w.grants().some((g) => g.grant.body.id === pendingGrantId)).toBe(false);
+    expect(w.pendingRequests().some((r) => r.request.body.id === req.id)).toBe(true);
+    await w.close();
+  });
 });
 
 describe("remote kill (ADR-0010 §4)", () => {

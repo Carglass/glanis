@@ -475,38 +475,36 @@ export class PatientWallet {
     existing: Connection,
     nodeUrl: string,
     expectedOrgKey: PublicKey,
-  ): Promise<{ readonly directory: OrganizationKeys; readonly chain: ChainedOrgKey[] }> {
+  ): Promise<ChainedOrgKey[]> {
     const directory = await this.client(nodeUrl).public.organizationKeys({
       params: { organizationId: existing.organizationId },
     });
+    // Only trust revocations already persisted from the previously pinned origin; never accept
+    // unauthenticated `status: "revoked"` flags from an untrusted candidate directory (ADR-0010 §1).
     const priorRevoked = new Set<string>(existing.revokedOrgKeys ?? []);
-    const candidateRevoked = new Set<string>([
-      ...priorRevoked,
-      ...directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
-    ]);
     const forward = followOrgKeyChain(
       this.crypto,
       existing.organizationId,
       existing.organizationKey,
       directory.rotations,
-      candidateRevoked,
+      priorRevoked,
     );
     const chain = this.prependVerifiedPredecessors(
       directory,
       existing.organizationId,
       existing.organizationKey,
       forward,
-      candidateRevoked,
+      priorRevoked,
     );
     const candidateTrusted: PublicKey[] = [];
     for (const k of chain) {
-      if (k.status === "revoked" || candidateRevoked.has(k.keyId)) break;
+      if (k.status === "revoked" || priorRevoked.has(k.keyId)) break;
       candidateTrusted.push(k.publicKey);
     }
     if (!candidateTrusted.includes(expectedOrgKey)) {
       throw new Error(`${existing.organizationName}'s current key does not chain to the key this wallet pinned`);
     }
-    return { directory, chain };
+    return chain;
   }
 
   private async relinkOnce(nodeUrl: string, normalized: string): Promise<Connection> {
@@ -521,9 +519,9 @@ export class PatientWallet {
     let freshKeyId: PendingRelinkRecord["freshKeyId"];
     let freshPublicKey: PendingRelinkRecord["freshPublicKey"];
     let savedProof: PendingRelinkRecord;
-    // When re-linking an existing org through a replacement nodeUrl, defer persisting the
-    // candidate directory's revocations until the endpoint proves possession of a chained key.
-    let candidateOrgKeys: { readonly directory: OrganizationKeys; readonly chain: ChainedOrgKey[] } | null = null;
+    // When re-linking an existing org through a replacement nodeUrl, stage only the dual-signed
+    // rotation chain and never persist unauthenticated revocations from a candidate directory.
+    let candidateOrgKeys: ChainedOrgKey[] | null = null;
 
     try {
       // Call the server's redeem endpoint directly here so a committed-code 404 falls into our
@@ -624,7 +622,7 @@ export class PatientWallet {
     }
     const verifyOrgKeys = existing
       ? candidateOrgKeys
-        ? candidateOrgKeys.chain.filter((k) => k.status !== "revoked").map((k) => k.publicKey)
+        ? candidateOrgKeys.filter((k) => k.status !== "revoked").map((k) => k.publicKey)
         : this.trustedKeys(org.id)
       : [org.publicKey];
     this.checkLinkResult(res, freshPublicKey, verifyOrgKeys);
@@ -683,15 +681,12 @@ export class PatientWallet {
     }
 
     // Synchronous atomic state adoption: ZERO awaits between mutating `this.state` and `flush()`.
+    // Snapshot pre-adoption state so a failed atomic `flush()` rolls back in-memory state cleanly.
+    const priorState = structuredClone(this.state);
+    const priorDirty = new Map(this.dirty);
     if (existing && candidateOrgKeys) {
-      const mergedRevoked = new Set<string>([
-        ...(existing.revokedOrgKeys ?? []),
-        ...candidateOrgKeys.directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
-      ]);
-      if (mergedRevoked.size > (existing.revokedOrgKeys?.length ?? 0)) {
-        conn.revokedOrgKeys = [...mergedRevoked] as Connection["revokedOrgKeys"];
-      }
-      this.setOrgChain(org.id, candidateOrgKeys.chain);
+      // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
+      this.setOrgChain(org.id, candidateOrgKeys);
       this.orgKeysCheckedAt.set(org.id, Date.now());
     }
     this.state.connections[org.id] = conn;
@@ -708,8 +703,14 @@ export class PatientWallet {
     try {
       await this.flush();
     } catch (e) {
-      // Retain the proof in memory/state if the atomic commit failed so retry remains possible.
-      this.upsertPendingRelink(savedProof);
+      // Restore pre-adoption in-memory state (including savedProof and any unacknowledged grants)
+      // so memory stays consistent with the rolled-back database transaction and retry succeeds.
+      Object.assign(this.state, priorState);
+      this.dirty.clear();
+      for (const [k, v] of priorDirty) this.dirty.set(k, v);
+      if (!this.findSavedPendingRelink(nodeUrl, normalized)) {
+        this.upsertPendingRelink(savedProof);
+      }
       throw e;
     }
     try {
@@ -799,12 +800,9 @@ export class PatientWallet {
     const base: ChainedOrgKey[] = [
       { keyId: activeKeyId, publicKey: activePublicKey, status: "active", rotation: null },
     ];
-    let directory: OrganizationKeys;
-    try {
-      directory = await this.client(nodeUrl).public.organizationKeys({ params: { organizationId } });
-    } catch {
-      return base;
-    }
+    // Propagate key-directory fetch failures so `relinkOnce` leaves the persisted recovery proof
+    // intact instead of skipping historical grants and clearing the proof before reconciliation.
+    const directory = await this.client(nodeUrl).public.organizationKeys({ params: { organizationId } });
     const revoked = new Set<string>(directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId));
     return this.prependVerifiedPredecessors(directory, organizationId, activePublicKey, base, revoked);
   }
