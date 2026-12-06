@@ -63,7 +63,10 @@ export function makeOrgSignerMemory(
 
   const getEntries = (orgId: OrganizationId) => byOrg.get(orgId) ?? [];
 
-  const getActiveEntry = (orgId: OrganizationId): Effect.Effect<MemoryKeyEntry, OrgSignerError> => {
+  // Suspended: the active key is chosen when the signing Effect runs, so a revocation before then is seen.
+  const getActiveEntry = (orgId: OrganizationId): Effect.Effect<MemoryKeyEntry, OrgSignerError> =>
+    Effect.suspend(() => getActiveEntryNow(orgId));
+  const getActiveEntryNow = (orgId: OrganizationId): Effect.Effect<MemoryKeyEntry, OrgSignerError> => {
     const entries = byOrg.get(orgId);
     if (!entries || entries.length === 0) {
       return Effect.fail(

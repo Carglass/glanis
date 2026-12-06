@@ -15,7 +15,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { CustodyTier, OrgKeyInfo, OrgKeyStatus } from "../crypto/org-signer";
 import { setOrgContext } from "../services/context";
 import { initAuditHead } from "./audit";
-import { iso, isoOrNull, json, toUint8Array } from "./rows";
+import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface Organization {
   readonly id: OrganizationId;
@@ -234,7 +234,7 @@ export const listOrganizationKeyRotations = (
       signatures: Signed<OrgKeyRotation>["signatures"];
       rotated_at: Date | string;
     }>`
-      SELECT organization_id, old_key_id, new_key_id, statement, signed_bytes, signatures, rotated_at
+      SELECT organization_id, old_key_id, new_key_id, signed_bytes, signatures, rotated_at
         FROM organization_key_rotations
        WHERE organization_id = ${organizationId}
        ORDER BY rotated_at
@@ -243,7 +243,7 @@ export const listOrganizationKeyRotations = (
       organizationId: r.organization_id,
       oldKeyId: r.old_key_id,
       newKeyId: r.new_key_id,
-      statement: r.statement,
+      statement: fromSignedBytes<OrgKeyRotation>(r.signed_bytes, r.signatures, "org-key-rotation"),
       signedBytes: toUint8Array(r.signed_bytes),
       signatures: r.signatures,
       rotatedAt: iso(r.rotated_at),

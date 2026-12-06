@@ -114,7 +114,10 @@ export function makeExternalOrgSigner(
     byOrg.set(info.organizationId, list);
   }
 
-  const getActive = (orgId: OrganizationId): Effect.Effect<ExternalKeyEntry, OrgSignerError> => {
+  // Suspended: the active key is chosen when the signing Effect runs, so a revocation before then is seen.
+  const getActive = (orgId: OrganizationId): Effect.Effect<ExternalKeyEntry, OrgSignerError> =>
+    Effect.suspend(() => getActiveNow(orgId));
+  const getActiveNow = (orgId: OrganizationId): Effect.Effect<ExternalKeyEntry, OrgSignerError> => {
     const entries = byOrg.get(orgId);
     if (!entries || entries.length === 0) {
       return Effect.fail(

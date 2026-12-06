@@ -347,10 +347,9 @@ export function makeOrgSignerSealedFile(
           kekProtection = { mode: "external-kek" };
         }
         const recoveryEnvelope = options.operatorRecoverySecret
-          ? sealKekForRecovery(crypto, kek, options.operatorRecoverySecret, {
-              createdAt: new Date().toISOString(),
-              argon2id: options.kekSource.mode === "passphrase" ? options.kekSource.argon2id : undefined,
-            })
+          ? // The envelope records no KDF parameters: it always uses the fixed v1 parameters, whatever
+            // protects the keyfile itself, so recovery needs only the envelope and R_op.
+            sealKekForRecovery(crypto, kek, options.operatorRecoverySecret, { createdAt: new Date().toISOString() })
           : undefined;
         doc = { format: KEYFILE_FORMAT, kekProtection, ...(recoveryEnvelope ? { recoveryEnvelope } : {}), keys: [] };
         writeKeyfileAtomic(options.path, doc);

@@ -14,10 +14,10 @@ import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
 import { type DatabaseDriver, driverOf, makeSqlLayer } from "./db/database";
 import { migrate } from "./db/migrate";
 import { type AppOptions, type CoreServices, createAppRoutes } from "./http/app";
-import { assertPostQuantumKeys, listOrganizations } from "./repos/organizations";
+import { activeOrganizationKeyId, assertPostQuantumKeys, listOrganizations } from "./repos/organizations";
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";
-import { NodeIdentity, nowIso } from "./services/context";
+import { NodeIdentity, nowIso, orgRead } from "./services/context";
 
 export interface NodeConfig {
   readonly nodeId: string;
@@ -59,8 +59,6 @@ export interface GlanisNode {
   readonly orgSigner: OrgSignerShape;
   /** Runs any Effect program against this node's live services (including its `Clock`, `SqlClient`, `OrgSigner`). */
   readonly runEffect: <A, E>(effect: Effect.Effect<A, E, CoreServices>) => Promise<A>;
-  /** The node's HTTP routes layer, ready for `HttpRouter.serve`. */
-  readonly routes: ReturnType<typeof createAppRoutes>;
   /** In-process web handler: tests call the node without opening a socket. */
   readonly fetch: (request: Request) => Promise<Response>;
   /** Runs one pass of the grant-expiry sweeper using the node's `Clock` and `SqlClient`. */
@@ -98,16 +96,21 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
       if (config.seed) yield* seedDevelopmentData;
       // Custody follows the database's committed active key for every hosted organization. A rotation
       // stopped between its custody change and its database commit is rolled back here; a custody layer
-      // that does not hold the key (another keyfile or KMS, or a revoked key) stops the node.
+      // that does not hold the key (another keyfile or KMS) stops the node. An organization whose active
+      // key was revoked without a successor has none: it cannot sign, and the others are still served.
       const signer = yield* OrgSigner;
-      const crypto = yield* Crypto;
       const at = yield* nowIso;
       const hosted = (yield* listOrganizations).filter((o) => o.hosted);
       for (const org of hosted) {
+        const committed = yield* orgRead(org.id, activeOrganizationKeyId(org.id));
+        if (committed === undefined) {
+          yield* Effect.logWarning(`hosted organization ${org.id} has no active signing key; it cannot sign`);
+          continue;
+        }
         const keys = yield* signer.keys(org.id);
-        if (keys.find((k) => k.status === "active")?.publicKey === org.publicKey) continue;
+        if (keys.find((k) => k.status === "active")?.keyId === committed) continue;
         yield* signer
-          .activate(org.id, crypto.keyIdOf(org.publicKey), at)
+          .activate(org.id, committed, at)
           .pipe(
             Effect.catch((cause) =>
               Effect.die(
@@ -141,19 +144,22 @@ const assertIsolatedRuntimeRole = Effect.gen(function* () {
     bypassrls: boolean;
     resolved: boolean;
     owned: number;
+    lookup: boolean;
   }>`
     SELECT r.rolname AS name, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
            to_regclass('organizations') IS NOT NULL AS resolved,
            (SELECT count(*)::int FROM pg_class c
              WHERE c.relkind IN ('r', 'p')
                AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('organizations'))
-               AND pg_has_role(current_user, c.relowner, 'USAGE')) AS owned
+               AND pg_has_role(current_user, c.relowner, 'USAGE')) AS owned,
+           EXISTS (SELECT 1 FROM pg_roles l
+                    WHERE l.rolname = 'glanis_lookup' AND pg_has_role(current_user, l.oid, 'MEMBER')) AS lookup
       FROM pg_roles r WHERE r.rolname = current_user`;
-  if (!role || role.superuser || role.bypassrls || !role.resolved || role.owned > 0) {
+  if (!role || role.superuser || role.bypassrls || !role.resolved || role.owned > 0 || role.lookup) {
     return yield* Effect.die(
       new Error(
         `The runtime database role ${role?.name ?? "(unknown)"} is not subject to row-level security ` +
-          "(it is a superuser, has BYPASSRLS, or owns tables). Serve as the application role and migrate through " +
+          "(it is a superuser, has BYPASSRLS, owns tables, or is a member of glanis_lookup). Serve as the application role and migrate through " +
           "MIGRATION_DATABASE_URL (docs/deployment.md).",
       ),
     );
@@ -199,7 +205,6 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
       crypto,
       orgSigner,
       runEffect,
-      routes,
       fetch: (request) => web.handler(request, requestContext),
       sweep: () => runEffect(sweepExpiredGrants),
       async close() {

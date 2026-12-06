@@ -294,7 +294,11 @@ export function evaluateVerifiedGrant(
   // Rule 4 — sensitivity. All assertions and restrictions in `ctx` and `bundle` are already verified.
   const labels = new Set<SensitivityLabel>(h.labels);
   for (const a of [...ctx.labelAssertions, ...bundle.labelAssertions]) {
-    if (a.body.versionId === h.versionId && a.body.organizationId === h.organizationId) {
+    if (
+      a.body.versionId === h.versionId &&
+      a.body.recordId === h.recordId &&
+      a.body.organizationId === h.organizationId
+    ) {
       for (const l of a.body.labels) labels.add(l);
     }
   }

@@ -373,8 +373,28 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
         });
         const v = await client.clinician.signOffDraft({ params: { draftId: d.id } });
         expect(v.header.signatures[0]?.keyId).toBe(before.keyId);
+        // Revoking Harbor's active key without a successor leaves Harbor unable to sign.
+        await second.runEffect(revokeOrganizationKey(harbor, before.keyId));
       } finally {
         await second.close();
+      }
+
+      // The next start still serves every other organization.
+      const third = await open();
+      try {
+        const fetchFn: typeof globalThis.fetch = (input, init) => third.fetch(new Request(input, init));
+        const brandt = createClient({ baseUrl: "http://node.test", token: "dev-brandt", fetch: fetchFn });
+        const p = await brandt.clinician.registerPatient({
+          payload: { displayName: "Other", birthDate: "1980-01-01" },
+        });
+        const d = await brandt.clinician.createDraft({
+          params: { subject: p.subject },
+          payload: { category: "allergies", labels: [], content: { title: "Northside" } },
+        });
+        const v = await brandt.clinician.signOffDraft({ params: { draftId: d.id } });
+        expect(v.header.body.organizationId).toBe("org-northside");
+      } finally {
+        await third.close();
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -437,7 +457,13 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
       "successor active in custody",
     );
     expect(successor.keyId).not.toBe(before.keyId);
-    const refused = await signOffNewRecord(t).catch((e: unknown) => e);
+    const okafor = t.clinician("dev-okafor");
+    const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
+    const d = await okafor.clinician.createDraft({
+      params: { subject: p.subject },
+      payload: { category: "allergies", labels: [], content: { title: "Latex allergy" } },
+    });
+    const refused = await okafor.clinician.signOffDraft({ params: { draftId: d.id } }).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(Error);
     const versions = await node.runEffect(
       orgRead(
@@ -970,7 +996,9 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
           },
           (e: unknown) => e,
         );
-        expect(String(refused), servingUrl).toMatch(/not subject to row-level security/);
+        expect(String(refused), `refused role ${new URL(servingUrl).username}`).toMatch(
+          /not subject to row-level security/,
+        );
       }
     } finally {
       await node.close();

@@ -17,6 +17,8 @@ export function splitSqlStatements(script: string): string[] {
   let i = 0;
   const len = script.length;
   let inSingle = false;
+  // In an E'…' escape string a backslash escapes the next character, including a quote.
+  let inEscapeString = false;
   let inDouble = false;
   let blockCommentDepth = 0;
   let dollarTag: string | null = null;
@@ -54,6 +56,10 @@ export function splitSqlStatements(script: string): string[] {
     }
 
     if (inSingle) {
+      if (inEscapeString && ch === "\\") {
+        i += 2;
+        continue;
+      }
       if (ch === "'") {
         if (next === "'") {
           i += 2;
@@ -95,6 +101,7 @@ export function splitSqlStatements(script: string): string[] {
 
     if (ch === "'") {
       inSingle = true;
+      inEscapeString = /[Ee]/.test(script[i - 1] ?? "") && !/[A-Za-z0-9_$]/.test(script[i - 2] ?? "");
       i++;
       continue;
     }

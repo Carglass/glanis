@@ -70,9 +70,12 @@ function buildOrgSignerLayer() {
   }
   // When dev uses a persistent database (e.g. default pglite://.data/node), persist dev signing keys
   // alongside it so restarts keep the same organization keys instead of losing them in memory.
-  if (databaseUrl && (databaseUrl.startsWith("pglite://") || isPostgresUrl(databaseUrl))) {
-    const devKeyfile = databaseUrl.startsWith("pglite://")
-      ? join(dirname(databaseUrl.slice("pglite://".length)), "dev-org-keys.sealed.json")
+  // Same classification as makeSqlLayer: postgres:// URLs, else a PGlite directory (with or without
+  // pglite://); only an empty directory means an in-memory database.
+  const pgliteDir = databaseUrl && !isPostgresUrl(databaseUrl) ? databaseUrl.replace(/^pglite:\/\//, "") : undefined;
+  if (databaseUrl && (isPostgresUrl(databaseUrl) || pgliteDir)) {
+    const devKeyfile = pgliteDir
+      ? join(dirname(pgliteDir), "dev-org-keys.sealed.json")
       : ".data/dev-org-keys.sealed.json";
     const devKek = new Uint8Array(createHash("sha384").update("glanis-dev-only-kek/v1").digest().subarray(0, 32));
     return OrgSignerSealedFileLive({ path: devKeyfile, kekSource: { mode: "raw-kek", kek: devKek } });

@@ -39,7 +39,7 @@ export function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, 
             }),
           }),
       }),
-      (client) => Effect.promise(() => client.close()).pipe(Effect.catch(() => Effect.void)),
+      (client) => Effect.promise(() => client.close().catch(() => undefined)),
     );
     return yield* PgliteClient.fromClient({ liveClient });
   });

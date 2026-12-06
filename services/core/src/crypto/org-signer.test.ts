@@ -100,6 +100,7 @@ describe("OrgSignerSealedFile (ADR-0010 §1)", () => {
     expect(
       (await Effect.runPromise(signer.keys(orgId))).filter((k) => k.status === "active").map((k) => k.keyId),
     ).toEqual([k1.keyId]);
+    expect(readFileSync(keyfilePath, "utf8")).not.toContain(aborted.newKey.keyId);
 
     // Committed rotation persists across reload
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T01:00:00.000Z"));
@@ -305,6 +306,13 @@ describe("External KMS / PKCS#11 Signer seam (ADR-0010 §1)", () => {
 });
 
 describe("Migration statement splitting", () => {
+  it("keeps a semicolon inside an E'…' escape string with an escaped quote", () => {
+    expect(splitSqlStatements("SELECT E'it\\'s; ok';\nSELECT 'plain''s; too';")).toEqual([
+      "SELECT E'it\\'s; ok'",
+      "SELECT 'plain''s; too'",
+    ]);
+  });
+
   it("keeps a statement whose comments contain the other comment syntax, and drops comment-only slices", () => {
     expect(
       splitSqlStatements(

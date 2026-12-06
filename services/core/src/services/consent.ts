@@ -453,7 +453,11 @@ export const sweepExpiredGrants: Effect.Effect<string[], SqlError, SqlClient.Sql
     const expired: string[] = [];
     for (const org of orgs) {
       const now = yield* nowIso;
-      const dueIds = yield* orgRead(org.id, dueForExpiryForOrg(org.id, now));
+      const dueIds = yield* orgRead(org.id, dueForExpiryForOrg(org.id, now)).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError(`listing due grants at ${org.id} failed`, cause).pipe(Effect.as([] as string[])),
+        ),
+      );
       for (const id of dueIds) {
         const done = yield* orgTransaction(
           org.id,

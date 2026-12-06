@@ -289,7 +289,11 @@ export const verifyStoredIntegrity = (
           const [link] = yield* sql<{ b: Uint8Array; sigs: Signature[]; key: PublicKey }>`
             SELECT link_statement_signed_bytes AS b, link_statement_signatures AS sigs, patient_key AS key
               FROM patient_links WHERE organization_id = ${organizationId} AND subject = ${subject}`;
-          if (link) invalidLinkStatement = !signedBy(bytes(link.b), link.sigs, keysFor(organizationId));
+          if (link) {
+            const statement = decoded(() => parseSignedBytesBody<LinkStatement>(bytes(link.b), "link-statement"));
+            invalidLinkStatement =
+              statement === undefined || !signedBy(bytes(link.b), link.sigs, keysFor(organizationId));
+          }
 
           const grants = yield* sql<{
             id: string;
