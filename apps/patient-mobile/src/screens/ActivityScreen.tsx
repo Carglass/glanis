@@ -31,7 +31,10 @@ export function ActivityScreen() {
   const { wallet } = useWallet();
   const events = wallet.activity();
   const orgName = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
-  const checkpoints = wallet.connections().map((c) => ({ name: c.organizationName, cp: c.checkpoints.at(-1) }));
+  const checkpoints = wallet.connections().map((c) => ({
+    name: c.organizationName,
+    cp: wallet.checkpoints(c.organizationId).at(-1),
+  }));
   return (
     <View style={{ gap: 12 }}>
       <Card>

@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { makeAttachmentStore, memoryBlobStore } from "./attachments";
 import { makeMemoryWalletBackend } from "./memory";
+import { startSyncFiber } from "./sync-fiber";
 import { makeKeyVault } from "./vault";
 import { deliveryBatches, PatientWallet, WalletLockedError } from "./wallet";
 
@@ -243,5 +244,48 @@ describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0
     // Fork: two distinct successors from k1 fail closed.
     const forkRot = makeRotation(k1, rogue, "2026-12-06T10:05:00.000Z");
     expect(() => followOrgKeyChain(crypto, orgId, k1.publicKey, [r12, forkRot])).toThrow(OrgKeyChainError);
+  });
+});
+
+describe("Effect sync fiber (ADR-0008 §6, ADR-0010 §2)", () => {
+  it("backs off exponentially on failure, wakes immediately on manual trigger, and stops immediately on lock", async () => {
+    let attempts = 0;
+    const errors: unknown[] = [];
+    let successes = 0;
+    const timestamps: number[] = [];
+
+    const handle = startSyncFiber({
+      intervalMs: 60_000,
+      backoffInitialMs: 25,
+      backoffMaxMs: 200,
+      sync: async () => {
+        attempts++;
+        timestamps.push(Date.now());
+        if (attempts <= 2) throw new Error(`transient-${attempts}`);
+      },
+      onError: (e) => errors.push(e),
+      onSuccess: () => {
+        successes++;
+      },
+    });
+
+    // Wait until the third attempt succeeds after exponential backoff (25 ms, then 50 ms).
+    for (let i = 0; i < 40 && successes === 0; i++) await new Promise((r) => setTimeout(r, 15));
+    expect(attempts).toBe(3);
+    expect(errors).toHaveLength(2);
+    expect(successes).toBe(1);
+    expect((timestamps[2] ?? 0) - (timestamps[1] ?? 0)).toBeGreaterThanOrEqual(35);
+
+    // Manual wake interrupts the 60 s idle sleep immediately.
+    handle.wake();
+    for (let i = 0; i < 20 && successes < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(successes).toBe(2);
+
+    // Stopping interrupts the fiber immediately and prevents further runs.
+    await handle.stop();
+    const afterStop = attempts;
+    handle.wake();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(attempts).toBe(afterStop);
   });
 });

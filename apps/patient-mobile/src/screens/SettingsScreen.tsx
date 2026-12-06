@@ -1,14 +1,37 @@
+import type { RelinkTicket } from "@glanis/api-contract";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import { Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
+import { pickBackupFileBytes, shareExportedBackup } from "../backupFileIo";
+import { Badge, Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 
 const DEFAULT_NODE = process.env.EXPO_PUBLIC_GLANIS_NODE_URL ?? "http://localhost:4000";
 
+function connectionBadge(status: "active" | "relink-required" | "device-revoked") {
+  if (status === "active") return { label: "Active", tone: "ok" as const };
+  if (status === "relink-required") return { label: "Re-link required", tone: "warn" as const };
+  return { label: "Device revoked", tone: "danger" as const };
+}
+
 export function SettingsScreen() {
-  const { wallet, run } = useWallet();
+  const { wallet, hasRecoveryCode, syncing, setupOrRotateRecovery, exportBackup, restoreFromBackup, run } = useWallet();
   const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE);
   const [code, setCode] = useState("");
+
+  // Recovery code shown once after setup/rotation (never stored).
+  const [revealedCode, setRevealedCode] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  // Restore-from-backup state
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreFile, setRestoreFile] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  const [restoreCode, setRestoreCode] = useState("");
+
+  // Re-link after device loss / restore (ADR-0010 §4)
+  const [relinkNodeUrl, setRelinkNodeUrl] = useState(DEFAULT_NODE);
+  const [relinkCode, setRelinkCode] = useState("");
+  const [relinkTicket, setRelinkTicket] = useState<RelinkTicket | null>(null);
+
   return (
     <View style={{ gap: 12 }}>
       <Card>
@@ -35,7 +58,7 @@ export function SettingsScreen() {
         <Button
           kind="primary"
           label="Link"
-          disabled={code.trim().length < 4}
+          disabled={syncing || code.trim().length < 4}
           onPress={() =>
             void run(async (w) => {
               await w.link(nodeUrl.trim(), code);
@@ -45,12 +68,212 @@ export function SettingsScreen() {
         />
       </Card>
 
+      <Card>
+        <View style={s.between}>
+          <Text style={s.title}>Recovery code</Text>
+          <Badge tone={hasRecoveryCode ? "ok" : "warn"}>{hasRecoveryCode ? "Configured" : "Not set up"}</Badge>
+        </View>
+        <Muted>
+          Your 256-bit recovery code encrypts wallet backups and unlocks your local key if device biometrics change.
+          Glanis never stores this code.
+        </Muted>
+        {wallet.meta.recoveryCodeChangedAt && (
+          <Muted>
+            Last changed {formatDateTime(wallet.meta.recoveryCodeChangedAt)}. Older backups still open only with the
+            older recovery code.
+          </Muted>
+        )}
+        {revealedCode && (
+          <View style={s.notice}>
+            <Text style={[s.noticeText, { fontWeight: "700", marginBottom: 4 }]}>
+              Write this recovery code down now — it will not be shown again:
+            </Text>
+            <Text selectable style={[s.body, { fontFamily: "monospace", letterSpacing: 0.5 }]}>
+              {revealedCode}
+            </Text>
+            <View style={{ marginTop: 8 }}>
+              <Button label="I saved my recovery code" onPress={() => setRevealedCode(null)} />
+            </View>
+          </View>
+        )}
+        <Button
+          kind={hasRecoveryCode ? "secondary" : "primary"}
+          label={hasRecoveryCode ? "Rotate recovery code" : "Set up recovery code"}
+          disabled={syncing}
+          onPress={() =>
+            void setupOrRotateRecovery().then((res) => {
+              if (res) {
+                setRevealedCode(res.recoveryCode);
+                setBackupNotice("Recovery code updated. Make a fresh backup to protect it under the new code.");
+              }
+            })
+          }
+        />
+      </Card>
+
+      <Card>
+        <Text style={s.title}>Encrypted backup & restore</Text>
+        <Muted>
+          Backups are end-to-end encrypted (ML-KEM-1024 + AES-256-GCM) and excluded from iCloud and Android Auto Backup.
+        </Muted>
+        {wallet.meta.lastBackupAt && <Muted>Last backup {formatDateTime(wallet.meta.lastBackupAt)}</Muted>}
+        {wallet.meta.restoredAt && <Muted>Last restored {formatDateTime(wallet.meta.restoredAt)}</Muted>}
+        {backupNotice && (
+          <View style={s.notice}>
+            <Text style={s.noticeText}>{backupNotice}</Text>
+          </View>
+        )}
+        <Button
+          kind="primary"
+          label="Export encrypted backup"
+          disabled={syncing || !hasRecoveryCode}
+          onPress={() =>
+            void exportBackup().then(async (exported) => {
+              if (!exported) return;
+              // File is completely written and encrypted BEFORE opening the share sheet (ADR-0010 §2).
+              setBackupNotice(`Encrypted backup written (${exported.fileName}).`);
+              await shareExportedBackup(exported).catch(() => undefined);
+            })
+          }
+        />
+        {!hasRecoveryCode && <Muted>Set up a recovery code first to enable encrypted backups.</Muted>}
+        <Button
+          label={restoreOpen ? "Hide restore" : "Restore from backup file"}
+          onPress={() => setRestoreOpen((v) => !v)}
+        />
+        {restoreOpen && (
+          <View style={{ gap: 8, marginTop: 4 }}>
+            <Muted>
+              Restoring decrypts into a staging area and replaces the wallet only after every chunk authenticates.
+              Restored clinics require a re-link code before signing again.
+            </Muted>
+            <Button
+              label={restoreFile ? `Selected: ${restoreFile.name}` : "Choose .glnsbk backup file"}
+              onPress={() =>
+                void pickBackupFileBytes().then((f) => {
+                  if (f) setRestoreFile(f);
+                })
+              }
+            />
+            <TextInput
+              style={s.input}
+              value={restoreCode}
+              onChangeText={setRestoreCode}
+              placeholder="Recovery code (XXXX-XXXX-…)"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              accessibilityLabel="Restore recovery code"
+            />
+            <Button
+              kind="danger"
+              label="Verify & restore backup"
+              disabled={syncing || !restoreFile || restoreCode.trim().length < 20}
+              onPress={() => {
+                if (!restoreFile) return;
+                void restoreFromBackup(restoreFile.bytes, restoreCode).then((ok) => {
+                  if (ok) {
+                    setRestoreOpen(false);
+                    setRestoreFile(null);
+                    setRestoreCode("");
+                    setBackupNotice("Wallet restored. Re-link each clinic below with a clinician re-link code.");
+                  }
+                });
+              }}
+            />
+          </View>
+        )}
+      </Card>
+
+      <Card>
+        <Text style={s.title}>Re-link after device loss</Text>
+        <Muted>
+          After restoring a backup or losing a device, enter the re-link code your clinic issued after proofing your
+          identity. This moves authority to a fresh key and cuts off the old device.
+        </Muted>
+        <TextInput
+          style={s.input}
+          value={relinkCode}
+          onChangeText={(v) => {
+            setRelinkCode(v);
+            setRelinkTicket(null);
+          }}
+          placeholder="Re-link code"
+          autoCapitalize="characters"
+          autoCorrect={false}
+          accessibilityLabel="Re-link code"
+        />
+        <TextInput
+          style={s.input}
+          value={relinkNodeUrl}
+          onChangeText={(v) => {
+            setRelinkNodeUrl(v);
+            setRelinkTicket(null);
+          }}
+          placeholder="Clinic server address"
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel="Re-link clinic server address"
+        />
+        {relinkTicket ? (
+          <View style={s.notice}>
+            <Text style={s.noticeText}>
+              Ready to re-link {relinkTicket.organization.name} (generation {relinkTicket.linkGeneration} →{" "}
+              {relinkTicket.linkGeneration + 1}). Confirm to rotate your patient key and cut off the previous device.
+            </Text>
+            <View style={{ marginTop: 8, gap: 8 }}>
+              <Button
+                kind="primary"
+                label={`Confirm re-link to ${relinkTicket.organization.name}`}
+                disabled={syncing}
+                onPress={() =>
+                  void run(async (w) => {
+                    await w.relink(relinkNodeUrl.trim(), relinkCode);
+                    setRelinkCode("");
+                    setRelinkTicket(null);
+                  })
+                }
+              />
+              <Button label="Cancel" onPress={() => setRelinkTicket(null)} />
+            </View>
+          </View>
+        ) : (
+          <Button
+            label="Verify re-link code"
+            disabled={syncing || relinkCode.trim().length < 4}
+            onPress={() =>
+              void run(async (w) => {
+                const ticket = await w.redeemRelinkCode(relinkNodeUrl.trim(), relinkCode);
+                setRelinkTicket(ticket);
+              })
+            }
+          />
+        )}
+      </Card>
+
       {wallet.connections().map((c) => {
         const preview = wallet.discoveryPreview(c.organizationId);
+        const badge = connectionBadge(c.status);
         return (
           <Card key={c.organizationId}>
-            <Text style={s.title}>{c.organizationName}</Text>
-            <Muted>Last synced {c.lastSyncedAt ? formatDateTime(c.lastSyncedAt) : "never"}</Muted>
+            <View style={s.between}>
+              <Text style={s.title}>{c.organizationName}</Text>
+              <Badge tone={badge.tone}>{badge.label}</Badge>
+            </View>
+            <Muted>
+              Link generation {c.linkGeneration} · Last synced {(() => {
+                const synced = wallet.lastSyncedAt(c.organizationId);
+                return synced ? formatDateTime(synced) : "never";
+              })()}
+            </Muted>
+            {c.status !== "active" && (
+              <View style={s.notice}>
+                <Text style={s.noticeText}>
+                  {c.status === "relink-required"
+                    ? "Restored from backup. Use a re-link code above to activate a fresh key, or remote-kill the lost device below."
+                    : "This device's access was revoked. Ask the clinic for a re-link code to reconnect."}
+                </Text>
+              </View>
+            )}
             <Text style={[s.body, { marginTop: 6 }]}>What this clinic can see exists elsewhere</Text>
             <Muted>
               Only the category names, never content, counts or dates. Sensitive records and notes are hidden unless you
@@ -78,6 +301,18 @@ export function SettingsScreen() {
                 );
               })}
             </View>
+            <View style={s.divider} />
+            <Button
+              kind="danger"
+              label="Remote kill lost device"
+              disabled={syncing}
+              onPress={() =>
+                void run(async (w) => {
+                  const res = await w.revokeLostDevice(c.organizationId);
+                  setBackupNotice(`Device access at ${c.organizationName} revoked (${formatDateTime(res.revokedAt)}).`);
+                })
+              }
+            />
           </Card>
         );
       })}

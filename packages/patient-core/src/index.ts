@@ -3,6 +3,8 @@ export * from "./backup";
 export * from "./memory";
 export * from "./rows";
 export * from "./services";
+export * from "./sqlite";
 export * from "./state";
+export * from "./sync-fiber";
 export * from "./vault";
 export * from "./wallet";

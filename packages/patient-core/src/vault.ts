@@ -93,7 +93,7 @@ export function makeKeyVault(
   vaultKey: Uint8Array,
   crypto: CryptoShape,
   now: () => Date = () => new Date(),
-): KeyVaultShape {
+): KeyVaultShape & { readonly wipe: () => void } {
   if (vaultKey.length !== AES_256_GCM.keyLength) throw new Error("The vault key is 32 bytes");
   const key = vaultKey.slice();
   const aad = (organizationId: string, keyId: string) => utf8Encode(organizationId + keyId);
@@ -239,5 +239,8 @@ export function makeKeyVault(
         yield* io("vault write", () => store.putKeys([sealed]));
         return info(sealed);
       }),
+    wipe: () => {
+      key.fill(0);
+    },
   };
 }
