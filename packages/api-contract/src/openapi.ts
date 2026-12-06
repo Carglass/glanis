@@ -22,6 +22,7 @@ export function buildOpenApiSpec() {
     for (const param of feedGet.parameters) {
       if (param.name === "after" && param.in === "query") {
         param.schema = { type: "integer", minimum: 0, maximum: FEED_AFTER_MAX };
+        param.description = "Canonical decimal integer: `0`, or digits starting with 1-9 with no leading zeros.";
       }
     }
   }

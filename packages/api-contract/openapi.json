@@ -59,6 +59,16 @@
                 }
               }
             }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
           }
         }
       }
@@ -170,6 +180,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -277,6 +297,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -495,6 +525,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -664,6 +704,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -802,6 +852,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -922,6 +982,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -1070,6 +1140,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -1289,6 +1369,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -1609,6 +1699,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -2059,6 +2159,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -2915,6 +3025,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -3118,6 +3238,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -3589,6 +3719,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -3617,7 +3757,8 @@
               "minimum": 0,
               "maximum": 9007199254740991
             },
-            "required": false
+            "required": false,
+            "description": "Canonical decimal integer: `0`, or digits starting with 1-9 with no leading zeros."
           }
         ],
         "security": [
@@ -4440,6 +4581,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -4543,6 +4694,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -4773,6 +4934,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -5098,6 +5269,16 @@
               }
             }
           },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid",
             "content": {
@@ -5294,6 +5475,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -5524,6 +5715,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
                 }
               }
             }
@@ -6244,6 +6445,37 @@
   },
   "components": {
     "schemas": {
+      "UnsupportedMediaTypeEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "UnsupportedMediaType"
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unsupported_media_type"
+                ]
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {}
+        },
+        "required": [
+          "_tag",
+          "code",
+          "message"
+        ],
+        "additionalProperties": false
+      },
       "PayloadTooLargeEncoded": {
         "type": "object",
         "properties": {

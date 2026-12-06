@@ -840,6 +840,18 @@ describe("HTTP API contract invariants (ADR-0008 §4)", () => {
     expect(rawAttempt).toEqual({ ok: true });
     const callableReq = Object.assign(() => {}, { query: { after: 0 }, responseMode: "response-only" });
 
+    // Non-JSON Content-Type on a payload endpoint returns a tagged 415 contract error, not plain text.
+    const badMedia = await t.fetch(`${t.url}/v1/patients`, {
+      method: "POST",
+      headers: { authorization: "Bearer dev-okafor", "content-type": "text/plain" },
+      body: JSON.stringify({ displayName: "Nora", birthDate: "1990-01-01" }),
+    });
+    expect(badMedia.status).toBe(415);
+    expect(await badMedia.json()).toMatchObject({
+      _tag: "UnsupportedMediaType",
+      code: "unsupported_media_type",
+    });
+
     // Unknown routes return the contract's structured 404 body.
     const missing = await t.fetch(`${t.url}/v1/does-not-exist`);
     expect(missing.status).toBe(404);

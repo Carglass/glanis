@@ -49,6 +49,13 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   { httpApiStatus: 413 },
 ) {}
 
+/** The request's `Content-Type` is not `application/json`. */
+export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaType>()(
+  "UnsupportedMediaType",
+  fields("unsupported_media_type"),
+  { httpApiStatus: 415 },
+) {}
+
 /** Well-formed but refused: a bad signature, a widened grant, an unknown taxonomy version. */
 export class Invalid extends Schema.TaggedError<Invalid>()("Invalid", fields("invalid"), {
   httpApiStatus: 422,
@@ -57,7 +64,15 @@ export class Invalid extends Schema.TaggedError<Invalid>()("Invalid", fields("in
 /** Every error a handler may answer with, besides the authentication and request-shape errors. */
 export const DomainErrors = [Forbidden, NotFound, Conflict, Invalid] as const;
 
-export type ContractError = BadRequest | Unauthorized | Forbidden | NotFound | Conflict | PayloadTooLarge | Invalid;
+export type ContractError =
+  | BadRequest
+  | Unauthorized
+  | Forbidden
+  | NotFound
+  | Conflict
+  | PayloadTooLarge
+  | UnsupportedMediaType
+  | Invalid;
 
 const STATUS: Readonly<Record<ContractError["_tag"], number>> = {
   BadRequest: 400,
@@ -66,6 +81,7 @@ const STATUS: Readonly<Record<ContractError["_tag"], number>> = {
   NotFound: 404,
   Conflict: 409,
   PayloadTooLarge: 413,
+  UnsupportedMediaType: 415,
   Invalid: 422,
 };
 
@@ -79,4 +95,5 @@ export const isContractError = (u: unknown): u is ContractError =>
   u instanceof NotFound ||
   u instanceof Conflict ||
   u instanceof PayloadTooLarge ||
+  u instanceof UnsupportedMediaType ||
   u instanceof Invalid;

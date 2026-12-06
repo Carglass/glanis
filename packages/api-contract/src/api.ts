@@ -14,7 +14,7 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { BadRequest, DomainErrors, PayloadTooLarge, Unauthorized } from "./errors";
+import { BadRequest, DomainErrors, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
 import {
   AccessRequestInput,
   Applied,
@@ -93,7 +93,7 @@ export class DeviceAuth extends HttpApiMiddleware.Service<DeviceAuth, { provides
  * contract decodes them (ADR-0009 §4), and any decoding failure is a structured `BadRequest`.
  */
 export class RequestGate extends HttpApiMiddleware.Service<RequestGate>()("@glanis/api-contract/RequestGate", {
-  error: [BadRequest, PayloadTooLarge],
+  error: [BadRequest, PayloadTooLarge, UnsupportedMediaType],
 }) {}
 
 // ── Endpoints ───────────────────────────────────────────────────────────

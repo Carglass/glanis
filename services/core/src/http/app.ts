@@ -14,6 +14,7 @@ import {
   PayloadTooLarge,
   RequestGate,
   Unauthorized,
+  UnsupportedMediaType,
 } from "@glanis/api-contract";
 import { CanonicalizationError, parseJson } from "@glanis/domain";
 import * as ByteSize from "effect/ByteSize";
@@ -101,6 +102,15 @@ const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
     const limit = bodyLimit(endpoint);
     if (Number(request.headers["content-length"] ?? 0) > limit) return yield* tooLarge(limit);
     const hasPayload = endpoint.payload.size > 0;
+    if (hasPayload) {
+      const mediaType = (request.headers["content-type"]?.split(";")[0] ?? "application/json").trim().toLowerCase();
+      if (mediaType !== "application/json") {
+        return yield* new UnsupportedMediaType({
+          code: "unsupported_media_type",
+          message: `Unsupported content-type: ${mediaType}`,
+        });
+      }
+    }
     if (hasPayload || HttpMethod.hasBody(request.method)) {
       const body = yield* request.arrayBuffer.pipe(
         Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),

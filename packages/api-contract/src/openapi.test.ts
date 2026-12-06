@@ -14,6 +14,7 @@ describe("OpenAPI 3.1 contract artifact", () => {
       name: "after",
       in: "query",
       required: false,
+      description: "Canonical decimal integer: `0`, or digits starting with 1-9 with no leading zeros.",
       schema: { type: "integer", minimum: 0, maximum: FEED_AFTER_MAX },
     });
     // Round-trip through JSON so `undefined` keys match the serialized artifact.
