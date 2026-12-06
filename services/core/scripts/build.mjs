@@ -24,8 +24,19 @@ await build({
   external: ["effect", "effect/*", "@effect/*", "@electric-sql/pglite", "@electric-sql/pglite/*"],
 });
 
+// The operator's replacement-host recovery command (docs/deployment.md §4) ships in the same image.
+await build({
+  entryPoints: [resolve(CORE_DIR, "src/recover-keyfile.ts")],
+  outfile: resolve(DIST_DIR, "recover-keyfile.mjs"),
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node26",
+  external: ["effect", "effect/*", "@effect/*", "@electric-sql/pglite", "@electric-sql/pglite/*"],
+});
+
 // Copy SQL migrations next to dist/main.mjs so migrate.ts resolves ./migrations/ identically
 // in both tsx dev and bundled node dist/main.mjs production runs.
 cpSync(resolve(CORE_DIR, "src/db/migrations"), resolve(DIST_DIR, "migrations"), { recursive: true });
 
-console.log("Built services/core/dist/main.mjs + dist/migrations/");
+console.log("Built services/core/dist/main.mjs, dist/recover-keyfile.mjs + dist/migrations/");

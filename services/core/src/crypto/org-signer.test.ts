@@ -9,7 +9,12 @@ import { coreCrypto } from "./node";
 import { OrgSignerError } from "./org-signer";
 import { type ExternalSignerBackend, makeExternalOrgSigner, verifyExternalSignerOnboarding } from "./org-signer-kms";
 import { makeOrgSignerMemory } from "./org-signer-memory";
-import { makeOrgSignerSealedFile, recoverKekFromEnvelope, sealKekForRecovery } from "./org-signer-sealed-file";
+import {
+  makeOrgSignerSealedFile,
+  recoverKekFromEnvelope,
+  recoverKeyfileOnReplacementHost,
+  sealKekForRecovery,
+} from "./org-signer-sealed-file";
 
 const TEST_ARGON2 = { t: 2, m: 16384, p: 2 } as const;
 const tempDirs: string[] = [];
@@ -170,6 +175,46 @@ describe("OrgSignerSealedFile (ADR-0010 §1)", () => {
     expect(() => recoverKekFromEnvelope(coreCrypto, tampered, rOp, { argon2id: TEST_ARGON2 })).toThrow(
       /Failed to recover KEK/,
     );
+  });
+});
+
+describe("Replacement-host recovery (ADR-0010 §1)", () => {
+  it("restores a passphrase-protected keyfile on a new host from its envelope and R_op, keeping the same keys", async () => {
+    const dir = makeTempDir();
+    const keyfilePath = join(dir, "org-keys.sealed.json");
+    const recoverySecret = new Uint8Array(32).fill(9);
+    const orgId = OrganizationId.make("org-clinic");
+    const original = await Effect.runPromise(
+      makeOrgSignerSealedFile(coreCrypto, {
+        path: keyfilePath,
+        kekSource: { mode: "passphrase", passphrase: "lost-with-the-old-host", argon2id: TEST_ARGON2 },
+        operatorRecoverySecret: recoverySecret,
+      }),
+    );
+    const k1 = await Effect.runPromise(original.createKey(orgId, "2026-06-01T09:00:00.000Z"));
+
+    // A wrong R_op recovers nothing and leaves the keyfile as it was.
+    const before = readFileSync(keyfilePath, "utf8");
+    expect(() =>
+      recoverKeyfileOnReplacementHost(coreCrypto, keyfilePath, new Uint8Array(32).fill(1), () => undefined),
+    ).toThrow();
+    expect(readFileSync(keyfilePath, "utf8")).toBe(before);
+
+    let kek: Uint8Array | undefined;
+    recoverKeyfileOnReplacementHost(coreCrypto, keyfilePath, recoverySecret, (k) => {
+      kek = k.slice();
+    });
+    const restored = await Effect.runPromise(
+      makeOrgSignerSealedFile(coreCrypto, {
+        path: keyfilePath,
+        kekSource: { mode: "raw-kek", kek: kek as Uint8Array },
+      }),
+    );
+    expect((await Effect.runPromise(restored.keys(orgId))).map((k) => [k.keyId, k.status])).toEqual([
+      [k1.keyId, "active"],
+    ]);
+    const doc = await Effect.runPromise(restored.sign(orgId, { type: "test-doc", value: "after recovery" }));
+    expect(isSignedBy(coreCrypto, doc, k1.publicKey)).toBe(true);
   });
 });
 

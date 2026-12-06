@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { dirname, join } from "node:path";
@@ -56,12 +56,14 @@ function buildOrgSignerLayer() {
       console.error("GLANIS_KEYFILE_PATH requires GLANIS_KEK_FILE or GLANIS_KEYFILE_PASSPHRASE");
       process.exit(1);
     }
-    // Read only when the keyfile is first created, to attach the operator recovery envelope (docs/deployment.md §4).
+    // Only the keyfile's creation uses the recovery secret (the envelope, docs/deployment.md §4); it is not
+    // read once the keyfile exists, so the secret can leave the host after the first start.
     const recoverySecretFile = process.env.GLANIS_RECOVERY_SECRET_FILE;
+    const creating = !existsSync(keyfilePath);
     return OrgSignerSealedFileLive({
       path: keyfilePath,
       kekSource,
-      ...(recoverySecretFile ? { operatorRecoverySecret: readSecretFile(recoverySecretFile) } : {}),
+      ...(creating && recoverySecretFile ? { operatorRecoverySecret: readSecretFile(recoverySecretFile) } : {}),
     });
   }
   if (!dev) {

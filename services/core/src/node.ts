@@ -109,6 +109,14 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
         }
         const keys = yield* signer.keys(org.id);
         if (keys.find((k) => k.status === "active")?.keyId === committed) continue;
+        // A revocation that custody recorded but the database rolled back: custody fails closed for this
+        // organization, which cannot sign until the revocation is retried; the others are still served.
+        if (keys.find((k) => k.keyId === committed)?.status === "revoked") {
+          yield* Effect.logWarning(
+            `hosted organization ${org.id}: custody revoked its active key ${committed}; retry the revocation`,
+          );
+          continue;
+        }
         yield* signer
           .activate(org.id, committed, at)
           .pipe(

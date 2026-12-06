@@ -254,7 +254,7 @@ export function makeExternalOrgSigner(
           Effect.onError(() => disableSuccessor.pipe(Effect.catch(() => Effect.void))),
         );
         const statement: Signed<OrgKeyRotation> = { body, signatures: [oldSig, newSig] };
-        let state: "staged" | "committed" | "aborted" = "staged";
+        let state: "staged" | "committed" | "aborting" | "aborted" = "staged";
 
         const staged: StagedOrgKeyRotation = {
           statement,
@@ -284,13 +284,15 @@ export function makeExternalOrgSigner(
             }),
           abort: () =>
             Effect.gen(function* () {
-              if (state !== "staged") return;
-              state = "aborted";
+              // Once abort starts, commit is refused; a failed external cleanup is retried by the next abort.
+              if (state === "committed" || state === "aborted") return;
+              state = "aborting";
               byOrg.set(
                 organizationId,
                 (byOrg.get(organizationId) ?? []).filter((e) => e.info.keyId !== successor.info.keyId),
               );
               yield* disableSuccessor;
+              state = "aborted";
             }),
         };
         return staged;

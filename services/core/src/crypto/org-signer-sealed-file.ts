@@ -213,6 +213,38 @@ export function recoverKekFromEnvelope(
   }
 }
 
+/**
+ * Replacement-host recovery (ADR-0010 §1). Opens the keyfile's recovery envelope with `R_op`, checks that
+ * the recovered KEK unseals every key that is not revoked, hands the KEK to `persistKek` (for sealing to the
+ * new host), and only then rewrites the keyfile for external-KEK protection, so the node starts with
+ * `GLANIS_KEK_FILE`. Passphrase-protected keyfiles recover the same way: the envelope wraps the derived KEK.
+ */
+export function recoverKeyfileOnReplacementHost(
+  crypto: CryptoShape,
+  keyfilePath: string,
+  recoverySecret: Uint8Array,
+  persistKek: (kek: Uint8Array) => void,
+): void {
+  const doc = JSON.parse(readFileSync(keyfilePath, "utf8")) as SealedKeyfileDocument;
+  if (!doc || doc.format !== KEYFILE_FORMAT || !Array.isArray(doc.keys)) {
+    throw new OrgSignerError({ reason: "keyfile-corrupt", message: `Invalid sealed keyfile format at ${keyfilePath}` });
+  }
+  if (!doc.recoveryEnvelope) {
+    throw new OrgSignerError({
+      reason: "unseal-failed",
+      message: `${keyfilePath} has no recovery envelope (it was created without GLANIS_RECOVERY_SECRET_FILE)`,
+    });
+  }
+  const kek = recoverKekFromEnvelope(crypto, doc.recoveryEnvelope, recoverySecret);
+  try {
+    for (const rec of doc.keys) if (rec.status !== "revoked") unsealSeed(crypto, kek, rec).fill(0);
+    persistKek(kek);
+    writeKeyfileAtomic(keyfilePath, { ...doc, kekProtection: { mode: "external-kek" } });
+  } finally {
+    kek.fill(0);
+  }
+}
+
 /** Writes the sealed keyfile atomically with mode 0600 (temp file + fsync + rename). */
 function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument): void {
   mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });

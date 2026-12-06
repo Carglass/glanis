@@ -980,7 +980,12 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
       // 6. A node refuses to serve as the table owner or as a superuser: neither is held to the policies.
       for (const servingUrl of [
         roleUrl(base, ownerRole, schema, pw),
-        roleUrl(base, new URL(base).username, schema, new URL(base).password),
+        (() => {
+          // The admin credentials may sit in the authority or in the query string.
+          const admin = new URL(base);
+          const user = admin.username || admin.searchParams.get("user") || "postgres";
+          return roleUrl(base, user, schema, admin.password || admin.searchParams.get("password") || "");
+        })(),
       ]) {
         const refused = await createNode({
           nodeId: "node-rls-refused",

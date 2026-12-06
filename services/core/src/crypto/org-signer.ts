@@ -35,8 +35,9 @@ export interface StagedOrgKeyRotation {
   /** Activates the successor key and retires the previous active key after DB commit coordination. */
   readonly commit: () => Effect.Effect<void, OrgSignerError>;
   /**
-   * Discards the successor key if the rotation transaction fails. After `commit`, call
-   * `activate(organizationId, oldKeyId)` first so custody returns to the previous key.
+   * Discards the successor key if the rotation fails before `commit`. A failed cleanup may be retried.
+   * After `commit` it does nothing: the successor stays in custody, because the database may have
+   * committed it, and `activate` with the database's committed active key decides which key signs.
    */
   readonly abort: () => Effect.Effect<void, OrgSignerError>;
 }
