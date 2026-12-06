@@ -28,8 +28,9 @@ Nodes range from a solo practice with no operations staff to a hospital with HSM
 
 `OrgSigner` is the only way the core signs as an organization. It never returns key material:
 
-- `sign(organizationId, message)` returns a `Signature`;
-- `keys(organizationId)` returns public keys with their status.
+- `sign(organizationId, message)` returns a `Signature` made with the active key;
+- `keys(organizationId)` returns public keys with their status;
+- `rotate(organizationId, expectedActiveKeyId)` creates or stages the successor key, signs the rotation statement with both keys, and returns it. In the same transaction as the statement and its audit event, the core then makes the successor the active key. That transaction runs only if the active key is still `expectedActiveKeyId`.
 
 | Tier | Layer | Where the ML-DSA-87 seed lives | Intended for |
 | ---- | ----- | ------------------------------ | ------------ |
@@ -44,6 +45,8 @@ Rules:
   - The database keeps only public keys and metadata: key ID, algorithm, status, `validFrom`, `retiredAt`, `revokedAt`, custody tier, and an opaque backend handle such as a KMS key ARN or a PKCS#11 URI.
   - A database backup therefore never contains a signing key.
   - The sealed keyfile is kept outside the database data directory and backed up separately.
+  - **Recovering the KEK on new hardware.** A KEK sealed to a TPM cannot be unsealed on replacement hardware. The KEK is therefore also wrapped a second time, under an offline recovery key that is printed or held by a second person: an ML-KEM-1024 recovery key pair, as in §3. Both wrappings are part of the keyfile backup.
+  - Losing the signing key would also break every patient's pin, because a rotation must be signed by the old key. Restoring onto a replacement host is a documented and tested procedure (Phase 3).
 - **Backends must sign pure ML-DSA-87 with an empty context string** ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §3).
   - Support for this in specific KMS and HSM products is **not yet verified**.
   - An onboarding check signs a fixed message through the backend and verifies it with `CryptoNodeLive`, followed by the conformance vectors. A backend that fails is not supported.
@@ -90,9 +93,12 @@ Rules:
 **Lock and unlock.**
 
 - **Unlock** happens when the app opens, or returns to the foreground after a lock. A biometric prompt releases the DMK, as does a passcode prompt once Phase 4 adds the fallback. The app then opens the database.
-- **Auto-lock in the background.** After **30 seconds in the background** by default (configurable down to 0), and on explicit lock, the app:
+- **Auto-lock in the background.** As soon as the app enters the background, and on explicit lock, the app:
   - closes the database connection;
   - drops the DMK and every derived key from memory.
+
+  There is no grace timer. iOS may suspend the app before a timer fires, which would leave the keys in a suspended process. System sheets such as the camera or share sheet only make the app inactive, not backgrounded, so they don't trigger a lock.
+- **Invalidation depends on the mode.** Biometric-only items (`.biometryCurrentSet`, or an Android key invalidated by biometric enrollment) are lost when enrollment changes. The planned passcode-capable mode (`.userPresence`, or `AUTH_DEVICE_CREDENTIAL`) behaves differently. Phase 4 documents and tests each mode, and in every case the recovery envelope (§3) is the way back.
 - **No sync while locked.** Background sync does not run while the wallet is locked. Push notifications are opaque wake-ups (ADR-0002 §3), and the pull happens at the next unlock.
 
 **Web target.** The development-only web build has no hardware key store. It keeps its "development build" banner and is not a supported way to hold keys.
@@ -105,11 +111,14 @@ Rules:
 
 ```
 salt          = 16 random bytes
-seed64        = Argon2id(R, salt, t = 3, m = 64 MiB, p = 4, length = 64)   // RFC 9106 second recommended setting
+master        = Argon2id(R, salt, t = 3, m = 64 MiB, p = 4, length = 64)   // RFC 9106 second recommended setting; fixed for v1
+seed64        = HKDF-SHA-384(master, info = "glanis/recovery/v1/kem", 64)
+psk           = HKDF-SHA-384(master, info = "glanis/recovery/v1/psk", 32)
 (rpk, rsk)    = ML-KEM-1024.KeyGen(seed64)
 ```
 
-- **The device keeps only the public parts:** `rpk`, `salt` and the Argon2id parameters, never `rsk`. Because it holds `rpk`, it can make new backups at any time **without asking for the code**: each backup only encapsulates to `rpk`.
+- **What the device keeps.** It stores `rpk`, `salt`, and `psk` inside the `KeyVault`, which is protected by the DMK. It never stores `R` or `rsk`. With `rpk` and `psk` it can make new backups at any time **without asking for the code**.
+- **Why `psk` is needed.** `rpk` alone would let anyone who learns it forge a backup that decrypts correctly. Mixing `psk` into every key derivation, as in HPKE's PSK mode (RFC 9180), means only a holder of `R` or of the unlocked vault can produce a backup or envelope that restore accepts.
 - **Argon2id runs twice in the wallet's life:** at setup and at restore.
 - **Argon2id cost on the device.**
   - In the spike, at exactly these parameters (t = 3, m = 64 MiB, p = 4, 64-byte output), noble's pure-JS Argon2id took **15.5 s on the Hermes CLI** (desktop x86, bytecode), 666 ms in noble on Node, and 57 ms with `node:crypto` `argon2Sync`. All three outputs were byte-identical.
@@ -119,25 +128,41 @@ seed64        = Argon2id(R, salt, t = 3, m = 64 MiB, p = 4, length = 64)   // RF
 **Backup file (`glanis-backup/v1`):**
 
 ```
-header = { format: "glanis-backup/v1",
-           kdf:  { alg: "argon2id", t, m, p, salt },
-           kem:  { alg: "ML-KEM-1024", ciphertext },      // fresh encapsulation to rpk for every backup
-           aead: { alg: "AES-256-GCM", chunkSize: 1 MiB },
+header = { format: "glanis-backup/v1",                   // or "glanis-dmk-envelope/v1" for the local envelope
+           kdf:  { alg: "argon2id", salt },               // t = 3, m = 64 MiB, p = 4 are fixed by v1, not read from the file
+           kem:  { alg: "ML-KEM-1024", ciphertext },      // fresh encapsulation to rpk every time
            createdAt }
 (ciphertext, ss) = ML-KEM-1024.Encapsulate(rpk)
-key   = HKDF-SHA-384(ikm = ss, salt = SHA-384(JCS(header without kem.ciphertext)), info = "glanis/backup/v1", 32)
-chunk i = AES-256-GCM(key, nonce = 0x00000000 || uint64be(i), aad = JCS(header) || uint64be(i) || lastFlag, plaintext chunk i)
+H     = SHA-384(JCS(header))
+key   = HKDF-SHA-384(ikm = ss || psk, salt = H, info = header.format, 32)
+chunk i = AES-256-GCM(key, nonce = 0x00000000 || uint64be(i), aad = H || uint64be(i) || final_i, plaintext_i)
+
+file  = "GLNSBK01" || uint32be(len(JCS(header))) || JCS(header)
+        || for each chunk: uint32be(len(ciphertext_i || tag_i)) || ciphertext_i || tag_i
 ```
 
-- **Contents:** a manifest, every `KeyVault` seed with its organization and subject, a logical export of the wallet database, and the attachments. They are streamed in 1 MiB chunks, so large wallets never sit whole in memory.
+- **Framing.**
+  - Plaintext chunks are exactly 1 MiB, except the last, which is 0 to 1 MiB.
+  - `final_i` is the byte `0x01` on the last chunk and `0x00` on every other.
+  - Exactly one final chunk is allowed, and it must be followed by end of file.
+  - A reader rejects unknown `format` values and any header field outside v1.
+- **Contents:** a manifest, every `KeyVault` seed with its organization, subject and link generation, a logical export of the wallet database, and the attachments. They are streamed chunk by chunk, so large wallets never sit whole in memory.
 - **Deterministic nonces are safe.** Every backup has a fresh encapsulation and therefore a fresh key.
-- **The chunk AAD carries the header, the chunk index and a final-chunk flag.** Truncating, reordering or splicing chunks is therefore detected.
+- **What the AAD detects.** The chunk AAD binds the header hash, the chunk index and the final flag, so truncation, reordering and splicing are detected.
+- **Separate purposes.** `header.format` is the HKDF `info`, so a backup can never be accepted as a DMK envelope or the other way round.
 - **Where backups go is the patient's choice.** They can export the file through the platform file picker or share sheet (Files, Google Drive, iCloud Drive), or store it as an opaque blob on a linked node, which cannot decrypt it.
 - **No platform auto-backup.** The SQLCipher database and the key files are excluded from iCloud backup and Android Auto Backup, so backups only ever happen in this format.
 
-**Restoring.** The patient enters the recovery code. The app recomputes `rsk`, decapsulates, decrypts and checks every chunk, and imports everything into a new SQLCipher database under the new device's own DMK. Restoring data does **not** by itself restore authority at organizations (§4).
+**Restoring.**
 
-**Local recovery envelope.** The app also stores the DMK encapsulated to `rpk` in its private files, in the same format with a one-chunk payload. If a biometric change invalidates the DMK (§2), the recovery code unlocks the wallet on the same device without a backup file.
+1. The patient enters the recovery code.
+2. The app recomputes `rsk` and `psk`, then decapsulates.
+3. It decrypts and authenticates every chunk into a **staging** database under the new device's own DMK.
+4. Only once the final chunk and end of file have both been validated does it make that database the wallet. A failure at any point discards the staging database.
+
+Restoring data does **not** by itself restore authority at organizations (§4).
+
+**Local recovery envelope.** The app also stores the DMK in its private files as a `glanis-dmk-envelope/v1` file: the same construction, with a one-chunk payload. If a biometric change invalidates the DMK (§2), the recovery code unlocks the wallet on the same device without a backup file.
 
 **Changing the recovery code.** The app generates a new `R` and recovery key pair, re-creates the envelope, and makes a fresh backup. Older backups still open only with the old code, and the UI says so.
 
@@ -146,15 +171,22 @@ chunk i = AES-256-GCM(key, nonce = 0x00000000 || uint64be(i), aad = JCS(header) 
 A lost or stolen device may still hold the old keys, and anyone who gets past its lock can use them. Recovery therefore never relies on the old key alone. For each linked organization O, a new or restored device:
 
 1. **Generates a fresh seed `K'_O`.** A restored `K_O` is never used again for new signatures.
-2. **Signs a patient key-rotation object** `{ type: "patient-key-rotation", organizationId, subject, oldKeyId, newPublicKey, issuedAt }` with `K'_O`, which proves possession. If the old seed came back from a backup, it signs with `K_O` as well, which proves continuity.
-3. **Re-proves identity at O.** O accepts the rotation **only together with fresh identity proofing**. Today that is a link code a clinician issues in person ([ADR-0007](./0007-interim-linking-and-key-directory.md) §2). Later it will be whatever the identity and linking ADR defines. A signature by the old key is never sufficient on its own.
-4. **O applies the rotation in one transaction, with its audit event.** O:
+2. **Signs a patient key-rotation object** `{ type: "patient-key-rotation", organizationId, subject, linkGeneration, oldKeyId, newPublicKey, issuedAt }` with `K'_O`, which proves possession.
+   - If a seed came back from a backup, the app adds a signature with it. That signature is optional, historical evidence only.
+   - A seed from an older backup may already be retired. It is never required, and it never replaces proofing.
+3. **Re-proves identity at O.** O accepts the rotation **only together with fresh identity proofing**. A signature by an old key is never sufficient on its own.
+   - **Re-link code.** Foundation refuses link codes for patients who are already linked. A clinician therefore issues a distinct **re-link code** after in-person proofing ([ADR-0007](./0007-interim-linking-and-key-directory.md) §2).
+   - The code is bound to (O, subject, current link generation), single-use, stored hashed, and valid for 15 minutes.
+   - Later the identity and linking ADR replaces this proofing step.
+4. **O applies the rotation in one transaction, with its audit event.** That transaction holds the audit head, then the subject's link row `FOR UPDATE` ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §9). In it, O:
+   - consumes the re-link code;
+   - checks that `linkGeneration` and `oldKeyId` still name the current link and key. If not, it rejects the rotation, so two recoveries cannot race;
    - retires `K_O` from that moment. From then on, O accepts nothing signed by `K_O`, whatever `issuedAt` it claims. Key status at O when an object arrives is what counts, never the signer's timestamp ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §9);
    - revokes every device token for (O, subject);
-   - signs a new link statement binding the subject to `K'_O`;
+   - signs a new link statement binding the subject to `K'_O`, and increments the link generation;
    - issues a new device token.
 
-**Grants and restrictions that O had already accepted under `K_O`** stay valid, because they were valid when O accepted them. The patient can revoke or replace them from the new device with `K'_O`. O accepts consent changes for that subject signed by the subject's current key.
+**Grants and restrictions that O had already accepted under `K_O`** stay valid, because they were valid when O accepted them. O keeps the signer and link generation it recorded on acceptance, and evaluates them against those ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §9). The patient can revoke or replace them from the new device with `K'_O`. O accepts consent changes for that subject signed by the subject's current key.
 
 **Without a backup**, the same flow runs without the old-key signature. O resends its records through the feed from the beginning, and grants and restrictions that were already acknowledged survive on O's node. Pending changes and patient annotations are lost, as ADR-0002 already says.
 

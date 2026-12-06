@@ -114,7 +114,13 @@ Signed bodies are **I-JSON** (RFC 7493), serialized with the **JSON Canonicaliza
 - **Lone surrogates are rejected.** A string value or member name that is not well-formed UTF-16 is rejected with an error, never repaired.
   - A UTF-8 encoder silently replaces a lone surrogate with U+FFFD. The spike's `TextEncoder` turned `"\uD800"` into `EF BF BD`. Two different strings could then sign the same bytes, or two runtimes could sign different ones.
   - The check uses `String.prototype.isWellFormed`, which is available on Node 26, Chromium 143 and Hermes (verified).
-- **Numbers follow I-JSON.** They must be finite IEEE-754 doubles, which JCS serializes byte-exactly, including decimals. Non-finite numbers are rejected, as today, and so are integers outside ±(2⁵³−1), which I-JSON excludes because other languages cannot read them back exactly. This is a canonicalization rule only. Modeling is separate: a clinical decimal whose written precision matters, such as FHIR `decimal` `1.10`, should be carried as a string, because a double cannot keep its trailing zero.
+- **Noncharacters, U+0000 and invalid UTF-8 are rejected.**
+  - Unicode noncharacters are rejected, as I-JSON requires. `isWellFormed` does not catch them, so they need their own check.
+  - U+0000 is rejected as a Glanis rule, because PostgreSQL `jsonb` cannot store it in the projection (§8).
+  - Inbound bytes that are not valid UTF-8 are rejected before parsing.
+- **Numbers follow I-JSON.** They must be finite IEEE-754 doubles, which JCS serializes byte-exactly, including decimals. Non-finite numbers are rejected, as today.
+  - **Glanis rule:** integers outside ±(2⁵³−1) are also rejected. I-JSON only advises against them, because other languages cannot read them back exactly.
+  - This is a canonicalization rule only. Modeling is separate: a clinical decimal whose written precision matters, such as FHIR `decimal` `1.10`, should be carried as a string, because a double cannot keep its trailing zero.
 - **Duplicate member names are rejected** when an inbound signed object is parsed, as I-JSON requires. `JSON.parse` keeps the last duplicate silently, so the inbound parser must detect them.
 - Properties whose value is `undefined` are omitted, which is the same as being absent. `undefined` inside an array, and every other non-JSON value, is rejected.
 
@@ -122,10 +128,10 @@ Signed bodies are **I-JSON** (RFC 7493), serialized with the **JSON Canonicaliza
 
 Application-layer signatures and encryption are where the pure CNSA 2.0 guarantee holds end to end: every record, grant, assertion, checkpoint, audit hash and patient backup, whatever the transport. TLS is defense in depth, and its profile depends on what each peer can do:
 
-| Leg | Key exchange groups (exactly) | Certificates | CNSA 2.0 |
-| --- | ----------------------------- | ------------ | -------- |
-| Node ↔ node, node ↔ adapter | `SecP384r1MLKEM1024`, configured on **both** ends | Private PKI: ML-DSA-87 is the target. P-384 ECDSA is allowed until every adapter's TLS stack accepts ML-DSA certificates | Yes for the key exchange |
-| Browser and mobile app ↔ node | `SecP384r1MLKEM1024:X25519MLKEM768`, with **no classical-only group** | WebPKI ECDSA P-384, because browsers don't accept ML-DSA certificates | **No.** A documented deviation (below) |
+| Leg | Key exchange groups (exactly) | Certificates | Post-quantum strength |
+| --- | ----------------------------- | ------------ | --------------------- |
+| Node ↔ node, node ↔ adapter | `SecP384r1MLKEM1024`, configured on **both** ends | Private PKI: ML-DSA-87 is the target. P-384 ECDSA is allowed until every adapter's TLS stack accepts ML-DSA certificates | ML-KEM-1024 in a hybrid with P-384. This is a Glanis profile: the CNSA 2.0 TLS profile draft specifies standalone `MLKEM1024`, and the locked decision is hybrid key exchange |
+| Browser and mobile app ↔ node | `SecP384r1MLKEM1024:X25519MLKEM768`, with **no classical-only group** | WebPKI ECDSA P-384, because browsers don't accept ML-DSA certificates | ML-KEM-768 in practice. Not CNSA 2.0: a documented deviation (below) |
 
 - **Common settings.** All legs require TLS 1.3 only, with `TLS_AES_256_GCM_SHA384`.
 - **What the spike verified:**
@@ -196,7 +202,9 @@ Committed JSON vector files are the executable form of this ADR. Each runtime ru
 
 ### 8. Storing the exact signed bytes (amends ADR-0006)
 
-- **Signed bytes are the record.** Every table that stores a signed object gains a `signed_message BYTEA NOT NULL` column: the exact `M` of §3. The signatures are stored next to it.
+- **Signed bytes are the record, stored per signed object.** Each signed object is stored with its exact `M` (§3) as `BYTEA` and its own signatures. That is one entry per object, not one per row.
+  - Rows that hold several independently signed objects reference or contain one entry per object. A delivery bundle, for example, holds a record, a link statement, a binding, assertions and restrictions, and some feed payloads also hold several.
+  - Audit events are hashed, not signed, so their hash input (the audit chain hash below) is stored separately from the signed checkpoints that cover them.
   - The existing `jsonb` column stays as a **query projection** only.
   - Verification, export and re-delivery always use the stored bytes, never a re-serialization of `jsonb`, which normalizes key order and numbers.
   - Both are written from the same value in the same `INSERT`. A repository test checks, for every row type, that the `jsonb` canonicalizes back to the stored bytes.
@@ -217,15 +225,17 @@ Today `ingestDelivery` verifies every signature chain while holding the organiza
    - verifies every signature: the record, link statement, delivery binding, label assertions, restrictions and the grant.
 
    The result is the verified objects plus the set of key IDs they rely on. Verified results may be cached, keyed by SHA-384 of `keyId || sig || M`.
-2. **Commit, inside `orgTransaction`, with the audit head locked first.** The node:
-   - **re-checks the status of each relied-on key ID** at commit time. This is an indexed lookup, with no signature re-verification. It closes the time-of-check/time-of-use window around key rotation and revocation. The check never trusts a timestamp written by the signer (`issuedAt` and similar), because a holder of a stolen key can backdate:
-     - **Patient keys:** the key must be the subject's **current** key at this node when the commit happens. Once a patient key is retired (ADR-0010 §4), nothing it signed is accepted any more, whatever date the object claims.
+2. **Commit, inside `orgTransaction`, with the audit head locked first.** The node takes row locks in a fixed order: the audit head, then authorization rows, then key-directory rows. The authorization rows are the device credential, and the recipient and source patient links with their link generation. Inside the transaction the node:
+   - **re-checks the device credential** that authenticated the request. A credential revoked meanwhile, for example by a remote kill (ADR-0010 §4), aborts the commit;
+   - **re-checks every relied-on binding with `SELECT … FOR SHARE`.** Transactions that rotate or revoke a key, or replace a link, take the same rows `FOR UPDATE` in the same order, so neither side can change underneath the other. This needs no signature re-verification. The check never trusts a timestamp written by the signer (`issuedAt` and similar), because a holder of a stolen key can backdate:
+     - **Patient objects submitted in this request** (the grant if new, the delivery binding, restrictions): the signing key must be the subject's **current** key for the current link generation at this node.
+     - **State accepted earlier** (stored grants and restrictions, held copies) keeps the signer and link generation recorded when it was accepted. It is evaluated against that, never re-verified against the current key. Rotating a patient key therefore does not invalidate existing sharing, and it does not drop a restriction (ADR-0010 §4).
      - **Organization keys** on delivered records: a **retired** key stays valid for verification, because retirement is not compromise. A **revoked** key is rejected. Whether anything signed before a compromise stays trustworthy is left to the organization key distribution and trust ADR (ADR-0010 §1);
    - re-loads the grant with a row lock;
-   - re-runs `grantCovers`, which is pure and cheap;
+   - **runs the consent evaluation with no cryptography.** The evaluation takes as input the objects verified in phase 1 and the facts accepted earlier. Today `grantCovers` verifies signatures and hashes content itself. It is split so that the locked part does neither, and a test asserts that no signature is verified inside the transaction;
    - writes the delivery as today.
 
-The lock order of ADR-0006 §5 is unchanged.
+This extends the lock order of ADR-0006 §5. The audit head still comes first.
 
 ### Relationship to earlier ADRs
 
