@@ -5,6 +5,7 @@ import {
   type ClinicianLabel,
   PURPOSE_CODES,
   type PurposeCode,
+  type Subject,
 } from "@glanis/domain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -13,13 +14,13 @@ import { categoryName, formatDate, formatDateTime, LABEL_NAMES, PURPOSE_NAMES } 
 
 const OPENED_TTL_MS = 5 * 60 * 1000;
 
-export function PatientChart({ subject }: { subject: string }) {
+export function PatientChart({ subject }: { subject: Subject }) {
   const client = useClient();
   const qc = useQueryClient();
   const chart = useQuery({
     queryKey: ["chart", subject],
     queryFn: async () => {
-      const response = await client.call("chart", { params: { subject } });
+      const response = await client.clinician.chart({ params: { subject } });
       const { linked } = response.patient;
       qc.setQueryData<Output<"listPatients">>(["patients"], (list) => {
         const patient = list?.patients.find((p) => p.subject === subject);
@@ -66,9 +67,9 @@ export function PatientChart({ subject }: { subject: string }) {
   );
 }
 
-function LinkStatus({ subject, linked }: { subject: string; linked: boolean }) {
+function LinkStatus({ subject, linked }: { subject: Subject; linked: boolean }) {
   const client = useClient();
-  const issue = useMutation({ mutationFn: () => client.call("issueLinkCode", { params: { subject } }) });
+  const issue = useMutation({ mutationFn: () => client.clinician.issueLinkCode({ params: { subject } }) });
   if (linked) return <span className="badge ok">Patient app linked</span>;
   return (
     <div className="link-code">
@@ -107,7 +108,7 @@ function LabelPicker(props: { value: ClinicianLabel[]; onChange: (v: ClinicianLa
   );
 }
 
-function Compose({ subject, drafts }: { subject: string; drafts: Chart["drafts"] }) {
+function Compose({ subject, drafts }: { subject: Subject; drafts: Chart["drafts"] }) {
   const client = useClient();
   const qc = useQueryClient();
   const [category, setCategory] = useState<CategoryId>("conditions");
@@ -117,9 +118,9 @@ function Compose({ subject, drafts }: { subject: string; drafts: Chart["drafts"]
   const refresh = () => qc.invalidateQueries({ queryKey: ["chart", subject] });
   const save = useMutation({
     mutationFn: () =>
-      client.call("createDraft", {
+      client.clinician.createDraft({
         params: { subject },
-        body: { category, labels, content: { title, ...(text ? { text } : {}) } },
+        payload: { category, labels, content: { title, ...(text ? { text } : {}) } },
       }),
     onSuccess: () => {
       setTitle("");
@@ -129,7 +130,7 @@ function Compose({ subject, drafts }: { subject: string; drafts: Chart["drafts"]
     },
   });
   const signOff = useMutation({
-    mutationFn: (draftId: string) => client.call("signOffDraft", { params: { draftId } }),
+    mutationFn: (draftId: string) => client.clinician.signOffDraft({ params: { draftId } }),
     onSuccess: refresh,
   });
   return (
@@ -279,7 +280,7 @@ function ReceivedRow({ record: r }: { record: Chart["received"][number] }) {
   const qc = useQueryClient();
   const [content, setContent] = useState<{ title: string; text?: string } | null>(null);
   const open = useMutation({
-    mutationFn: () => client.call("openReceived", { params: { versionId: r.versionId } }),
+    mutationFn: () => client.clinician.openReceived({ params: { versionId: r.versionId } }),
     onSuccess: (res) => setContent(res.version.content),
     onSettled: () => qc.invalidateQueries({ queryKey: ["chart"] }),
   });
@@ -314,7 +315,7 @@ function ReceivedRow({ record: r }: { record: Chart["received"][number] }) {
   );
 }
 
-function Discovery({ subject, chart }: { subject: string; chart: Chart }) {
+function Discovery({ subject, chart }: { subject: Subject; chart: Chart }) {
   const client = useClient();
   const qc = useQueryClient();
   const offered = chart.manifest?.categories ?? [];
@@ -325,9 +326,9 @@ function Discovery({ subject, chart }: { subject: string; chart: Chart }) {
   const [days, setDays] = useState(30);
   const request = useMutation({
     mutationFn: () =>
-      client.call("createAccessRequest", {
+      client.clinician.createAccessRequest({
         params: { subject },
-        body: { categories, sensitivityScopes: scopes, purpose: { code, text }, requestedDurationDays: days },
+        payload: { categories, sensitivityScopes: scopes, purpose: { code, text }, requestedDurationDays: days },
       }),
     onSuccess: () => {
       setCategories([]);

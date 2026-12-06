@@ -1,17 +1,22 @@
+import type { Subject } from "@glanis/domain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage, useClient } from "./api";
 
-export function PatientList(props: { selected: string | null; onSelect: (s: string) => void; onSignOut: () => void }) {
+export function PatientList(props: {
+  selected: Subject | null;
+  onSelect: (s: Subject) => void;
+  onSignOut: () => void;
+}) {
   const client = useClient();
   const qc = useQueryClient();
-  const me = useQuery({ queryKey: ["me"], queryFn: () => client.call("me") });
-  const patients = useQuery({ queryKey: ["patients"], queryFn: () => client.call("listPatients") });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => client.clinician.me() });
+  const patients = useQuery({ queryKey: ["patients"], queryFn: () => client.clinician.listPatients() });
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [birthDate, setBirthDate] = useState("");
   const register = useMutation({
-    mutationFn: () => client.call("registerPatient", { body: { displayName: name, birthDate } }),
+    mutationFn: () => client.clinician.registerPatient({ payload: { displayName: name, birthDate } }),
     onSuccess: (p) => {
       qc.invalidateQueries({ queryKey: ["patients"] });
       setAdding(false);

@@ -10,7 +10,9 @@ import { isBase64url } from "./encoding";
 /** Canonical base64url of exactly `chars` characters: no padding, no non-zero trailing bits. */
 const base64url = (chars: number) =>
   Schema.String.check(
-    Schema.makeFilter((s: string) => (s.length === chars && isBase64url(s)) || `expected base64url (${chars})`),
+    Schema.makeFilter((s: string) => (s.length === chars && isBase64url(s)) || `expected base64url (${chars})`, {
+      toJsonSchema: () => ({ minLength: chars, maxLength: chars, pattern: "^[A-Za-z0-9_-]*$" }),
+    }),
   );
 
 /** An opaque identifier: 1–200 characters. */
@@ -37,34 +39,76 @@ export const RestrictionId = Identifier.pipe(Schema.brand("RestrictionId"));
 export type RestrictionId = typeof RestrictionId.Type;
 
 const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Real-world UTC offsets run from -12:00 to +14:00; PostgreSQL refuses some larger ones. */
+const MAX_OFFSET_HOURS = 14;
+const MAX_OFFSET_MINUTES = MAX_OFFSET_HOURS * 60;
+
+/** OpenAPI / JSON Schema pattern derived from `MAX_OFFSET_HOURS` so the contract advertises the exact bound. */
+const OFFSET_HOURS_BELOW_MAX = Array.from({ length: MAX_OFFSET_HOURS }, (_, h) => String(h).padStart(2, "0")).join("|");
+const MAX_OFFSET_HOUR_STR = String(MAX_OFFSET_HOURS).padStart(2, "0");
+export const ISO_DATE_TIME_PATTERN = `^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:${OFFSET_HOURS_BELOW_MAX}):[0-5]\\d|${MAX_OFFSET_HOUR_STR}:00))$`;
 
 /**
- * An RFC 3339 date-time that names a real instant. `Date.parse` alone is not
- * enough: it rolls "2026-02-30" over to March and accepts 24:00.
+ * A proleptic Gregorian calendar date that exists: years 0001–9999 (PostgreSQL has no year 0),
+ * months 1–12, and a day the month really has. `Date.parse` alone rolls "2026-02-30" over to March.
+ */
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, 0); // the last day of `month`
+  return day <= date.getUTCDate();
+}
+
+/**
+ * An RFC 3339 date-time that names a real instant, with an offset no further than ±14:00 from UTC.
+ * RFC 3339's grammar allows offsets up to ±23:59, which no zone uses and PostgreSQL may refuse.
  */
 export function isIsoDateTime(text: string): boolean {
   const m = RFC_3339.exec(text);
   if (!m) return false;
   // A "Z" offset leaves the last two groups unmatched: they count as 0.
-  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = m.slice(1).map((g) => Number(g ?? 0));
-  const date = new Date(0);
-  date.setUTCFullYear(year as number, month as number, 0); // the last day of `month`
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = m.slice(1).map((g) => Number(g ?? 0)) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
   return (
-    (month as number) >= 1 &&
-    (month as number) <= 12 &&
-    (day as number) >= 1 &&
-    (day as number) <= date.getUTCDate() &&
-    (hour as number) <= 23 &&
-    (minute as number) <= 59 &&
-    (second as number) <= 59 &&
-    (offsetHour as number) <= 23 &&
-    (offsetMinute as number) <= 59
+    isCalendarDate(year, month, day) &&
+    hour <= 23 &&
+    minute <= 59 &&
+    second <= 59 &&
+    offsetMinute <= 59 &&
+    offsetHour * 60 + offsetMinute <= MAX_OFFSET_MINUTES
   );
+}
+
+/** A calendar date, `YYYY-MM-DD` (RFC 3339 `full-date`), that exists. */
+export function isIsoDate(text: string): boolean {
+  const m = CALENDAR_DATE.exec(text);
+  if (!m) return false;
+  const [year, month, day] = m.slice(1).map(Number) as [number, number, number];
+  return isCalendarDate(year, month, day);
 }
 
 /** RFC 3339 date-time with an explicit offset, as produced by `Date.prototype.toISOString`. */
 export const IsoDateTime = Schema.String.check(
-  Schema.makeFilter((s: string) => isIsoDateTime(s) || "expected an RFC 3339 date-time"),
+  Schema.makeFilter((s: string) => isIsoDateTime(s) || "expected an RFC 3339 date-time", {
+    toJsonSchema: () => ({ format: "date-time", pattern: ISO_DATE_TIME_PATTERN }),
+  }),
+);
+
+/** RFC 3339 `full-date`, such as a birth date. */
+export const IsoDate = Schema.String.check(
+  Schema.makeFilter((s: string) => isIsoDate(s) || "expected an RFC 3339 full-date (YYYY-MM-DD)", {
+    toJsonSchema: () => ({ format: "date" }),
+  }),
 );
 
 /** Raw FIPS 204 ML-DSA-87 public key (2592 bytes), base64url (ADR-0009 §2). */

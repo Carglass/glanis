@@ -10,14 +10,12 @@
     "vectors": "tsx src/crypto/generate-vectors.ts"
   },
   "dependencies": {
+    "@effect/platform-node": "4.2.0",
     "@electric-sql/pglite": "^0.6.1",
     "@glanis/api-contract": "workspace:*",
     "@glanis/domain": "workspace:*",
-    "@hono/node-server": "^2.1.11",
     "effect": "4.2.0",
-    "hono": "^4.13.23",
-    "pg": "^8.23.1",
-    "zod": "^4.6.7"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@glanis/patient-core": "workspace:*",

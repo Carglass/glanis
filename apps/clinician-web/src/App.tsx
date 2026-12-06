@@ -1,3 +1,4 @@
+import type { Subject } from "@glanis/domain";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ClientContext, clinicianClient, publicClient } from "./api";
@@ -45,7 +46,7 @@ export function App() {
 }
 
 function SignIn({ onSignIn }: { onSignIn: (token: string) => void }) {
-  const dev = useQuery({ queryKey: ["dev-clinicians"], queryFn: () => publicClient.call("devClinicians") });
+  const dev = useQuery({ queryKey: ["dev-clinicians"], queryFn: () => publicClient.public.devClinicians() });
   const [token, setToken] = useState("");
   return (
     <main className="signin">
@@ -90,7 +91,7 @@ function SignIn({ onSignIn }: { onSignIn: (token: string) => void }) {
 }
 
 function Workspace({ onSignOut }: { onSignOut: () => void }) {
-  const [subject, setSubject] = useState<string | null>(null);
+  const [subject, setSubject] = useState<Subject | null>(null);
   return (
     <div className="workspace">
       <PatientList selected={subject} onSelect={setSubject} onSignOut={onSignOut} />

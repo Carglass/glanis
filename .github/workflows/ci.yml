@@ -32,6 +32,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      - name: OpenAPI 3.1 drift check
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            pnpm openapi:check --check-version "origin/${{ github.base_ref }}"
+          else
+            pnpm openapi:check
+          fi
       - name: Test (PGlite)
         run: pnpm test
       - name: Test (PostgreSQL)

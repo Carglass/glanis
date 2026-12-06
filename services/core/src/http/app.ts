@@ -1,10 +1,36 @@
-import { ApiError, type RouteDef, type RouteName, type Routes, routes } from "@glanis/api-contract";
+import {
+  BadRequest,
+  ClinicianAuth,
+  Conflict,
+  CurrentClinician,
+  CurrentDevice,
+  DEFAULT_BODY_LIMIT,
+  DELIVERY_BODY_LIMIT,
+  DeviceAuth,
+  Forbidden,
+  GlanisApi,
+  Invalid,
+  NotFound,
+  PayloadTooLarge,
+  RequestGate,
+  Unauthorized,
+} from "@glanis/api-contract";
 import { CanonicalizationError, parseJson } from "@glanis/domain";
-import { type Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
-import { cors } from "hono/cors";
-import type { z } from "zod";
-import { DomainError } from "../errors";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpMethod from "effect/http/HttpMethod";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerError from "effect/http/HttpServerError";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as SchemaIssue from "effect/SchemaIssue";
 import { devClinicians, getHostedOrganization, listOrganizations } from "../repos/organizations";
 import { listPatients } from "../repos/patients";
 import { authenticateClinician, authenticateDevice } from "../services/auth";
@@ -18,147 +44,224 @@ import * as linking from "../services/linking";
 export interface AppOptions {
   /** Exposes development endpoints (the seeded clinician token list). */
   dev: boolean;
+  /** Origins allowed by CORS; `"*"` allows any. */
   corsOrigin: string | string[];
 }
 
-type Body<R> = R extends { body: z.ZodType } ? z.output<R["body"]> : undefined;
-type Query<R> = R extends { query: z.ZodType } ? z.output<R["query"]> : undefined;
-type Principal<R> = R extends { auth: "clinician" }
-  ? ClinicianPrincipal
-  : R extends { auth: "device" }
-    ? DevicePrincipal
-    : undefined;
+type HandlerError = Forbidden | NotFound | Conflict | Invalid;
 
-interface HandlerInput<R> {
-  params: Record<string, string>;
-  body: Body<R>;
-  query: Query<R>;
-  principal: Principal<R>;
-}
+const isHandlerError = (e: unknown): e is HandlerError =>
+  e instanceof Forbidden || e instanceof NotFound || e instanceof Conflict || e instanceof Invalid;
 
-type Handlers = {
-  [K in RouteName]: (input: HandlerInput<Routes[K]>) => Promise<z.input<Routes[K]["response"]>>;
-};
-
-const bearer = (c: Context) => c.req.header("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-
-class ValidationError extends Error {
-  constructor(readonly issues: unknown) {
-    super("Request does not match the API contract");
-  }
-}
-
-export function createApp(deps: NodeDeps, options: AppOptions) {
-  const handlers: Handlers = {
-    health: async () => ({ ok: true as const }),
-    directory: async () => ({
-      nodeId: deps.nodeId,
-      organizations: (await listOrganizations(deps.db)).map(({ id, name, publicKey }) => ({ id, name, publicKey })),
-    }),
-    devClinicians: async () => {
-      if (!options.dev) throw new DomainError(404, "not_found", "Not found");
-      return { clinicians: await devClinicians(deps.db) };
-    },
-    me: async ({ principal: p }) => {
-      const org = await getHostedOrganization(deps.db, p.organizationId);
-      return {
-        id: p.clinicianId,
-        displayName: p.displayName,
-        role: p.role,
-        organization: { id: org.id, name: org.name, publicKey: org.publicKey },
-      };
-    },
-    listPatients: async ({ principal: p }) => ({ patients: await listPatients(deps.db, p.organizationId) }),
-    registerPatient: ({ principal, body }) => linking.registerPatient(deps, principal, body),
-    issueLinkCode: ({ principal, params }) => linking.issueLinkCode(deps, principal, params.subject as string),
-    createDraft: ({ principal, params, body }) => clinical.createDraft(deps, principal, params.subject as string, body),
-    updateDraft: ({ principal, params, body }) => clinical.editDraft(deps, principal, params.draftId as string, body),
-    signOffDraft: ({ principal, params }) => clinical.signOff(deps, principal, params.draftId as string),
-    chart: ({ principal, params }) => clinical.chart(deps, principal, params.subject as string),
-    createAccessRequest: ({ principal, params, body }) =>
-      consent.createAccessRequest(deps, principal, params.subject as string, body),
-    openReceived: ({ principal, params }) => clinical.openReceived(deps, principal, params.versionId as string),
-    link: ({ body }) => linking.linkDevice(deps, body),
-    feed: ({ principal, query }) => pullFeed(deps, principal, query.after),
-    putManifest: ({ principal, body }) => consent.putManifest(deps, principal, body.manifest),
-    submitGrant: ({ principal, body }) => consent.applyGrant(deps, principal, body.grant),
-    submitRevocation: ({ principal, body }) => consent.revokeGrant(deps, principal, body.revocation),
-    submitDecline: ({ principal, body }) => consent.declineRequest(deps, principal, body.decline),
-    deliver: ({ principal, body }) => ingestDelivery(deps, principal, body.grantId, body.bundles),
-  };
-
-  const app = new Hono();
-  app.use(
-    "*",
-    cors({
-      origin: options.corsOrigin,
-      allowHeaders: ["authorization", "content-type"],
-      allowMethods: ["GET", "POST", "PUT", "PATCH", "OPTIONS"],
-      maxAge: 600,
-    }),
-  ); // Bound request bodies before parsing: deliveries carry records, everything else is small.
-  const tooLarge = (c: Context) =>
-    c.json({ error: { code: "payload_too_large", message: "Request body too large" } }, 413);
-  app.use("/v1/deliveries", bodyLimit({ maxSize: 32 * 1024 * 1024, onError: tooLarge }));
-  app.use("*", async (c, next) =>
-    c.req.path === "/v1/deliveries" ? next() : bodyLimit({ maxSize: 256 * 1024, onError: tooLarge })(c, next),
+/**
+ * Runs one of the node's promise-based services. Its contract errors become the endpoint's typed
+ * failures; anything else it throws is a defect, answered 500 and reported.
+ */
+const run = <A>(f: () => Promise<A>): Effect.Effect<A, HandlerError> =>
+  Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
+    Effect.catch((e) => (isHandlerError(e) ? Effect.fail(e) : Effect.die(e))),
   );
 
-  for (const name of Object.keys(routes) as RouteName[]) {
-    const route: RouteDef = routes[name];
-    app.on(route.method, route.path, async (c) => {
-      const principal =
-        route.auth === "clinician"
-          ? await authenticateClinician(deps.db, bearer(c))
-          : route.auth === "device"
-            ? await authenticateDevice(deps.db, bearer(c))
-            : undefined;
-      let body: unknown;
-      if (route.body) {
-        // Strict I-JSON before anything else sees the body: a duplicated member name must be
-        // refused, not resolved last-wins as JSON.parse does (ADR-0009 §4).
-        let raw: unknown;
+/** Authentication runs the service and turns its `Unauthorized` into the middleware's failure. */
+const authenticate = <A>(f: () => Promise<A>): Effect.Effect<A, Unauthorized> =>
+  Effect.tryPromise({ try: f, catch: (e) => e }).pipe(
+    Effect.catch((e) => (e instanceof Unauthorized ? Effect.fail(e) : Effect.die(e))),
+  );
+
+/** Runs `f` as the clinician or device the endpoint's authentication middleware identified. */
+const asClinician = <A, E>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    return yield* f(yield* CurrentClinician);
+  });
+const asDevice = <A, E>(f: (d: DevicePrincipal) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    return yield* f(yield* CurrentDevice);
+  });
+
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+
+const badRequest = (message: string, details: ReadonlyArray<{ code?: string; path: unknown; message: string }>) =>
+  new BadRequest({ code: "bad_request", message, details: details as never });
+
+const tooLarge = (limit: number) =>
+  new PayloadTooLarge({ code: "payload_too_large", message: `Request body exceeds ${limit} bytes` });
+
+const bodyLimit = (endpoint: HttpApiEndpoint.Top) =>
+  endpoint.path.endsWith("/deliveries") ? DELIVERY_BODY_LIMIT : DEFAULT_BODY_LIMIT;
+
+/**
+ * The request gate (ADR-0009 §4): bounds the body, reads it as bytes and parses it as strict I-JSON
+ * before the contract decodes it. The bytes are cached on the request, so the decoder reads the same
+ * body; it parses again with `JSON.parse`, which on strict I-JSON gives the same value. Decoding
+ * failures become structured 400s.
+ */
+const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const limit = bodyLimit(endpoint);
+    if (Number(request.headers["content-length"] ?? 0) > limit) return yield* tooLarge(limit);
+    const hasPayload = endpoint.payload.size > 0;
+    if (hasPayload || HttpMethod.hasBody(request.method)) {
+      const body = yield* request.arrayBuffer.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
+        Effect.catch((error) =>
+          error.reason._tag === "RequestParseError" && error.reason.reason === "BodyTooLarge"
+            ? Effect.fail(tooLarge(limit))
+            : Effect.die(error),
+        ),
+      );
+      if (hasPayload) {
         try {
-          raw = parseJson(new Uint8Array(await c.req.arrayBuffer()));
+          parseJson(new Uint8Array(body));
         } catch (error) {
           if (!(error instanceof CanonicalizationError)) throw error;
-          throw new ValidationError([{ code: error.reason, path: error.path, message: error.message }]);
+          return yield* badRequest("Request body is not I-JSON", [
+            { code: error.reason, path: error.path, message: error.message },
+          ]);
         }
-        const parsed = route.body.safeParse(raw);
-        if (!parsed.success) throw new ValidationError(parsed.error.issues);
-        body = parsed.data;
       }
-      let query: unknown;
-      if (route.query) {
-        const parsed = route.query.safeParse(c.req.query());
-        if (!parsed.success) throw new ValidationError(parsed.error.issues);
-        query = parsed.data;
-      }
-      const handler = handlers[name] as (input: HandlerInput<RouteDef>) => Promise<unknown>;
-      const result = await handler({
-        params: c.req.param() as Record<string, string>,
-        body,
-        query,
-        principal,
-      } as never);
-      // Always send the contract's parse of the result: fields the contract doesn't name never leave the node.
-      return c.json(route.response.parse(result) as object, 200);
-    });
-  }
+    }
+    return yield* Effect.catchIf(
+      httpEffect,
+      // Response encoding failures ("Body", "ResponseHeaders") are the node's bugs: they stay 500s.
+      (e) => HttpApiSchemaError.is(e) && e.kind !== "Body" && e.kind !== "ResponseHeaders",
+      (error) => {
+        const e = error as unknown as HttpApiSchemaError;
+        return Effect.fail(
+          badRequest(
+            "Request does not match the API contract",
+            formatIssues(e.cause.issue).issues.map((issue) => ({
+              path: [
+                e.kind.toLowerCase(),
+                ...(issue.path ?? []).map((s) => {
+                  const key = typeof s === "object" ? s.key : s;
+                  return typeof key === "number" ? key : String(key);
+                }),
+              ],
+              message: issue.message,
+            })),
+          ),
+        );
+      },
+    );
+  }),
+);
 
-  app.notFound((c) => c.json({ error: { code: "not_found", message: "No such route" } }, 404));
-  app.onError((err, c) => {
-    if (err instanceof DomainError) {
-      return c.json({ error: { code: err.code, message: err.message, details: err.details } }, err.status);
-    }
-    if (err instanceof ValidationError) {
-      return c.json({ error: { code: "bad_request", message: err.message, details: err.issues } }, 400);
-    }
-    if (err instanceof ApiError) {
-      return c.json({ error: { code: err.code, message: err.message } }, 502);
-    }
-    console.error(err);
-    return c.json({ error: { code: "internal", message: "Internal error" } }, 500);
-  });
-  return app;
+const bearer = (credential: Redacted.Redacted<string>) => Redacted.value(credential) || undefined;
+
+const authLayers = (deps: NodeDeps) =>
+  Layer.mergeAll(
+    Layer.succeed(ClinicianAuth, {
+      bearer: (httpEffect, { credential }) =>
+        Effect.flatMap(
+          authenticate(() => authenticateClinician(deps.db, bearer(credential))),
+          (principal) => Effect.provideService(httpEffect, CurrentClinician, principal),
+        ),
+    }),
+    Layer.succeed(DeviceAuth, {
+      bearer: (httpEffect, { credential }) =>
+        Effect.flatMap(
+          authenticate(() => authenticateDevice(deps.db, bearer(credential))),
+          (principal) => Effect.provideService(httpEffect, CurrentDevice, principal),
+        ),
+    }),
+  );
+
+const handlers = (deps: NodeDeps, options: AppOptions) =>
+  Layer.mergeAll(
+    HttpApiBuilder.group(GlanisApi, "public", (h) =>
+      h.handleAll({
+        health: () => Effect.succeed({ ok: true as const }),
+        directory: () =>
+          run(async () => ({
+            nodeId: deps.nodeId,
+            organizations: (await listOrganizations(deps.db)).map(({ id, name, publicKey }) => ({
+              id,
+              name,
+              publicKey,
+            })),
+          })),
+        devClinicians: () =>
+          options.dev
+            ? run(async () => ({ clinicians: await devClinicians(deps.db) }))
+            : Effect.fail(new NotFound({ code: "not_found", message: "No such route" })),
+        link: ({ payload }) => run(() => linking.linkDevice(deps, payload)),
+      }),
+    ),
+    HttpApiBuilder.group(GlanisApi, "clinician", (h) =>
+      h.handleAll({
+        me: () =>
+          asClinician((p) =>
+            run(async () => {
+              const org = await getHostedOrganization(deps.db, p.organizationId);
+              return {
+                id: p.clinicianId,
+                displayName: p.displayName,
+                role: p.role,
+                organization: { id: org.id, name: org.name, publicKey: org.publicKey },
+              };
+            }),
+          ),
+        listPatients: () =>
+          asClinician((p) => run(async () => ({ patients: await listPatients(deps.db, p.organizationId) }))),
+        registerPatient: ({ payload }) => asClinician((p) => run(() => linking.registerPatient(deps, p, payload))),
+        issueLinkCode: ({ params }) => asClinician((p) => run(() => linking.issueLinkCode(deps, p, params.subject))),
+        createDraft: ({ params, payload }) =>
+          asClinician((p) => run(() => clinical.createDraft(deps, p, params.subject, payload))),
+        updateDraft: ({ params, payload }) =>
+          asClinician((p) => run(() => clinical.editDraft(deps, p, params.draftId, payload))),
+        signOffDraft: ({ params }) => asClinician((p) => run(() => clinical.signOff(deps, p, params.draftId))),
+        chart: ({ params }) => asClinician((p) => run(() => clinical.chart(deps, p, params.subject))),
+        createAccessRequest: ({ params, payload }) =>
+          asClinician((p) => run(() => consent.createAccessRequest(deps, p, params.subject, payload))),
+        openReceived: ({ params }) => asClinician((p) => run(() => clinical.openReceived(deps, p, params.versionId))),
+      }),
+    ),
+    HttpApiBuilder.group(GlanisApi, "device", (h) =>
+      h.handleAll({
+        feed: ({ query }) => asDevice((d) => run(() => pullFeed(deps, d, query.after ?? 0))),
+        putManifest: ({ payload }) => asDevice((d) => run(() => consent.putManifest(deps, d, payload.manifest))),
+        submitGrant: ({ payload }) => asDevice((d) => run(() => consent.applyGrant(deps, d, payload.grant))),
+        submitRevocation: ({ payload }) => asDevice((d) => run(() => consent.revokeGrant(deps, d, payload.revocation))),
+        submitDecline: ({ payload }) => asDevice((d) => run(() => consent.declineRequest(deps, d, payload.decline))),
+        deliver: ({ payload }) => asDevice((d) => run(() => ingestDelivery(deps, d, payload.grantId, payload.bundles))),
+      }),
+    ),
+  );
+
+/** Unknown routes answer the contract's 404, not an empty body. */
+const NotFoundFallback = HttpRouter.middleware<{ handles: HttpServerError.HttpServerError }>()(
+  (httpEffect) =>
+    Effect.catchIf(
+      httpEffect,
+      (e) => HttpServerError.isHttpServerError(e) && e.reason._tag === "RouteNotFound",
+      () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { _tag: "NotFound", code: "not_found", message: "No such route" },
+            { status: 404 },
+          ),
+        ),
+    ) as typeof httpEffect,
+  { global: true },
+);
+
+/** The node's routes: the contract's handlers, its request gate and authentication, and CORS. */
+export function createApp(deps: NodeDeps, options: AppOptions) {
+  const origins = typeof options.corsOrigin === "string" ? [options.corsOrigin] : options.corsOrigin;
+  const cors = HttpRouter.middleware(
+    HttpMiddleware.cors({
+      // The middleware reads an empty list as "*": with no configured origin, allow none.
+      allowedOrigins: origins.includes("*") ? undefined : origins.length === 0 ? () => false : origins,
+      allowedHeaders: ["authorization", "content-type"],
+      allowedMethods: ["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+      maxAge: 600,
+    }),
+    { global: true },
+  );
+  return HttpApiBuilder.layer(GlanisApi).pipe(
+    Layer.provide(handlers(deps, options)),
+    Layer.provide([authLayers(deps), RequestGateLive]),
+    Layer.provide([NotFoundFallback, cors]),
+  );
 }

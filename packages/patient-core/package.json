@@ -12,7 +12,6 @@
   "dependencies": {
     "@glanis/api-contract": "workspace:*",
     "@glanis/domain": "workspace:*",
-    "effect": "4.2.0",
-    "zod": "^4.6.7"
+    "effect": "4.2.0"
   }
 }

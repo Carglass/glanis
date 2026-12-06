@@ -1,25 +1,88 @@
 import { parseJson } from "@glanis/domain";
-import type { z } from "zod";
-import { type RouteDef, type RouteName, type Routes, routes } from "./routes";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as Layer from "effect/Layer";
+import { GlanisApi } from "./api";
+import { type ContractError, isContractError, statusOf } from "./errors";
 
-type PathParams<P extends string> = P extends `${string}:${infer K}/${infer Rest}`
-  ? { [k in K]: string } & PathParams<`/${Rest}`>
-  : P extends `${string}:${infer K}`
-    ? { [k in K]: string }
-    : unknown;
-
-type HasKeys<T> = keyof T extends never ? false : true;
-
-export type RouteInput<R extends RouteDef> = (R extends { body: z.ZodType } ? { body: z.input<R["body"]> } : unknown) &
-  (R extends { query: z.ZodType } ? { query?: z.input<R["query"]> } : unknown) &
-  (HasKeys<PathParams<R["path"]>> extends true ? { params: PathParams<R["path"]> } : unknown);
-
-export type RouteOutput<R extends RouteDef> = z.output<R["response"]>;
-
-export interface ErrorBody {
-  error: { code: string; message: string; details?: unknown };
+export interface ClientOptions {
+  baseUrl: string;
+  /** A clinician or device bearer token. */
+  token?: string;
+  fetch?: typeof fetch;
 }
 
+/** The generated client: one Effect-returning method per endpoint, grouped as in the API. */
+export type GlanisClient = HttpApiClient.ForApi<typeof GlanisApi>;
+
+/**
+ * The client decodes with the contract's strictness on both sides: a member the contract does not
+ * name is an error, not silently dropped, because dropping it would change what a signature covers.
+ */
+const ClientApi = GlanisApi.annotate(HttpApi.SuccessParseOptions, { onExcessProperty: "error" }).annotate(
+  HttpApi.ErrorParseOptions,
+  { onExcessProperty: "error" },
+);
+
+/**
+ * Every response body must be strict I-JSON before the contract decodes it (ADR-0009 §4): duplicate
+ * member names and invalid UTF-8 are refused, never resolved last-wins or replaced with U+FFFD.
+ * The bytes are cached on the response, so the decoder later reads the same body.
+ */
+const strictJson = (response: HttpClientResponse.HttpClientResponse) =>
+  Effect.flatMap(response.arrayBuffer, (buffer) => {
+    if (buffer.byteLength === 0) return Effect.succeed(response);
+    try {
+      parseJson(new Uint8Array(buffer));
+      return Effect.succeed(response);
+    } catch (error) {
+      return Effect.fail(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.DecodeError({
+            request: response.request,
+            response,
+            description: `HTTP ${response.status} response is not I-JSON: ${(error as Error).message}`,
+          }),
+        }),
+      );
+    }
+  });
+
+const httpLayer = (options: ClientOptions) =>
+  options.fetch === undefined
+    ? FetchHttpClient.layer
+    : FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
+
+/** Builds the generated client for one node and credential. */
+export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> =>
+  HttpApiClient.make(ClientApi, {
+    baseUrl: options.baseUrl.replace(/\/$/, ""),
+    transformClient: (client) =>
+      client.pipe(
+        HttpClient.mapRequest((request) =>
+          options.token === undefined ? request : HttpClientRequest.bearerToken(request, options.token),
+        ),
+        HttpClient.transformResponse(Effect.flatMap(strictJson)),
+        // Disable W3C/B3 trace header injection so cross-origin browser requests only send
+        // headers allowed by the node's CORS preflight policy (authorization, content-type).
+        HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)),
+      ),
+  }).pipe(Effect.provide(httpLayer(options))) as Effect.Effect<GlanisClient>;
+
+/**
+ * A failed call, as plain data for code outside Effect. `status` is the node's own answer when the
+ * node refused the request with a contract error. Anything else (an unreachable node, a proxy's HTML
+ * page, a body that is not the contract's) is a 502 `invalid_response` or a 503 `unreachable`, so a
+ * caller never mistakes it for the node refusing: the patient wallet treats 4xx as final.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -30,71 +93,99 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
-}
 
-export interface ClientOptions {
-  baseUrl: string;
-  token?: string;
-  fetch?: typeof fetch;
-}
-
-export function buildPath(path: string, params: Record<string, string> = {}): string {
-  return path.replace(/:([A-Za-z]+)/g, (_, key: string) => {
-    const value = params[key];
-    if (value === undefined) throw new Error(`missing path parameter ${key}`);
-    return encodeURIComponent(value);
-  });
-}
-
-/** A typed client derived from the route table. Responses are validated against the contract. */
-export function createClient(options: ClientOptions) {
-  const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const base = options.baseUrl.replace(/\/$/, "");
-
-  async function call<K extends RouteName>(name: K, input?: RouteInput<Routes[K]>): Promise<RouteOutput<Routes[K]>> {
-    const route: RouteDef = routes[name];
-    const i = (input ?? {}) as { body?: unknown; query?: Record<string, unknown>; params?: Record<string, string> };
-    let url = base + buildPath(route.path, i.params);
-    if (i.query) {
-      const qs = new URLSearchParams();
-      for (const [k, v] of Object.entries(i.query)) if (v !== undefined) qs.set(k, String(v));
-      const s = qs.toString();
-      if (s) url += `?${s}`;
-    }
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (options.token) headers.authorization = `Bearer ${options.token}`;
-    if (i.body !== undefined) headers["content-type"] = "application/json";
-    const res = await doFetch(url, {
-      method: route.method,
-      headers,
-      body: i.body === undefined ? undefined : JSON.stringify(i.body),
-    });
-    // Bytes, not res.text(): that would replace invalid UTF-8 before the strict parser saw it.
-    const body = new Uint8Array(await res.arrayBuffer());
-    // Strict I-JSON: responses carry signed objects, and duplicate member names
-    // must be refused rather than resolved last-wins (ADR-0009 §4).
-    let json: unknown = null;
-    if (body.length > 0) {
-      try {
-        json = parseJson(body);
-      } catch (error) {
-        // Not the node speaking (a proxy's HTML page, a mangled body): report it as a bad gateway
-        // whatever the status, so callers never mistake it for the node refusing their request.
-        throw new ApiError(
-          502,
-          "invalid_response",
-          `HTTP ${res.status} response is not I-JSON: ${(error as Error).message}`,
-        );
-      }
-    }
-    if (!res.ok) {
-      const err = (json as ErrorBody | null)?.error;
-      throw new ApiError(res.status, err?.code ?? "http_error", err?.message ?? res.statusText, err?.details);
-    }
-    return route.response.parse(json) as RouteOutput<Routes[K]>;
+  static fromContractError(error: ContractError): ApiError {
+    return new ApiError(statusOf(error), error.code, error.message, error.details);
   }
-
-  return { call };
 }
 
-export type Client = ReturnType<typeof createClient>;
+/** Maps any failure of a client call to an `ApiError`. Defects are rethrown as they are. */
+export function toApiError(cause: Cause.Cause<unknown>): unknown {
+  const failure = cause.reasons.find(Cause.isFailReason)?.error;
+  if (failure === undefined) return Cause.squash(cause);
+  if (isContractError(failure)) return ApiError.fromContractError(failure);
+  if (HttpClientError.isHttpClientError(failure) && failure.reason._tag === "TransportError") {
+    const cause = failure.reason.cause;
+    const detail = cause instanceof Error && cause.message ? `${failure.message}: ${cause.message}` : failure.message;
+    return new ApiError(503, "unreachable", detail);
+  }
+  const message = failure instanceof Error ? failure.message : String(failure);
+  return new ApiError(502, "invalid_response", message);
+}
+
+/** Runs a client effect as a promise that rejects with an `ApiError`. */
+export async function runCall<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
+  const exit = await Effect.runPromiseExit(effect);
+  if (Exit.isSuccess(exit)) return exit.value;
+  throw toApiError(exit.cause);
+}
+
+/** A generated method's decoded success: the generic method also offers raw-response modes. */
+type Decoded<A> = Exclude<
+  A,
+  HttpClientResponse.HttpClientResponse | readonly [unknown, HttpClientResponse.HttpClientResponse]
+>;
+
+/** Strips raw-response options from the Promise wrapper so callers always receive decoded data. */
+type DecodedRequest<Req> = Omit<Extract<Req, object>, "responseMode" | "sseOptions">;
+
+type Promised<T> = {
+  readonly [G in keyof T]: {
+    readonly [E in keyof T[G]]: T[G][E] extends (request: infer Req) => Effect.Effect<infer A, infer _E, infer _R>
+      ? keyof DecodedRequest<Req> extends never
+        ? () => Promise<Decoded<A>>
+        : (request: DecodedRequest<Req>) => Promise<Decoded<A>>
+      : never;
+  };
+};
+
+/** The generated client with promise-returning methods that reject with `ApiError`. */
+export type Client = Promised<GlanisClient>;
+
+/** Request and response types of one endpoint, for code that holds results in state. */
+export type Request<G extends keyof Client, E extends keyof Client[G]> = Client[G][E] extends (
+  ...args: infer Args
+) => Promise<unknown>
+  ? Args[0]
+  : never;
+export type Response<G extends keyof Client, E extends keyof Client[G]> = Client[G][E] extends (
+  ...args: never[]
+) => Promise<infer A>
+  ? A
+  : never;
+
+const REQUEST_KEYS = ["params", "query", "headers", "payload"] as const;
+
+/**
+ * Forwards only the contract's request fields (reading each inherited/getter property once) and
+ * never `responseMode` or `sseOptions`, whether the caller passed an object, instance, or callable.
+ */
+function sanitizeRequest(request: unknown): Record<string, unknown> | undefined {
+  if (request == null || (typeof request !== "object" && typeof request !== "function")) return undefined;
+  const r = request as Record<string, unknown>;
+  const clean: Record<string, unknown> = {};
+  for (const key of REQUEST_KEYS) {
+    if (key in r) {
+      const value = r[key];
+      if (value !== undefined) clean[key] = value;
+    }
+  }
+  return clean;
+}
+
+/** A promise-based client for code outside Effect, such as the patient wallet and tests. */
+export function createClient(options: ClientOptions): Client {
+  const client = Effect.runSync(makeClient(options)) as unknown as Record<
+    string,
+    Record<string, (...args: unknown[]) => Effect.Effect<unknown, unknown>>
+  >;
+  const wrapped: Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>> = {};
+  for (const [group, endpoints] of Object.entries(client)) {
+    const methods: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+    for (const [name, call] of Object.entries(endpoints)) {
+      methods[name] = (request?: unknown) => runCall(call(sanitizeRequest(request)));
+    }
+    wrapped[group] = methods;
+  }
+  return wrapped as unknown as Client;
+}

@@ -217,8 +217,8 @@ export class PatientWallet {
   /** Links to an organization with a one-time code (ADR-0007), creating a fresh key K_O. */
   async link(nodeUrl: string, code: string): Promise<Connection> {
     const keys = this.crypto.generateSigningKeyPair();
-    const res = await this.client(nodeUrl).call("link", {
-      body: { code: code.trim().toUpperCase(), patientKey: keys.publicKey },
+    const res = await this.client(nodeUrl).public.link({
+      payload: { code: code.trim().toUpperCase(), patientKey: keys.publicKey },
     });
     const org = res.organization;
     if (this.state.connections[org.id]) throw new Error(`Already linked to ${org.name}`);
@@ -310,7 +310,7 @@ export class PatientWallet {
   private async pull(conn: Connection): Promise<string> {
     const client = this.deviceClient(conn);
     for (;;) {
-      const res = await client.call("feed", { query: { after: conn.cursor } });
+      const res = await client.device.feed({ query: { after: conn.cursor } });
       if (
         !isSignedBy(this.crypto, res.checkpoint, conn.organizationKey) ||
         res.checkpoint.body.organizationId !== conn.organizationId
@@ -433,7 +433,7 @@ export class PatientWallet {
     // Reserve this issue time before sending, so an overlapping refresh can't reuse it.
     conn.manifest = { categories, issuedAt, acknowledged: false };
     await this.persist();
-    await this.deviceClient(conn).call("putManifest", { body: { manifest } });
+    await this.deviceClient(conn).device.putManifest({ payload: { manifest } });
     // A late response must not mark a newer manifest as acknowledged.
     if (conn.manifest?.issuedAt === issuedAt) conn.manifest.acknowledged = true;
     await this.persist();
@@ -543,7 +543,7 @@ export class PatientWallet {
     if (g.revocation) return; // Cancelled before it reached the node.
     const conn = this.connection(g.grant.body.grantee.organizationId);
     try {
-      const res = await this.deviceClient(conn).call("submitGrant", { body: { grant: g.grant } });
+      const res = await this.deviceClient(conn).device.submitGrant({ payload: { grant: g.grant } });
       g.appliedAt = res.appliedAt;
     } catch (e) {
       if (!isRejection(e)) throw e;
@@ -602,7 +602,7 @@ export class PatientWallet {
     const conn = this.connection(r.request.body.organizationId);
     try {
       // Replays are idempotent at the node, so a lost response is safe to retry.
-      const res = await this.deviceClient(conn).call("submitDecline", { body: { decline: r.decline } });
+      const res = await this.deviceClient(conn).device.submitDecline({ payload: { decline: r.decline } });
       r.declineAppliedAt = res.appliedAt;
     } catch (e) {
       if (!isRejection(e)) throw e;
@@ -642,9 +642,9 @@ export class PatientWallet {
   private async submitRevocation(g: StoredGrant) {
     if (!g.revocation) throw new Error("No revocation to submit");
     const conn = this.connection(g.grant.body.grantee.organizationId);
-    let res: { appliedAt: string; sealed: string[]; deleted: string[] };
+    let res: { readonly appliedAt: string; readonly sealed: readonly string[]; readonly deleted: readonly string[] };
     try {
-      res = await this.deviceClient(conn).call("submitRevocation", { body: { revocation: g.revocation } });
+      res = await this.deviceClient(conn).device.submitRevocation({ payload: { revocation: g.revocation } });
     } catch (e) {
       // 404 for a grant never acknowledged: a submission may still land, so the revocation stays
       // pending. It is re-sent once the grant's acknowledgement arrives, or settles once the
@@ -657,7 +657,7 @@ export class PatientWallet {
     for (const v of res.sealed) holdings[v] = "sealed";
     for (const v of res.deleted) holdings[v] = "deleted";
     await this.persist();
-    return { sealed: res.sealed, deleted: res.deleted };
+    return { sealed: [...res.sealed], deleted: [...res.deleted] };
   }
 
   // ── Delivery ──────────────────────────────────────────────────────────
@@ -735,15 +735,15 @@ export class PatientWallet {
     for (const batch of deliveryBatches(bundles)) {
       // Re-check right before sending: a revocation may have been signed meanwhile.
       if (this.grantStatus(g) !== "active") break;
-      const res = await this.deviceClient(target).call("deliver", {
-        body: { grantId: g.grant.body.id, bundles: batch },
+      const res = await this.deviceClient(target).device.deliver({
+        payload: { grantId: g.grant.body.id, bundles: batch },
       });
       g.delivered = [...new Set([...g.delivered, ...res.accepted])];
       const held = this.holdingsAt(target.organizationId);
       for (const v of res.accepted) held[v] = "held";
       await this.persist();
       result.accepted.push(...res.accepted);
-      result.rejected.push(...res.rejected);
+      result.rejected.push(...res.rejected.map((r) => ({ versionId: r.versionId, reasons: [...r.reasons] })));
     }
     return result;
   }

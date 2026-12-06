@@ -1,4 +1,4 @@
-import type { ClinicianId, CryptoShape, NodeId, OrganizationId, PublicKey, Subject } from "@glanis/domain";
+import type { CryptoShape, NodeId } from "@glanis/domain";
 import type { Clock } from "../clock";
 import type { Database, Queryable } from "../db/database";
 
@@ -10,22 +10,7 @@ export interface NodeDeps {
   crypto: CryptoShape;
 }
 
-/** The authenticated caller of a clinician route. */
-export interface ClinicianPrincipal {
-  kind: "clinician";
-  clinicianId: ClinicianId;
-  organizationId: OrganizationId;
-  displayName: string;
-  role: string;
-}
-
-/** The authenticated caller of a device route: one linked (organization, subject). */
-export interface DevicePrincipal {
-  kind: "device";
-  organizationId: OrganizationId;
-  subject: Subject;
-  patientKey: PublicKey;
-}
+export type { ClinicianPrincipal, DevicePrincipal } from "@glanis/api-contract";
 
 export const nowIso = (deps: NodeDeps) => deps.clock.now().toISOString();
 
