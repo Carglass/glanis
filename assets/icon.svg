@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0891b2"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">G</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Glanis</title>
+  <rect width="64" height="64" rx="15" fill="#103e43"/>
+  <path fill="#effbf5" d="M49 18.5 43 25a13 13 0 1 0 1.5 12H32l8-8h14v4a22 22 0 1 1-5-14.5Z"/>
+  <path fill="#75e1bd" d="M32 29h8l-8 8h-8z"/>
 </svg>
