@@ -5,6 +5,10 @@ reviews:
   profile: chill
   poem: false
   in_progress_fortune: false
+  auto_approvals:
+    enabled: true
+    allow_author_approval: false
+  fail_commit_status: true
   auto_review:
     enabled: true
     drafts: false
