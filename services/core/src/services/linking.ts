@@ -69,6 +69,60 @@ const LINK_CODE_TTL_MS = 15 * 60 * 1000;
 /** How far ahead of the node's clock a patient-signed `issuedAt` may be. */
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * Short-lived in-memory cache of device tokens issued for committed re-links (bounded to the
+ * 15-minute re-link code TTL, never written to PostgreSQL). Ensures overlapping/retried recovery
+ * requests for the same committed `(org, codeHash, newKeyId)` return the exact same usable token
+ * instead of rotating and invalidating an earlier in-flight response.
+ */
+interface CachedRelinkToken {
+  readonly organizationId: string;
+  readonly subject: string;
+  readonly deviceToken: string;
+  readonly expiresAtMs: number;
+}
+const MAX_CACHED_RELINK_TOKENS = 1024;
+const relinkRecoveryTokens = new Map<string, CachedRelinkToken>();
+
+const relinkCacheKey = (organizationId: string, codeHash: string, newKeyId: string) =>
+  `${organizationId}\u0000${codeHash}\u0000${newKeyId}`;
+
+function pruneExpiredRelinkTokens(nowMs: number): void {
+  for (const [k, v] of relinkRecoveryTokens) {
+    if (v.expiresAtMs <= nowMs) relinkRecoveryTokens.delete(k);
+  }
+}
+
+function cacheRelinkToken(
+  organizationId: string,
+  subject: string,
+  codeHash: string,
+  newKeyId: string,
+  deviceToken: string,
+  expiresAtMs: number,
+  nowMs: number,
+): void {
+  pruneExpiredRelinkTokens(nowMs);
+  if (relinkRecoveryTokens.size >= MAX_CACHED_RELINK_TOKENS) {
+    const oldest = relinkRecoveryTokens.keys().next().value;
+    if (oldest !== undefined) relinkRecoveryTokens.delete(oldest);
+  }
+  relinkRecoveryTokens.set(relinkCacheKey(organizationId, codeHash, newKeyId), {
+    organizationId,
+    subject,
+    deviceToken,
+    expiresAtMs,
+  });
+}
+
+function evictRelinkTokensForSubject(organizationId: string, subject: string): void {
+  for (const [k, v] of relinkRecoveryTokens) {
+    if (v.organizationId === organizationId && v.subject === subject) {
+      relinkRecoveryTokens.delete(k);
+    }
+  }
+}
+
 const clinicianActor = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 
 /** Registers a patient and gives them a pseudonymous subject at this organization (ADR-0002 §6). */
@@ -403,13 +457,27 @@ export const relinkDevice = (input: {
           const retired = history.find((h) => h.linkGeneration === rawCode.link_generation);
           if (retired && retired.patientKeyId === r.oldKeyId) {
             const org = yield* getHostedOrganization(link.organizationId);
-            const deviceToken = randomToken(crypto);
-            yield* replaceDeviceToken(
-              link.organizationId,
-              link.subject,
-              link.linkGeneration,
-              hashSecret(crypto, deviceToken),
-            );
+            const expiresAtMs = new Date(rawCode.expires_at).getTime();
+            const cKey = relinkCacheKey(link.organizationId, codeHash, newKeyId);
+            const cached = relinkRecoveryTokens.get(cKey);
+            let deviceToken: string;
+            if (
+              cached &&
+              cached.expiresAtMs > nowMs &&
+              hashSecret(crypto, cached.deviceToken) === link.deviceTokenHash
+            ) {
+              // Return the exact same usable token so overlapping retries never invalidate each other.
+              deviceToken = cached.deviceToken;
+            } else {
+              deviceToken = randomToken(crypto);
+              yield* replaceDeviceToken(
+                link.organizationId,
+                link.subject,
+                link.linkGeneration,
+                hashSecret(crypto, deviceToken),
+              );
+              cacheRelinkToken(link.organizationId, link.subject, codeHash, newKeyId, deviceToken, expiresAtMs, nowMs);
+            }
             return yield* buildRelinkResult(org, link.subject, link.linkGeneration, link.linkStatement, deviceToken);
           }
         }
@@ -468,6 +536,16 @@ export const relinkDevice = (input: {
           deviceTokenHash: hashSecret(crypto, deviceToken),
         });
         yield* markLinkCodeUsed(current.organizationId, codeHash, at);
+        evictRelinkTokensForSubject(current.organizationId, current.subject);
+        cacheRelinkToken(
+          current.organizationId,
+          current.subject,
+          codeHash,
+          newKeyId,
+          deviceToken,
+          new Date(rawCode.expires_at).getTime(),
+          nowMs,
+        );
         yield* appendAudit(current.organizationId, {
           type: "patient-key-rotated",
           at,
@@ -506,6 +584,7 @@ const revokeLinkDevice = (
         return { revokedAt: link.deviceRevokedAt, linkGeneration: link.linkGeneration };
       const at = yield* nowIso;
       yield* revokeDeviceToken(organizationId, subject, at);
+      evictRelinkTokensForSubject(organizationId, subject);
       yield* appendAudit(organizationId, {
         type: "device-revoked",
         at,

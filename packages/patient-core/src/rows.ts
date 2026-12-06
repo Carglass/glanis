@@ -10,9 +10,11 @@ import {
   IsoDateTime,
   KeyId,
   LinkStatement,
+  NodeId,
   OrganizationId,
   OrgKeyRotation,
   OrgKeyStatus,
+  PatientKeyRotation,
   PublicKey,
   RecordVersion,
   RequestDecline,
@@ -129,10 +131,27 @@ export const bindingKey = (source: string, target: string) => compositeKey(sourc
 
 // ── Runtime row schemas (restore & storage boundary validation) ──────────
 
+const PendingRelinkRecordSchema = Schema.Struct({
+  nodeUrl: Schema.String,
+  codeHash: Schema.String,
+  organizationId: OrganizationId,
+  organizationName: Schema.String,
+  organizationPublicKey: PublicKey,
+  nodeId: NodeId,
+  subject: Subject,
+  linkGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  oldKeyId: KeyId,
+  expiresAt: IsoDateTime,
+  freshKeyId: KeyId,
+  freshPublicKey: PublicKey,
+  rotation: Signed(PatientKeyRotation),
+});
+
 const WalletMetaSchema = Schema.Struct({
   recoveryCodeChangedAt: Schema.NullOr(IsoDateTime),
   lastBackupAt: Schema.NullOr(IsoDateTime),
   restoredAt: Schema.NullOr(IsoDateTime),
+  pendingRelink: Schema.optionalKey(Schema.NullOr(PendingRelinkRecordSchema)),
 });
 
 const ConnectionSchema = Schema.Struct({
@@ -140,7 +159,7 @@ const ConnectionSchema = Schema.Struct({
   organizationName: Schema.String,
   organizationKey: PublicKey,
   nodeUrl: Schema.String,
-  nodeId: Schema.String,
+  nodeId: NodeId,
   subject: Subject,
   keyId: KeyId,
   publicKey: PublicKey,
@@ -276,9 +295,8 @@ export function assertWalletChangeIdentity(change: WalletChange): void {
       const cp = v.checkpoint as Signed<AuditCheckpoint> | undefined;
       if (!cp?.body) throw new Error(`Checkpoint row ${change.key} is missing checkpoint body`);
       const canonical = checkpointKey(String(v.organizationId), cp);
-      const legacy = compositeKey(String(v.organizationId), cp.body.seq);
-      if (change.key !== canonical && change.key !== legacy) {
-        throw new Error(`Checkpoint row key ${change.key} does not match checkpoint identity`);
+      if (change.key !== canonical) {
+        throw new Error(`Checkpoint row key ${change.key} does not match canonical checkpoint identity`);
       }
       return;
     }
@@ -316,9 +334,8 @@ export function assertWalletChangeIdentity(change: WalletChange): void {
         throw new Error(`Binding row ${change.key} source/target does not match signed body`);
       }
       const canonical = bindingKey(bodySource, bodyTarget);
-      const legacy = `${bodySource}→${bodyTarget}`;
-      if (change.key !== canonical && change.key !== legacy) {
-        throw new Error(`Binding key ${change.key} does not match binding parties`);
+      if (change.key !== canonical) {
+        throw new Error(`Binding key ${change.key} does not match canonical binding parties`);
       }
       return;
     }

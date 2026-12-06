@@ -23,7 +23,13 @@ import {
   type WalletTable,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
-import type { BackupByteSource, OpenedWalletSession, PendingRecovery, WalletCustody } from "./walletCustody";
+import {
+  type BackupByteSource,
+  DmkInvalidatedError,
+  type OpenedWalletSession,
+  type PendingRecovery,
+  type WalletCustody,
+} from "./walletCustody";
 
 const STORAGE_KEY = "glanis.wallet.dev.v3";
 
@@ -79,12 +85,16 @@ function writeStoredDevWallet(doc: PersistedDevWallet): void {
 function loadOrCreateDevDmk(): Uint8Array {
   const existing = readStoredDevWallet();
   if (existing) {
+    let bytes: Uint8Array;
     try {
-      const bytes = base64urlDecode(existing.dmk);
-      if (bytes.length === DEVICE_MASTER_KEY_LENGTH) return bytes;
+      bytes = base64urlDecode(existing.dmk);
     } catch {
-      // Fall through to create a fresh dev DMK.
+      throw new DmkInvalidatedError("Stored device master key is invalid. Use your recovery code to unlock.");
     }
+    if (bytes.length !== DEVICE_MASTER_KEY_LENGTH) {
+      throw new DmkInvalidatedError("Stored device master key is invalid. Use your recovery code to unlock.");
+    }
+    return bytes;
   }
   const fresh = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
   writeStoredDevWallet({
@@ -203,9 +213,10 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
     locked = true;
     for (const p of pendingRecoveries) p.wipe();
     pendingRecoveries.clear();
-    dmk.fill(0);
+    // Close wallet and repo BEFORE zeroing `dmk` so any in-flight save finishes with the valid DMK.
     await wallet.close();
     backend.repo.close();
+    dmk.fill(0);
   };
 
   return {
@@ -316,7 +327,12 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
       if (!stored?.envelope) throw new Error("No local recovery envelope found in this browser.");
       const { dmk } = await openDmkEnvelope(base64urlDecode(stored.envelope), recoveryCode, { crypto, argon2 });
       try {
-        writeStoredDevWallet({ ...stored, dmk: base64urlEncode(dmk) });
+        // Re-read the latest document after Argon2id so concurrent saves in another tab are not overwritten.
+        const latest = readStoredDevWallet();
+        if (!latest || latest.envelope !== stored.envelope) {
+          throw new Error("Wallet recovery state changed while unlocking. Please try again.");
+        }
+        writeStoredDevWallet({ ...latest, dmk: base64urlEncode(dmk) });
         return await openDevSession(dmk, argon2);
       } finally {
         dmk.fill(0);

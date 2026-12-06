@@ -35,6 +35,27 @@ import type { PatientWallet, WalletServices } from "./wallet";
 const MAX_FRAME_META_BYTES = 16 * 1024 * 1024;
 const STREAM_SLICE_BYTES = 256 * 1024;
 const ROW_COMMIT_BATCH = 100;
+const EMPTY_BYTES = new Uint8Array(0);
+
+// Per-vault serialization for recovery code installs so two overlapping calls sharing a vault
+// cannot roll back a newer committed recovery install (initial read through commit/rollback).
+const vaultRecoveryQueues = new WeakMap<KeyVaultShape, Promise<void>>();
+
+async function withVaultRecoveryLock<A>(vault: KeyVaultShape, fn: () => Promise<A>): Promise<A> {
+  const prev = vaultRecoveryQueues.get(vault) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const next = prev.then(() => gate);
+  vaultRecoveryQueues.set(vault, next);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
 
@@ -188,42 +209,44 @@ export async function commitPreparedRecovery(
   prepared: PreparedRecovery,
   options: Pick<SetupRecoveryOptions, "stageEnvelope" | "commitEnvelope" | "discardEnvelope"> = {},
 ): Promise<SetupRecoveryResult> {
-  let previous: RecoveryMaterial | null = null;
-  let vaultCommitted = false;
-  try {
-    previous = await run(vault.recovery);
-    if (options.stageEnvelope) await options.stageEnvelope(prepared.envelope);
-    await run(vault.setRecovery(prepared.material));
-    vaultCommitted = true;
-    if (options.commitEnvelope) {
-      try {
-        await options.commitEnvelope();
-      } catch (e) {
-        let rolledBack = false;
+  return withVaultRecoveryLock(vault, async () => {
+    let previous: RecoveryMaterial | null = null;
+    let vaultCommitted = false;
+    try {
+      previous = await run(vault.recovery);
+      if (options.stageEnvelope) await options.stageEnvelope(prepared.envelope);
+      await run(vault.setRecovery(prepared.material));
+      vaultCommitted = true;
+      if (options.commitEnvelope) {
         try {
-          await run(vault.setRecovery(previous));
-          rolledBack = true;
-        } catch {
-          rolledBack = false;
+          await options.commitEnvelope();
+        } catch (e) {
+          let rolledBack = false;
+          try {
+            await run(vault.setRecovery(previous));
+            rolledBack = true;
+          } catch {
+            rolledBack = false;
+          }
+          // Only remove the staged candidate envelope after confirming the previous vault row
+          // was restored; otherwise keep candidates so recovery can match the durable vault row.
+          if (rolledBack) {
+            await options.discardEnvelope?.().catch(() => undefined);
+          }
+          throw e;
         }
-        // Only remove the staged candidate envelope after confirming the previous vault row
-        // was restored; otherwise keep candidates so recovery can match the durable vault row.
-        if (rolledBack) {
-          await options.discardEnvelope?.().catch(() => undefined);
-        }
-        throw e;
       }
+      return { recoveryCode: prepared.recoveryCode, envelope: prepared.envelope, createdAt: prepared.createdAt };
+    } catch (e) {
+      if (!vaultCommitted) {
+        await options.discardEnvelope?.().catch(() => undefined);
+      }
+      throw e;
+    } finally {
+      prepared.wipe();
+      previous?.psk.fill(0);
     }
-    return { recoveryCode: prepared.recoveryCode, envelope: prepared.envelope, createdAt: prepared.createdAt };
-  } catch (e) {
-    if (!vaultCommitted) {
-      await options.discardEnvelope?.().catch(() => undefined);
-    }
-    throw e;
-  } finally {
-    prepared.wipe();
-    previous?.psk.fill(0);
-  }
+  });
 }
 
 /**
@@ -304,6 +327,12 @@ type BackupFrame = ManifestFrame | SeedFrame | RowFrame | AttachmentFrame | EndF
 function sanitizeConnectionForBackup(conn: Connection): Connection {
   // Device tokens are never backed up; every restored connection must re-link (ADR-0010 §4).
   return { ...conn, deviceToken: null, status: "relink-required" };
+}
+
+function sanitizeMetaForBackup(meta: WalletMeta): WalletMeta {
+  // Transient in-flight re-link proofs belong only to this device session, never to backups.
+  const { pendingRelink: _p, ...rest } = meta;
+  return rest;
 }
 
 export interface ExportBackupOptions {
@@ -391,7 +420,12 @@ export async function exportBackup(
     }
 
     for (const row of logicalRows) {
-      const value = row.table === "connections" ? sanitizeConnectionForBackup(row.value as Connection) : row.value;
+      const value =
+        row.table === "connections"
+          ? sanitizeConnectionForBackup(row.value as Connection)
+          : row.table === "meta"
+            ? sanitizeMetaForBackup(row.value as WalletMeta)
+            : row.value;
       await emitFrame({ kind: "row", table: row.table, key: row.key, value });
     }
 
@@ -529,6 +563,8 @@ class StreamBuffer {
         remaining = 0;
       } else {
         remaining -= avail;
+        // Release the consumed plaintext chunk immediately so large attachment restores stay bounded.
+        this.chunks[this.headChunk] = EMPTY_BYTES;
         this.headChunk++;
         this.headOffset = 0;
       }
@@ -663,7 +699,7 @@ export async function restoreBackup(
         if (table === "connections") {
           value = sanitizeConnectionForBackup(value as Connection);
         } else if (table === "meta") {
-          restoredMeta = { ...restoredMeta, ...(value as WalletMeta), restoredAt };
+          restoredMeta = { ...restoredMeta, ...sanitizeMetaForBackup(value as WalletMeta), restoredAt };
           value = restoredMeta;
         }
         pendingRows.push({ table, key: validated.key, value });

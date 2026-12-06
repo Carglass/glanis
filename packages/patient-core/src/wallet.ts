@@ -29,10 +29,12 @@ import {
   GrantId,
   type HeldRecordSummary,
   isSignedBy,
+  type KeyId,
   makeCryptoNoble,
   manifestCategories,
   newId,
   OrganizationId,
+  type OrgKeyRotation,
   type PatientKeyRotation,
   type PublicKey,
   type Purpose,
@@ -46,6 +48,7 @@ import {
   utf8Encode,
   type VerifiedEvaluationContext,
   verifyLinkStatement,
+  verifyOrgKeyRotation,
   verifyRecordVersion,
   type WithheldWarning,
   withheldWarnings,
@@ -74,6 +77,7 @@ import {
 import type {
   Connection,
   HoldingState,
+  PendingRelinkRecord,
   StoredAttachment,
   StoredGrant,
   StoredRequest,
@@ -148,6 +152,24 @@ export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BA
 const VERIFY_CHUNK = 8;
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Enforces HTTPS for all remote clinic node URLs (CWE-319). Plain `http://` is permitted only for
+ * local loopback development/test endpoints (`localhost`, `127.0.0.1`, `[::1]`).
+ */
+export function assertSafeNodeUrl(raw: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid clinic address: ${raw}`);
+  }
+  if (parsed.protocol === "https:") return;
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  if (parsed.protocol === "http:" && isLoopback) return;
+  throw new Error(`Clinic address must use https:// (got ${parsed.protocol}//${parsed.host})`);
+}
+
 /** The node answered and refused (4xx): retrying the same object will not help. */
 function isRejection(e: unknown): boolean {
   return e instanceof ApiError && e.status >= 400 && e.status < 500;
@@ -179,15 +201,8 @@ export class PatientWallet {
   private readonly orgKeysCheckedAt = new Map<string, number>();
   private readonly manifestLastIssuedMs = new Map<string, number>();
   private readonly requestLocks = new Map<string, Promise<void>>();
-  /** Remembered in-flight re-link payload so retrying the same code recovers a committed transfer after a dropped response. */
-  private readonly pendingRelinks = new Map<
-    string,
-    {
-      readonly ticket: RelinkTicket;
-      readonly fresh: VaultKeyInfo;
-      readonly rotation: Signed<PatientKeyRotation>;
-    }
-  >();
+  /** Deduplicates concurrent `relink()` calls for the same `(nodeUrl, code)` so only one POST runs. */
+  private readonly inflightRelinks = new Map<string, Promise<Connection>>();
   private readonly aborter = new AbortController();
   private closed = false;
 
@@ -391,15 +406,42 @@ export class PatientWallet {
    */
   async relink(nodeUrl: string, code: string): Promise<Connection> {
     this.assertOpen();
+    assertSafeNodeUrl(nodeUrl);
     const normalized = normalizeCode(code);
     const attemptKey = `${nodeUrl}\u0000${normalized}`;
-    let ticket: RelinkTicket;
-    let rotation: Signed<PatientKeyRotation>;
-    let fresh: VaultKeyInfo;
+    const inflight = this.inflightRelinks.get(attemptKey);
+    if (inflight) return inflight;
+    const promise = this.relinkOnce(nodeUrl, normalized).finally(() => {
+      if (this.inflightRelinks.get(attemptKey) === promise) {
+        this.inflightRelinks.delete(attemptKey);
+      }
+    });
+    this.inflightRelinks.set(attemptKey, promise);
+    return promise;
+  }
+
+  private async relinkOnce(nodeUrl: string, normalized: string): Promise<Connection> {
+    const codeHash = base64urlEncode(this.crypto.hash(utf8Encode(normalized)));
     const vault = this.services.vault;
     const keys = await run(vault.keys);
 
-    const prior = this.pendingRelinks.get(attemptKey);
+    const saved = this.state.meta.pendingRelink;
+    const matchingSaved =
+      saved &&
+      saved.nodeUrl === nodeUrl &&
+      saved.codeHash === codeHash &&
+      Date.parse(saved.expiresAt) > Date.parse(this.now())
+        ? saved
+        : null;
+
+    let ticket: RelinkTicket;
+    let rotation: Signed<PatientKeyRotation>;
+    let freshKeyId: PendingRelinkRecord["freshKeyId"];
+    let freshPublicKey: PendingRelinkRecord["freshPublicKey"];
+    // When re-linking an existing org through a replacement nodeUrl, defer persisting the
+    // candidate directory's revocations until the endpoint proves possession of a chained key.
+    let candidateOrgKeys: { readonly directory: OrganizationKeys; readonly chain: ChainedOrgKey[] } | null = null;
+
     try {
       ticket = await this.redeemRelinkCode(nodeUrl, normalized);
       const org = ticket.organization;
@@ -408,11 +450,37 @@ export class PatientWallet {
         throw new Error(`This code is for another patient record at ${org.name}`);
       }
       // A known organization must still be the one this wallet pinned, through its key chain.
-      // Query the replacement nodeUrl so an unreachable old endpoint does not block re-linking.
       if (existing) {
-        await this.refreshOrgKeys(existing, true, nodeUrl);
-        if (!this.trustedKeys(org.id).includes(org.publicKey)) {
-          throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
+        if (nodeUrl === existing.nodeUrl) {
+          await this.refreshOrgKeys(existing, true, nodeUrl);
+          if (!this.trustedKeys(org.id).includes(org.publicKey)) {
+            throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
+          }
+        } else {
+          const directory = await this.client(nodeUrl).public.organizationKeys({
+            params: { organizationId: existing.organizationId },
+          });
+          const priorRevoked = new Set<string>(existing.revokedOrgKeys ?? []);
+          const candidateRevoked = new Set<string>([
+            ...priorRevoked,
+            ...directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
+          ]);
+          const chain = followOrgKeyChain(
+            this.crypto,
+            existing.organizationId,
+            existing.organizationKey,
+            directory.rotations,
+            candidateRevoked,
+          );
+          const candidateTrusted: PublicKey[] = [];
+          for (const k of chain) {
+            if (k.status === "revoked" || candidateRevoked.has(k.keyId)) break;
+            candidateTrusted.push(k.publicKey);
+          }
+          if (!candidateTrusted.includes(org.publicKey)) {
+            throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
+          }
+          candidateOrgKeys = { directory, chain };
         }
       }
       // Skip any pending key that matches ticket.oldKeyId: Core already installed it on an earlier
@@ -420,30 +488,62 @@ export class PatientWallet {
       const pending = keys.find(
         (k) => k.organizationId === org.id && k.status === "pending" && k.keyId !== ticket.oldKeyId,
       );
-      fresh = pending ?? (await run(vault.generate(org.id, "pending")));
+      const fresh = pending ?? (await run(vault.generate(org.id, "pending")));
+      freshKeyId = fresh.keyId;
+      freshPublicKey = fresh.publicKey;
       const body: PatientKeyRotation = {
         type: "patient-key-rotation",
         organizationId: org.id,
         subject: ticket.subject,
         linkGeneration: ticket.linkGeneration,
         oldKeyId: ticket.oldKeyId,
-        newPublicKey: fresh.publicKey,
+        newPublicKey: freshPublicKey,
         issuedAt: this.now(),
       };
-      const signatures = [await run(vault.sign(org.id, fresh.keyId, body))];
+      const signatures = [await run(vault.sign(org.id, freshKeyId, body))];
       // Historical evidence only: never required, never a substitute for proofing.
       if (keys.some((k) => k.organizationId === org.id && k.keyId === ticket.oldKeyId)) {
         signatures.push(await run(vault.sign(org.id, ticket.oldKeyId, body)));
       }
       rotation = { body, signatures };
-      this.pendingRelinks.set(attemptKey, { ticket, fresh, rotation });
+      // Persist the bounded recovery proof in encrypted storage before POST /relinks so a retry
+      // with the same code recovers the committed transfer even after wallet lock/reopen.
+      this.state.meta.pendingRelink = {
+        nodeUrl,
+        codeHash,
+        organizationId: org.id,
+        organizationName: org.name,
+        organizationPublicKey: org.publicKey,
+        nodeId: ticket.nodeId,
+        subject: ticket.subject,
+        linkGeneration: ticket.linkGeneration,
+        oldKeyId: ticket.oldKeyId,
+        expiresAt: ticket.expiresAt,
+        freshKeyId,
+        freshPublicKey,
+        rotation,
+      };
+      this.touch("meta", "wallet");
+      await this.flush();
     } catch (e) {
       // If redeem failed because a previous POST /relinks committed on the server before the
-      // connection dropped, retry POST /relinks with the saved rotation proving possession of K'_O.
-      if (!prior) throw e;
-      ticket = prior.ticket;
-      fresh = prior.fresh;
-      rotation = prior.rotation;
+      // response arrived (or before local adoption finished), retry with the persisted rotation.
+      if (!matchingSaved) throw e;
+      ticket = {
+        organization: {
+          id: matchingSaved.organizationId,
+          name: matchingSaved.organizationName,
+          publicKey: matchingSaved.organizationPublicKey,
+        },
+        nodeId: matchingSaved.nodeId,
+        subject: matchingSaved.subject,
+        linkGeneration: matchingSaved.linkGeneration,
+        oldKeyId: matchingSaved.oldKeyId,
+        expiresAt: matchingSaved.expiresAt,
+      };
+      freshKeyId = matchingSaved.freshKeyId;
+      freshPublicKey = matchingSaved.freshPublicKey;
+      rotation = matchingSaved.rotation;
     }
 
     const org = ticket.organization;
@@ -451,12 +551,30 @@ export class PatientWallet {
     const res = await this.client(nodeUrl).public.relink({
       payload: { code: normalized, rotation },
     });
-    this.pendingRelinks.delete(attemptKey);
     if (res.organization.id !== org.id || res.subject !== ticket.subject) {
       throw new Error("The organization answered for another link");
     }
-    this.checkLinkResult(res, fresh.publicKey, existing ? this.trustedKeys(org.id) : [org.publicKey]);
-    await run(vault.activate(org.id, fresh.keyId));
+    const verifyOrgKeys = existing
+      ? candidateOrgKeys
+        ? candidateOrgKeys.chain.filter((k) => k.status !== "revoked").map((k) => k.publicKey)
+        : this.trustedKeys(org.id)
+      : [org.publicKey];
+    this.checkLinkResult(res, freshPublicKey, verifyOrgKeys);
+    await run(vault.activate(org.id, freshKeyId));
+
+    // Only after the candidate endpoint proved possession of a chained key do we persist its
+    // key chain and observed revocations (prevents unauthenticated revocation DoS, CWE-345).
+    if (existing && candidateOrgKeys) {
+      const mergedRevoked = new Set<string>([
+        ...(existing.revokedOrgKeys ?? []),
+        ...candidateOrgKeys.directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
+      ]);
+      if (mergedRevoked.size > (existing.revokedOrgKeys?.length ?? 0)) {
+        existing.revokedOrgKeys = [...mergedRevoked] as Connection["revokedOrgKeys"];
+      }
+      this.setOrgChain(org.id, candidateOrgKeys.chain);
+      this.orgKeysCheckedAt.set(org.id, Date.now());
+    }
 
     const conn: Connection = {
       ...(existing ?? {
@@ -469,8 +587,8 @@ export class PatientWallet {
       nodeUrl,
       nodeId: res.nodeId,
       subject: res.subject,
-      keyId: fresh.keyId,
-      publicKey: fresh.publicKey,
+      keyId: freshKeyId,
+      publicKey: freshPublicKey,
       linkGeneration: res.linkGeneration,
       linkStatement: res.linkStatement,
       deviceToken: res.deviceToken,
@@ -481,9 +599,11 @@ export class PatientWallet {
     this.state.connections[org.id] = conn;
     this.touch("connections", org.id);
     if (!existing) {
-      this.setOrgChain(org.id, [
-        { keyId: this.crypto.keyIdOf(org.publicKey), publicKey: org.publicKey, status: "active", rotation: null },
-      ]);
+      // On a fresh phone without a backup, authenticate non-revoked retired clinic predecessors
+      // backwards from the pinned active key via dual-signed rotations so historical patient key
+      // link statements (and grants) from before a clinic key rotation verify cleanly.
+      const freshChain = await this.buildFreshOrgChain(nodeUrl, org.id, org.publicKey);
+      this.setOrgChain(org.id, freshChain);
       this.state.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
       this.touch("cursors", org.id);
     }
@@ -492,6 +612,11 @@ export class PatientWallet {
     const currentVaultKeys = await run(vault.keys);
     this.reconcileRelinkConsent(conn, res, currentVaultKeys);
     await this.adoptNewKey(conn);
+    // Clear the persisted recovery proof atomically in the same transaction that commits `conn`.
+    if (this.state.meta.pendingRelink?.codeHash === codeHash) {
+      this.state.meta.pendingRelink = null;
+      this.touch("meta", "wallet");
+    }
     await this.flush();
     try {
       await this.sync();
@@ -499,6 +624,70 @@ export class PatientWallet {
       // Re-linked: whatever failed is retried on the next sync.
     }
     return conn;
+  }
+
+  /**
+   * Builds an authenticated organization key chain backwards from a freshly pinned active key `O_n`
+   * using dual-signed `org-key-rotation` statements (`O_{i-1} -> O_i`). Stops immediately before
+   * any revoked key so revoked clinic keys are never trusted.
+   */
+  private async buildFreshOrgChain(
+    nodeUrl: string,
+    organizationId: OrganizationId,
+    activePublicKey: PublicKey,
+  ): Promise<ChainedOrgKey[]> {
+    const activeKeyId = this.crypto.keyIdOf(activePublicKey);
+    const fallback: ChainedOrgKey[] = [
+      { keyId: activeKeyId, publicKey: activePublicKey, status: "active", rotation: null },
+    ];
+    let directory: OrganizationKeys;
+    try {
+      directory = await this.client(nodeUrl).public.organizationKeys({ params: { organizationId } });
+    } catch {
+      return fallback;
+    }
+    const keyById = new Map(directory.keys.map((k) => [k.keyId, k]));
+    const chainReversed: ChainedOrgKey[] = [
+      { keyId: activeKeyId, publicKey: activePublicKey, status: "active", rotation: null },
+    ];
+    const seen = new Set<string>([activeKeyId]);
+    let currentKeyId = activeKeyId;
+    let currentPublicKey = activePublicKey;
+    for (;;) {
+      const incoming = directory.rotations.filter(
+        (r) =>
+          r.body.organizationId === organizationId &&
+          r.body.newKeyId === currentKeyId &&
+          r.body.newPublicKey === currentPublicKey &&
+          isSignedBy(this.crypto, r, currentPublicKey),
+      );
+      let matchedPrev: { keyId: KeyId; publicKey: PublicKey; rotation: Signed<OrgKeyRotation> } | null = null;
+      for (const rot of incoming) {
+        for (const sig of rot.signatures) {
+          if (sig.keyId === currentKeyId || seen.has(sig.keyId)) continue;
+          const prevInfo = keyById.get(sig.keyId);
+          if (prevInfo?.status !== "retired") continue;
+          if (verifyOrgKeyRotation(this.crypto, rot, prevInfo.publicKey)) {
+            if (matchedPrev && matchedPrev.keyId !== prevInfo.keyId) return fallback;
+            matchedPrev = { keyId: prevInfo.keyId, publicKey: prevInfo.publicKey, rotation: rot };
+          }
+        }
+      }
+      if (!matchedPrev) break;
+      // Attach the verified rotation onto the successor entry and prepend the retired predecessor.
+      const head = chainReversed[chainReversed.length - 1] as ChainedOrgKey;
+      chainReversed[chainReversed.length - 1] = { ...head, rotation: matchedPrev.rotation };
+      seen.add(matchedPrev.keyId);
+      chainReversed.push({
+        keyId: matchedPrev.keyId,
+        publicKey: matchedPrev.publicKey,
+        status: "retired",
+        rotation: null,
+      });
+      currentKeyId = matchedPrev.keyId;
+      currentPublicKey = matchedPrev.publicKey;
+    }
+    return chainReversed.reverse();
   }
 
   /**
@@ -910,7 +1099,9 @@ export class PatientWallet {
         }
         const versionId = typeof e.details.versionId === "string" ? e.details.versionId : null;
         if (e.type === "records-delivered" && Array.isArray(e.details.versionIds)) {
-          for (const v of e.details.versionIds as string[]) this.setHolding(conn.organizationId, v, "held");
+          for (const v of e.details.versionIds) {
+            if (typeof v === "string" && v.length > 0) this.setHolding(conn.organizationId, v, "held");
+          }
         } else if (versionId && e.type === "record-sealed") this.setHolding(conn.organizationId, versionId, "sealed");
         else if (versionId && e.type === "record-deleted") this.setHolding(conn.organizationId, versionId, "deleted");
         else if (versionId && e.type === "record-unsealed") this.setHolding(conn.organizationId, versionId, "held");
@@ -1464,25 +1655,29 @@ export class PatientWallet {
   }
 
   private client(baseUrl: string): Client {
+    assertSafeNodeUrl(baseUrl);
     return createClient({ baseUrl, fetch: this.fetchWithTimeout });
   }
 
   private deviceClient(conn: Connection): Client {
     if (!conn.deviceToken) throw new Error(`${conn.organizationName} must be re-linked first`);
+    assertSafeNodeUrl(conn.nodeUrl);
     return createClient({ baseUrl: conn.nodeUrl, token: conn.deviceToken, fetch: this.fetchWithTimeout });
   }
 
   /** Every request has a deadline, so one stalled clinic cannot hold up the others; locking aborts all. */
   private readonly fetchWithTimeout: typeof fetch = async (input, init) => {
     if (this.closed) throw new WalletLockedError();
+    const targetUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    assertSafeNodeUrl(targetUrl);
     const base = this.options.fetch ?? globalThis.fetch.bind(globalThis);
     const controller = new AbortController();
     const abort = () => controller.abort();
     this.aborter.signal.addEventListener("abort", abort);
     const timer = setTimeout(abort, this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
     try {
-      // The deadline covers the whole exchange, body included.
-      const res = await base(input, { ...init, signal: controller.signal });
+      // Disable automatic redirects so 307/308 cannot forward one-time codes or bearer tokens (CWE-319).
+      const res = await base(input, { ...init, redirect: "error", signal: controller.signal });
       // Raw bytes: decoding here would hide invalid UTF-8 from the strict parser.
       const body = await res.arrayBuffer();
       return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });

@@ -166,6 +166,8 @@ export type ContainerWriterOptions = {
     }
 );
 
+const EMPTY_BYTES = new Uint8Array(0);
+
 /** Concatenates byte arrays without spreading them into call arguments (safe for millions of tiny slices). */
 function joinBytes(parts: readonly Uint8Array[], totalLength?: number): Uint8Array {
   let len = totalLength;
@@ -409,6 +411,8 @@ export class ContainerReader {
         remaining = 0;
       } else {
         remaining -= avail;
+        // Release the consumed input chunk immediately so large streamed arrays do not accumulate until compaction.
+        this.buffer[this.headChunk] = EMPTY_BYTES;
         this.headChunk++;
         this.headOffset = 0;
       }

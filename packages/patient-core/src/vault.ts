@@ -114,8 +114,8 @@ export function makeKeyVault(
         try: () => wait,
         catch: (e) => fail("storage", `vault lock: ${e instanceof Error ? e.message : e}`),
       }).pipe(
-        Effect.flatMap(() => effect),
-        Effect.ensuring(Effect.sync(() => release())),
+        Effect.flatMap(() => Effect.uninterruptible(effect)),
+        Effect.ensuring(Effect.sync(() => void wait.then(release))),
       );
     });
   const aad = (organizationId: string, keyId: string) => utf8Encode(organizationId + keyId);

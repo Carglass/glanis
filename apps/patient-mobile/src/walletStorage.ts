@@ -362,14 +362,26 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     }
     // Allocate sequence strictly above BOTH committed and staged `.tmp` candidates so repair never
     // overwrites a staged `.tmp` file before the new committed envelope is verified on disk.
+    // A repair write failure (e.g. full disk / read-only storage) must never block or close an
+    // already-unlocked wallet: keep existing candidates intact and retry repair on the next unlock.
     const maxSeq = allCandidates.reduce((m, c) => Math.max(m, c.seq), 0);
     const nextSeq = maxSeq + 1;
     const tmp = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
     const next = new File(genDir, `envelope-${nextSeq}.glns`);
-    const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
-    await tmp.write(envBytes);
-    await moveChecked(tmp, next, envBytes);
-    await writeEnvelopeMac(genDir, nextSeq, dmk, rec.createdAt, rec.salt, envBytes);
+    try {
+      const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
+      await tmp.write(envBytes);
+      await moveChecked(tmp, next, envBytes);
+      await writeEnvelopeMac(genDir, nextSeq, dmk, rec.createdAt, rec.salt, envBytes);
+    } catch {
+      if (tmp.exists) {
+        try {
+          tmp.delete();
+        } catch {}
+      }
+      // Leave existing candidates intact; without a verified `.mac`, next unlock will retry repair.
+      return;
+    }
     for (const old of existing) {
       deleteEnvelopeAndMac(genDir, old.seq);
     }
@@ -565,6 +577,7 @@ async function restoreIntoNewGeneration(
       return {
         services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
         promote: async () => {
+          const preRestorePtr = await readActivePointer();
           // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) + MAC using
           //    `rec.createdAt` so its header and integrity tag match `vault_recovery` immediately.
           const rec = await Effect.runPromise(stageVault.recovery);
@@ -590,15 +603,23 @@ async function restoreIntoNewGeneration(
           //    Once attempted, never discard `nextGenId` on uncertain outcome (prune cleans up on next unlock if uncommitted).
           pointerPublicationAttempted = true;
           await commitActiveGeneration(nextGenId);
-          // 5. Only now lock and clean up the superseded generation (best-effort).
-          if (previous) {
-            await previous.lock().catch(() => undefined);
-            removeDirectoryQuietly(generationDir(previous.generationId));
-            await deleteDmkQuietly(previous.generationId);
-          }
-          const ptrCheck = await readActivePointer();
-          if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === nextGenId) {
-            pruneInactiveGenerations(nextGenId);
+          // 5. Post-commit cleanup is strictly best-effort: never throw after pointer publication
+          //    has committed, and skip pruning unknown generations if the pre-restore pointer state
+          //    had a read error.
+          try {
+            if (previous) {
+              await previous.lock().catch(() => undefined);
+              removeDirectoryQuietly(generationDir(previous.generationId));
+              await deleteDmkQuietly(previous.generationId);
+            }
+            if (!preRestorePtr.hadReadError) {
+              const ptrCheck = await readActivePointer();
+              if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === nextGenId) {
+                pruneInactiveGenerations(nextGenId);
+              }
+            }
+          } catch {
+            // Committed restore must return its validated session even if cleanup/pruning fails.
           }
         },
         discard: async () => {
@@ -728,53 +749,60 @@ async function openSessionWithDmk(
         discard,
         commit: () =>
           runSerialized(async () => {
-            if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
+            if (settled || locked) {
+              prepared.wipe();
+              throw new Error("The wallet locked before recovery setup was confirmed");
+            }
             settled = true;
             pendingRecoveries.delete(prepared);
-            const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
-            // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): serialized through
-            // `runSerialized` so two confirmations in one generation never share a sequence slot.
-            const existingEnvelopes = listEnvelopes(genDir);
-            const nextSeq = listEnvelopeCandidates(genDir).reduce((m, c) => Math.max(m, c.seq), 0) + 1;
-            const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
-            const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
-            let stagedEnvelopeBytes: Uint8Array | null = null;
-            let touchedNextEnv = false;
-            await commitPreparedRecovery(vault, prepared, {
-              stageEnvelope: async (envelope) => {
-                stagedEnvelopeBytes = envelope;
-                await tmpEnv.write(envelope);
-              },
-              commitEnvelope: async () => {
-                if (!stagedEnvelopeBytes) throw new Error("Envelope was not staged");
-                touchedNextEnv = true;
-                await moveChecked(tmpEnv, nextEnv, stagedEnvelopeBytes);
-                await writeEnvelopeMac(
-                  genDir,
-                  nextSeq,
-                  dmk,
-                  prepared.createdAt,
-                  prepared.material.salt,
-                  stagedEnvelopeBytes,
-                );
-              },
-              discardEnvelope: async () => {
-                if (tmpEnv.exists) {
-                  try {
-                    tmpEnv.delete();
-                  } catch {}
-                }
-                if (touchedNextEnv) {
-                  deleteEnvelopeAndMac(genDir, nextSeq);
-                }
-              },
-            });
-            if (hadPrevious) {
-              await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
-            }
-            // Only after vault + new envelope are durable, prune older envelope files.
-            for (const old of existingEnvelopes) {
-              deleteEnvelopeAndMac(genDir, old.seq);
+            try {
+              const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
+              // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): serialized through
+              // `runSerialized` so two confirmations in one generation never share a sequence slot.
+              const existingEnvelopes = listEnvelopes(genDir);
+              const nextSeq = listEnvelopeCandidates(genDir).reduce((m, c) => Math.max(m, c.seq), 0) + 1;
+              const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
+              const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
+              let stagedEnvelopeBytes: Uint8Array | null = null;
+              let touchedNextEnv = false;
+              await commitPreparedRecovery(vault, prepared, {
+                stageEnvelope: async (envelope) => {
+                  stagedEnvelopeBytes = envelope;
+                  await tmpEnv.write(envelope);
+                },
+                commitEnvelope: async () => {
+                  if (!stagedEnvelopeBytes) throw new Error("Envelope was not staged");
+                  touchedNextEnv = true;
+                  await moveChecked(tmpEnv, nextEnv, stagedEnvelopeBytes);
+                  await writeEnvelopeMac(
+                    genDir,
+                    nextSeq,
+                    dmk,
+                    prepared.createdAt,
+                    prepared.material.salt,
+                    stagedEnvelopeBytes,
+                  );
+                },
+                discardEnvelope: async () => {
+                  if (tmpEnv.exists) {
+                    try {
+                      tmpEnv.delete();
+                    } catch {}
+                  }
+                  if (touchedNextEnv) {
+                    deleteEnvelopeAndMac(genDir, nextSeq);
+                  }
+                },
+              });
+              if (hadPrevious) {
+                await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
+              }
+              // Only after vault + new envelope are durable, prune older envelope files.
+              for (const old of existingEnvelopes) {
+                deleteEnvelopeAndMac(genDir, old.seq);
+              }
+            } finally {
+              prepared.wipe();
             }
           }),
       };

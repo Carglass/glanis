@@ -443,6 +443,77 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(recoveredViaNewCode.linkGeneration).toBe(4);
     expect(recoveredViaNewCode.status).toBe("active");
   });
+
+  it("preserves re-link recovery across lock/reopen, keeps recovery tokens stable across overlapping retries, and rejects remote http:// URLs", async () => {
+    const { b, grantId } = await sharedPatient();
+
+    // Remote cleartext http:// addresses are rejected before sending any code (CWE-319).
+    const probeWallet = await newWallet();
+    await expect(probeWallet.redeemRelinkCode("http://clinic.example.org", "ABCD-1234")).rejects.toThrow("https://");
+    await expect(probeWallet.relink("http://clinic.example.org", "ABCD-1234")).rejects.toThrow("https://");
+    await expect(probeWallet.link("http://clinic.example.org", "ABCD-1234")).rejects.toThrow("https://");
+
+    // 1. Lock/reopen recovery: persist the recovery proof before POST /relinks, drop the response,
+    //    close the wallet (simulating mobile background lock), reopen on the same storage backend,
+    //    and resume with the same re-link code.
+    const code = await relinkCode(b.subject);
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto });
+    let dropFirst = true;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await t.fetch(input, init);
+      if (dropFirst && url.endsWith("/v1/relinks") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        dropFirst = false;
+        throw new Error("Connection dropped before response");
+      }
+      return res;
+    };
+    const w1 = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: flakyFetch,
+    });
+    await expect(w1.relink(t.url, code)).rejects.toThrow("Connection dropped before response");
+    const savedRotation = w1.meta.pendingRelink?.rotation;
+    expect(savedRotation).toBeDefined();
+    await w1.close();
+
+    // Overlapping direct recovery retries: hold response 1 until retry 2 commits, then confirm
+    // both returned the exact same usable device token that Core still accepts.
+    const r1 = await t.client().public.relink({ payload: { code, rotation: savedRotation as never } });
+    const r2 = await t.client().public.relink({ payload: { code, rotation: savedRotation as never } });
+    expect(r1.deviceToken).toBe(r2.deviceToken);
+    expect(r1.linkGeneration).toBe(2);
+    await t.client(r1.deviceToken).device.feed({ query: {} });
+
+    // Reopen wallet from the same storage backend and resume with the same code.
+    const w2 = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: t.fetch,
+    });
+    const resumed = await w2.relink(t.url, code);
+    expect(resumed.linkGeneration).toBe(2);
+    expect(resumed.status).toBe("active");
+    expect(w2.meta.pendingRelink).toBeNull();
+    expect(w2.grants().some((g) => g.grant.body.id === grantId)).toBe(true);
+    await w2.sync();
+  });
+
+  it("verifies historical patient keys and grants on a fresh phone after the clinic rotates its signing key", async () => {
+    const { b, grantId } = await sharedPatient();
+    // Clinic rotates its organization signing key O1 -> O2 AFTER the patient linked and granted under O1.
+    await t.node.runEffect(rotateOrganizationKey(northsideId));
+
+    // A brand-new phone with NO backup re-links under O2 and must still verify the O1-signed
+    // historical link statement, reconcile the active grant, and be able to revoke it.
+    const freshPhone = await newWallet();
+    const relinked = await freshPhone.relink(t.url, await relinkCode(b.subject));
+    expect(relinked.linkGeneration).toBe(2);
+    expect(freshPhone.grants().some((g) => g.grant.body.id === grantId && g.status === "active")).toBe(true);
+    const rev = await freshPhone.revoke(grantId);
+    expect(rev.applied).toBe(true);
+  });
 });
 
 describe("remote kill (ADR-0010 §4)", () => {

@@ -145,7 +145,7 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z", override
     databaseUrl,
     migrationDatabaseUrl,
   });
-  const url = "http://node.test";
+  const url = "https://node.test";
   /** `fetch`, answered by the node in process. */
   const fetch: typeof globalThis.fetch = (input, init) => node.fetch(new Request(input, init));
   return {

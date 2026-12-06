@@ -8,7 +8,9 @@ import type {
   Grant,
   KeyId,
   LinkStatement,
+  NodeId,
   OrganizationId,
+  PatientKeyRotation,
   PublicKey,
   RecordVersion,
   RequestDecline,
@@ -104,11 +106,31 @@ export interface StoredAttachment {
   createdAt: string;
 }
 
+/** Bounded in-flight re-link proof persisted in encrypted storage so recovery survives lock/reopen. */
+export interface PendingRelinkRecord {
+  readonly nodeUrl: string;
+  /** SHA-384 base64url hash of the normalized one-time re-link code (never plaintext). */
+  readonly codeHash: string;
+  readonly organizationId: OrganizationId;
+  readonly organizationName: string;
+  readonly organizationPublicKey: PublicKey;
+  readonly nodeId: NodeId;
+  readonly subject: Subject;
+  readonly linkGeneration: number;
+  readonly oldKeyId: KeyId;
+  readonly expiresAt: string;
+  readonly freshKeyId: KeyId;
+  readonly freshPublicKey: PublicKey;
+  readonly rotation: Signed<PatientKeyRotation>;
+}
+
 export interface WalletMeta {
   /** When the recovery code last changed: backups made before it open only with the older code. */
   recoveryCodeChangedAt: string | null;
   lastBackupAt: string | null;
   restoredAt: string | null;
+  /** Transient in-flight re-link proof (cleared on durable adoption or expiry; never backed up). */
+  pendingRelink?: PendingRelinkRecord | null;
 }
 
 /** The wallet's read model, loaded from the `WalletRepo` at unlock and written back incrementally. */

@@ -798,7 +798,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
     });
 
     try {
-      const url = "http://node.rls.test";
+      const url = "https://node.rls.test";
       const fetchFn: typeof globalThis.fetch = (input, init) => node.fetch(new Request(input, init));
       const harbor = createClient({ baseUrl: url, token: "dev-okafor", fetch: fetchFn });
       const northside = createClient({ baseUrl: url, token: "dev-brandt", fetch: fetchFn });

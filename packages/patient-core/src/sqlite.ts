@@ -384,13 +384,21 @@ export async function openSqliteWalletDatabase(
         ? Effect.void
         : Effect.tryPromise({
             try: () => {
-              for (const change of changes) assertWalletChangeIdentity(change);
+              // Snapshot each change before queuing so caller mutations while waiting behind
+              // another operation cannot alter the validated values written into SQLite.
+              const snapshot: WalletChange[] = changes.map((c) => {
+                assertWalletChangeIdentity(c);
+                return c.value === null
+                  ? c
+                  : { table: c.table, key: c.key, value: JSON.parse(JSON.stringify(c.value)) };
+              });
               return withTransaction(async () => {
-                for (const change of changes) {
+                for (const change of snapshot) {
+                  assertWalletChangeIdentity(change);
                   await applyChange(change);
                 }
                 stats.commits++;
-                stats.writes += changes.length;
+                stats.writes += snapshot.length;
               });
             },
             catch: (e) =>
