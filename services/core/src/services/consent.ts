@@ -2,15 +2,19 @@ import {
   type AccessRequest,
   type CategoryId,
   type ClinicianLabel,
+  type CryptoShape,
   type DiscoveryManifest,
   type Grant,
   hashCanonical,
   isSignedBy,
   newId,
+  type OrganizationId,
   type Purpose,
   type RequestDecline,
+  RequestId,
   type Revocation,
   type Signed,
+  type Subject,
   sign,
   TAXONOMY_VERSION,
   verifyGrant,
@@ -42,6 +46,7 @@ const patientActor = (d: DevicePrincipal) => ({ kind: "patient" as const, id: d.
 
 /** Patient-signed objects must be about the caller's own link, signed with its key (K_O). */
 function checkPatientSigned(
+  crypto: CryptoShape,
   device: DevicePrincipal,
   signed: Signed<{ type: string; patientRef: string }>,
   organizationId?: string,
@@ -50,7 +55,7 @@ function checkPatientSigned(
   if (organizationId !== undefined && organizationId !== device.organizationId) {
     throw forbidden("Object is addressed to another organization");
   }
-  if (!isSignedBy(signed, device.patientKey)) throw invalid("Patient signature is invalid");
+  if (!isSignedBy(crypto, signed, device.patientKey)) throw invalid("Patient signature is invalid");
 }
 
 async function ack(tx: Queryable, d: DevicePrincipal, objectType: string, id: string, at: string) {
@@ -59,7 +64,7 @@ async function ack(tx: Queryable, d: DevicePrincipal, objectType: string, id: st
 
 /** The patient's discovery manifest for this organization (ADR-0003 §3). */
 export async function putManifest(deps: NodeDeps, device: DevicePrincipal, manifest: Signed<DiscoveryManifest>) {
-  checkPatientSigned(device, manifest, manifest.body.organizationId);
+  checkPatientSigned(deps.crypto, device, manifest, manifest.body.organizationId);
   if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
   return orgTransaction(deps, device.organizationId, async (tx) => {
     const at = nowIso(deps);
@@ -67,10 +72,11 @@ export async function putManifest(deps: NodeDeps, device: DevicePrincipal, manif
     // so the app never believes a stale manifest is in force.
     if (!(await upsertManifest(tx, manifest))) {
       const current = await getManifest(tx, device.organizationId, device.subject);
-      if (current && hashCanonical(current.body) === hashCanonical(manifest.body)) return { appliedAt: at };
+      if (current && hashCanonical(deps.crypto, current.body) === hashCanonical(deps.crypto, manifest.body))
+        return { appliedAt: at };
       throw conflict("A newer discovery manifest is already applied");
     }
-    await appendAudit(tx, device.organizationId, {
+    await appendAudit(deps.crypto, tx, device.organizationId, {
       type: "manifest-updated",
       at,
       actor: patientActor(device),
@@ -109,11 +115,12 @@ export async function createAccessRequest(
     }
     const org = await getHostedOrganization(tx, c.organizationId);
     const request: Signed<AccessRequest> = sign(
+      deps.crypto,
       {
         type: "access-request",
-        id: newId(),
+        id: RequestId.make(newId()),
         organizationId: org.id,
-        patientRef: subject,
+        patientRef: patient.subject,
         requester: { clinicianId: c.clinicianId, displayName: c.displayName, role: c.role },
         categories: [...new Set(input.categories)],
         sensitivityScopes: [...new Set(input.sensitivityScopes)],
@@ -121,15 +128,15 @@ export async function createAccessRequest(
         requestedDurationDays: input.requestedDurationDays,
         createdAt: at,
       },
-      org.secretKey,
+      org.seed,
     );
     await insertRequest(tx, request);
     await appendFeed(tx, org.id, subject, "access-request", request, at);
-    await appendAudit(tx, org.id, {
+    await appendAudit(deps.crypto, tx, org.id, {
       type: "request-created",
       at,
       actor: { kind: "clinician", id: c.clinicianId },
-      subject,
+      subject: patient.subject,
       details: { requestId: request.body.id, categories: request.body.categories },
     });
     const r = request.body;
@@ -147,7 +154,7 @@ export async function createAccessRequest(
 }
 
 export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, decline: Signed<RequestDecline>) {
-  checkPatientSigned(device, decline, decline.body.organizationId);
+  checkPatientSigned(deps.crypto, device, decline, decline.body.organizationId);
   const appliedAt = await orgTransaction(deps, device.organizationId, async (tx): Promise<string> => {
     const at = nowIso(deps);
     const r = await getRequest(tx, device.organizationId, decline.body.requestId, { lock: true });
@@ -156,7 +163,7 @@ export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, de
     if (r.status === "declined") return r.decidedAt ?? at;
     if (r.status !== "pending") throw conflict(`Request is already ${r.status}`);
     await setRequestStatus(tx, device.organizationId, r.request.body.id, "declined", at);
-    await appendAudit(tx, device.organizationId, {
+    await appendAudit(deps.crypto, tx, device.organizationId, {
       type: "request-declined",
       at,
       actor: patientActor(device),
@@ -176,7 +183,7 @@ export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, de
  */
 export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant: Signed<Grant>) {
   const g = grant.body;
-  checkPatientSigned(device, grant, g.grantee.organizationId);
+  checkPatientSigned(deps.crypto, device, grant, g.grantee.organizationId);
   if (g.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
   if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt)) throw invalid("Grant must expire after it is issued");
 
@@ -187,14 +194,15 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
     // A replay of a grant already applied is idempotent, even if it arrives after expiry.
     const existing = await getGrant(tx, device.organizationId, g.id);
     if (existing) {
-      if (hashCanonical(existing.grant.body) === hashCanonical(g)) return { appliedAt: existing.appliedAt };
+      if (hashCanonical(deps.crypto, existing.grant.body) === hashCanonical(deps.crypto, g))
+        return { appliedAt: existing.appliedAt };
       throw conflict("A different grant with this id exists");
     }
     if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
     // Grants that expired before now are processed first, so a new grant can't rescue copies
     // that expiry should already have deleted (ADR-0003 §7).
-    await expireDue(tx, device.organizationId, device.subject, at);
-    const { ctx } = await nodeEvaluationContext(tx, device.organizationId, device.subject, at, []);
+    await expireDue(deps.crypto, tx, device.organizationId, device.subject, at);
+    const { ctx } = await nodeEvaluationContext(deps.crypto, tx, device.organizationId, device.subject, at, []);
     const problems = verifyGrant(grant, ctx);
     if (problems.length) throw invalid("Grant signature does not verify", problems);
     if (g.grantee.clinicianId && !(await careTeam(tx, device.organizationId)).includes(g.grantee.clinicianId)) {
@@ -206,7 +214,7 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
       if (!replaced || replaced.grant.body.patientRef !== device.subject) throw notFound("Replaced grant");
       if (replaced.status === "active") {
         await endGrant(tx, device.organizationId, g.replaces, "replaced", at);
-        await appendAudit(tx, device.organizationId, {
+        await appendAudit(deps.crypto, tx, device.organizationId, {
           type: "grant-replaced",
           at,
           actor,
@@ -230,7 +238,7 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
       await setRequestStatus(tx, device.organizationId, g.sourceRequestId, "granted", at);
     }
     await insertGrant(tx, grant, at);
-    await appendAudit(tx, device.organizationId, {
+    await appendAudit(deps.crypto, tx, device.organizationId, {
       type: "grant-applied",
       at,
       actor,
@@ -243,7 +251,7 @@ export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant:
         replaces: g.replaces ?? null,
       },
     });
-    await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, {
+    await reconcileHoldings(deps.crypto, tx, device.organizationId, device.subject, at, actor, {
       grantId: g.id,
       reason: g.replaces ? "grant-replaced" : "grant-applied",
     });
@@ -262,12 +270,12 @@ export async function revokeGrant(
   device: DevicePrincipal,
   revocation: Signed<Revocation>,
 ): Promise<{ appliedAt: string } & Pick<HoldingChanges, "sealed" | "deleted">> {
-  checkPatientSigned(device, revocation);
+  checkPatientSigned(deps.crypto, device, revocation);
   return orgTransaction(deps, device.organizationId, async (tx) => {
     const at = nowIso(deps);
     // An overdue grant is recorded as expired, not revoked; what that expiry sealed or deleted is
     // still reported to the app.
-    const expiry = await expireDue(tx, device.organizationId, device.subject, at);
+    const expiry = await expireDue(deps.crypto, tx, device.organizationId, device.subject, at);
     const stored = await getGrant(tx, device.organizationId, revocation.body.grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") {
@@ -275,14 +283,14 @@ export async function revokeGrant(
     }
     await endGrant(tx, device.organizationId, stored.grant.body.id, "revoked", at, revocation);
     const actor = patientActor(device);
-    await appendAudit(tx, device.organizationId, {
+    await appendAudit(deps.crypto, tx, device.organizationId, {
       type: "grant-revoked",
       at,
       actor,
       subject: device.subject,
       details: { grantId: stored.grant.body.id },
     });
-    const changes = await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, {
+    const changes = await reconcileHoldings(deps.crypto, tx, device.organizationId, device.subject, at, actor, {
       grantId: stored.grant.body.id,
       reason: "grant-revoked",
     });
@@ -298,8 +306,9 @@ export async function revokeGrant(
 
 /** Ends one grant at expiry and seals or deletes what it covered. Runs under the organization lock. */
 async function expireGrant(
+  crypto: CryptoShape,
   tx: Queryable,
-  organizationId: string,
+  organizationId: OrganizationId,
   id: string,
   at: string,
 ): Promise<HoldingChanges | null> {
@@ -308,21 +317,28 @@ async function expireGrant(
   const subject = g.grant.body.patientRef;
   const actor = { kind: "system" as const, id: "expiry" };
   await endGrant(tx, organizationId, id, "expired", at);
-  await appendAudit(tx, organizationId, { type: "grant-expired", at, actor, subject, details: { grantId: id } });
-  return reconcileHoldings(tx, organizationId, subject, at, actor, { grantId: id, reason: "grant-expired" });
+  await appendAudit(crypto, tx, organizationId, {
+    type: "grant-expired",
+    at,
+    actor,
+    subject,
+    details: { grantId: id },
+  });
+  return reconcileHoldings(crypto, tx, organizationId, subject, at, actor, { grantId: id, reason: "grant-expired" });
 }
 
 /** Processes every overdue expiry for one patient, inside the caller's organization transaction. */
 export async function expireDue(
+  crypto: CryptoShape,
   tx: Queryable,
-  organizationId: string,
-  subject: string,
+  organizationId: OrganizationId,
+  subject: Subject,
   at: string,
 ): Promise<HoldingChanges> {
   const all: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
   for (const g of await listGrants(tx, organizationId, subject)) {
     if (g.status === "active" && Date.parse(g.grant.body.expiresAt) <= Date.parse(at)) {
-      const changes = await expireGrant(tx, organizationId, g.grant.body.id, at);
+      const changes = await expireGrant(crypto, tx, organizationId, g.grant.body.id, at);
       if (changes) {
         all.sealed.push(...changes.sealed);
         all.deleted.push(...changes.deleted);
@@ -345,7 +361,7 @@ export async function sweepExpiredGrants(deps: NodeDeps): Promise<string[]> {
   for (const { organizationId, id } of due) {
     try {
       const done = await orgTransaction(deps, organizationId, (tx) =>
-        expireGrant(tx, organizationId, id, nowIso(deps)),
+        expireGrant(deps.crypto, tx, organizationId, id, nowIso(deps)),
       );
       if (done) expired.push(id);
     } catch (error) {

@@ -1,4 +1,12 @@
-import { type DeliveryBundle, evaluateGrant, hashCanonical, isSignedBy } from "@glanis/domain";
+import {
+  type CryptoShape,
+  type DeliveryBundle,
+  evaluateGrant,
+  hashCanonical,
+  isSignedBy,
+  type OrganizationId,
+  type PublicKey,
+} from "@glanis/domain";
 import { conflict, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getGrant } from "../repos/consent";
@@ -24,16 +32,17 @@ export async function ingestDelivery(
   return orgTransaction(deps, device.organizationId, async (tx) => {
     // Clock read under the organization lock, and overdue expiries processed first (ADR-0003 §7).
     const at = nowIso(deps);
-    await expireDue(tx, device.organizationId, device.subject, at);
+    await expireDue(deps.crypto, tx, device.organizationId, device.subject, at);
     const stored = await getGrant(tx, device.organizationId, grantId, { lock: true });
     if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
     if (stored.status !== "active") throw conflict(`Grant is ${stored.status}`);
 
     // Verified labels and restrictions are stored first, whatever happens to the records they are
     // about: they only ever narrow access, and must outlive any copy (ADR-0003 §6).
-    const verified = attachVerified(bundles, device, await organizationKeys(tx));
+    const verified = attachVerified(deps.crypto, bundles, device, await organizationKeys(tx));
     let reconcile =
       (await insertAttachments(
+        deps.crypto,
         tx,
         device.organizationId,
         device.subject,
@@ -46,6 +55,7 @@ export async function ingestDelivery(
 
     const held = await listReceived(tx, device.organizationId, device.subject);
     const { ctx: base } = await nodeEvaluationContext(
+      deps.crypto,
       tx,
       device.organizationId,
       device.subject,
@@ -81,7 +91,7 @@ export async function ingestDelivery(
 
     const actor = { kind: "patient" as const, id: device.subject };
     if (accepted.length) {
-      await appendAudit(tx, device.organizationId, {
+      await appendAudit(deps.crypto, tx, device.organizationId, {
         type: "records-delivered",
         at,
         actor,
@@ -90,7 +100,7 @@ export async function ingestDelivery(
       });
     }
     if (rejected.length) {
-      await appendAudit(tx, device.organizationId, {
+      await appendAudit(deps.crypto, tx, device.organizationId, {
         type: "delivery-rejected",
         at,
         actor,
@@ -99,7 +109,10 @@ export async function ingestDelivery(
       });
     }
     if (reconcile) {
-      await reconcileHoldings(tx, device.organizationId, device.subject, at, actor, { grantId, reason: "delivery" });
+      await reconcileHoldings(deps.crypto, tx, device.organizationId, device.subject, at, actor, {
+        grantId,
+        reason: "delivery",
+      });
     }
     return { accepted, rejected };
   });
@@ -111,15 +124,16 @@ export async function ingestDelivery(
  * and exactly those are stored with it. Unverifiable attachments are dropped.
  */
 function attachVerified(
+  crypto: CryptoShape,
   bundles: readonly DeliveryBundle[],
   device: DevicePrincipal,
-  organizationKeys: Readonly<Record<string, string>>,
+  organizationKeys: Readonly<Record<OrganizationId, PublicKey>>,
 ): DeliveryBundle[] {
   const labels = bundles.flatMap((b) => b.labelAssertions);
   const restrictions = bundles.flatMap((b) => b.restrictions);
   // De-duplicated by the signed content itself, never by one of several signatures.
   const unique = <T extends { body: object }>(xs: T[]) => [
-    ...new Map(xs.map((x) => [hashCanonical(x.body), x])).values(),
+    ...new Map(xs.map((x) => [hashCanonical(crypto, x.body), x])).values(),
   ];
   return bundles.map((bundle) => {
     const h = bundle.version.header.body;
@@ -131,7 +145,7 @@ function attachVerified(
             a.body.organizationId === h.organizationId &&
             a.body.recordId === h.recordId &&
             a.body.versionId === h.versionId &&
-            isSignedBy(a, organizationKeys[h.organizationId]),
+            isSignedBy(crypto, a, organizationKeys[h.organizationId]),
         ),
       ),
       restrictions: unique(
@@ -140,7 +154,7 @@ function attachVerified(
             r.body.organizationId === device.organizationId &&
             r.body.patientRef === device.subject &&
             r.body.recordId === h.recordId &&
-            isSignedBy(r, device.patientKey),
+            isSignedBy(crypto, r, device.patientKey),
         ),
       ),
     };

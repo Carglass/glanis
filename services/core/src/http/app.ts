@@ -1,4 +1,5 @@
 import { ApiError, type RouteDef, type RouteName, type Routes, routes } from "@glanis/api-contract";
+import { CanonicalizationError, parseJson } from "@glanis/domain";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -114,7 +115,15 @@ export function createApp(deps: NodeDeps, options: AppOptions) {
             : undefined;
       let body: unknown;
       if (route.body) {
-        const raw = await c.req.json().catch(() => undefined);
+        // Strict I-JSON before anything else sees the body: a duplicated member name must be
+        // refused, not resolved last-wins as JSON.parse does (ADR-0009 §4).
+        let raw: unknown;
+        try {
+          raw = parseJson(new Uint8Array(await c.req.arrayBuffer()));
+        } catch (error) {
+          if (!(error instanceof CanonicalizationError)) throw error;
+          throw new ValidationError([{ code: error.reason, path: error.path, message: error.message }]);
+        }
         const parsed = route.body.safeParse(raw);
         if (!parsed.success) throw new ValidationError(parsed.error.issues);
         body = parsed.data;

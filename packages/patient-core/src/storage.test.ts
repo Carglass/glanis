@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyWallet } from "./state";
 import { EncryptedStorage, newDataKey, openWallet, resolveStoredWallet, sealWallet } from "./storage";
 
-describe("wallet encryption (ADR-0005 §3)", () => {
+describe("wallet encryption (AES-256-GCM, ADR-0009 §1)", () => {
   it("round-trips and never stores plaintext", async () => {
     let blob: string | null = null;
     const key = newDataKey();
@@ -50,5 +50,31 @@ describe("wallet encryption (ADR-0005 §3)", () => {
     expect(() => resolveStoredWallet(good, null, newDataKey())).toThrow();
     // The swap was interrupted and the key is unavailable: the complete snapshot is still the wallet.
     expect(() => resolveStoredWallet(null, good, newDataKey())).toThrow();
+  });
+
+  it("discards a complete wallet in the retired XChaCha20-Poly1305 format instead of refusing to open", () => {
+    const key = newDataKey();
+    const retired = JSON.stringify({
+      format: "glanis-wallet/xchacha20poly1305/v1",
+      nonce: "00".repeat(24),
+      ciphertext: "ab".repeat(64),
+    });
+    expect(resolveStoredWallet(retired, null, key)).toBeNull();
+    expect(resolveStoredWallet(retired, retired, key)).toBeNull();
+    // A current-format snapshot next to a retired primary still wins.
+    const good = sealWallet(emptyWallet(), key);
+    expect(resolveStoredWallet(retired, good, key)?.promoteStaging).toBe(true);
+    // A primary that is not a complete envelope of any known format is still an error, as before.
+    expect(() => resolveStoredWallet(retired.slice(0, 20), null, key)).toThrow();
+  });
+
+  it("seals with a 96-bit nonce and authenticates the format tag", () => {
+    const key = newDataKey();
+    const sealed = JSON.parse(sealWallet(emptyWallet(), key));
+    expect(sealed.format).toBe("glanis-wallet/aes-256-gcm/v2");
+    expect(sealed.nonce).toMatch(/^[0-9a-f]{24}$/);
+    expect(() =>
+      openWallet(JSON.stringify({ ...sealed, format: "glanis-wallet/xchacha20poly1305/v1" }), key),
+    ).toThrow();
   });
 });

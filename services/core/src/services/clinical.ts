@@ -6,9 +6,11 @@ import {
   labelsAtSignOff,
   newId,
   type RecordContent,
+  RecordId,
   type RecordVersion,
   sign,
   TAXONOMY_VERSION,
+  VersionId,
 } from "@glanis/domain";
 import { forbidden, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
@@ -47,12 +49,13 @@ const draftView = (d: Draft) => ({
 });
 
 export async function createDraft(deps: NodeDeps, c: ClinicianPrincipal, subject: string, input: DraftInput) {
-  if (!(await getPatient(deps.db, c.organizationId, subject))) throw notFound("Patient");
+  const patient = await getPatient(deps.db, c.organizationId, subject);
+  if (!patient) throw notFound("Patient");
   const at = nowIso(deps);
   const draft: Draft = {
-    id: newId(),
+    id: RecordId.make(newId()),
     organizationId: c.organizationId,
-    subject,
+    subject: patient.subject,
     authorId: c.clinicianId,
     ...input,
     createdAt: at,
@@ -84,10 +87,11 @@ export async function signOff(deps: NodeDeps, c: ClinicianPrincipal, draftId: st
     const at = nowIso(deps);
     const version: RecordVersion = {
       header: sign(
+        deps.crypto,
         {
           type: "record-version",
-          recordId: newId(),
-          versionId: newId(),
+          recordId: RecordId.make(newId()),
+          versionId: VersionId.make(newId()),
           previousVersionId: null,
           organizationId: org.id,
           nodeId: deps.nodeId,
@@ -98,9 +102,9 @@ export async function signOff(deps: NodeDeps, c: ClinicianPrincipal, draftId: st
           category: draft.category,
           labels: labelsAtSignOff(draft.category, draft.labels),
           taxonomyVersion: TAXONOMY_VERSION,
-          contentHash: contentHash(draft.content),
+          contentHash: contentHash(deps.crypto, draft.content),
         },
-        org.secretKey,
+        org.seed,
       ),
       content: draft.content,
     };
@@ -108,7 +112,7 @@ export async function signOff(deps: NodeDeps, c: ClinicianPrincipal, draftId: st
     await deleteDraft(tx, c.organizationId, draftId);
     await appendFeed(tx, org.id, draft.subject, "record-version", version, at);
     const h = version.header.body;
-    await appendAudit(tx, org.id, {
+    await appendAudit(deps.crypto, tx, org.id, {
       type: "record-signed-off",
       at,
       actor: actorOf(c),
@@ -145,6 +149,7 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
     let readable = received;
     if (received.length > 0) {
       const evaluation = await nodeEvaluationContext(
+        deps.crypto,
         q,
         org,
         subject,
@@ -156,11 +161,11 @@ export async function chart(deps: NodeDeps, c: ClinicianPrincipal, subject: stri
       const active = grants.filter((g) => g.status === "active");
       readable = received.filter((r) => active.some((g) => canRead(reader, team, g.grant, r.bundle, evaluation.ctx)));
     }
-    await appendAudit(q, org, {
+    await appendAudit(deps.crypto, q, org, {
       type: "chart-viewed",
       at,
       actor: actorOf(c),
-      subject,
+      subject: patient.subject,
       details: { versionIds: records.map((r) => r.header.body.versionId) },
     });
     const orgName = new Map(orgs.map((o) => [o.id, o.name]));
@@ -220,6 +225,7 @@ export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versio
     // Every held version's attachments count: a restriction is per record, whichever version carried it.
     const held = await listReceived(tx, c.organizationId, r.subject);
     const { ctx, grants } = await nodeEvaluationContext(
+      deps.crypto,
       tx,
       c.organizationId,
       r.subject,
@@ -230,7 +236,7 @@ export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versio
     const reader = { organizationId: c.organizationId, clinicianId: c.clinicianId };
     const grant = grants.find((g) => g.status === "active" && canRead(reader, team, g.grant, r.bundle, ctx));
     if (!grant) {
-      await appendAudit(tx, c.organizationId, {
+      await appendAudit(deps.crypto, tx, c.organizationId, {
         type: "access-denied",
         at,
         actor: actorOf(c),
@@ -241,7 +247,7 @@ export async function openReceived(deps: NodeDeps, c: ClinicianPrincipal, versio
     }
     await markAccessed(tx, c.organizationId, versionId, at);
     await insertDisclosure(tx, c.organizationId, grant.grant.body.id, versionId, at);
-    await appendAudit(tx, c.organizationId, {
+    await appendAudit(deps.crypto, tx, c.organizationId, {
       type: "record-accessed",
       at,
       actor: actorOf(c),

@@ -1,4 +1,12 @@
-import type { AccessRequest, DiscoveryManifest, Grant, Revocation, Signed } from "@glanis/domain";
+import type {
+  AccessRequest,
+  DiscoveryManifest,
+  Grant,
+  GrantId,
+  OrganizationId,
+  Revocation,
+  Signed,
+} from "@glanis/domain";
 import type { Queryable } from "../db/database";
 import { iso, isoOrNull, json } from "./rows";
 
@@ -135,8 +143,11 @@ export async function endGrant(
 }
 
 /** Active grants whose expiry time has passed, for the sweeper. */
-export async function dueForExpiry(q: Queryable, now: string): Promise<{ organizationId: string; id: string }[]> {
-  return q.query<{ organizationId: string; id: string }>(
+export async function dueForExpiry(
+  q: Queryable,
+  now: string,
+): Promise<{ organizationId: OrganizationId; id: GrantId }[]> {
+  return q.query<{ organizationId: OrganizationId; id: GrantId }>(
     `SELECT organization_id AS "organizationId", id FROM grants WHERE status = 'active' AND expires_at <= $1
      ORDER BY expires_at`,
     [now],

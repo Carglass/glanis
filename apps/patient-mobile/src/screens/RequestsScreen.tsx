@@ -81,7 +81,7 @@ function Approval({ requestId, onDone }: { requestId: string; onDone: () => void
       .filter((h) => h.organizationId !== r.organizationId)
       .map((h) => h.category),
   );
-  const offered: CategoryId[] = r.categories.length ? r.categories : CATEGORY_IDS.filter((c) => held.has(c));
+  const offered: readonly CategoryId[] = r.categories.length ? r.categories : CATEGORY_IDS.filter((c) => held.has(c));
   const warnings = wallet.approvalWarnings(r.organizationId, choices);
   const audience = choices.requesterOnly ? `only ${r.requester.displayName}` : `the care team at ${orgName}`;
 

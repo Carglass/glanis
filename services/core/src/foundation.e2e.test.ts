@@ -1,5 +1,5 @@
 import { ApiError } from "@glanis/api-contract";
-import { findChainBreak, matchesCheckpoint, verifyRecordVersion } from "@glanis/domain";
+import { findChainBreak, matchesCheckpoint, type PublicKey, verifyRecordVersion } from "@glanis/domain";
 import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listAudit } from "./repos/audit";
@@ -55,7 +55,7 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
     const records = wallet.records();
     expect(records).toHaveLength(5);
     const harborKey = wallet.connections()[0]?.organizationKey;
-    for (const r of records) expect(verifyRecordVersion(r.version, harborKey)).toBe(true);
+    for (const r of records) expect(verifyRecordVersion(t.node.deps.crypto, r.version, harborKey)).toBe(true);
   });
 
   it("3. organization B links and sees only the discovery manifest", async () => {
@@ -160,9 +160,9 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
     expect(types).not.toContain("feed-pulled");
 
     const log = await listAudit(t.node.deps.db, conn?.organizationId as string);
-    expect(findChainBreak(log)).toBe(-1);
+    expect(findChainBreak(t.node.deps.crypto, log)).toBe(-1);
     for (const cp of conn?.checkpoints ?? [])
-      expect(matchesCheckpoint(log, cp, conn?.organizationKey as string)).toBe(true);
+      expect(matchesCheckpoint(t.node.deps.crypto, log, cp, conn?.organizationKey as PublicKey)).toBe(true);
     // Per-organization logs: none of Harbor's events are in Northside's chain.
     expect(log.every((e) => e.organizationId === conn?.organizationId)).toBe(true);
   });

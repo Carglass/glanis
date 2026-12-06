@@ -14,7 +14,7 @@ export async function pullFeed(deps: NodeDeps, device: DevicePrincipal, after: n
     // Read under the organization lock: the checkpoint time orders against every grant application.
     const at = nowIso(deps);
     const entries = await readFeed(tx, device.organizationId, device.subject, after);
-    await appendAudit(tx, device.organizationId, {
+    await appendAudit(deps.crypto, tx, device.organizationId, {
       type: "feed-pulled",
       at,
       actor: { kind: "patient", id: device.subject },
@@ -24,8 +24,9 @@ export async function pullFeed(deps: NodeDeps, device: DevicePrincipal, after: n
     const head = await auditHead(tx, device.organizationId);
     const org = await getHostedOrganization(tx, device.organizationId);
     const checkpoint: Signed<AuditCheckpoint> = sign(
+      deps.crypto,
       { type: "audit-checkpoint", organizationId: org.id, seq: head.seq, head: head.head, at },
-      org.secretKey,
+      org.seed,
     );
     return { entries, checkpoint };
   });
