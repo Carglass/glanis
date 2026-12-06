@@ -108,12 +108,15 @@ function dmkKeyFor(generationId: string): string {
 }
 
 /**
- * Reads both A/B generation pointer slots and returns the highest valid `seq`.
- * Because commits only ever write to the INACTIVE slot, Expo's delete-before-move `overwrite`
- * can never destroy the active generation pointer on crash or failure.
+ * Reads both A/B generation pointer slots and returns the highest valid `seq`, plus whether
+ * either existing slot failed to read or parse (so pruning is skipped when a slot is unreadable).
  */
-async function readActivePointer(): Promise<(GenerationPointer & { readonly slotIndex: 0 | 1 }) | null> {
+async function readActivePointer(): Promise<{
+  readonly pointer: (GenerationPointer & { readonly slotIndex: 0 | 1 }) | null;
+  readonly hadReadError: boolean;
+}> {
   let best: (GenerationPointer & { readonly slotIndex: 0 | 1 }) | null = null;
+  let hadReadError = false;
   for (const [idx, name] of POINTER_SLOTS.entries()) {
     const f = new File(rootDir(), name);
     if (!f.exists) continue;
@@ -124,20 +127,23 @@ async function readActivePointer(): Promise<(GenerationPointer & { readonly slot
         Number.isInteger(parsed.seq) &&
         parsed.seq >= 1 &&
         typeof parsed.generationId === "string" &&
-        /^[0-9a-f]{16}$/.test(parsed.generationId) &&
-        (!best || parsed.seq > best.seq)
+        /^[0-9a-f]{16}$/.test(parsed.generationId)
       ) {
-        best = { seq: parsed.seq, generationId: parsed.generationId, slotIndex: idx as 0 | 1 };
+        if (!best || parsed.seq > best.seq) {
+          best = { seq: parsed.seq, generationId: parsed.generationId, slotIndex: idx as 0 | 1 };
+        }
+      } else {
+        hadReadError = true;
       }
     } catch {
-      // Ignore torn/corrupt slot; the alternate slot stays intact.
+      hadReadError = true;
     }
   }
-  return best;
+  return { pointer: best, hadReadError };
 }
 
 async function commitActiveGeneration(generationId: string): Promise<void> {
-  const current = await readActivePointer();
+  const { pointer: current } = await readActivePointer();
   const nextSeq = (current?.seq ?? 0) + 1;
   const targetSlot = POINTER_SLOTS[current?.slotIndex === 0 ? 1 : 0];
   const tmp = new File(rootDir(), `${targetSlot}.tmp`);
@@ -149,7 +155,7 @@ async function commitActiveGeneration(generationId: string): Promise<void> {
   } catch (e) {
     // Android's move fallback can copy to `target` then throw while deleting `tmp`.
     // Re-read the pointer: if `target` already carries our commit, clean up `tmp` and succeed.
-    const verified = await readActivePointer();
+    const { pointer: verified } = await readActivePointer();
     if (verified?.seq === nextSeq && verified.generationId === generationId) {
       if (tmp.exists) {
         try {
@@ -183,6 +189,10 @@ async function moveChecked(tmp: File, dest: File, expectedBytes: Uint8Array): Pr
       }
     }
     throw e;
+  }
+  // Verify destination bytes even after a successful move (guards against Android short binary writes).
+  if (!dest.exists || !bytesEqual(await dest.bytes(), expectedBytes)) {
+    throw new Error(`Destination file ${dest.name} did not match written bytes`);
   }
 }
 
@@ -260,9 +270,12 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
   }
   try {
     const existing = listEnvelopes(genDir);
+    const allCandidates = listEnvelopeCandidates(genDir);
+    const hasTemp = allCandidates.some((c) => c.isTmp);
     const latest = existing.at(-1);
     let matchesVault = false;
-    if (latest) {
+    // If a staged `.tmp` candidate exists, always publish a fresh verified envelope before pruning.
+    if (latest && !hasTemp) {
       try {
         matchesVault = isCompleteDmkEnvelopeFor(await latest.file.bytes(), rec.createdAt, rec.salt);
       } catch {
@@ -270,22 +283,18 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
       }
     }
     if (matchesVault && latest) {
-      // Always prune stale older envelopes and any leftover `.tmp` files even when no rewrite is needed.
+      // Always prune stale older envelopes even when no rewrite is needed.
       for (const old of existing.slice(0, -1)) {
         try {
           old.file.delete();
         } catch {}
       }
-      for (const entry of genDir.list()) {
-        if (entry instanceof File && entry.name.endsWith(".glns.tmp")) {
-          try {
-            entry.delete();
-          } catch {}
-        }
-      }
       return;
     }
-    const nextSeq = (latest?.seq ?? 0) + 1;
+    // Allocate sequence strictly above BOTH committed and staged `.tmp` candidates so repair never
+    // overwrites a staged `.tmp` file before the new committed envelope is verified on disk.
+    const maxSeq = allCandidates.reduce((m, c) => Math.max(m, c.seq), 0);
+    const nextSeq = maxSeq + 1;
     const tmp = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
     const next = new File(genDir, `envelope-${nextSeq}.glns`);
     const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
@@ -296,10 +305,10 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
         old.file.delete();
       } catch {}
     }
-    for (const entry of genDir.list()) {
-      if (entry instanceof File && entry.name.endsWith(".glns.tmp")) {
+    for (const cand of allCandidates) {
+      if (cand.isTmp) {
         try {
-          entry.delete();
+          cand.file.delete();
         } catch {}
       }
     }
@@ -396,7 +405,7 @@ async function deleteDmkQuietly(generationId: string): Promise<void> {
 }
 
 async function readOrCreateActiveGeneration(): Promise<{ generationId: string; dmk: Uint8Array }> {
-  const active = await readActivePointer();
+  const { pointer: active } = await readActivePointer();
   if (active) {
     const existing = await SecureStore.getItemAsync(dmkKeyFor(active.generationId), DMK_STORE_OPTIONS);
     if (existing !== null) {
@@ -480,10 +489,11 @@ async function restoreIntoNewGeneration(
       return {
         services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
         promote: async () => {
-          // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) before closing staging.
+          // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) using `rec.createdAt`
+          //    so its header matches the committed `vault_recovery` timestamp immediately.
           const rec = await Effect.runPromise(stageVault.recovery);
           if (rec) {
-            const envBytes = sealDmkEnvelope(crypto, freshDmk, rec);
+            const envBytes = sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt);
             const tmp = new File(nextDir, "envelope-1.glns.tmp");
             await tmp.write(envBytes);
             await moveChecked(tmp, new File(nextDir, "envelope-1.glns"), envBytes);
@@ -508,8 +518,8 @@ async function restoreIntoNewGeneration(
           // Preserve the generation whenever pointer publication was attempted (uncertain outcome)
           // or already committed; an uncommitted orphan will be pruned on the next clean unlock.
           if (pointerPublicationAttempted) return;
-          const currentActive = await readActivePointer().catch(() => null);
-          if (currentActive?.generationId === nextGenId) return;
+          const current = await readActivePointer().catch(() => ({ pointer: null, hadReadError: true }));
+          if (current.hadReadError || current.pointer?.generationId === nextGenId) return;
           removeDirectoryQuietly(nextDir);
           if (dmkStored) await deleteDmkQuietly(nextGenId);
         },
@@ -552,7 +562,12 @@ async function openSessionWithDmk(
     throw e;
   }
   deviceKeys.sqlcipher.fill(0);
-  pruneInactiveGenerations(generationId);
+  // Skip pruning if either pointer slot had a read/parse error so a committed generation on an
+  // unreadable slot is never deleted by falling back to the alternate slot.
+  const ptrCheck = await readActivePointer();
+  if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === generationId) {
+    pruneInactiveGenerations(generationId);
+  }
 
   const vault = makeKeyVault(sqlDb.vaultStore, deviceKeys.keyVault, crypto);
   deviceKeys.keyVault.fill(0);
@@ -622,9 +637,9 @@ async function openSessionWithDmk(
           pendingRecoveries.delete(prepared);
           const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
           // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): never overwrites
-          // or deletes the previous envelope until both the new file AND vault update succeed.
+          // or deletes any prior committed or staged envelope until both new file and vault succeed.
           const existingEnvelopes = listEnvelopes(genDir);
-          const nextSeq = (existingEnvelopes.at(-1)?.seq ?? 0) + 1;
+          const nextSeq = listEnvelopeCandidates(genDir).reduce((m, c) => Math.max(m, c.seq), 0) + 1;
           const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
           const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
           let stagedEnvelopeBytes: Uint8Array | null = null;
@@ -710,7 +725,7 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
   return {
     encrypted: true,
     status: async () => {
-      const active = await readActivePointer();
+      const { pointer: active } = await readActivePointer();
       if (!active) return { hasWallet: false, hasDmkEnvelope: false };
       return {
         hasWallet: generationDbFile(active.generationId).exists,
@@ -730,7 +745,7 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
       }),
     unlockWithRecoveryCode: (recoveryCode) =>
       runSerialized(async () => {
-        const active = await readActivePointer();
+        const { pointer: active } = await readActivePointer();
         if (!active) {
           throw new Error("No wallet exists on this device. Restore from an encrypted backup file instead.");
         }
@@ -787,7 +802,7 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
       }),
     restoreWhileLocked: (source, recoveryCode) =>
       runSerialized(async () => {
-        const active = await readActivePointer();
+        const { pointer: active } = await readActivePointer();
         return restoreIntoNewGeneration(
           source,
           recoveryCode,
