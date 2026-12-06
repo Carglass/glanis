@@ -290,6 +290,13 @@ describe("persistence invariants (ADR-0006)", () => {
       fetch: async () => new Response('{"ok":true,"ok":true}', { status: 200 }),
     });
     await expect(forged.call("health")).rejects.toMatchObject({ status: 502, code: "invalid_response" });
+    // Invalid UTF-8 must reach the parser as bytes, not as U+FFFD after decoding.
+    const mangled = createClient({
+      baseUrl: t.url,
+      fetch: async () =>
+        new Response(new Uint8Array([0x7b, 0x22, 0x6f, 0x6b, 0xff, 0x22, 0x3a, 0x31, 0x7d]), { status: 200 }),
+    });
+    await expect(mangled.call("health")).rejects.toMatchObject({ status: 502, code: "invalid_response" });
   });
 
   it("rejects requests that don't match the contract", async () => {

@@ -17,8 +17,13 @@ export const ML_KEM_1024 = {
   ciphertextLength: 1568,
   sharedSecretLength: 32,
 } as const;
-export const SHA_384_LENGTH = 48;
 export const AES_256_GCM = { keyLength: 32, nonceLength: 12, tagLength: 16 } as const;
+/**
+ * The inputs both backends accept: RFC 5869 caps the output at 255 blocks,
+ * and Node's OpenSSL caps `info` at 1024 bytes, so the noble backend is held
+ * to the same limit rather than answering where Node would throw.
+ */
+export const HKDF_SHA_384 = { maxInfoLength: 1024, maxLength: 255 * 48 } as const;
 
 /** Domain-separation label of the key ID (ADR-0009 §3). */
 export const KEY_ID_LABEL = "glanis/keyid/v1";
@@ -211,7 +216,15 @@ export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}):
   return {
     backend: backend.name,
     hash: (data) => backend.sha384(data),
-    hkdf: (ikm, salt, info, length) => backend.hkdfSha384(ikm, salt, info, length),
+    hkdf(ikm, salt, info, length) {
+      if (info.length > HKDF_SHA_384.maxInfoLength) {
+        fail("invalid-length", `HKDF info must be at most ${HKDF_SHA_384.maxInfoLength} bytes`);
+      }
+      if (!Number.isInteger(length) || length < 1 || length > HKDF_SHA_384.maxLength) {
+        fail("invalid-length", `HKDF output must be 1–${HKDF_SHA_384.maxLength} bytes`);
+      }
+      return backend.hkdfSha384(ikm, salt, info, length);
+    },
     randomBytes: (length) => backend.randomBytes(length),
     keyIdOf,
     generateSigningKeyPair(seed) {

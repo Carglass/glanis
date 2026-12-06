@@ -76,7 +76,11 @@
                   "effect/sql": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
                   "effect/workflow": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
                   "effect/workers": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ui": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`."
+                  "effect/ui": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
+                  "effect/ui/testing": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
+                  "effect/ui/html": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
+                  "effect/ui/html/testing": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
+                  "effect/ui/kit": "Metro bundles cannot tree-shake Effect barrels (ADR-0008 \u00a72: ~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`."
                 },
                 "patterns": [
                   {

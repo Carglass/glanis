@@ -69,13 +69,14 @@ export function createClient(options: ClientOptions) {
       headers,
       body: i.body === undefined ? undefined : JSON.stringify(i.body),
     });
-    const text = await res.text();
+    // Bytes, not res.text(): that would replace invalid UTF-8 before the strict parser saw it.
+    const body = new Uint8Array(await res.arrayBuffer());
     // Strict I-JSON: responses carry signed objects, and duplicate member names
     // must be refused rather than resolved last-wins (ADR-0009 §4).
     let json: unknown = null;
-    if (text) {
+    if (body.length > 0) {
       try {
-        json = parseJson(text);
+        json = parseJson(body);
       } catch (error) {
         if (res.ok) throw new ApiError(502, "invalid_response", `Response is not I-JSON: ${(error as Error).message}`);
       }

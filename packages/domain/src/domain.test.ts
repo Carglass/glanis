@@ -19,6 +19,7 @@ import {
   GENESIS_HASH,
   Grant,
   hashCanonical,
+  IsoDateTime,
   isSignedBy,
   isValidPublicKey,
   LruSet,
@@ -33,6 +34,7 @@ import {
   preselectedCategories,
   RecordId,
   type SensitivityLabel,
+  Signature,
   type Signature as SignatureValue,
   Signed,
   Subject,
@@ -518,5 +520,32 @@ describe("audit chain", () => {
     rebuilt.push(appendAuditEvent(crypto, ORG_A, rebuilt.at(-1) ?? null, events[1] as AuditEvent));
     expect(findChainBreak(crypto, rebuilt)).toBe(-1);
     expect(matchesCheckpoint(crypto, rebuilt, cp, org.publicKey)).toBe(false);
+  });
+});
+
+describe("shared schemas", () => {
+  it("accept only real instants as date-times", () => {
+    const ok = (t: string) => Exit.isSuccess(Schema.decodeUnknownExit(IsoDateTime)(t));
+    expect(ok("2028-02-29T23:59:59.999Z")).toBe(true);
+    expect(ok("2026-06-01T09:00:00+02:00")).toBe(true);
+    for (const bad of [
+      "2026-02-29T00:00:00Z",
+      "2026-02-30T00:00:00Z",
+      "2026-01-01T24:00:00Z",
+      "2026-13-01T00:00:00Z",
+    ]) {
+      expect(ok(bad)).toBe(false);
+    }
+  });
+
+  it("accept only canonical base64url signatures", () => {
+    const { crypto, kA } = world(makeCryptoNoble());
+    const signature = crypto.sign({ type: "t" }, kA.seed);
+    const ok = (s: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(Signature)(s));
+    expect(ok(signature)).toBe(true);
+    // 4627 bytes leave 4 unused bits in the last character: setting one decodes to the same bytes.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const last = alphabet[alphabet.indexOf(signature.sig.at(-1) as string) ^ 1];
+    expect(ok({ ...signature, sig: `${signature.sig.slice(0, -1)}${last}` })).toBe(false);
   });
 });

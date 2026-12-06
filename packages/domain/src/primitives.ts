@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { isBase64url } from "./encoding";
 
 /**
  * Branded identifiers and encoded values shared by every domain schema.
@@ -6,8 +7,11 @@ import * as Schema from "effect/Schema";
  * `VersionId` is expected; they exist only at compile time.
  */
 
+/** Canonical base64url of exactly `chars` characters: no padding, no non-zero trailing bits. */
 const base64url = (chars: number) =>
-  Schema.String.check(Schema.isPattern(new RegExp(`^[A-Za-z0-9_-]{${chars}}$`), { expected: `base64url (${chars})` }));
+  Schema.String.check(
+    Schema.makeFilter((s: string) => (s.length === chars && isBase64url(s)) || `expected base64url (${chars})`),
+  );
 
 /** An opaque identifier: 1–200 characters. */
 export const Identifier = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
@@ -32,11 +36,35 @@ export type RequestId = typeof RequestId.Type;
 export const RestrictionId = Identifier.pipe(Schema.brand("RestrictionId"));
 export type RestrictionId = typeof RestrictionId.Type;
 
+const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/**
+ * An RFC 3339 date-time that names a real instant. `Date.parse` alone is not
+ * enough: it rolls "2026-02-30" over to March and accepts 24:00.
+ */
+export function isIsoDateTime(text: string): boolean {
+  const m = RFC_3339.exec(text);
+  if (!m) return false;
+  // A "Z" offset leaves the last two groups unmatched: they count as 0.
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = m.slice(1).map((g) => Number(g ?? 0));
+  const date = new Date(0);
+  date.setUTCFullYear(year as number, month as number, 0); // the last day of `month`
+  return (
+    (month as number) >= 1 &&
+    (month as number) <= 12 &&
+    (day as number) >= 1 &&
+    (day as number) <= date.getUTCDate() &&
+    (hour as number) <= 23 &&
+    (minute as number) <= 59 &&
+    (second as number) <= 59 &&
+    (offsetHour as number) <= 23 &&
+    (offsetMinute as number) <= 59
+  );
+}
+
 /** RFC 3339 date-time with an explicit offset, as produced by `Date.prototype.toISOString`. */
 export const IsoDateTime = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/, {
-    expected: "an RFC 3339 date-time",
-  }),
+  Schema.makeFilter((s: string) => isIsoDateTime(s) || "expected an RFC 3339 date-time"),
 );
 
 /** Raw FIPS 204 ML-DSA-87 public key (2592 bytes), base64url (ADR-0009 §2). */

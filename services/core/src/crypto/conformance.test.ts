@@ -1,4 +1,12 @@
-import { Crypto, CryptoNobleLive, makeCryptoNoble, signingInput, type Typed } from "@glanis/domain";
+import {
+  Crypto,
+  CryptoError,
+  CryptoNobleLive,
+  HKDF_SHA_384,
+  makeCryptoNoble,
+  signingInput,
+  type Typed,
+} from "@glanis/domain";
 import { runConformance } from "@glanis/domain/conformance";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
@@ -33,6 +41,20 @@ describe("CryptoNodeLive and CryptoNobleLive interoperate byte for byte", () => 
       expect(noble.keyIdOf(a.publicKey)).toBe(node.keyIdOf(a.publicKey));
       const kemSeed = node.randomBytes(64);
       expect(noble.generateKemKeyPair(kemSeed).publicKey).toEqual(node.generateKemKeyPair(kemSeed).publicKey);
+    }
+  });
+
+  it("accept and refuse the same HKDF inputs", () => {
+    const ikm = new Uint8Array(32).fill(7);
+    const salt = new Uint8Array(48);
+    const atLimit = new Uint8Array(HKDF_SHA_384.maxInfoLength).fill(1);
+    expect(noble.hkdf(ikm, salt, atLimit, 64)).toEqual(node.hkdf(ikm, salt, atLimit, 64));
+    expect(noble.hkdf(ikm, salt, atLimit, HKDF_SHA_384.maxLength)).toEqual(
+      node.hkdf(ikm, salt, atLimit, HKDF_SHA_384.maxLength),
+    );
+    for (const c of [noble, node]) {
+      expect(() => c.hkdf(ikm, salt, new Uint8Array(HKDF_SHA_384.maxInfoLength + 1), 32)).toThrow(CryptoError);
+      expect(() => c.hkdf(ikm, salt, atLimit, HKDF_SHA_384.maxLength + 1)).toThrow(CryptoError);
     }
   });
 

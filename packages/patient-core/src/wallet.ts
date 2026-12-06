@@ -27,6 +27,7 @@ import {
   type Signed,
   sign,
   TAXONOMY_VERSION,
+  utf8Encode,
   verifyLinkStatement,
   verifyRecordVersion,
   type WithheldWarning,
@@ -70,6 +71,31 @@ const FEED_PAGE = 500;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** The API accepts at most 500 bundles per delivery. */
 const DELIVERY_BATCH = 500;
+/**
+ * Bytes of bundles per request, well under the node's 32 MiB body limit: each
+ * bundle carries several ML-DSA-87 signatures and keys (~30 KB) on top of its
+ * record, so 500 large records no longer fit in one request.
+ */
+const DELIVERY_BATCH_BYTES = 16 * 1024 * 1024;
+
+/** Splits bundles into requests bounded by count and by serialized size. A lone oversized bundle goes alone. */
+export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BATCH_BYTES): T[][] {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let bytes = 0;
+  for (const bundle of bundles) {
+    const size = utf8Encode(JSON.stringify(bundle)).length;
+    if (current.length > 0 && (current.length === DELIVERY_BATCH || bytes + size > maxBytes)) {
+      batches.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(bundle);
+    bytes += size;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
 
 /** The node answered and refused (4xx): retrying the same object will not help. */
 function isRejection(e: unknown): boolean {
@@ -698,10 +724,9 @@ export class PatientWallet {
     const result = { accepted: [] as string[], rejected: [] as { versionId: string; reasons: string[] }[] };
     if (bundles.length === 0) return result;
     await this.persist();
-    for (let i = 0; i < bundles.length; i += DELIVERY_BATCH) {
+    for (const batch of deliveryBatches(bundles)) {
       // Re-check right before sending: a revocation may have been signed meanwhile.
       if (this.grantStatus(g) !== "active") break;
-      const batch = bundles.slice(i, i + DELIVERY_BATCH);
       const res = await this.deviceClient(target).call("deliver", {
         body: { grantId: g.grant.body.id, bundles: batch },
       });
@@ -761,7 +786,8 @@ export class PatientWallet {
     try {
       // The deadline covers the whole exchange, body included.
       const res = await base(input, { ...init, signal: controller.signal });
-      const body = await res.text();
+      // Raw bytes: decoding here would hide invalid UTF-8 from the strict parser.
+      const body = await res.arrayBuffer();
       return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
     } finally {
       clearTimeout(timer);
