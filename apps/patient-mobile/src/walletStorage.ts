@@ -1,6 +1,8 @@
 import {
+  AES_256_GCM,
   type Argon2idShape,
   argon2idNoble,
+  BACKUP_MAGIC,
   base64urlDecode,
   base64urlEncode,
   bytesEqual,
@@ -46,6 +48,7 @@ const POINTER_SLOTS = ["pointer-a.json", "pointer-b.json"] as const;
 const DMK_KEY_PREFIX = "glanis.wallet.dmk.gen.";
 const DB_NAME = "wallet.db";
 const ENVELOPE_RE = /^envelope-(\d+)\.glns$/;
+const ENVELOPE_CANDIDATE_RE = /^envelope-(\d+)\.glns(\.tmp)?$/;
 
 /**
  * Hardware-backed DMK options (ADR-0010 §2): never synced to iCloud/backups, deleted if the
@@ -159,6 +162,30 @@ async function commitActiveGeneration(generationId: string): Promise<void> {
   }
 }
 
+async function moveChecked(tmp: File, dest: File, expectedBytes: Uint8Array): Promise<void> {
+  try {
+    await tmp.move(dest, { overwrite: true });
+  } catch (e) {
+    // On Android move fallback, copy may complete before source unlink throws; accept ONLY if
+    // the destination matches the staged bytes byte-for-byte (never a partial copy).
+    if (dest.exists) {
+      try {
+        if (bytesEqual(await dest.bytes(), expectedBytes)) {
+          if (tmp.exists) {
+            try {
+              tmp.delete();
+            } catch {}
+          }
+          return;
+        }
+      } catch {
+        // Fall through to rethrow the original move error.
+      }
+    }
+    throw e;
+  }
+}
+
 /** Lists monotonic `envelope-<seq>.glns` files in `dir`, sorted ascending by sequence number. */
 function listEnvelopes(dir: Directory): { readonly seq: number; readonly file: File }[] {
   if (!dir.exists) return [];
@@ -171,14 +198,53 @@ function listEnvelopes(dir: Directory): { readonly seq: number; readonly file: F
   return found.sort((a, b) => a.seq - b.seq);
 }
 
+/** Lists both committed and staged `.tmp` envelope candidates, newest sequence first. */
+function listEnvelopeCandidates(
+  dir: Directory,
+): { readonly seq: number; readonly isTmp: boolean; readonly file: File }[] {
+  if (!dir.exists) return [];
+  const found: { seq: number; isTmp: boolean; file: File }[] = [];
+  for (const entry of dir.list()) {
+    if (!(entry instanceof File)) continue;
+    const m = ENVELOPE_CANDIDATE_RE.exec(entry.name);
+    if (m) found.push({ seq: Number(m[1]), isTmp: Boolean(m[2]), file: entry });
+  }
+  // Highest seq first; committed file before .tmp for the same seq.
+  return found.sort((a, b) => (b.seq !== a.seq ? b.seq - a.seq : Number(a.isTmp) - Number(b.isTmp)));
+}
+
 function latestEnvelopeFile(generationId: string): File | null {
   const list = listEnvelopes(generationDir(generationId));
   return list.at(-1)?.file ?? null;
 }
 
 /**
+ * Checks whether `bytes` is a complete, structurally valid one-chunk `glanis-dmk-envelope/v1`
+ * container matching `expectedCreatedAt` and `expectedSalt` (rejecting header-only or truncated files).
+ */
+function isCompleteDmkEnvelopeFor(bytes: Uint8Array, expectedCreatedAt: string, expectedSalt: Uint8Array): boolean {
+  try {
+    const reader = new ContainerReader(crypto, DMK_ENVELOPE_FORMAT);
+    reader.push(bytes);
+    const first = reader.next();
+    if (first?.kind !== "header") return false;
+    if (first.header.createdAt !== expectedCreatedAt || !bytesEqual(first.salt, expectedSalt)) return false;
+    if (bytes.length < BACKUP_MAGIC.length + 4) return false;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const headerLen = view.getUint32(BACKUP_MAGIC.length);
+    const chunkPrefixOff = BACKUP_MAGIC.length + 4 + headerLen;
+    const expectedChunkLen = DEVICE_MASTER_KEY_LENGTH + AES_256_GCM.tagLength;
+    if (bytes.length !== chunkPrefixOff + 4 + expectedChunkLen) return false;
+    return view.getUint32(chunkPrefixOff) === expectedChunkLen;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Reconciles the local DMK envelope on unlock against the ACID-committed `vault_recovery` row
- * inside SQLCipher. Recovers cleanly from a process crash between vault commit and envelope move.
+ * inside SQLCipher. Recovers cleanly from a process crash between vault commit and envelope move,
+ * validates the full framed envelope (not just its header), and always prunes stale envelopes.
  */
 async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vault: KeyVaultShape): Promise<void> {
   const rec = await Effect.runPromise(vault.recovery);
@@ -194,32 +260,37 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
   }
   try {
     const existing = listEnvelopes(genDir);
-    const hasTemp = genDir.list().some((e) => e instanceof File && e.name.endsWith(".glns.tmp"));
     const latest = existing.at(-1);
     let matchesVault = false;
-    if (latest && !hasTemp) {
+    if (latest) {
       try {
-        const bytes = await latest.file.bytes();
-        const reader = new ContainerReader(crypto, DMK_ENVELOPE_FORMAT);
-        reader.push(bytes);
-        const first = reader.next();
-        if (first?.kind === "header" && first.header.createdAt === rec.createdAt && bytesEqual(first.salt, rec.salt)) {
-          matchesVault = true;
-        }
+        matchesVault = isCompleteDmkEnvelopeFor(await latest.file.bytes(), rec.createdAt, rec.salt);
       } catch {
         matchesVault = false;
       }
     }
-    if (matchesVault) return;
+    if (matchesVault && latest) {
+      // Always prune stale older envelopes and any leftover `.tmp` files even when no rewrite is needed.
+      for (const old of existing.slice(0, -1)) {
+        try {
+          old.file.delete();
+        } catch {}
+      }
+      for (const entry of genDir.list()) {
+        if (entry instanceof File && entry.name.endsWith(".glns.tmp")) {
+          try {
+            entry.delete();
+          } catch {}
+        }
+      }
+      return;
+    }
     const nextSeq = (latest?.seq ?? 0) + 1;
     const tmp = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
     const next = new File(genDir, `envelope-${nextSeq}.glns`);
-    await tmp.write(sealDmkEnvelope(crypto, dmk, rec, rec.createdAt));
-    try {
-      await tmp.move(next, { overwrite: true });
-    } catch (e) {
-      if (!next.exists) throw e;
-    }
+    const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
+    await tmp.write(envBytes);
+    await moveChecked(tmp, next, envBytes);
     for (const old of existing) {
       try {
         old.file.delete();
@@ -378,6 +449,7 @@ async function restoreIntoNewGeneration(
   const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
   const stageKeys = deriveDeviceKeys(crypto, freshDmk);
   let dmkStored = false;
+  let pointerPublicationAttempted = false;
 
   const target: StagedWalletTarget = {
     begin: async (): Promise<StagedWalletArea> => {
@@ -414,13 +486,15 @@ async function restoreIntoNewGeneration(
             const envBytes = sealDmkEnvelope(crypto, freshDmk, rec);
             const tmp = new File(nextDir, "envelope-1.glns.tmp");
             await tmp.write(envBytes);
-            await tmp.move(new File(nextDir, "envelope-1.glns"), { overwrite: true });
+            await moveChecked(tmp, new File(nextDir, "envelope-1.glns"), envBytes);
           }
           await closeStage();
           // 2. Store new DMK under its own generation key (previous generation's DMK is untouched).
           await storeDmk(nextGenId, freshDmk);
           dmkStored = true;
           // 3. Write inactive A/B pointer slot with `seq + 1` (previous slot untouched).
+          //    Once attempted, never discard `nextGenId` on uncertain outcome (prune cleans up on next unlock if uncommitted).
+          pointerPublicationAttempted = true;
           await commitActiveGeneration(nextGenId);
           // 4. Only now lock and clean up the superseded generation (best-effort).
           if (previous) {
@@ -431,7 +505,9 @@ async function restoreIntoNewGeneration(
         },
         discard: async () => {
           await closeStage().catch(() => undefined);
-          // Never delete a generation or its DMK if the highest-sequence pointer already switched to it.
+          // Preserve the generation whenever pointer publication was attempted (uncertain outcome)
+          // or already committed; an uncommitted orphan will be pruned on the next clean unlock.
+          if (pointerPublicationAttempted) return;
           const currentActive = await readActivePointer().catch(() => null);
           if (currentActive?.generationId === nextGenId) return;
           removeDirectoryQuietly(nextDir);
@@ -481,12 +557,20 @@ async function openSessionWithDmk(
   const vault = makeKeyVault(sqlDb.vaultStore, deviceKeys.keyVault, crypto);
   deviceKeys.keyVault.fill(0);
   const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
-  const wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
-
-  // Reconcile any interrupted recovery-code install (e.g. process terminated after vault commit
-  // but before the new envelope moved into place): vault_recovery is ACID-committed inside
-  // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
-  await reconcileRecoveryEnvelope(genDir, dmk, vault);
+  let wallet: PatientWallet | undefined;
+  try {
+    wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
+    // Reconcile any interrupted recovery-code install (e.g. process terminated after vault commit
+    // but before the new envelope moved into place): vault_recovery is ACID-committed inside
+    // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
+    await reconcileRecoveryEnvelope(genDir, dmk, vault);
+  } catch (e) {
+    dmk.fill(0);
+    vault.wipe();
+    await wallet?.close().catch(() => undefined);
+    await sqlDb.close().catch(() => undefined);
+    throw e;
+  }
 
   const pendingRecoveries = new Set<PreparedRecovery>();
   let locked = false;
@@ -543,25 +627,15 @@ async function openSessionWithDmk(
           const nextSeq = (existingEnvelopes.at(-1)?.seq ?? 0) + 1;
           const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
           const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
+          let stagedEnvelopeBytes: Uint8Array | null = null;
           await commitPreparedRecovery(vault, prepared, {
             stageEnvelope: async (envelope) => {
+              stagedEnvelopeBytes = envelope;
               await tmpEnv.write(envelope);
             },
             commitEnvelope: async () => {
-              try {
-                await tmpEnv.move(nextEnv, { overwrite: true });
-              } catch (e) {
-                // Handle Android move fallback where destination succeeded before source unlink failed.
-                if (nextEnv.exists) {
-                  if (tmpEnv.exists) {
-                    try {
-                      tmpEnv.delete();
-                    } catch {}
-                  }
-                  return;
-                }
-                throw e;
-              }
+              if (!stagedEnvelopeBytes) throw new Error("Envelope was not staged");
+              await moveChecked(tmpEnv, nextEnv, stagedEnvelopeBytes);
             },
             discardEnvelope: async () => {
               for (const f of [tmpEnv, nextEnv]) {
@@ -640,7 +714,9 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
       if (!active) return { hasWallet: false, hasDmkEnvelope: false };
       return {
         hasWallet: generationDbFile(active.generationId).exists,
-        hasDmkEnvelope: latestEnvelopeFile(active.generationId) !== null,
+        hasDmkEnvelope:
+          latestEnvelopeFile(active.generationId) !== null ||
+          listEnvelopeCandidates(generationDir(active.generationId)).length > 0,
       };
     },
     unlock: () =>
@@ -658,19 +734,56 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
         if (!active) {
           throw new Error("No wallet exists on this device. Restore from an encrypted backup file instead.");
         }
-        const env = latestEnvelopeFile(active.generationId);
-        if (!env) {
+        const genDir = generationDir(active.generationId);
+        const candidates = listEnvelopeCandidates(genDir);
+        if (candidates.length === 0) {
           throw new Error("No local recovery envelope was found on this device. Restore from a backup file instead.");
         }
-        const bytes = await env.bytes();
-        const { dmk } = await openDmkEnvelope(bytes, recoveryCode, { crypto, argon2 });
-        try {
-          // Re-store the recovered DMK under the current biometric enrollment.
-          await storeDmk(active.generationId, dmk);
-          return await openSessionWithDmk(active.generationId, dmk, argon2);
-        } finally {
-          dmk.fill(0);
+        // Try committed and staged `.tmp` candidates (newest seq first) so an interrupted install
+        // where the vault already committed still recovers cleanly; verify against the committed
+        // `vault_recovery` row inside SQLCipher before accepting.
+        let lastError: unknown;
+        for (const cand of candidates) {
+          let opened: { readonly dmk: Uint8Array; readonly createdAt: string };
+          let candSalt: Uint8Array | null = null;
+          try {
+            const bytes = await cand.file.bytes();
+            const hdrReader = new ContainerReader(crypto, DMK_ENVELOPE_FORMAT);
+            hdrReader.push(bytes);
+            const hdr = hdrReader.next();
+            if (hdr?.kind === "header") candSalt = hdr.salt;
+            opened = await openDmkEnvelope(bytes, recoveryCode, { crypto, argon2 });
+          } catch (e) {
+            lastError = e;
+            continue;
+          }
+          let session: OpenedWalletSession | undefined;
+          try {
+            session = await openSessionWithDmk(active.generationId, opened.dmk, argon2);
+            const committed = await Effect.runPromise(session.wallet.internals.services.vault.recovery);
+            const matchesCommitted =
+              committed !== null &&
+              committed.createdAt === opened.createdAt &&
+              candSalt !== null &&
+              bytesEqual(committed.salt, candSalt);
+            committed?.psk.fill(0);
+            if (!matchesCommitted) {
+              await session.lock().catch(() => undefined);
+              session = undefined;
+              lastError = new Error("Recovery code does not match the committed recovery key for this wallet");
+              continue;
+            }
+            // Re-store the verified DMK under the current biometric enrollment.
+            await storeDmk(active.generationId, opened.dmk);
+            return session;
+          } catch (e) {
+            await session?.lock().catch(() => undefined);
+            throw e;
+          } finally {
+            opened.dmk.fill(0);
+          }
         }
+        throw lastError instanceof Error ? lastError : new Error("Invalid recovery code");
       }),
     restoreWhileLocked: (source, recoveryCode) =>
       runSerialized(async () => {
