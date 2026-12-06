@@ -225,6 +225,26 @@ export function recoverKeyfileOnReplacementHost(
   recoverySecret: Uint8Array,
   persistKek: (kek: Uint8Array) => void,
 ): void {
+  openKeyfileRecovery(crypto, keyfilePath, recoverySecret, (doc, kek) => {
+    persistKek(kek);
+    writeKeyfileAtomic(keyfilePath, { ...doc, kekProtection: { mode: "external-kek" } });
+  });
+}
+
+/**
+ * Checks a keyfile backup without changing it: `R_op` must open its recovery envelope and the recovered
+ * KEK must unseal every key that is not revoked. Run it on each backup before relying on it.
+ */
+export function checkKeyfileRecovery(crypto: CryptoShape, keyfilePath: string, recoverySecret: Uint8Array): void {
+  openKeyfileRecovery(crypto, keyfilePath, recoverySecret, () => undefined);
+}
+
+function openKeyfileRecovery(
+  crypto: CryptoShape,
+  keyfilePath: string,
+  recoverySecret: Uint8Array,
+  then: (doc: SealedKeyfileDocument, kek: Uint8Array) => void,
+): void {
   const doc = JSON.parse(readFileSync(keyfilePath, "utf8")) as SealedKeyfileDocument;
   if (!doc || doc.format !== KEYFILE_FORMAT || !Array.isArray(doc.keys)) {
     throw new OrgSignerError({ reason: "keyfile-corrupt", message: `Invalid sealed keyfile format at ${keyfilePath}` });
@@ -238,8 +258,7 @@ export function recoverKeyfileOnReplacementHost(
   const kek = recoverKekFromEnvelope(crypto, doc.recoveryEnvelope, recoverySecret);
   try {
     for (const rec of doc.keys) if (rec.status !== "revoked") unsealSeed(crypto, kek, rec).fill(0);
-    persistKek(kek);
-    writeKeyfileAtomic(keyfilePath, { ...doc, kekProtection: { mode: "external-kek" } });
+    then(doc, kek);
   } finally {
     kek.fill(0);
   }

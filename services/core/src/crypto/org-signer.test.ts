@@ -10,6 +10,7 @@ import { OrgSignerError } from "./org-signer";
 import { type ExternalSignerBackend, makeExternalOrgSigner, verifyExternalSignerOnboarding } from "./org-signer-kms";
 import { makeOrgSignerMemory } from "./org-signer-memory";
 import {
+  checkKeyfileRecovery,
   makeOrgSignerSealedFile,
   recoverKekFromEnvelope,
   recoverKeyfileOnReplacementHost,
@@ -193,8 +194,11 @@ describe("Replacement-host recovery (ADR-0010 §1)", () => {
     );
     const k1 = await Effect.runPromise(original.createKey(orgId, "2026-06-01T09:00:00.000Z"));
 
-    // A wrong R_op recovers nothing and leaves the keyfile as it was.
+    // A backup check changes nothing; a wrong R_op fails it and recovers nothing.
     const before = readFileSync(keyfilePath, "utf8");
+    checkKeyfileRecovery(coreCrypto, keyfilePath, recoverySecret);
+    expect(readFileSync(keyfilePath, "utf8")).toBe(before);
+    expect(() => checkKeyfileRecovery(coreCrypto, keyfilePath, new Uint8Array(32).fill(1))).toThrow();
     expect(() =>
       recoverKeyfileOnReplacementHost(coreCrypto, keyfilePath, new Uint8Array(32).fill(1), () => undefined),
     ).toThrow();

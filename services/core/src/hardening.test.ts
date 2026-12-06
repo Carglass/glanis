@@ -486,7 +486,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
       `ALTER TABLE ${q}grants DISABLE TRIGGER USER`,
       `ALTER TABLE ${q}received_versions DISABLE TRIGGER USER`,
       `ALTER TABLE ${q}audit_events DISABLE TRIGGER USER`,
-      `UPDATE ${q}grants SET grant_signed_bytes = decode('00', 'hex') WHERE id = '${grantId}'`,
+      `UPDATE ${q}grants SET grant_signed_bytes = decode('00', 'hex'), revocation_signed_bytes = decode('00', 'hex'), revocation_signatures = 'null'::jsonb WHERE id = '${grantId}'`,
       `UPDATE ${q}received_versions SET source_link_signed_bytes = decode('00', 'hex')`,
       `UPDATE ${q}audit_events SET preimage_bytes = decode('00', 'hex') WHERE organization_id = 'org-northside' AND seq = 2`,
       `ALTER TABLE ${q}grants ENABLE TRIGGER USER`,
@@ -495,6 +495,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     ]);
     const report = await t.node.runEffect(verifyStoredIntegrity(OrganizationId.make("org-northside"), b.subject));
     expect(report.invalidGrants).toEqual([grantId]);
+    expect(report.invalidRevocations).toEqual([grantId]);
     expect(report.invalidReceivedVersions).toHaveLength(1);
     expect(report.invalidLinkStatement).toBe(false);
     expect(report.auditChainBreakIndex).toBe(1);

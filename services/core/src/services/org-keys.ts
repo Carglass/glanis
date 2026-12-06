@@ -308,9 +308,10 @@ export const verifyStoredIntegrity = (
               FROM grants WHERE organization_id = ${organizationId} AND subject = ${subject}`;
           for (const g of grants) {
             if (!signedByKey(bytes(g.g), g.gs, g.key)) invalidGrants.push(g.id);
-            if (g.r && g.rs) {
+            // Revocation bytes without valid signatures (missing, null or malformed) are an invalid revocation.
+            if (g.r) {
               const signers = link ? [g.key, link.key] : [g.key];
-              if (!signedBy(bytes(g.r), g.rs, signers)) invalidRevocations.push(g.id);
+              if (!signedBy(bytes(g.r), g.rs ?? [], signers)) invalidRevocations.push(g.id);
             }
           }
 
