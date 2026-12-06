@@ -5,8 +5,9 @@ reviews:
   profile: chill
   poem: false
   in_progress_fortune: false
-  # Approve once all CodeRabbit comments are resolved; request changes until then.
-  request_changes_workflow: true
+  auto_approvals:
+    enabled: true
+  fail_commit_status: true
   auto_review:
     enabled: true
     drafts: false
