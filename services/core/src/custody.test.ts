@@ -1,0 +1,483 @@
+import {
+  type DeviceRevocation,
+  OrganizationId,
+  type PatientKeyRotation,
+  type SigningSeed,
+  type Subject,
+  sign,
+  type VersionId,
+  verifyLinkStatement,
+} from "@glanis/domain";
+import type { PatientWallet } from "@glanis/patient-core";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { listAudit } from "./repos/audit";
+import { orgRead } from "./services/context";
+import { rotateOrganizationKey, verifyStoredIntegrity } from "./services/org-keys";
+import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode, walletSeed } from "./testing";
+
+/**
+ * Device loss and authority transfer (ADR-0010 §4): re-link codes, patient key rotation, remote kill,
+ * and the organization key directory the patient app follows (ADR-0010 §1).
+ */
+
+let t: TestNode;
+beforeEach(async () => {
+  t = await startTestNode();
+});
+afterEach(() => t.close());
+
+const MINUTE_MS = 60_000;
+const harbor = () => t.clinician("dev-okafor");
+const northside = () => t.clinician("dev-brandt");
+const northsideId = OrganizationId.make("org-northside");
+const auditLog = (orgId: string) => t.node.runEffect(orgRead(orgId, listAudit(orgId)));
+const newWallet = () => openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
+const conn = (wallet: PatientWallet, orgId: string) => {
+  const c = wallet.connections().find((x) => x.organizationId === orgId);
+  if (!c) throw new Error(`No connection to ${orgId}`);
+  return c;
+};
+
+/** A patient linked to Harbor (records) and Northside (an active grant on allergies, delivered). */
+async function sharedPatient() {
+  const wallet = await newWallet();
+  const a = await harbor().clinician.registerPatient({
+    payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
+  });
+  await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject: a.subject } })).code);
+  const versions: Record<string, VersionId> = {};
+  for (const [category, title] of [
+    ["allergies", "Latex allergy"],
+    ["medications", "Metformin"],
+  ] as const) {
+    const d = await harbor().clinician.createDraft({
+      params: { subject: a.subject },
+      payload: { category, labels: [], content: { title } },
+    });
+    versions[title] = (await harbor().clinician.signOffDraft({ params: { draftId: d.id } })).header.body.versionId;
+  }
+  const b = await northside().clinician.registerPatient({
+    payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
+  });
+  await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
+  const r = await northside().clinician.createAccessRequest({
+    params: { subject: b.subject },
+    payload: {
+      categories: ["allergies"],
+      sensitivityScopes: [],
+      purpose: { code: "continuity-of-care", text: "Admission" },
+      requestedDurationDays: 30,
+    },
+  });
+  await wallet.sync();
+  const grantId = await wallet.approve(r.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
+  await wallet.sync();
+  return { wallet, a, b, versions, grantId };
+}
+
+const relinkCode = async (subject: Subject) =>
+  (await northside().clinician.issueRelinkCode({ params: { subject } })).code;
+
+describe("re-link after device loss (ADR-0010 §4)", () => {
+  it("moves authority to a fresh key, retires the old one, and keeps accepted grants valid", async () => {
+    const { wallet: lost, b, versions, grantId } = await sharedPatient();
+    const before = conn(lost, "org-northside");
+    expect(before.linkGeneration).toBe(1);
+    const oldDevice = t.client(before.deviceToken);
+    await oldDevice.device.feed({ query: {} });
+
+    // A new phone with nothing on it: the clinician proofs the patient in person and issues a re-link code.
+    const phone = await newWallet();
+    const code = await relinkCode(b.subject);
+    const ticket = await phone.redeemRelinkCode(t.url, code);
+    expect(ticket).toMatchObject({ subject: b.subject, linkGeneration: 1, oldKeyId: before.keyId });
+    expect(ticket.organization.id).toBe("org-northside");
+
+    const after = await phone.relink(t.url, code);
+    expect(after.linkGeneration).toBe(2);
+    expect(after.keyId).not.toBe(before.keyId);
+    expect(after.subject).toBe(b.subject);
+    expect(
+      verifyLinkStatement(t.node.crypto, after.linkStatement, before.organizationKey, {
+        organizationId: northsideId,
+        subject: b.subject,
+      }),
+    ).toBe(true);
+    expect(after.linkStatement.body.patientKey).toBe(after.publicKey);
+
+    // The lost device is cut off at once; the new one works.
+    await expect(oldDevice.device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
+    await t.client(after.deviceToken).device.feed({ query: {} });
+
+    // A code works once.
+    await expect(phone.relink(t.url, code)).rejects.toMatchObject({ status: 404 });
+
+    // The grant accepted under K_O still stands: Northside still reads what was delivered.
+    const chart = await northside().clinician.chart({ params: { subject: b.subject } });
+    expect(chart.grants.find((g) => g.id === grantId)?.status).toBe("active");
+    const received = await northside().clinician.openReceived({
+      params: { versionId: versions["Latex allergy"] as VersionId },
+    });
+    expect(received.version.header.body.versionId).toBe(versions["Latex allergy"]);
+
+    // The audit chain records the rotation, and every stored signature still verifies.
+    const log = await auditLog("org-northside");
+    expect(log.map((e) => e.type)).toEqual(expect.arrayContaining(["relink-code-issued", "patient-key-rotated"]));
+    const report = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
+    expect(report).toMatchObject({
+      auditChainBreakIndex: -1,
+      invalidLinkStatement: false,
+      invalidKeyHistory: [],
+      invalidGrants: [],
+      invalidRevocations: [],
+      invalidReceivedVersions: [],
+    });
+
+    // The retired key is on record and is never accepted again, here or at another organization.
+    const history = await t.node.runEffect(
+      orgRead(
+        "org-northside",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
+            sql<{ link_generation: number; patient_key_id: string; rotation_signatures: unknown[] }>`
+            SELECT link_generation, patient_key_id, rotation_signatures FROM patient_key_history`,
+        ),
+      ),
+    );
+    expect(history).toEqual([
+      { link_generation: 1, patient_key_id: before.keyId, rotation_signatures: [expect.anything()] },
+    ]);
+    const other = await harbor().clinician.registerPatient({ payload: { displayName: "X", birthDate: "1990-01-01" } });
+    const linkCode = (await harbor().clinician.issueLinkCode({ params: { subject: other.subject } })).code;
+    await expect(
+      t.client().public.link({ payload: { code: linkCode, patientKey: before.publicKey } }),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("revokes a grant accepted under the retired key with the new key, and keeps delivering", async () => {
+    const { wallet: lost, b, grantId } = await sharedPatient();
+    const phone = await newWallet();
+    // The new phone restores the old Harbor and Northside keys from a backup (as retired keys).
+    for (const seed of await Effect.runPromise(lost.internals.services.vault.exportSeeds)) {
+      await Effect.runPromise(phone.internals.services.vault.importSeed(seed));
+    }
+    await phone.relink(t.url, await relinkCode(b.subject));
+    const rotated = conn(phone, "org-northside");
+    // The old key signed the rotation too, as evidence: two signatures, both verified by the node.
+    const history = await t.node.runEffect(
+      orgRead(
+        "org-northside",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
+            sql<{ rotation_signatures: { keyId: string }[] }>`SELECT rotation_signatures FROM patient_key_history`,
+        ),
+      ),
+    );
+    expect(history[0]?.rotation_signatures.map((s) => s.keyId).sort()).toEqual(
+      [conn(lost, "org-northside").keyId, rotated.keyId].sort(),
+    );
+
+    // The new device signs a revocation of the earlier grant with K'_O; the node accepts it.
+    const res = await t.client(rotated.deviceToken).device.submitRevocation({
+      payload: {
+        revocation: sign(
+          t.node.crypto,
+          { type: "revocation", grantId, patientRef: b.subject, issuedAt: t.clock.now().toISOString() },
+          (await walletSeed(phone, "org-northside")) as SigningSeed,
+        ),
+      },
+    });
+    expect(res.appliedAt).toBeTruthy();
+    const report = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
+    expect(report.invalidRevocations).toEqual([]);
+    expect(report.invalidKeyHistory).toEqual([]);
+
+    // Rotating a second time (gen 2 -> gen 3) keeps the gen-2 revocation and full key history valid.
+    await phone.relink(t.url, await relinkCode(b.subject));
+    const afterSecond = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
+    expect(afterSecond).toMatchObject({
+      auditChainBreakIndex: -1,
+      invalidLinkStatement: false,
+      invalidKeyHistory: [],
+      invalidGrants: [],
+      invalidRevocations: [],
+    });
+
+    // Tampering with stored rotation bytes in patient_key_history is caught by verifyStoredIntegrity.
+    const q = t.schema ? `${t.schema}.` : "";
+    const statements = [
+      `ALTER TABLE ${q}patient_key_history DISABLE TRIGGER USER`,
+      `UPDATE ${q}patient_key_history SET rotation_signed_bytes = decode('00', 'hex') WHERE organization_id = 'org-northside' AND link_generation = 1`,
+      `ALTER TABLE ${q}patient_key_history ENABLE TRIGGER USER`,
+    ];
+    const base = process.env.TEST_DATABASE_URL;
+    if (t.schema && base) {
+      await runAdminPostgresSql(base, statements);
+    } else {
+      await t.node.runEffect(
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+        ),
+      );
+    }
+    const tampered = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
+    expect(tampered.invalidKeyHistory).toEqual([1]);
+  });
+
+  it("re-links a wallet that already knows the organization, re-signing what the node never saw", async () => {
+    const { wallet, b } = await sharedPatient();
+    const r = await northside().clinician.createAccessRequest({
+      params: { subject: b.subject },
+      payload: {
+        categories: ["medications"],
+        sensitivityScopes: [],
+        purpose: { code: "other", text: "Follow-up" },
+        requestedDurationDays: 7,
+      },
+    });
+    await wallet.sync();
+    const old = conn(wallet, "org-northside");
+    await wallet.relink(t.url, await relinkCode(b.subject));
+    const now = conn(wallet, "org-northside");
+    expect(now.keyId).not.toBe(old.keyId);
+    expect(now.status).toBe("active");
+    // Keys in the vault: the new one active, the old one retired.
+    const keys = await Effect.runPromise(wallet.internals.services.vault.keys);
+    const northsideKeys = keys.filter((k) => k.organizationId === "org-northside");
+    expect(northsideKeys.find((k) => k.keyId === now.keyId)?.status).toBe("active");
+    expect(northsideKeys.find((k) => k.keyId === old.keyId)?.status).toBe("retired");
+    // The decline is signed and accepted under the new key.
+    await wallet.decline(r.id);
+    const chart = await northside().clinician.chart({ params: { subject: b.subject } });
+    expect(chart.requests.find((x) => x.id === r.id)?.status).toBe("declined");
+    // The re-published manifest is signed with K'_O.
+    expect(chart.manifest).not.toBeNull();
+  });
+
+  it("refuses link codes for re-links, re-link codes for links, stale and expired codes, and rotations for another link", async () => {
+    const { wallet, b } = await sharedPatient();
+    const phone = await newWallet();
+    // A link code is not a re-link code, and the other way around.
+    const p = await northside().clinician.registerPatient({ payload: { displayName: "New", birthDate: "2000-01-01" } });
+    const linkCode = (await northside().clinician.issueLinkCode({ params: { subject: p.subject } })).code;
+    // Unknown, used, expired, stale and wrong-purpose codes all answer the same 404: no oracle.
+    await expect(phone.redeemRelinkCode(t.url, linkCode)).rejects.toMatchObject({ status: 404 });
+    const code = await relinkCode(b.subject);
+    await expect(
+      t.client().public.link({ payload: { code, patientKey: t.node.crypto.generateSigningKeyPair().publicKey } }),
+    ).rejects.toMatchObject({ status: 404 });
+    // Only a linked patient gets a re-link code.
+    await expect(northside().clinician.issueRelinkCode({ params: { subject: p.subject } })).rejects.toMatchObject({
+      status: 409,
+    });
+    // Another organization's clinician cannot issue one for this subject.
+    await expect(harbor().clinician.issueRelinkCode({ params: { subject: b.subject } })).rejects.toMatchObject({
+      status: 404,
+    });
+
+    // A rotation signed for another generation or key is refused, and does not consume the code.
+    const pair = t.node.crypto.generateSigningKeyPair();
+    const ticket = await phone.redeemRelinkCode(t.url, code);
+    const rotation = (body: Partial<PatientKeyRotation>) => {
+      const full: PatientKeyRotation = {
+        type: "patient-key-rotation",
+        organizationId: ticket.organization.id,
+        subject: ticket.subject,
+        linkGeneration: ticket.linkGeneration,
+        oldKeyId: ticket.oldKeyId,
+        newPublicKey: pair.publicKey,
+        issuedAt: t.clock.now().toISOString(),
+        ...body,
+      };
+      return sign(t.node.crypto, full, pair.seed);
+    };
+    await expect(
+      t.client().public.relink({ payload: { code, rotation: rotation({ linkGeneration: 2 }) } }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      t.client().public.relink({ payload: { code, rotation: rotation({ subject: "someone-else" as Subject }) } }),
+    ).rejects.toMatchObject({ status: 422 });
+    // Not signed by the new key it introduces.
+    const stranger = t.node.crypto.generateSigningKeyPair();
+    const unsigned = sign(
+      t.node.crypto,
+      { ...rotation({}).body, newPublicKey: stranger.publicKey } satisfies PatientKeyRotation,
+      pair.seed,
+    );
+    await expect(t.client().public.relink({ payload: { code, rotation: unsigned } })).rejects.toMatchObject({
+      status: 422,
+    });
+    // The key of a current link is never reused.
+    const reused = sign(
+      t.node.crypto,
+      { ...rotation({}).body, newPublicKey: conn(wallet, "org-harbor").publicKey } satisfies PatientKeyRotation,
+      (await walletSeed(wallet, "org-harbor")) as SigningSeed,
+    );
+    await expect(t.client().public.relink({ payload: { code, rotation: reused } })).rejects.toMatchObject({
+      status: 409,
+    });
+    // The code is still good after all of that.
+    const ok = await t.client().public.relink({ payload: { code, rotation: rotation({}) } });
+    expect(ok.linkGeneration).toBe(2);
+
+    // A code issued for generation 1 is stale once another re-link moved the link on.
+    const stale = await relinkCode(b.subject);
+    expect((await phone.redeemRelinkCode(t.url, stale)).linkGeneration).toBe(2);
+    await phone.relink(t.url, await relinkCode(b.subject));
+    await expect(phone.redeemRelinkCode(t.url, stale)).rejects.toMatchObject({ status: 404 });
+
+    // Codes expire after 15 minutes.
+    const late = await relinkCode(b.subject);
+    t.clock.advance(15 * MINUTE_MS);
+    await expect(phone.redeemRelinkCode(t.url, late)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("lets exactly one of two concurrent re-links with the same code win", async () => {
+    const { b } = await sharedPatient();
+    const code = await relinkCode(b.subject);
+    const [x, y] = [await newWallet(), await newWallet()];
+    const results = await Promise.allSettled([x.relink(t.url, code), y.relink(t.url, code)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    const generation = await t.node.runEffect(
+      orgRead(
+        "org-northside",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
+            sql<{ link_generation: number }>`SELECT link_generation FROM patient_links WHERE subject = ${b.subject}`,
+        ),
+      ),
+    );
+    expect(generation).toEqual([{ link_generation: 2 }]);
+    expect((await auditLog("org-northside")).filter((e) => e.type === "patient-key-rotated")).toHaveLength(1);
+  });
+});
+
+describe("remote kill (ADR-0010 §4)", () => {
+  it("lets a clinician revoke a lost device after proofing; the wallet sees it, and a re-link restores access", async () => {
+    const { wallet, b } = await sharedPatient();
+    const device = t.client(conn(wallet, "org-northside").deviceToken);
+    const res = await northside().clinician.revokeDevice({ params: { subject: b.subject } });
+    expect(res.linkGeneration).toBe(1);
+    // Idempotent.
+    expect(await northside().clinician.revokeDevice({ params: { subject: b.subject } })).toEqual(res);
+    await expect(device.device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
+    const patient = (await northside().clinician.listPatients()).patients.find((p) => p.subject === b.subject);
+    expect(patient?.deviceRevokedAt).toBe(res.revokedAt);
+    expect((await auditLog("org-northside")).some((e) => e.type === "device-revoked")).toBe(true);
+
+    // Harbor is unaffected; the wallet marks Northside as revoked and keeps syncing the rest.
+    await wallet.sync().catch(() => undefined);
+    expect(conn(wallet, "org-northside").status).toBe("device-revoked");
+    expect(conn(wallet, "org-harbor").status).toBe("active");
+    await t.client(conn(wallet, "org-harbor").deviceToken).device.feed({ query: {} });
+
+    await wallet.relink(t.url, await relinkCode(b.subject));
+    expect(conn(wallet, "org-northside").status).toBe("active");
+    const after = (await northside().clinician.listPatients()).patients.find((p) => p.subject === b.subject);
+    expect(after?.deviceRevokedAt).toBeNull();
+  });
+
+  it("lets the patient kill a lost device with a key restored from a backup, and nothing else", async () => {
+    const { wallet: lost, b } = await sharedPatient();
+    const lostConn = conn(lost, "org-northside");
+    const phone = await newWallet();
+    for (const seed of await Effect.runPromise(lost.internals.services.vault.exportSeeds)) {
+      await Effect.runPromise(phone.internals.services.vault.importSeed(seed));
+    }
+    const restoredSeed = (await Effect.runPromise(phone.internals.services.vault.exportSeeds)).find(
+      (s) => s.keyId === lostConn.keyId,
+    )?.seed as SigningSeed;
+    const revocation = (body: Partial<DeviceRevocation>, seed = restoredSeed) =>
+      sign(
+        t.node.crypto,
+        {
+          type: "device-revocation",
+          organizationId: northsideId,
+          subject: b.subject,
+          linkGeneration: 1,
+          issuedAt: t.clock.now().toISOString(),
+          ...body,
+        } satisfies DeviceRevocation,
+        seed,
+      );
+    // A retired key restored from a backup never signs consent.
+    await expect(
+      Effect.runPromise(
+        phone.internals.services.vault.sign(lostConn.organizationId, lostConn.keyId, {
+          type: "revocation",
+        }),
+      ),
+    ).rejects.toMatchObject({ reason: "not-allowed" });
+    // Wrong key, wrong generation, future date: refused.
+    const stranger = t.node.crypto.generateSigningKeyPair();
+    await expect(
+      t.client().public.revokeDevice({ payload: { revocation: revocation({}, stranger.seed) } }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      t.client().public.revokeDevice({ payload: { revocation: revocation({ linkGeneration: 2 }) } }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      t.client().public.revokeDevice({
+        payload: {
+          revocation: revocation({ issuedAt: new Date(t.clock.now().getTime() + 60 * MINUTE_MS).toISOString() }),
+        },
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+
+    const res = await t.client().public.revokeDevice({ payload: { revocation: revocation({}) } });
+    expect(res.linkGeneration).toBe(1);
+    await expect(t.client(lostConn.deviceToken).device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
+    // Harbor's credential is untouched: a kill is per organization.
+    await t.client(conn(lost, "org-harbor").deviceToken).device.feed({ query: {} });
+    const kill = (await auditLog("org-northside")).find((e) => e.type === "device-revoked");
+    expect(kill?.actor).toEqual({ kind: "patient", id: b.subject });
+
+    // After a re-link, the retired key's kill no longer applies to the new link.
+    await phone.relink(t.url, await relinkCode(b.subject));
+    await expect(t.client().public.revokeDevice({ payload: { revocation: revocation({}) } })).rejects.toMatchObject({
+      status: 422,
+    });
+    await t.client(conn(phone, "org-northside").deviceToken).device.feed({ query: {} });
+  });
+});
+
+describe("organization key directory (ADR-0010 §1)", () => {
+  it("publishes public keys and rotations, and the wallet follows a rotation from its pinned key", async () => {
+    const { wallet, b } = await sharedPatient();
+    const pinned = conn(wallet, "org-northside").organizationKey;
+    const rotated = await t.node.runEffect(rotateOrganizationKey(northsideId));
+    const dir = await t.client().public.organizationKeys({ params: { organizationId: northsideId } });
+    expect(dir.keys.map((k) => k.status).sort()).toEqual(["active", "retired"]);
+    expect(dir.rotations).toHaveLength(1);
+    expect(JSON.stringify(dir)).not.toMatch(/seed|private/i);
+    await expect(
+      t.client().public.organizationKeys({ params: { organizationId: OrganizationId.make("org-nowhere") } }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    // Northside signs a new request under its new key; the wallet follows the chain and accepts it.
+    const r = await northside().clinician.createAccessRequest({
+      params: { subject: b.subject },
+      payload: {
+        categories: ["medications"],
+        sensitivityScopes: [],
+        purpose: { code: "other", text: "After rotation" },
+        requestedDurationDays: 7,
+      },
+    });
+    await wallet.sync();
+    expect(wallet.pendingRequests().map((x) => x.request.body.id)).toContain(r.id);
+    const chain = wallet.organizationKeys("org-northside");
+    expect(chain.map((k) => k.publicKey)).toEqual([pinned, rotated.newKey.publicKey]);
+    expect(conn(wallet, "org-northside").organizationKey).toBe(pinned);
+
+    // A re-link after the rotation: the link statement is signed by the new key, which chains to the pin.
+    await wallet.relink(t.url, await relinkCode(b.subject));
+    expect(conn(wallet, "org-northside").linkStatement.signatures[0]?.keyId).toBe(rotated.newKey.keyId);
+  });
+});
