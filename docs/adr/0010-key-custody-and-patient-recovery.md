@@ -45,7 +45,12 @@ Rules:
   - The database keeps only public keys and metadata: key ID, algorithm, status, `validFrom`, `retiredAt`, `revokedAt`, custody tier, and an opaque backend handle such as a KMS key ARN or a PKCS#11 URI.
   - A database backup therefore never contains a signing key.
   - The sealed keyfile is kept outside the database data directory and backed up separately.
-  - **Recovering the KEK on new hardware.** A KEK sealed to a TPM cannot be unsealed on replacement hardware. The KEK is therefore also wrapped a second time, under an offline recovery key that is printed or held by a second person: an ML-KEM-1024 recovery key pair, as in §3. Both wrappings are part of the keyfile backup.
+  - **Recovering the KEK on new hardware.** A KEK sealed to a TPM cannot be unsealed on replacement hardware. The KEK is therefore also wrapped a second time, using the §3 construction under an **operator recovery secret** `R_op`.
+    - `R_op` is 256 random bits, printed or split between two people, and kept offline.
+    - The backup derives the operator recovery key pair and its `psk` from `R_op` exactly as §3 does for patients, with `glanis-kek-envelope/v1` as the format label.
+    - The host keeps only the public key and the `psk`, sealed alongside the keyfile.
+    - On a replacement host, the operator enters `R_op`. The host re-derives the private key and the `psk`, opens the envelope, and re-seals the KEK to the new TPM.
+    - Both wrappings are part of the keyfile backup.
   - Losing the signing key would also break every patient's pin, because a rotation must be signed by the old key. Restoring onto a replacement host is a documented and tested procedure (Phase 3).
 - **Backends must sign pure ML-DSA-87 with an empty context string** ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §3).
   - Support for this in specific KMS and HSM products is **not yet verified**.
@@ -97,7 +102,8 @@ Rules:
   - closes the database connection;
   - drops the DMK and every derived key from memory.
 
-  There is no grace timer. iOS may suspend the app before a timer fires, which would leave the keys in a suspended process. System sheets such as the camera or share sheet only make the app inactive, not backgrounded, so they don't trigger a lock.
+  There is no grace timer. iOS may suspend the app before a timer fires, which would leave the keys in a suspended process. - **iOS:** system sheets such as the share sheet only make the app `inactive`, not backgrounded, so they don't trigger a lock.
+  - **Android:** a system activity such as the document picker or the camera can move the app to `background`, which locks it. A flow that hands data to such an activity finishes all key use first. A backup export, for example, writes the complete encrypted backup file to app storage before it opens the picker, and the file needs no keys afterwards. A lock on return only means another biometric prompt.
 - **Invalidation depends on the mode.** Biometric-only items (`.biometryCurrentSet`, or an Android key invalidated by biometric enrollment) are lost when enrollment changes. The planned passcode-capable mode (`.userPresence`, or `AUTH_DEVICE_CREDENTIAL`) behaves differently. Phase 4 documents and tests each mode, and in every case the recovery envelope (§3) is the way back.
 - **No sync while locked.** Background sync does not run while the wallet is locked. Push notifications are opaque wake-ups (ADR-0002 §3), and the pull happens at the next unlock.
 
@@ -157,8 +163,8 @@ file  = "GLNSBK01" || uint32be(len(JCS(header))) || JCS(header)
 
 1. The patient enters the recovery code.
 2. The app recomputes `rsk` and `psk`, then decapsulates.
-3. It decrypts and authenticates every chunk into a **staging** database under the new device's own DMK.
-4. Only once the final chunk and end of file have both been validated does it make that database the wallet. A failure at any point discards the staging database.
+3. It decrypts and authenticates every chunk into a **staging area**: a staging database under the new device's own DMK, plus staging copies of the attachment files, re-encrypted under new per-file keys.
+4. Only once the final chunk and end of file have both been validated does it promote the database and the attachments together as the wallet. A failure at any point discards the whole staging area.
 
 Restoring data does **not** by itself restore authority at organizations (§4).
 
@@ -176,6 +182,7 @@ A lost or stolen device may still hold the old keys, and anyone who gets past it
    - A seed from an older backup may already be retired. It is never required, and it never replaces proofing.
 3. **Re-proves identity at O.** O accepts the rotation **only together with fresh identity proofing**. A signature by an old key is never sufficient on its own.
    - **Re-link code.** Foundation refuses link codes for patients who are already linked. A clinician therefore issues a distinct **re-link code** after in-person proofing ([ADR-0007](./0007-interim-linking-and-key-directory.md) §2).
+   - **Redemption gives the device what it needs to sign.** The device redeems the code before it signs the rotation object. O answers with the subject, the current `linkGeneration` and `oldKeyId`. This works with no backup or a stale one. O checks those values again when it consumes the code (step 4).
    - The code is bound to (O, subject, current link generation), single-use, stored hashed, and valid for 15 minutes.
    - Later the identity and linking ADR replaces this proofing step.
 4. **O applies the rotation in one transaction, with its audit event.** That transaction holds the audit head, then the subject's link row `FOR UPDATE` ([ADR-0009](./0009-post-quantum-cryptography-and-canonicalization.md) §9). In it, O:

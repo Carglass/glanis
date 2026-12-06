@@ -204,7 +204,7 @@ Committed JSON vector files are the executable form of this ADR. Each runtime ru
 
 - **Signed bytes are the record, stored per signed object.** Each signed object is stored with its exact `M` (§3) as `BYTEA` and its own signatures. That is one entry per object, not one per row.
   - Rows that hold several independently signed objects reference or contain one entry per object. A delivery bundle, for example, holds a record, a link statement, a binding, assertions and restrictions, and some feed payloads also hold several.
-  - Audit events are hashed, not signed, so their hash input (the audit chain hash below) is stored separately from the signed checkpoints that cover them.
+  - Audit events are hashed, not signed. Each event row keeps its canonical preimage, `JCS(event without hash)`, as `BYTEA`, next to the 48-byte hash. Both are separate from the signed checkpoints that cover them.
   - The existing `jsonb` column stays as a **query projection** only.
   - Verification, export and re-delivery always use the stored bytes, never a re-serialization of `jsonb`, which normalizes key order and numbers.
   - Both are written from the same value in the same `INSERT`. A repository test checks, for every row type, that the `jsonb` canonicalizes back to the stored bytes.
@@ -225,7 +225,10 @@ Today `ingestDelivery` verifies every signature chain while holding the organiza
    - verifies every signature: the record, link statement, delivery binding, label assertions, restrictions and the grant.
 
    The result is the verified objects plus the set of key IDs they rely on. Verified results may be cached, keyed by SHA-384 of `keyId || sig || M`.
-2. **Commit, inside `orgTransaction`, with the audit head locked first.** The node takes row locks in a fixed order: the audit head, then authorization rows, then key-directory rows. The authorization rows are the device credential, and the recipient and source patient links with their link generation. Inside the transaction the node:
+2. **Commit, inside `orgTransaction`, with the audit head locked first.** The node takes row locks in a fixed order: the audit head, then authorization rows, then key-directory rows. The authorization rows are the device credential, and this organization's patient link with its link generation.
+   - **A source organization's link is evidence, not a row.** Its link statement is verified cryptographically in phase 1. It is never locked, and it is never read through this organization's RLS scope.
+   - This is the same whether the source organization is on this node or another.
+   - When a source link changes, receivers see it only through a newer signed link statement, which is a matter for the trust ADR (ADR-0010 §1). Inside the transaction the node:
    - **re-checks the device credential** that authenticated the request. A credential revoked meanwhile, for example by a remote kill (ADR-0010 §4), aborts the commit;
    - **re-checks every relied-on binding with `SELECT … FOR SHARE`.** Transactions that rotate or revoke a key, or replace a link, take the same rows `FOR UPDATE` in the same order, so neither side can change underneath the other. This needs no signature re-verification. The check never trusts a timestamp written by the signer (`issuedAt` and similar), because a holder of a stolen key can backdate:
      - **Patient objects submitted in this request** (the grant if new, the delivery binding, restrictions): the signing key must be the subject's **current** key for the current link generation at this node.
