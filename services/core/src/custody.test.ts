@@ -814,6 +814,111 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(w2.meta.pendingRelinks ?? []).toHaveLength(0);
     await w2.close();
   });
+
+  it("keeps concurrent discovery preferences and queued clinic proofs intact when an adoption commit fails", async () => {
+    const { wallet, a, b } = await sharedPatient();
+    const northsideCode = await relinkCode(b.subject);
+    const harborCode = (await harbor().clinician.issueRelinkCode({ params: { subject: a.subject } })).code;
+
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    // Restore Northside as `relink-required` (as after backup restore) while keeping Harbor linked.
+    for (const [k, v] of Object.entries(wallet.snapshot.connections)) {
+      const value =
+        k === northsideId ? { ...v, status: "relink-required" as const, deviceToken: null, manifest: null } : v;
+      await Effect.runPromise(backend.repo.commit([{ table: "connections", key: k, value }]));
+    }
+    for (const seed of await Effect.runPromise(wallet.internals.services.vault.exportSeeds)) {
+      await Effect.runPromise(backend.vault.importSeed(seed));
+    }
+
+    let releasePriorFlush!: () => void;
+    let priorFlushStarted!: () => void;
+    const priorFlushStartedPromise = new Promise<void>((r) => {
+      priorFlushStarted = r;
+    });
+    const priorFlushGate = new Promise<void>((r) => {
+      releasePriorFlush = r;
+    });
+    let interceptMetaFlush = true;
+    let failNorthsideAdopt = true;
+    const origCommit = backend.repo.commit;
+    const wrappedRepo = {
+      ...backend.repo,
+      commit: (changes: Parameters<typeof origCommit>[0]) => {
+        if (interceptMetaFlush && changes.some((c) => c.table === "meta")) {
+          interceptMetaFlush = false;
+          return Effect.promise(async () => {
+            priorFlushStarted();
+            await priorFlushGate;
+          }).pipe(Effect.flatMap(() => origCommit(changes)));
+        }
+        if (failNorthsideAdopt && changes.some((c) => c.table === "connections" && c.key === northsideId)) {
+          const connChange = changes.find((c) => c.table === "connections" && c.key === northsideId);
+          if ((connChange?.value as { status?: string } | null)?.status === "active") {
+            failNorthsideAdopt = false;
+            return Effect.fail(new Error("Simulated adoption commit failure") as never);
+          }
+        }
+        return origCommit(changes);
+      },
+    };
+
+    let dropHarborReply = true;
+    const customFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await t.fetch(input, init);
+      if (dropHarborReply && url.endsWith("/relinks")) {
+        const cloned = (await res.clone().json()) as { organization?: { id?: string } };
+        if (cloned.organization?.id === harborId) {
+          dropHarborReply = false;
+          throw new Error("Harbor reply dropped");
+        }
+      }
+      return res;
+    };
+
+    const w1 = await PatientWallet.open(
+      { repo: wrappedRepo, vault: backend.vault, attachments: backend.attachments },
+      { crypto: t.node.crypto, now: () => t.clock.now(), fetch: customFetch },
+    );
+
+    // Hold a prior metadata flush in `this.saving` while both Northside re-link and Harbor re-link
+    // plus a same-clinic `setDiscoveryPreferences` execute concurrently.
+    const priorMetaUpdate = w1.updateMeta({ lastBackupAt: t.clock.now().toISOString() });
+    await priorFlushStartedPromise;
+
+    const northsideAttempt = w1.relink(t.url, northsideCode);
+    const harborAttempt = w1.relink(t.url, harborCode);
+    const prefUpdate = w1.setDiscoveryPreferences(northsideId, { include: ["medications"], exclude: [] });
+
+    // Wait until Harbor stages its proof into `meta.pendingRelinks` while `priorMetaUpdate` is still held.
+    for (let i = 0; i < 100 && !w1.meta.pendingRelinks?.some((p) => p.organizationId === harborId); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    releasePriorFlush();
+
+    await priorMetaUpdate;
+    await prefUpdate;
+    await expect(northsideAttempt).rejects.toThrow("Simulated adoption commit failure");
+    await expect(harborAttempt).rejects.toThrow("Harbor reply dropped");
+    await w1.close();
+
+    // Reopen: Northside's discovery preference change and BOTH clinics' proofs must be persisted.
+    const w2 = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: t.fetch,
+    });
+    expect(conn(w2, northsideId).status).toBe("relink-required");
+    expect(conn(w2, northsideId).discovery.include).toEqual(["medications"]);
+    expect(w2.meta.pendingRelinks?.map((p) => p.organizationId).sort()).toEqual([harborId, northsideId].sort());
+    const recoveredHarbor = await w2.relink(t.url, harborCode);
+    expect(recoveredHarbor.linkGeneration).toBe(2);
+    const recoveredNorthside = await w2.relink(t.url, northsideCode);
+    expect(recoveredNorthside.linkGeneration).toBe(2);
+    expect(recoveredNorthside.discovery.include).toEqual(["medications"]);
+    await w2.close();
+  });
 });
 
 describe("remote kill (ADR-0010 §4)", () => {

@@ -246,6 +246,13 @@ function computeEnvelopeMac(dmk: Uint8Array, createdAt: string, salt: Uint8Array
   return crypto.hkdf(dmk, digest, ENVELOPE_MAC_INFO, 32);
 }
 
+async function writeEnvelopeMacBytes(dir: Directory, seq: number, mac: Uint8Array): Promise<void> {
+  const tmp = new File(dir, `envelope-${seq}.glns.mac.tmp`);
+  const dest = envelopeMacFile(dir, seq);
+  await tmp.write(mac);
+  await moveChecked(tmp, dest, mac);
+}
+
 async function writeEnvelopeMac(
   dir: Directory,
   seq: number,
@@ -254,11 +261,7 @@ async function writeEnvelopeMac(
   salt: Uint8Array,
   envBytes: Uint8Array,
 ): Promise<void> {
-  const mac = computeEnvelopeMac(dmk, createdAt, salt, envBytes);
-  const tmp = new File(dir, `envelope-${seq}.glns.mac.tmp`);
-  const dest = envelopeMacFile(dir, seq);
-  await tmp.write(mac);
-  await moveChecked(tmp, dest, mac);
+  await writeEnvelopeMacBytes(dir, seq, computeEnvelopeMac(dmk, createdAt, salt, envBytes));
 }
 
 /**
@@ -308,6 +311,11 @@ function deleteEnvelopeAndMac(dir: Directory, seq: number): void {
   }
 }
 
+interface ReconcileLifecycle {
+  readonly isCancelled: () => boolean;
+  readonly registerSecret?: (buf: Uint8Array) => () => void;
+}
+
 /**
  * Reconciles the local DMK envelope on unlock against the ACID-committed `vault_recovery` row
  * inside SQLCipher. Recovers cleanly from a process crash between vault commit and envelope move,
@@ -315,12 +323,20 @@ function deleteEnvelopeAndMac(dir: Directory, seq: number): void {
  * tampering while the DMK is live), and always prunes stale envelopes.
  *
  * Returns `true` when the local envelope is verified on disk (or no recovery code is configured),
- * and `false` if verification/repair failed (e.g. full disk / read-only storage) so unlock stays
+ * and `false` if verification/repair failed or was cancelled by `lock()` so unlock stays
  * non-blocking while the UI can warn the patient and offer a retry.
  */
-async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vault: KeyVaultShape): Promise<boolean> {
+async function reconcileRecoveryEnvelope(
+  genDir: Directory,
+  dmk: Uint8Array,
+  vault: KeyVaultShape,
+  lifecycle?: ReconcileLifecycle,
+): Promise<boolean> {
+  const isCancelled = () => lifecycle?.isCancelled() ?? false;
+  if (isCancelled()) return false;
   const rec = await Effect.runPromise(vault.recovery);
   if (!rec) {
+    if (isCancelled()) return false;
     try {
       for (const entry of genDir.list()) {
         if (
@@ -338,7 +354,9 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     } catch {}
     return true;
   }
+  const unregisterPsk = lifecycle?.registerSecret?.(rec.psk);
   try {
+    if (isCancelled()) return false;
     let existing: ReturnType<typeof listEnvelopes>;
     let allCandidates: ReturnType<typeof listEnvelopeCandidates>;
     try {
@@ -353,18 +371,14 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     // If a staged `.tmp` candidate exists, always publish a fresh verified envelope before pruning.
     if (latest && !hasTemp) {
       try {
-        matchesVault = await isVerifiedDmkEnvelopeFor(
-          genDir,
-          latest.seq,
-          await latest.file.bytes(),
-          dmk,
-          rec.createdAt,
-          rec.salt,
-        );
+        const latestBytes = await latest.file.bytes();
+        if (isCancelled()) return false;
+        matchesVault = await isVerifiedDmkEnvelopeFor(genDir, latest.seq, latestBytes, dmk, rec.createdAt, rec.salt);
       } catch {
         matchesVault = false;
       }
     }
+    if (isCancelled()) return false;
     if (matchesVault && latest) {
       // Always prune stale older envelopes even when no rewrite is needed.
       for (const old of existing.slice(0, -1)) {
@@ -381,10 +395,22 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     const tmp = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
     const next = new File(genDir, `envelope-${nextSeq}.glns`);
     try {
+      if (isCancelled()) return false;
+      // Seal envelope and compute MAC synchronously while the session is unlocked and secrets are live.
       const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
+      const macBytes = computeEnvelopeMac(dmk, rec.createdAt, rec.salt, envBytes);
       await tmp.write(envBytes);
+      if (isCancelled()) {
+        if (tmp.exists) {
+          try {
+            tmp.delete();
+          } catch {}
+        }
+        return false;
+      }
       await moveChecked(tmp, next, envBytes);
-      await writeEnvelopeMac(genDir, nextSeq, dmk, rec.createdAt, rec.salt, envBytes);
+      if (isCancelled()) return false;
+      await writeEnvelopeMacBytes(genDir, nextSeq, macBytes);
     } catch {
       if (tmp.exists) {
         try {
@@ -394,6 +420,7 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
       // Leave existing candidates intact; without a verified `.mac`, next unlock or manual retry will repair.
       return false;
     }
+    if (isCancelled()) return false;
     for (const old of existing) {
       deleteEnvelopeAndMac(genDir, old.seq);
     }
@@ -406,6 +433,7 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
     }
     return true;
   } finally {
+    unregisterPsk?.();
     rec.psk.fill(0);
   }
 }
@@ -718,12 +746,21 @@ async function openSessionWithDmk(
   }
 
   const pendingRecoveries = new Set<PreparedRecovery>();
+  const activeSecrets = new Set<Uint8Array>();
+  const registerSecret = (buf: Uint8Array) => {
+    activeSecrets.add(buf);
+    return () => {
+      activeSecrets.delete(buf);
+    };
+  };
   let locked = false;
   const lock = async () => {
     if (locked) return;
     locked = true;
     for (const p of pendingRecoveries) p.wipe();
     pendingRecoveries.clear();
+    for (const s of activeSecrets) s.fill(0);
+    activeSecrets.clear();
     dmk.fill(0);
     vault.wipe();
     await wallet.close();
@@ -739,9 +776,14 @@ async function openSessionWithDmk(
       runSerialized(async () => {
         if (locked) return false;
         const dmkSnapshot = dmk.slice();
+        const unregisterDmk = registerSecret(dmkSnapshot);
         try {
-          return await reconcileRecoveryEnvelope(genDir, dmkSnapshot, vault);
+          return await reconcileRecoveryEnvelope(genDir, dmkSnapshot, vault, {
+            isCancelled: () => locked,
+            registerSecret,
+          });
         } finally {
+          unregisterDmk();
           dmkSnapshot.fill(0);
         }
       }),
@@ -750,10 +792,12 @@ async function openSessionWithDmk(
       // Snapshot DMK for the async Argon2id derivation so a concurrent lock cannot cause sealing
       // of a zeroed DMK; if locked while deriving, wipe and reject before registering anything.
       const dmkSnapshot = dmk.slice();
+      const unregisterDmk = registerSecret(dmkSnapshot);
       let prepared: PreparedRecovery;
       try {
         prepared = await prepareRecoveryCode(dmkSnapshot, { crypto, argon2 });
       } finally {
+        unregisterDmk();
         dmkSnapshot.fill(0);
       }
       if (locked) {
