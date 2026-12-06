@@ -18,10 +18,12 @@ export function SettingsScreen() {
   const {
     wallet,
     hasRecoveryCode,
+    recoveryEnvelopeNeedsRepair,
     syncing,
     error: walletError,
     prepareRecovery,
     confirmRecovery,
+    repairRecoveryEnvelope,
     exportBackup,
     restoreFromBackup,
     pendingRestoreFile: restoreFile,
@@ -99,8 +101,26 @@ export function SettingsScreen() {
       <Card>
         <View style={s.between}>
           <Text style={s.title}>Recovery code</Text>
-          <Badge tone={hasRecoveryCode ? "ok" : "warn"}>{hasRecoveryCode ? "Configured" : "Not set up"}</Badge>
+          <Badge tone={hasRecoveryCode && !recoveryEnvelopeNeedsRepair ? "ok" : "warn"}>
+            {!hasRecoveryCode ? "Not set up" : recoveryEnvelopeNeedsRepair ? "Needs repair" : "Configured"}
+          </Badge>
         </View>
+        {recoveryEnvelopeNeedsRepair && (
+          <View style={s.notice}>
+            <Text style={s.noticeText}>
+              Local recovery envelope could not be repaired on unlock. Free up storage and retry repair, or rotate your
+              recovery code below so biometric changes do not lock you out.
+            </Text>
+            <View style={{ marginTop: 8 }}>
+              <Button
+                kind="primary"
+                label={syncing ? "Repairing…" : "Retry envelope repair"}
+                disabled={syncing}
+                onPress={() => void repairRecoveryEnvelope()}
+              />
+            </View>
+          </View>
+        )}
         <Muted>
           Your 256-bit recovery code encrypts wallet backups and unlocks your local key if device biometrics change.
           Glanis never stores this code.

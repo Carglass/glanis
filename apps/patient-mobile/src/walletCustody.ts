@@ -36,7 +36,19 @@ export interface PendingRecovery {
 export interface OpenedWalletSession {
   readonly wallet: PatientWallet;
   readonly encrypted: boolean;
+  /**
+   * True when local DMK recovery envelope verification or repair failed during unlock.
+   * Unlock remains non-blocking so the patient can still access records, while the UI warns that
+   * recovery-code unlock may be unavailable until repaired or rotated.
+   */
+  readonly recoveryEnvelopeNeedsRepair: boolean;
   readonly hasRecoveryCode: () => Promise<boolean>;
+  /**
+   * Attempts to re-verify or re-seal the local DMK recovery envelope from the live DMK and
+   * committed `vault_recovery` row. Returns `true` when the envelope is verified on disk (or no
+   * recovery code is configured), `false` if repair still fails.
+   */
+  readonly repairRecoveryEnvelope: () => Promise<boolean>;
   /**
    * Generates a fresh 256-bit recovery code `R` and seals its DMK envelope in memory without
    * mutating vault or disk until `pending.commit()` is called after the patient confirms saving it.

@@ -17,6 +17,8 @@ interface WalletContextValue {
   wallet: PatientWallet;
   encrypted: boolean;
   hasRecoveryCode: boolean;
+  /** True when the local DMK recovery envelope failed verification/repair on unlock. */
+  recoveryEnvelopeNeedsRepair: boolean;
   /** Bumps on every change so screens re-read the wallet. */
   revision: number;
   syncing: boolean;
@@ -25,6 +27,7 @@ interface WalletContextValue {
   lock(): Promise<void>;
   prepareRecovery(): Promise<PendingRecovery | undefined>;
   confirmRecovery(pending: PendingRecovery): Promise<boolean>;
+  repairRecoveryEnvelope(): Promise<boolean>;
   exportBackup(): Promise<ExportedBackupFile | undefined>;
   restoreFromBackup(source: BackupByteSource, recoveryCode: string): Promise<boolean>;
   /** Pending picked backup file kept above the auto-lock subtree so Android's picker lock preserves it. */
@@ -72,6 +75,7 @@ export function WalletProvider({
   const [hasWallet, setHasWallet] = useState(false);
   const [hasDmkEnvelope, setHasDmkEnvelope] = useState(false);
   const [hasRecoveryCode, setHasRecoveryCode] = useState(false);
+  const [recoveryEnvelopeNeedsRepair, setRecoveryEnvelopeNeedsRepair] = useState(false);
   const [revision, setRevision] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +147,7 @@ export function WalletProvider({
     const active = sessionRef.current;
     sessionRef.current = null;
     setSession(null);
+    setRecoveryEnvelopeNeedsRepair(false);
     setSyncing(false);
     setPhase("locked");
     await stopSync();
@@ -171,6 +176,7 @@ export function WalletProvider({
       sessionRef.current = opened;
       setSession(opened);
       setHasRecoveryCode(hasRec);
+      setRecoveryEnvelopeNeedsRepair(opened.recoveryEnvelopeNeedsRepair);
       setError(null);
       setPhase("unlocked");
       setRevision((r) => r + 1);
@@ -334,6 +340,7 @@ export function WalletProvider({
       try {
         await pending.commit();
         setHasRecoveryCode(true);
+        setRecoveryEnvelopeNeedsRepair(false);
         setError(null);
         await refreshStatus().catch(() => undefined);
         setRevision((r) => r + 1);
@@ -347,6 +354,35 @@ export function WalletProvider({
     },
     [refreshStatus],
   );
+
+  const repairRecoveryEnvelope = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current || current.wallet.isClosed) return false;
+    setSyncing(true);
+    try {
+      const ok = await current.repairRecoveryEnvelope();
+      if (sessionRef.current === current) {
+        setRecoveryEnvelopeNeedsRepair(!ok);
+        if (ok) {
+          setError(null);
+          await refreshStatus().catch(() => undefined);
+        } else {
+          setError(
+            "Could not repair local recovery envelope. Check available device storage and try again, or export an encrypted backup.",
+          );
+        }
+      }
+      return ok;
+    } catch (e) {
+      if (sessionRef.current === current) {
+        setRecoveryEnvelopeNeedsRepair(true);
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      return false;
+    } finally {
+      setSyncing(false);
+    }
+  }, [refreshStatus]);
 
   const exportBackup = useCallback(async () => {
     const current = sessionRef.current;
@@ -418,6 +454,7 @@ export function WalletProvider({
         wallet: session.wallet,
         encrypted: session.encrypted,
         hasRecoveryCode,
+        recoveryEnvelopeNeedsRepair,
         revision,
         syncing,
         error,
@@ -425,6 +462,7 @@ export function WalletProvider({
         lock,
         prepareRecovery,
         confirmRecovery,
+        repairRecoveryEnvelope,
         exportBackup,
         restoreFromBackup,
         pendingRestoreFile,

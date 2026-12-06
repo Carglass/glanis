@@ -179,8 +179,19 @@ function LockGate({ gate }: { gate: LockGateState }) {
 }
 
 function Shell() {
-  const { wallet, encrypted, hasRecoveryCode, syncing, error, sync, lock, prepareRecovery, confirmRecovery } =
-    useWallet();
+  const {
+    wallet,
+    encrypted,
+    hasRecoveryCode,
+    recoveryEnvelopeNeedsRepair,
+    syncing,
+    error,
+    sync,
+    lock,
+    prepareRecovery,
+    confirmRecovery,
+    repairRecoveryEnvelope,
+  } = useWallet();
   const [tab, setTab] = useState<TabId>(() => (wallet.connections().length ? "records" : "settings"));
   // ADR-0010 §3: issue a 256-bit recovery code during wallet setup and commit ONLY after the
   // patient confirms saving it (so background auto-lock before confirmation never loses the code).
@@ -211,6 +222,22 @@ function Shell() {
       {error && (
         <View style={st.error}>
           <Text style={st.errorText}>{error}</Text>
+        </View>
+      )}
+      {recoveryEnvelopeNeedsRepair && (
+        <View style={st.warnBanner}>
+          <Text style={st.warnText}>
+            Local recovery envelope could not be verified or repaired. Unlocking with your recovery code if device
+            biometrics change may be unavailable until repaired.
+          </Text>
+          <Pressable
+            onPress={() => void repairRecoveryEnvelope()}
+            disabled={syncing}
+            accessibilityRole="button"
+            accessibilityLabel="Retry recovery envelope repair"
+          >
+            <Text style={st.warnAction}>{syncing ? "Repairing…" : "Retry repair"}</Text>
+          </Pressable>
         </View>
       )}
       {!hasRecoveryCode ? (
@@ -314,6 +341,16 @@ const st = StyleSheet.create({
   lockBtn: { color: colors.muted, fontWeight: "600", fontSize: 15 },
   error: { marginHorizontal: 16, backgroundColor: colors.dangerSoft, borderRadius: 10, padding: 10 },
   errorText: { color: colors.danger, fontSize: 13 },
+  warnBanner: {
+    marginHorizontal: 16,
+    marginTop: 6,
+    backgroundColor: colors.warnSoft,
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+  warnText: { color: colors.warn, fontSize: 13 },
+  warnAction: { color: colors.accent, fontWeight: "700", fontSize: 13 },
   content: { padding: 16, paddingBottom: 32, gap: 12 },
   tabs: {
     flexDirection: "row",

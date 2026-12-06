@@ -313,28 +313,40 @@ function deleteEnvelopeAndMac(dir: Directory, seq: number): void {
  * inside SQLCipher. Recovers cleanly from a process crash between vault commit and envelope move,
  * authenticates every byte of the envelope via a DMK-keyed MAC (resealing on any bit-rot or
  * tampering while the DMK is live), and always prunes stale envelopes.
+ *
+ * Returns `true` when the local envelope is verified on disk (or no recovery code is configured),
+ * and `false` if verification/repair failed (e.g. full disk / read-only storage) so unlock stays
+ * non-blocking while the UI can warn the patient and offer a retry.
  */
-async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vault: KeyVaultShape): Promise<void> {
+async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vault: KeyVaultShape): Promise<boolean> {
   const rec = await Effect.runPromise(vault.recovery);
   if (!rec) {
-    for (const entry of genDir.list()) {
-      if (
-        entry instanceof File &&
-        (ENVELOPE_RE.test(entry.name) ||
-          ENVELOPE_MAC_RE.test(entry.name) ||
-          entry.name.endsWith(".glns.tmp") ||
-          entry.name.endsWith(".glns.mac.tmp"))
-      ) {
-        try {
-          entry.delete();
-        } catch {}
+    try {
+      for (const entry of genDir.list()) {
+        if (
+          entry instanceof File &&
+          (ENVELOPE_RE.test(entry.name) ||
+            ENVELOPE_MAC_RE.test(entry.name) ||
+            entry.name.endsWith(".glns.tmp") ||
+            entry.name.endsWith(".glns.mac.tmp"))
+        ) {
+          try {
+            entry.delete();
+          } catch {}
+        }
       }
-    }
-    return;
+    } catch {}
+    return true;
   }
   try {
-    const existing = listEnvelopes(genDir);
-    const allCandidates = listEnvelopeCandidates(genDir);
+    let existing: ReturnType<typeof listEnvelopes>;
+    let allCandidates: ReturnType<typeof listEnvelopeCandidates>;
+    try {
+      existing = listEnvelopes(genDir);
+      allCandidates = listEnvelopeCandidates(genDir);
+    } catch {
+      return false;
+    }
     const hasTemp = allCandidates.some((c) => c.isTmp);
     const latest = existing.at(-1);
     let matchesVault = false;
@@ -358,12 +370,12 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
       for (const old of existing.slice(0, -1)) {
         deleteEnvelopeAndMac(genDir, old.seq);
       }
-      return;
+      return true;
     }
     // Allocate sequence strictly above BOTH committed and staged `.tmp` candidates so repair never
     // overwrites a staged `.tmp` file before the new committed envelope is verified on disk.
     // A repair write failure (e.g. full disk / read-only storage) must never block or close an
-    // already-unlocked wallet: keep existing candidates intact and retry repair on the next unlock.
+    // already-unlocked wallet: keep existing candidates intact and report repair-needed state.
     const maxSeq = allCandidates.reduce((m, c) => Math.max(m, c.seq), 0);
     const nextSeq = maxSeq + 1;
     const tmp = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
@@ -379,8 +391,8 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
           tmp.delete();
         } catch {}
       }
-      // Leave existing candidates intact; without a verified `.mac`, next unlock will retry repair.
-      return;
+      // Leave existing candidates intact; without a verified `.mac`, next unlock or manual retry will repair.
+      return false;
     }
     for (const old of existing) {
       deleteEnvelopeAndMac(genDir, old.seq);
@@ -392,6 +404,7 @@ async function reconcileRecoveryEnvelope(genDir: Directory, dmk: Uint8Array, vau
         } catch {}
       }
     }
+    return true;
   } finally {
     rec.psk.fill(0);
   }
@@ -689,12 +702,13 @@ async function openSessionWithDmk(
   deviceKeys.keyVault.fill(0);
   const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
   let wallet: PatientWallet | undefined;
+  let recoveryEnvelopeNeedsRepair = false;
   try {
     wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
     // Reconcile any interrupted recovery-code install (e.g. process terminated after vault commit
     // but before the new envelope moved into place): vault_recovery is ACID-committed inside
     // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
-    await reconcileRecoveryEnvelope(genDir, dmk, vault);
+    recoveryEnvelopeNeedsRepair = !(await reconcileRecoveryEnvelope(genDir, dmk, vault));
   } catch (e) {
     dmk.fill(0);
     vault.wipe();
@@ -719,7 +733,18 @@ async function openSessionWithDmk(
   return {
     wallet,
     encrypted: true,
+    recoveryEnvelopeNeedsRepair,
     hasRecoveryCode: async () => (await Effect.runPromise(vault.recovery)) !== null,
+    repairRecoveryEnvelope: () =>
+      runSerialized(async () => {
+        if (locked) return false;
+        const dmkSnapshot = dmk.slice();
+        try {
+          return await reconcileRecoveryEnvelope(genDir, dmkSnapshot, vault);
+        } finally {
+          dmkSnapshot.fill(0);
+        }
+      }),
     prepareRecovery: async (): Promise<PendingRecovery> => {
       if (locked) throw new Error("The wallet is locked");
       // Snapshot DMK for the async Argon2id derivation so a concurrent lock cannot cause sealing

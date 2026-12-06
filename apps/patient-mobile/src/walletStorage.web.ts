@@ -222,7 +222,9 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
   return {
     wallet,
     encrypted: false,
+    recoveryEnvelopeNeedsRepair: false,
     hasRecoveryCode: async () => (await Effect.runPromise(backend.vault.recovery)) !== null,
+    repairRecoveryEnvelope: async () => !locked,
     prepareRecovery: async (): Promise<PendingRecovery> => {
       if (locked) throw new Error("The wallet is locked");
       const dmkSnapshot = dmk.slice();
