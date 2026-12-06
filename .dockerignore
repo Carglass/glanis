@@ -1,0 +1,11 @@
+.git
+.github
+.data
+node_modules
+**/node_modules
+**/dist
+**/.expo
+apps/
+docs/
+scripts/
+*.log

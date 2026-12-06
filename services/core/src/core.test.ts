@@ -1,10 +1,21 @@
 import { ApiError, createClient } from "@glanis/api-contract";
-import { type DeliveryBundle, type Signed, type SigningSeed, sign, type Typed, type VersionId } from "@glanis/domain";
+import {
+  type DeliveryBundle,
+  OrganizationId,
+  type Signed,
+  type SigningSeed,
+  sign,
+  type Typed,
+  type VersionId,
+} from "@glanis/domain";
 import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DAY_MS } from "./clock";
+import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
 import { listAudit } from "./repos/audit";
-import { assertPostQuantumKeys, getHostedOrganization } from "./repos/organizations";
+import { assertPostQuantumKeys } from "./repos/organizations";
+import { DAY_MS, orgRead, setOrgContext } from "./services/context";
 import { startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;
@@ -15,8 +26,11 @@ afterEach(() => t.close());
 
 /** Signs a hand-built object: these tests forge bodies the typed API would refuse to build. */
 const forge = <T extends Typed>(body: T, seed: string | undefined) =>
-  sign(t.node.deps.crypto, body, seed as SigningSeed) as Signed<never>;
-const newPatientKey = () => t.node.deps.crypto.generateSigningKeyPair().publicKey;
+  sign(t.node.crypto, body, seed as SigningSeed) as Signed<never>;
+const signAsOrg = <T extends Typed>(orgId: string, body: T) =>
+  t.node.runEffect(t.node.orgSigner.sign(OrganizationId.make(orgId), body));
+const auditLog = (orgId: string) => t.node.runEffect(orgRead(orgId, listAudit(orgId)));
+const newPatientKey = () => t.node.crypto.generateSigningKeyPair().publicKey;
 
 const harbor = () => t.clinician("dev-okafor");
 const northside = () => t.clinician("dev-brandt");
@@ -164,7 +178,7 @@ describe("retention (ADR-0003 §7)", () => {
     const chart = await northside().clinician.chart({ params: { subject: b.subject } });
     expect(chart.grants[0]?.status).toBe("expired");
     expect(chart.received).toEqual([]);
-    const log = await listAudit(t.node.deps.db, "org-northside");
+    const log = await auditLog("org-northside");
     const sealed = log.filter((e) => e.type === "record-sealed").map((e) => e.details.versionId);
     const deleted = log.filter((e) => e.type === "record-deleted").map((e) => e.details.versionId);
     expect(sealed).toEqual([versions["Latex allergy"]]);
@@ -219,12 +233,20 @@ describe("care team and named clinicians (ADR-0003 §5)", () => {
 
 describe("post-quantum keys (ADR-0009)", () => {
   it("refuses a database that still holds pre-ML-DSA-87 organization keys", async () => {
-    await expect(assertPostQuantumKeys(t.node.deps.db)).resolves.toBeUndefined();
-    await t.node.deps.db.query(
-      "INSERT INTO organizations (id, name, public_key, hosted) VALUES ('org-legacy', 'Legacy', $1, false)",
-      ["11".repeat(32)],
+    await expect(t.node.runEffect(assertPostQuantumKeys)).resolves.toBeUndefined();
+    await t.node.runEffect(
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* setOrgContext("org-legacy");
+            yield* sql`INSERT INTO organizations (id, name, public_key, hosted) VALUES ('org-legacy', 'Legacy', ${"11".repeat(32)}, false)`;
+          }),
+        ),
+      ),
     );
-    await expect(assertPostQuantumKeys(t.node.deps.db)).rejects.toThrow(/org-legacy.*reset this development database/);
+    await expect(t.node.runEffect(assertPostQuantumKeys)).rejects.toThrow(
+      /org-legacy.*reset this development database/,
+    );
   });
 
   it("keys a patient link by key ID, so a 2592-byte key never needs a B-tree entry", async () => {
@@ -232,11 +254,17 @@ describe("post-quantum keys (ADR-0009)", () => {
     const { code } = await harbor().clinician.issueLinkCode({ params: { subject: p.subject } });
     const patientKey = newPatientKey();
     await t.client().public.link({ payload: { code, patientKey } });
-    const [row] = await t.node.deps.db.query<{ patient_key_id: string }>(
-      "SELECT patient_key_id FROM patient_links WHERE subject = $1",
-      [p.subject],
+    const [row] = await t.node.runEffect(
+      orgRead(
+        "org-harbor",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
+            sql<{ patient_key_id: string }>`SELECT patient_key_id FROM patient_links WHERE subject = ${p.subject}`,
+        ),
+      ),
     );
-    expect(row?.patient_key_id).toBe(t.node.deps.crypto.keyIdOf(patientKey));
+    expect(row?.patient_key_id).toBe(t.node.crypto.keyIdOf(patientKey));
   });
 });
 
@@ -273,14 +301,56 @@ describe("linking (ADR-0007)", () => {
   });
 });
 
+function errorDetail(err: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 6 && cur; i++) {
+    if (typeof cur === "object") {
+      if ("message" in cur && typeof cur.message === "string") parts.push(cur.message);
+      if ("reason" in cur && cur.reason) cur = cur.reason;
+      else if ("cause" in cur && cur.cause) cur = cur.cause;
+      else break;
+    } else break;
+  }
+  return parts.join(" | ");
+}
+
 describe("persistence invariants (ADR-0006)", () => {
   it("the database refuses to change signed records, the audit log or the feed", async () => {
     await sharedPatient();
-    for (const table of ["record_versions", "audit_events", "feed_entries", "disclosures"]) {
-      await expect(t.node.deps.db.query(`UPDATE ${table} SET organization_id = organization_id`)).rejects.toThrow(
-        /append-only/,
-      );
-      await expect(t.node.deps.db.query(`DELETE FROM ${table}`)).rejects.toThrow(/append-only/);
+    const cases: readonly [string, string][] = [
+      ["record_versions", "org-harbor"],
+      ["audit_events", "org-northside"],
+      ["feed_entries", "org-harbor"],
+      ["disclosures", "org-northside"],
+    ];
+    for (const [table, orgId] of cases) {
+      const updateErr = await t.node
+        .runEffect(
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            sql.withTransaction(
+              Effect.gen(function* () {
+                yield* setOrgContext(orgId);
+                yield* sql.unsafe(`UPDATE ${table} SET organization_id = organization_id`).unprepared;
+              }),
+            ),
+          ),
+        )
+        .catch((e) => e);
+      expect(errorDetail(updateErr)).toMatch(/append-only/);
+      const deleteErr = await t.node
+        .runEffect(
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            sql.withTransaction(
+              Effect.gen(function* () {
+                yield* setOrgContext(orgId);
+                yield* sql.unsafe(`DELETE FROM ${table}`).unprepared;
+              }),
+            ),
+          ),
+        )
+        .catch((e) => e);
+      expect(errorDetail(deleteErr)).toMatch(/append-only/);
     }
   });
 
@@ -339,7 +409,7 @@ describe("review fixes", () => {
     expect(brandtChart.received.map((r) => r.versionId).sort()).toEqual(
       [versions["Latex allergy"], versions["Peanut allergy"]].sort(),
     );
-    const log = await listAudit(t.node.deps.db, "org-northside");
+    const log = await auditLog("org-northside");
     expect(log.filter((e) => e.type === "chart-viewed").map((e) => e.actor.id)).toEqual(["clin-moreau", "clin-brandt"]);
   });
 
@@ -419,22 +489,18 @@ describe("review fixes", () => {
 
   it("judges each record with every verified label the batch carries for it", async () => {
     const { wallet, grantId, device, versions } = await sharedPatient();
-    const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
     const records = wallet.records();
     const latex = records.find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
     const peanut = records.find((r) => r.version.header.body.versionId === versions["Peanut allergy"]);
     const h = peanut?.version.header.body;
-    const label = forge(
-      {
-        type: "label-assertion" as const,
-        organizationId: "org-harbor",
-        recordId: h?.recordId as string,
-        versionId: h?.versionId as string,
-        labels: ["mental-health" as const],
-        issuedAt: t.clock.now().toISOString(),
-      },
-      harborOrg.seed,
-    );
+    const label = await signAsOrg("org-harbor", {
+      type: "label-assertion" as const,
+      organizationId: OrganizationId.make("org-harbor"),
+      recordId: h?.recordId as never,
+      versionId: h?.versionId as never,
+      labels: ["mental-health" as const],
+      issuedAt: t.clock.now().toISOString(),
+    });
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const base = {
       sourceLink: harborConn?.linkStatement,
@@ -459,23 +525,19 @@ describe("review fixes, round 2", () => {
       { categories: ["allergies"], includeSensitive: ["hiv-sti"], durationDays: 10 },
       { code: "other", text: "x" },
     );
-    const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
     const peanut = wallet.records().find((r) => r.version.header.body.versionId === versions["Peanut allergy"]);
     const h = peanut?.version.header.body;
     const assertion = (label: "hiv-sti" | "mental-health") =>
-      forge(
-        {
-          type: "label-assertion" as const,
-          organizationId: "org-harbor",
-          recordId: h?.recordId as string,
-          versionId: h?.versionId as string,
-          labels: [label],
-          issuedAt: t.clock.now().toISOString(),
-        },
-        harborOrg.seed,
-      );
-    const covered = assertion("hiv-sti");
-    const uncovered = assertion("mental-health");
+      signAsOrg("org-harbor", {
+        type: "label-assertion" as const,
+        organizationId: OrganizationId.make("org-harbor"),
+        recordId: h?.recordId as never,
+        versionId: h?.versionId as never,
+        labels: [label],
+        issuedAt: t.clock.now().toISOString(),
+      });
+    const covered = await assertion("hiv-sti");
+    const uncovered = await assertion("mental-health");
     // A decoy first signature copied from the other assertion; the real one comes second.
     const disguised = {
       ...uncovered,
@@ -649,20 +711,16 @@ describe("council review fixes", () => {
 
   it("keeps labels that arrive with a redelivery, and re-evaluates access", async () => {
     const { wallet, grantId, device, versions, b } = await sharedPatient();
-    const harborOrg = await getHostedOrganization(t.node.deps.db, "org-harbor");
     const latex = wallet.records().find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
     const h = latex?.version.header.body;
-    const label = forge(
-      {
-        type: "label-assertion" as const,
-        organizationId: "org-harbor",
-        recordId: h?.recordId as string,
-        versionId: h?.versionId as string,
-        labels: ["mental-health" as const],
-        issuedAt: t.clock.now().toISOString(),
-      },
-      harborOrg.seed,
-    );
+    const label = await signAsOrg("org-harbor", {
+      type: "label-assertion" as const,
+      organizationId: OrganizationId.make("org-harbor"),
+      recordId: h?.recordId as never,
+      versionId: h?.versionId as never,
+      labels: ["mental-health" as const],
+      issuedAt: t.clock.now().toISOString(),
+    });
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const res = await device.device.deliver({
       payload: {
@@ -726,7 +784,7 @@ describe("council review fixes", () => {
       { categories: ["allergies"], includeSensitive: [], durationDays: 5 },
       { code: "other", text: "again" },
     );
-    const types = (await listAudit(t.node.deps.db, "org-northside")).map((e) => e.type);
+    const types = (await auditLog("org-northside")).map((e) => e.type);
     const expired = types.indexOf("grant-expired");
     expect(expired).toBeGreaterThan(-1);
     expect(types.indexOf("record-deleted")).toBeGreaterThan(expired);
@@ -767,7 +825,7 @@ describe("council review fixes", () => {
       });
       expect(res.status).toBe(400);
     }
-    const log = await listAudit(t.node.deps.db, "org-harbor");
+    const log = await auditLog("org-harbor");
     expect(log.find((e) => e.type === "link-code-issued")?.actor.id).toBe("clin-okafor");
     const res = await t.fetch(`${t.url}/v1/patients`, {
       method: "POST",
@@ -933,14 +991,16 @@ describe("HTTP API contract invariants (ADR-0008 §4)", () => {
 
     // Seeded dev node exposes /v1/dev/clinicians; non-dev node answers 404 and denies unconfigured CORS origins.
     expect((await t.client().public.devClinicians()).clinicians.length).toBeGreaterThan(0);
-    const { createNode } = await import("./node");
-    const prod = await createNode({ nodeId: "node-prod", seed: false, app: { dev: false, corsOrigin: [] } });
+    const prod = await startTestNode(undefined, {
+      nodeId: "node-prod",
+      seed: false,
+      orgSignerLayer: OrgSignerMemoryLive({ allowInMemory: true }),
+      app: { dev: false, corsOrigin: [] },
+    });
     try {
-      const devRes = await prod.fetch(new Request("http://node.prod/v1/dev/clinicians"));
+      const devRes = await prod.fetch("http://node.prod/v1/dev/clinicians");
       expect(devRes.status).toBe(404);
-      const corsRes = await prod.fetch(
-        new Request("http://node.prod/v1/health", { headers: { origin: "https://evil.example" } }),
-      );
+      const corsRes = await prod.fetch("http://node.prod/v1/health", { headers: { origin: "https://evil.example" } });
       expect(corsRes.status).toBe(200);
       expect(corsRes.headers.get("access-control-allow-origin")).toBeNull();
     } finally {

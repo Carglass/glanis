@@ -1,115 +1,312 @@
-import type { KeyId, LinkStatement, OrganizationId, PublicKey, Signed, Subject } from "@glanis/domain";
-import type { Queryable } from "../db/database";
+import {
+  type KeyId,
+  type LinkStatement,
+  type OrganizationId,
+  type PublicKey,
+  type Signed,
+  type Subject,
+  signingInput,
+} from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { initFeedHead } from "./feed";
-import { iso, json } from "./rows";
+import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface Patient {
+  readonly subject: Subject;
+  readonly displayName: string;
+  readonly birthDate: string;
+  readonly linked: boolean;
+  readonly createdAt: string;
+}
+
+export interface PatientLink {
+  readonly organizationId: OrganizationId;
+  readonly subject: Subject;
+  readonly patientKey: PublicKey;
+  readonly patientKeyId: KeyId;
+  readonly linkGeneration: number;
+  readonly linkStatement: Signed<LinkStatement>;
+  readonly linkStatementSignedBytes: Uint8Array;
+  readonly linkStatementSignatures: Signed<LinkStatement>["signatures"];
+  readonly deviceTokenHash: string;
+  readonly deviceRevokedAt: string | null;
+}
+
+export interface DeviceLookup {
+  readonly organizationId: OrganizationId;
+  readonly subject: Subject;
+  readonly patientKey: PublicKey;
+  readonly patientKeyId: KeyId;
+  readonly linkGeneration: number;
+}
+
+export const insertPatient = (p: {
+  readonly organizationId: string;
+  readonly subject: string;
+  readonly displayName: string;
+  readonly birthDate: string;
+  readonly createdAt: string;
+}): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO patients (organization_id, subject, display_name, birth_date, created_at)
+      VALUES (${p.organizationId}, ${p.subject}, ${p.displayName}, ${p.birthDate}::date, ${p.createdAt}::timestamptz)
+    `;
+    yield* initFeedHead(p.organizationId, p.subject);
+  });
+
+const toPatient = (r: {
   subject: Subject;
   displayName: string;
   birthDate: string;
   linked: boolean;
-  createdAt: string;
-}
+  createdAt: Date | string;
+}): Patient => ({
+  subject: r.subject,
+  displayName: r.displayName,
+  birthDate: r.birthDate,
+  linked: r.linked,
+  createdAt: iso(r.createdAt),
+});
 
-export interface PatientLink {
+export const listPatients = (organizationId: string): Effect.Effect<Patient[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      subject: Subject;
+      displayName: string;
+      birthDate: string;
+      linked: boolean;
+      createdAt: Date | string;
+    }>`
+      SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
+             (l.subject IS NOT NULL) AS linked, p.created_at AS "createdAt"
+        FROM patients p
+        LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
+       WHERE p.organization_id = ${organizationId}
+       ORDER BY p.display_name
+    `;
+    return rows.map(toPatient);
+  });
+
+export const getPatient = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<Patient | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      subject: Subject;
+      displayName: string;
+      birthDate: string;
+      linked: boolean;
+      createdAt: Date | string;
+    }>`
+      SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
+             (l.subject IS NOT NULL) AS linked, p.created_at AS "createdAt"
+        FROM patients p
+        LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
+       WHERE p.organization_id = ${organizationId} AND p.subject = ${subject}
+    `;
+    return rows[0] ? toPatient(rows[0]) : undefined;
+  });
+
+export const insertLinkCode = (c: {
+  readonly codeHash: string;
+  readonly organizationId: string;
+  readonly subject: string;
+  readonly expiresAt: string;
+}): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      INSERT INTO link_codes (code_hash, organization_id, subject, expires_at)
+      VALUES (${c.codeHash}, ${c.organizationId}, ${c.subject}, ${c.expiresAt}::timestamptz)
+    `),
+  );
+
+/** Pre-organization link code lookup via SECURITY DEFINER (returns only org + subject, ADR-0008 §8). */
+export const lookupLinkCodeOrg = (
+  codeHash: string,
+): Effect.Effect<{ organizationId: OrganizationId; subject: Subject } | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ organization_id: OrganizationId; subject: Subject }>`
+      SELECT organization_id, subject FROM glanis_lookup_link_code(${codeHash})
+    `;
+    const r = rows[0];
+    return r ? { organizationId: r.organization_id, subject: r.subject } : undefined;
+  });
+
+/** Locks and returns a link code inside its organization's RLS transaction. */
+export const lockLinkCode = (
+  organizationId: string,
+  codeHash: string,
+): Effect.Effect<
+  | { organization_id: OrganizationId; subject: Subject; expires_at: Date | string; used_at: Date | string | null }
+  | undefined,
+  SqlError,
+  SqlClient.SqlClient
+> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      organization_id: OrganizationId;
+      subject: Subject;
+      expires_at: Date | string;
+      used_at: Date | string | null;
+    }>`
+      SELECT organization_id, subject, expires_at, used_at
+        FROM link_codes
+       WHERE organization_id = ${organizationId} AND code_hash = ${codeHash}
+       FOR UPDATE
+    `;
+    return rows[0];
+  });
+
+export const markLinkCodeUsed = (
+  organizationId: string,
+  codeHash: string,
+  at: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE link_codes SET used_at = ${at}::timestamptz
+       WHERE organization_id = ${organizationId} AND code_hash = ${codeHash}
+    `),
+  );
+
+export const insertLink = (l: {
+  readonly organizationId: OrganizationId;
+  readonly subject: Subject;
+  readonly patientKey: PublicKey;
+  readonly patientKeyId: KeyId;
+  readonly linkStatement: Signed<LinkStatement>;
+  readonly deviceTokenHash: string;
+  readonly linkedAt: string;
+}): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const signedBytes = signingInput(l.linkStatement.body);
+    yield* sql`
+      INSERT INTO patient_links
+        (organization_id, subject, patient_key, patient_key_id, link_generation,
+         link_statement, link_statement_signed_bytes, link_statement_signatures,
+         device_token_hash, linked_at)
+      VALUES
+        (${l.organizationId}, ${l.subject}, ${l.patientKey}, ${l.patientKeyId}, 1,
+         ${json(l.linkStatement)}::jsonb, ${signedBytes}, ${json(l.linkStatement.signatures)}::jsonb,
+         ${l.deviceTokenHash}, ${l.linkedAt}::timestamptz)
+    `;
+  });
+
+const toLink = (r: {
   organizationId: OrganizationId;
   subject: Subject;
   patientKey: PublicKey;
-  linkStatement: Signed<LinkStatement>;
-}
+  patientKeyId: KeyId;
+  linkGeneration: number;
+  linkStatementSignedBytes: Uint8Array;
+  linkStatementSignatures: Signed<LinkStatement>["signatures"];
+  deviceTokenHash: string;
+  deviceRevokedAt: Date | string | null;
+}): PatientLink => ({
+  organizationId: r.organizationId,
+  subject: r.subject,
+  patientKey: r.patientKey,
+  patientKeyId: r.patientKeyId,
+  linkGeneration: Number(r.linkGeneration),
+  // Rebuilt from the stored signed bytes; the jsonb column is a query projection only (ADR-0009 §8).
+  linkStatement: fromSignedBytes<LinkStatement>(
+    r.linkStatementSignedBytes,
+    r.linkStatementSignatures,
+    "link-statement",
+  ),
+  linkStatementSignedBytes: toUint8Array(r.linkStatementSignedBytes),
+  linkStatementSignatures: r.linkStatementSignatures,
+  deviceTokenHash: r.deviceTokenHash,
+  deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
+});
 
-export async function insertPatient(
-  tx: Queryable,
-  p: { organizationId: string; subject: string; displayName: string; birthDate: string; createdAt: string },
-) {
-  await tx.query(
-    "INSERT INTO patients (organization_id, subject, display_name, birth_date, created_at) VALUES ($1, $2, $3, $4, $5)",
-    [p.organizationId, p.subject, p.displayName, p.birthDate, p.createdAt],
+export const getLink = (
+  organizationId: string,
+  subject: string,
+  opts: { readonly lock?: "share" | "update" } = {},
+): Effect.Effect<PatientLink | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const lockClause = opts.lock === "update" ? " FOR UPDATE" : opts.lock === "share" ? " FOR SHARE" : "";
+    const rows = yield* sql.unsafe<{
+      organizationId: OrganizationId;
+      subject: Subject;
+      patientKey: PublicKey;
+      patientKeyId: KeyId;
+      linkGeneration: number;
+      linkStatementSignedBytes: Uint8Array;
+      linkStatementSignatures: Signed<LinkStatement>["signatures"];
+      deviceTokenHash: string;
+      deviceRevokedAt: Date | string | null;
+    }>(
+      `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
+              patient_key_id AS "patientKeyId", link_generation AS "linkGeneration",
+              link_statement_signed_bytes AS "linkStatementSignedBytes",
+              link_statement_signatures AS "linkStatementSignatures",
+              device_token_hash AS "deviceTokenHash",
+              device_revoked_at AS "deviceRevokedAt"
+         FROM patient_links
+        WHERE organization_id = $1 AND subject = $2${lockClause}`,
+      [organizationId, subject],
+    );
+    return rows[0] ? toLink(rows[0]) : undefined;
+  });
+
+/** Revokes a device credential (remote kill, ADR-0010 §4). Requires org RLS context. */
+export const revokeDeviceToken = (
+  organizationId: string,
+  subject: string,
+  at: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE patient_links SET device_revoked_at = ${at}::timestamptz
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+    `),
   );
-  await initFeedHead(tx, p.organizationId, p.subject);
-}
 
-const patientSelect = `SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-  (l.subject IS NOT NULL) AS linked, p.created_at AS "createdAt"
-  FROM patients p LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject`;
+/** Pre-organization device credential lookup via SECURITY DEFINER (ADR-0008 §8). */
+export const linkByDeviceTokenHash = (
+  tokenHash: string,
+): Effect.Effect<DeviceLookup | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      organization_id: OrganizationId;
+      subject: Subject;
+      patient_key: PublicKey;
+      patient_key_id: KeyId;
+      link_generation: number;
+    }>`
+      SELECT organization_id, subject, patient_key, patient_key_id, link_generation
+        FROM glanis_lookup_device(${tokenHash})
+    `;
+    const r = rows[0];
+    return r
+      ? {
+          organizationId: r.organization_id,
+          subject: r.subject,
+          patientKey: r.patient_key,
+          patientKeyId: r.patient_key_id,
+          linkGeneration: Number(r.link_generation),
+        }
+      : undefined;
+  });
 
-const toPatient = (r: Patient): Patient => ({ ...r, createdAt: iso(r.createdAt) });
-
-export async function listPatients(q: Queryable, organizationId: string): Promise<Patient[]> {
-  const rows = await q.query<Patient>(`${patientSelect} WHERE p.organization_id = $1 ORDER BY p.display_name`, [
-    organizationId,
-  ]);
-  return rows.map(toPatient);
-}
-
-export async function getPatient(q: Queryable, organizationId: string, subject: string): Promise<Patient | undefined> {
-  const [row] = await q.query<Patient>(`${patientSelect} WHERE p.organization_id = $1 AND p.subject = $2`, [
-    organizationId,
-    subject,
-  ]);
-  return row && toPatient(row);
-}
-
-export async function insertLinkCode(
-  tx: Queryable,
-  c: { codeHash: string; organizationId: string; subject: string; expiresAt: string },
-) {
-  await tx.query("INSERT INTO link_codes (code_hash, organization_id, subject, expires_at) VALUES ($1, $2, $3, $4)", [
-    c.codeHash,
-    c.organizationId,
-    c.subject,
-    c.expiresAt,
-  ]);
-}
-
-/** Locks and returns an unused link code, whether or not it has expired. */
-export async function lockLinkCode(tx: Queryable, codeHash: string) {
-  const [row] = await tx.query<{
-    organization_id: OrganizationId;
-    subject: Subject;
-    expires_at: Date;
-    used_at: Date | null;
-  }>("SELECT organization_id, subject, expires_at, used_at FROM link_codes WHERE code_hash = $1 FOR UPDATE", [
-    codeHash,
-  ]);
-  return row;
-}
-
-export async function markLinkCodeUsed(tx: Queryable, codeHash: string, at: string) {
-  await tx.query("UPDATE link_codes SET used_at = $2 WHERE code_hash = $1", [codeHash, at]);
-}
-
-export async function insertLink(
-  tx: Queryable,
-  l: PatientLink & { patientKeyId: KeyId; deviceTokenHash: string; linkedAt: string },
-): Promise<void> {
-  await tx.query(
-    `INSERT INTO patient_links
-       (organization_id, subject, patient_key, patient_key_id, link_statement, device_token_hash, linked_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [l.organizationId, l.subject, l.patientKey, l.patientKeyId, json(l.linkStatement), l.deviceTokenHash, l.linkedAt],
-  );
-}
-
-const linkCols =
-  'organization_id AS "organizationId", subject, patient_key AS "patientKey", link_statement AS "linkStatement"';
-
-export async function getLink(q: Queryable, organizationId: string, subject: string): Promise<PatientLink | undefined> {
-  return (
-    await q.query<PatientLink>(`SELECT ${linkCols} FROM patient_links WHERE organization_id = $1 AND subject = $2`, [
-      organizationId,
-      subject,
-    ])
-  )[0];
-}
-
-export async function linkByDeviceTokenHash(q: Queryable, tokenHash: string): Promise<PatientLink | undefined> {
-  return (
-    await q.query<PatientLink>(`SELECT ${linkCols} FROM patient_links WHERE device_token_hash = $1`, [tokenHash])
-  )[0];
-}
-
-/** Keys are compared by key ID: a 2592-byte ML-DSA-87 key is too large for a unique B-tree index. */
-export async function patientKeyInUse(q: Queryable, patientKeyId: KeyId): Promise<boolean> {
-  return (await q.query("SELECT 1 FROM patient_links WHERE patient_key_id = $1", [patientKeyId])).length > 0;
-}
+/** Cross-organization key-reuse check via SECURITY DEFINER (ADR-0002 §6, ADR-0009 §2). */
+export const patientKeyInUse = (patientKeyId: KeyId): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ in_use: boolean }>`SELECT glanis_patient_key_in_use(${patientKeyId}) AS in_use`;
+    return rows[0]?.in_use === true;
+  });

@@ -1,90 +1,70 @@
-import type { PGlite } from "@electric-sql/pglite";
-import type { Pool, PoolClient } from "pg";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import * as PgClient from "@effect/sql-pg/PgClient";
+import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
+import { PGlite } from "@electric-sql/pglite";
+import * as Effect from "effect/Effect";
+import type * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { ConnectionError, SqlError } from "effect/sql/SqlError";
 
-/** The minimal query surface repositories need. */
-export interface Queryable {
-  query<T = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<T[]>;
-  /** Runs a parameterless script that may hold several statements (migrations). */
-  exec(sql: string): Promise<void>;
-}
+export type DatabaseDriver = "pglite" | "postgres";
 
-export interface Database extends Queryable {
-  /** Runs `fn` in one transaction: commit on success, rollback on any error. */
-  transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
-  close(): Promise<void>;
-  readonly driver: "pglite" | "postgres";
-}
+export const isPostgresUrl = (url: string | undefined): boolean =>
+  typeof url === "string" && /^postgres(ql)?:\/\//.test(url);
 
-export async function createPgliteDatabase(dataDir?: string): Promise<Database> {
-  const { PGlite } = await import("@electric-sql/pglite");
-  // Same type behavior as the pg driver below: `date` stays text.
-  const parsers = { 1082: (v: string) => v };
-  // PGlite creates only the last path segment; make sure its parents exist (fresh checkout).
-  if (dataDir) {
-    const { mkdirSync } = await import("node:fs");
-    const { dirname } = await import("node:path");
-    mkdirSync(dirname(dataDir), { recursive: true });
-  }
-  const db: PGlite = dataDir ? await PGlite.create(dataDir, { parsers }) : await PGlite.create({ parsers });
-  const wrap = (q: Pick<PGlite, "query" | "exec">): Queryable => ({
-    async query<T>(sql: string, params: readonly unknown[] = []) {
-      return (await q.query<T>(sql, params as unknown[])).rows;
-    },
-    async exec(sql: string) {
-      await q.exec(sql);
-    },
+export const driverOf = (sql: SqlClient.SqlClient): DatabaseDriver => (sql.driver === "pg" ? "postgres" : "pglite");
+
+/**
+ * Thin PGlite 0.6.1 adapter over `@effect/sql-pglite` (ADR-0008 §2).
+ * Keeps `date` (OID 1082) as text to match `@effect/sql-pg` and owns the
+ * underlying `PGlite` lifecycle cleanly via `Effect.acquireRelease`.
+ */
+export function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+  const acquire = Effect.gen(function* () {
+    const liveClient = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: async () => {
+          const parsers = { 1082: (v: string) => v };
+          if (dataDir) mkdirSync(dirname(dataDir), { recursive: true });
+          return dataDir ? PGlite.create(dataDir, { parsers }) : PGlite.create({ parsers });
+        },
+        catch: (cause) =>
+          new SqlError({
+            reason: new ConnectionError({
+              cause,
+              message: "Failed to initialize PGlite database",
+              operation: "connect",
+            }),
+          }),
+      }),
+      (client) => Effect.promise(() => client.close().catch(() => undefined)),
+    );
+    return yield* PgliteClient.fromClient({ liveClient });
   });
-  let queue: Promise<unknown> = Promise.resolve();
-  return {
-    driver: "pglite",
-    ...wrap(db),
-    // PGlite has one connection: serialize transactions so they never interleave.
-    transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> {
-      const run = queue.then(() => db.transaction((tx) => fn(wrap(tx))));
-      queue = run.catch(() => undefined);
-      return run;
-    },
-    close: () => db.close(),
-  };
+  return PgliteClient.layerFrom(acquire);
 }
 
-export async function createPostgresDatabase(connectionString: string): Promise<Database> {
-  const pg = await import("pg");
-  // Match PGlite: `date` stays text, `bigint` becomes a number (sequence numbers stay far below 2^53).
-  pg.default.types.setTypeParser(1082, (v: string) => v);
-  pg.default.types.setTypeParser(20, (v: string) => Number(v));
-  const pool: Pool = new pg.default.Pool({ connectionString });
-  const wrap = (q: Pool | PoolClient): Queryable => ({
-    async query<T>(sql: string, params: readonly unknown[] = []) {
-      return (await q.query(sql, params as unknown[])).rows as T[];
-    },
-    async exec(sql: string) {
-      await q.query(sql);
-    },
+/**
+ * PostgreSQL client layer powered by `@effect/sql-pg` (ADR-0008 §2).
+ */
+export function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+  // `@effect/sql-pg` reads `sslmode` from the URL but not `sslrootcert`: a private CA is passed explicitly,
+  // with certificate and host name verification left on.
+  const sslrootcert = new URL(connectionString).searchParams.get("sslrootcert");
+  return PgClient.layer({
+    url: Redacted.make(connectionString),
+    ...(sslrootcert ? { ssl: { ca: readFileSync(sslrootcert), rejectUnauthorized: true } } : {}),
   });
-  return {
-    driver: "postgres",
-    ...wrap(pool),
-    async transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        const result = await fn(wrap(client));
-        await client.query("COMMIT");
-        return result;
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-    close: () => pool.end(),
-  };
 }
 
-/** `postgres://…` uses a server; anything else (or nothing) uses PGlite, in memory or at a directory. */
-export function createDatabase(url: string | undefined): Promise<Database> {
-  if (url && /^postgres(ql)?:\/\//.test(url)) return createPostgresDatabase(url);
-  return createPgliteDatabase(url?.replace(/^pglite:\/\//, "") || undefined);
+/**
+ * Builds the `SqlClient` layer for a database URL:
+ * - `postgres://` or `postgresql://` -> `@effect/sql-pg`
+ * - `pglite://<dir>` or undefined -> embedded `@electric-sql/pglite`
+ */
+export function makeSqlLayer(url: string | undefined): Layer.Layer<SqlClient.SqlClient, SqlError> {
+  if (url && isPostgresUrl(url)) return postgresLayer(url);
+  return pgliteLayer(url?.replace(/^pglite:\/\//, "") || undefined);
 }

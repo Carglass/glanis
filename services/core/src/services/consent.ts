@@ -1,6 +1,7 @@
-import type { AccessRequestInput } from "@glanis/api-contract";
+import type { AccessRequestInput, Conflict, Forbidden, Invalid, NotFound, Unauthorized } from "@glanis/api-contract";
 import {
   type AccessRequest,
+  Crypto,
   type CryptoShape,
   type DiscoveryManifest,
   type Grant,
@@ -13,16 +14,17 @@ import {
   type Revocation,
   type Signed,
   type Subject,
-  sign,
+  signingInput,
   TAXONOMY_VERSION,
-  verifyGrant,
 } from "@glanis/domain";
-import { DAY_MS } from "../clock";
-import type { Queryable } from "../db/database";
-import { conflict, forbidden, invalid, notFound } from "../errors";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
+import { conflict, forbidden, invalid, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
 import {
-  dueForExpiry,
+  dueForExpiryForOrg,
   endGrant,
   getGrant,
   getManifest,
@@ -34,82 +36,138 @@ import {
   upsertManifest,
 } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
-import { careTeam, getHostedOrganization } from "../repos/organizations";
-import { getPatient } from "../repos/patients";
-import { type ClinicianPrincipal, type DevicePrincipal, type NodeDeps, nowIso, orgTransaction } from "./context";
-import { nodeEvaluationContext } from "./evaluation-context";
+import { careTeam, getHostedOrganization, listOrganizations } from "../repos/organizations";
+import { getLink, getPatient } from "../repos/patients";
+import {
+  type ClinicianPrincipal,
+  CurrentDeviceTokenHash,
+  DAY_MS,
+  type DevicePrincipal,
+  nowIso,
+  orgRead,
+  orgTransaction,
+} from "./context";
+import { signAsOrganization } from "./org-keys";
 import { type HoldingChanges, reconcileHoldings } from "./retention";
 
 const patientActor = (d: DevicePrincipal) => ({ kind: "patient" as const, id: d.subject });
 
-/** Patient-signed objects must be about the caller's own link, signed with its key (K_O). */
+/** Patient-signed objects must be about the caller's own link, signed with its key (K_O). Runs BEFORE orgTransaction. */
 function checkPatientSigned(
   crypto: CryptoShape,
   device: DevicePrincipal,
   signed: Signed<{ type: string; patientRef: string }>,
   organizationId?: string,
-) {
-  if (signed.body.patientRef !== device.subject) throw forbidden("Object is about another patient");
+): Effect.Effect<void, Forbidden | Invalid> {
+  if (signed.body.patientRef !== device.subject) return Effect.fail(forbidden("Object is about another patient"));
   if (organizationId !== undefined && organizationId !== device.organizationId) {
-    throw forbidden("Object is addressed to another organization");
+    return Effect.fail(forbidden("Object is addressed to another organization"));
   }
-  if (!isSignedBy(crypto, signed, device.patientKey)) throw invalid("Patient signature is invalid");
+  if (!isSignedBy(crypto, signed, device.patientKey)) return Effect.fail(invalid("Patient signature is invalid"));
+  return Effect.void;
 }
 
-async function ack(tx: Queryable, d: DevicePrincipal, objectType: string, id: string, at: string) {
-  await appendFeed(tx, d.organizationId, d.subject, "consent-ack", { objectType, id, appliedAt: at }, at);
-}
+/**
+ * Re-checks inside `orgTransaction` (with `FOR SHARE`) that the device credential has not been
+ * revoked and the subject's current key still matches what was verified outside the lock (ADR-0009 §9).
+ */
+const assertCurrentDeviceLink = (
+  device: DevicePrincipal,
+): Effect.Effect<import("../repos/patients").PatientLink, Unauthorized | Invalid | SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const tokenHash = yield* CurrentDeviceTokenHash;
+    const link = yield* getLink(device.organizationId, device.subject, { lock: "share" });
+    if (!link || link.deviceRevokedAt !== null) {
+      return yield* unauthorized("Device credential has been revoked");
+    }
+    if (tokenHash !== undefined && link.deviceTokenHash !== tokenHash) {
+      return yield* unauthorized("Device credential is no longer valid");
+    }
+    if (link.patientKey !== device.patientKey) {
+      return yield* invalid("Patient signature does not match current linked key");
+    }
+    return link;
+  });
+
+const ack = (d: DevicePrincipal, objectType: string, id: string, at: string) =>
+  appendFeed(d.organizationId, d.subject, "consent-ack", { objectType, id, appliedAt: at }, at);
 
 /** The patient's discovery manifest for this organization (ADR-0003 §3). */
-export async function putManifest(deps: NodeDeps, device: DevicePrincipal, manifest: Signed<DiscoveryManifest>) {
-  checkPatientSigned(deps.crypto, device, manifest, manifest.body.organizationId);
-  if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
-  return orgTransaction(deps, device.organizationId, async (tx) => {
-    const at = nowIso(deps);
-    // Manifests apply in issue order. Re-sending the current one is a no-op; an older one is refused,
-    // so the app never believes a stale manifest is in force.
-    if (!(await upsertManifest(tx, manifest))) {
-      const current = await getManifest(tx, device.organizationId, device.subject);
-      if (current && hashCanonical(deps.crypto, current.body) === hashCanonical(deps.crypto, manifest.body))
+export const putManifest = (
+  device: DevicePrincipal,
+  manifest: Signed<DiscoveryManifest>,
+): Effect.Effect<
+  { appliedAt: string },
+  Forbidden | Invalid | Conflict | Unauthorized | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    // Verify signature outside orgTransaction (ADR-0009 §9).
+    yield* checkPatientSigned(crypto, device, manifest, manifest.body.organizationId);
+    if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) return yield* invalid("Unknown taxonomy version");
+    const manifestHash = hashCanonical(crypto, manifest.body);
+    return yield* orgTransaction(
+      device.organizationId,
+      Effect.gen(function* () {
+        yield* assertCurrentDeviceLink(device);
+        const at = yield* nowIso;
+        // Manifests apply in issue order. Re-sending the current one is a no-op; an older one is refused.
+        if (!(yield* upsertManifest(manifest))) {
+          const current = yield* getManifest(device.organizationId, device.subject);
+          if (current && hashCanonical(crypto, current.body) === manifestHash) return { appliedAt: at };
+          return yield* conflict("A newer discovery manifest is already applied");
+        }
+        yield* appendAudit(device.organizationId, {
+          type: "manifest-updated",
+          at,
+          actor: patientActor(device),
+          subject: device.subject,
+          details: { categories: manifest.body.categories },
+        });
+        yield* ack(device, "manifest", manifest.body.issuedAt, at);
         return { appliedAt: at };
-      throw conflict("A newer discovery manifest is already applied");
-    }
-    await appendAudit(deps.crypto, tx, device.organizationId, {
-      type: "manifest-updated",
-      at,
-      actor: patientActor(device),
-      subject: device.subject,
-      details: { categories: manifest.body.categories },
-    });
-    await ack(tx, device, "manifest", manifest.body.issuedAt, at);
-    return { appliedAt: at };
+      }),
+    );
   });
-}
 
-export async function createAccessRequest(
-  deps: NodeDeps,
+export const createAccessRequest = (
   c: ClinicianPrincipal,
   subject: string,
   input: AccessRequestInput,
-) {
-  const patient = await getPatient(deps.db, c.organizationId, subject);
-  if (!patient) throw notFound("Patient");
-  // A care relationship (link) is a prerequisite for discovery and requests (ADR-0003 §2).
-  if (!patient.linked) throw conflict("The patient has not linked their app to this organization yet");
-  return orgTransaction(deps, c.organizationId, async (tx) => {
-    const at = nowIso(deps);
-    // Named categories must come from the patient's current manifest; an empty list is an open request (§4).
-    if (input.categories.length > 0) {
-      const manifest = await getManifest(tx, c.organizationId, subject);
-      const offered = new Set(manifest?.body.categories ?? []);
-      const unknown = input.categories.filter((cat) => !offered.has(cat));
-      if (unknown.length)
-        throw invalid("Categories are not in the patient's discovery manifest", { categories: unknown });
-    }
-    const org = await getHostedOrganization(tx, c.organizationId);
-    const request: Signed<AccessRequest> = sign(
-      deps.crypto,
-      {
+): Effect.Effect<
+  {
+    id: RequestId;
+    categories: readonly import("@glanis/domain").CategoryId[];
+    sensitivityScopes: readonly import("@glanis/domain").ClinicianLabel[];
+    purpose: AccessRequestInput["purpose"];
+    requestedDurationDays: number;
+    status: "pending";
+    createdAt: string;
+    requester: string;
+  },
+  NotFound | Conflict | Invalid | SqlError | OrgSignerError,
+  SqlClient.SqlClient | Crypto | OrgSigner
+> =>
+  orgTransaction(
+    c.organizationId,
+    Effect.gen(function* () {
+      const patient = yield* getPatient(c.organizationId, subject);
+      if (!patient) return yield* notFound("Patient");
+      // A care relationship (link) is a prerequisite for discovery and requests (ADR-0003 §2).
+      if (!patient.linked) return yield* conflict("The patient has not linked their app to this organization yet");
+      const at = yield* nowIso;
+      // Named categories must come from the patient's current manifest; an empty list is an open request (§4).
+      if (input.categories.length > 0) {
+        const manifest = yield* getManifest(c.organizationId, subject);
+        const offered = new Set(manifest?.body.categories ?? []);
+        const unknown = input.categories.filter((cat) => !offered.has(cat));
+        if (unknown.length) {
+          return yield* invalid("Categories are not in the patient's discovery manifest", { categories: unknown });
+        }
+      }
+      const org = yield* getHostedOrganization(c.organizationId);
+      const body: AccessRequest = {
         type: "access-request",
         id: RequestId.make(newId()),
         organizationId: org.id,
@@ -120,246 +178,298 @@ export async function createAccessRequest(
         purpose: input.purpose,
         requestedDurationDays: input.requestedDurationDays,
         createdAt: at,
-      },
-      org.seed,
-    );
-    await insertRequest(tx, request);
-    await appendFeed(tx, org.id, subject, "access-request", request, at);
-    await appendAudit(deps.crypto, tx, org.id, {
-      type: "request-created",
-      at,
-      actor: { kind: "clinician", id: c.clinicianId },
-      subject: patient.subject,
-      details: { requestId: request.body.id, categories: request.body.categories },
-    });
-    const r = request.body;
-    return {
-      id: r.id,
-      categories: r.categories,
-      sensitivityScopes: r.sensitivityScopes,
-      purpose: r.purpose,
-      requestedDurationDays: r.requestedDurationDays,
-      status: "pending" as const,
-      createdAt: r.createdAt,
-      requester: r.requester.displayName,
-    };
-  });
-}
+      };
+      const request = yield* signAsOrganization(org.id, body);
+      yield* insertRequest(request);
+      yield* appendFeed(org.id, subject, "access-request", request, at, {
+        signedBytes: signingInput(body),
+        signatures: request.signatures,
+      });
+      yield* appendAudit(org.id, {
+        type: "request-created",
+        at,
+        actor: { kind: "clinician", id: c.clinicianId },
+        subject: patient.subject,
+        details: { requestId: body.id, categories: body.categories },
+      });
+      return {
+        id: body.id,
+        categories: body.categories,
+        sensitivityScopes: body.sensitivityScopes,
+        purpose: body.purpose,
+        requestedDurationDays: body.requestedDurationDays,
+        status: "pending" as const,
+        createdAt: body.createdAt,
+        requester: body.requester.displayName,
+      };
+    }),
+  );
 
-export async function declineRequest(deps: NodeDeps, device: DevicePrincipal, decline: Signed<RequestDecline>) {
-  checkPatientSigned(deps.crypto, device, decline, decline.body.organizationId);
-  const appliedAt = await orgTransaction(deps, device.organizationId, async (tx): Promise<string> => {
-    const at = nowIso(deps);
-    const r = await getRequest(tx, device.organizationId, decline.body.requestId, { lock: true });
-    if (!r || r.request.body.patientRef !== device.subject) throw notFound("Request");
-    // Replaying a decline is idempotent; a request decided otherwise is a conflict.
-    if (r.status === "declined") return r.decidedAt ?? at;
-    if (r.status !== "pending") throw conflict(`Request is already ${r.status}`);
-    await setRequestStatus(tx, device.organizationId, r.request.body.id, "declined", at);
-    await appendAudit(deps.crypto, tx, device.organizationId, {
-      type: "request-declined",
-      at,
-      actor: patientActor(device),
-      subject: device.subject,
-      details: { requestId: r.request.body.id },
-    });
-    await ack(tx, device, "decline", r.request.body.id, at);
-    return at;
+export const declineRequest = (
+  device: DevicePrincipal,
+  decline: Signed<RequestDecline>,
+): Effect.Effect<
+  { appliedAt: string },
+  Forbidden | Invalid | NotFound | Conflict | Unauthorized | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    yield* checkPatientSigned(crypto, device, decline, decline.body.organizationId);
+    const appliedAt = yield* orgTransaction(
+      device.organizationId,
+      Effect.gen(function* () {
+        yield* assertCurrentDeviceLink(device);
+        const at = yield* nowIso;
+        const r = yield* getRequest(device.organizationId, decline.body.requestId, { lock: true });
+        if (!r || r.request.body.patientRef !== device.subject) return yield* notFound("Request");
+        // Replaying a decline is idempotent; a request decided otherwise is a conflict.
+        if (r.status === "declined") return r.decidedAt ?? at;
+        if (r.status !== "pending") return yield* conflict(`Request is already ${r.status}`);
+        yield* setRequestStatus(device.organizationId, r.request.body.id, "declined", at);
+        yield* appendAudit(device.organizationId, {
+          type: "request-declined",
+          at,
+          actor: patientActor(device),
+          subject: device.subject,
+          details: { requestId: r.request.body.id },
+        });
+        yield* ack(device, "decline", r.request.body.id, at);
+        return at;
+      }),
+    );
+    return { appliedAt };
   });
-  return { appliedAt };
-}
 
 /**
- * Applies a patient-signed grant (ADR-0003 §5). A replacement ends the grant it
- * replaces and re-evaluates what was delivered under it in the same transaction (§7).
- * Idempotent: re-submitting the same grant returns the original application time.
+ * Applies a patient-signed grant (ADR-0003 §5). Signature verification runs BEFORE `orgTransaction`;
+ * inside the transaction we lock `patient_links FOR SHARE` to verify the device & current patient key,
+ * and record the accepted signer & link generation on the grant row (ADR-0009 §9).
  */
-export async function applyGrant(deps: NodeDeps, device: DevicePrincipal, grant: Signed<Grant>) {
-  const g = grant.body;
-  checkPatientSigned(deps.crypto, device, grant, g.grantee.organizationId);
-  if (g.taxonomyVersion !== TAXONOMY_VERSION) throw invalid("Unknown taxonomy version");
-  if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt)) throw invalid("Grant must expire after it is issued");
+export const applyGrant = (
+  device: DevicePrincipal,
+  grant: Signed<Grant>,
+): Effect.Effect<
+  { appliedAt: string },
+  Forbidden | Invalid | NotFound | Conflict | Unauthorized | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const g = grant.body;
+    // Verify signature outside orgTransaction (ADR-0009 §9).
+    yield* checkPatientSigned(crypto, device, grant, g.grantee.organizationId);
+    if (g.taxonomyVersion !== TAXONOMY_VERSION) return yield* invalid("Unknown taxonomy version");
+    if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt))
+      return yield* invalid("Grant must expire after it is issued");
+    const grantHash = hashCanonical(crypto, g);
 
-  return orgTransaction(deps, device.organizationId, async (tx) => {
-    // Checked under the organization lock that feed reads also take: once a signed feed checkpoint
-    // is dated at or after a grant's expiry without its acknowledgement, the grant can never apply.
-    const at = nowIso(deps);
-    // A replay of a grant already applied is idempotent, even if it arrives after expiry.
-    const existing = await getGrant(tx, device.organizationId, g.id);
-    if (existing) {
-      if (hashCanonical(deps.crypto, existing.grant.body) === hashCanonical(deps.crypto, g))
-        return { appliedAt: existing.appliedAt };
-      throw conflict("A different grant with this id exists");
-    }
-    if (Date.parse(g.expiresAt) <= Date.parse(at)) throw invalid("Grant has already expired");
-    // Grants that expired before now are processed first, so a new grant can't rescue copies
-    // that expiry should already have deleted (ADR-0003 §7).
-    await expireDue(deps.crypto, tx, device.organizationId, device.subject, at);
-    const { ctx } = await nodeEvaluationContext(deps.crypto, tx, device.organizationId, device.subject, at, []);
-    const problems = verifyGrant(grant, ctx);
-    if (problems.length) throw invalid("Grant signature does not verify", problems);
-    if (g.grantee.clinicianId && !(await careTeam(tx, device.organizationId)).includes(g.grantee.clinicianId)) {
-      throw invalid("The named clinician is not on this organization's care team");
-    }
-    const actor = patientActor(device);
-    if (g.replaces) {
-      const replaced = await getGrant(tx, device.organizationId, g.replaces, { lock: true });
-      if (!replaced || replaced.grant.body.patientRef !== device.subject) throw notFound("Replaced grant");
-      if (replaced.status === "active") {
-        await endGrant(tx, device.organizationId, g.replaces, "replaced", at);
-        await appendAudit(deps.crypto, tx, device.organizationId, {
-          type: "grant-replaced",
+    return yield* orgTransaction(
+      device.organizationId,
+      Effect.gen(function* () {
+        const link = yield* assertCurrentDeviceLink(device);
+        // Checked under the organization lock that feed reads also take: once a signed feed checkpoint
+        // is dated at or after a grant's expiry without its acknowledgement, the grant can never apply.
+        const at = yield* nowIso;
+        // A replay of a grant already applied is idempotent, even if it arrives after expiry.
+        const existing = yield* getGrant(device.organizationId, g.id);
+        if (existing) {
+          if (hashCanonical(crypto, existing.grant.body) === grantHash) {
+            return { appliedAt: existing.appliedAt };
+          }
+          return yield* conflict("A different grant with this id exists");
+        }
+        if (Date.parse(g.expiresAt) <= Date.parse(at)) return yield* invalid("Grant has already expired");
+        // Grants that expired before now are processed first, so a new grant can't rescue copies
+        // that expiry should already have deleted (ADR-0003 §7).
+        yield* expireDue(device.organizationId, device.subject, at);
+        if (g.grantee.clinicianId && !(yield* careTeam(device.organizationId)).includes(g.grantee.clinicianId)) {
+          return yield* invalid("The named clinician is not on this organization's care team");
+        }
+        const actor = patientActor(device);
+        if (g.replaces) {
+          const replaced = yield* getGrant(device.organizationId, g.replaces, { lock: true });
+          if (!replaced || replaced.grant.body.patientRef !== device.subject) return yield* notFound("Replaced grant");
+          if (replaced.status === "active") {
+            yield* endGrant(device.organizationId, g.replaces, "replaced", at);
+            yield* appendAudit(device.organizationId, {
+              type: "grant-replaced",
+              at,
+              actor,
+              subject: device.subject,
+              details: { grantId: g.replaces, replacedBy: g.id },
+            });
+          }
+        }
+        if (g.sourceRequestId) {
+          const r = yield* getRequest(device.organizationId, g.sourceRequestId, { lock: true });
+          if (!r || r.request.body.patientRef !== device.subject) return yield* notFound("Request");
+          if (r.status !== "pending") return yield* conflict(`Request is already ${r.status}`);
+          // An approval may narrow a request, never widen it (§5 "partially approve").
+          const req = r.request.body;
+          const widened =
+            Date.parse(g.expiresAt) - Date.parse(g.issuedAt) > req.requestedDurationDays * DAY_MS ||
+            (req.categories.length > 0 && g.categories.some((cat) => !req.categories.includes(cat))) ||
+            g.includeSensitive.some((l) => !req.sensitivityScopes.includes(l)) ||
+            (g.grantee.clinicianId !== undefined && g.grantee.clinicianId !== req.requester.clinicianId);
+          if (widened) return yield* invalid("A grant answering a request cannot go beyond what was requested");
+          yield* setRequestStatus(device.organizationId, g.sourceRequestId, "granted", at);
+        }
+        yield* insertGrant(grant, at, {
+          signerKey: link.patientKey,
+          signerKeyId: link.patientKeyId,
+          linkGeneration: link.linkGeneration,
+        });
+        yield* appendAudit(device.organizationId, {
+          type: "grant-applied",
           at,
           actor,
           subject: device.subject,
-          details: { grantId: g.replaces, replacedBy: g.id },
+          details: {
+            grantId: g.id,
+            categories: g.categories,
+            includeSensitive: g.includeSensitive,
+            expiresAt: g.expiresAt,
+            replaces: g.replaces ?? null,
+          },
         });
-      }
-    }
-    if (g.sourceRequestId) {
-      const r = await getRequest(tx, device.organizationId, g.sourceRequestId, { lock: true });
-      if (!r || r.request.body.patientRef !== device.subject) throw notFound("Request");
-      if (r.status !== "pending") throw conflict(`Request is already ${r.status}`);
-      // An approval may narrow a request, never widen it (§5 "partially approve").
-      const req = r.request.body;
-      const widened =
-        Date.parse(g.expiresAt) - Date.parse(g.issuedAt) > req.requestedDurationDays * DAY_MS ||
-        (req.categories.length > 0 && g.categories.some((cat) => !req.categories.includes(cat))) ||
-        g.includeSensitive.some((l) => !req.sensitivityScopes.includes(l)) ||
-        (g.grantee.clinicianId !== undefined && g.grantee.clinicianId !== req.requester.clinicianId);
-      if (widened) throw invalid("A grant answering a request cannot go beyond what was requested");
-      await setRequestStatus(tx, device.organizationId, g.sourceRequestId, "granted", at);
-    }
-    await insertGrant(tx, grant, at);
-    await appendAudit(deps.crypto, tx, device.organizationId, {
-      type: "grant-applied",
-      at,
-      actor,
-      subject: device.subject,
-      details: {
-        grantId: g.id,
-        categories: g.categories,
-        includeSensitive: g.includeSensitive,
-        expiresAt: g.expiresAt,
-        replaces: g.replaces ?? null,
-      },
-    });
-    await reconcileHoldings(deps.crypto, tx, device.organizationId, device.subject, at, actor, {
-      grantId: g.id,
-      reason: g.replaces ? "grant-replaced" : "grant-applied",
-    });
-    await ack(tx, device, "grant", g.id, at);
-    return { appliedAt: at };
+        yield* reconcileHoldings(device.organizationId, device.subject, at, actor, {
+          grantId: g.id,
+          reason: g.replaces ? "grant-replaced" : "grant-applied",
+        });
+        yield* ack(device, "grant", g.id, at);
+        return { appliedAt: at };
+      }),
+    );
   });
-}
 
 /**
  * Applies a revocation. It counts once this transaction commits: only then is
  * the acknowledgement sent (ADR-0002 §3), together with the seal and delete
  * outcome (ADR-0003 §7).
  */
-export async function revokeGrant(
-  deps: NodeDeps,
+export const revokeGrant = (
   device: DevicePrincipal,
   revocation: Signed<Revocation>,
-): Promise<{ appliedAt: string } & Pick<HoldingChanges, "sealed" | "deleted">> {
-  checkPatientSigned(deps.crypto, device, revocation);
-  return orgTransaction(deps, device.organizationId, async (tx) => {
-    const at = nowIso(deps);
-    // An overdue grant is recorded as expired, not revoked; what that expiry sealed or deleted is
-    // still reported to the app.
-    const expiry = await expireDue(deps.crypto, tx, device.organizationId, device.subject, at);
-    const stored = await getGrant(tx, device.organizationId, revocation.body.grantId, { lock: true });
-    if (!stored || stored.grant.body.patientRef !== device.subject) throw notFound("Grant");
-    if (stored.status !== "active") {
-      return { appliedAt: stored.endedAt ?? at, sealed: expiry.sealed, deleted: expiry.deleted };
-    }
-    await endGrant(tx, device.organizationId, stored.grant.body.id, "revoked", at, revocation);
-    const actor = patientActor(device);
-    await appendAudit(deps.crypto, tx, device.organizationId, {
-      type: "grant-revoked",
-      at,
-      actor,
-      subject: device.subject,
-      details: { grantId: stored.grant.body.id },
-    });
-    const changes = await reconcileHoldings(deps.crypto, tx, device.organizationId, device.subject, at, actor, {
-      grantId: stored.grant.body.id,
-      reason: "grant-revoked",
-    });
-    await ack(tx, device, "revocation", stored.grant.body.id, at);
-    // Everything this request sealed or deleted, including overdue expiries it processed first.
-    return {
-      appliedAt: at,
-      sealed: [...expiry.sealed, ...changes.sealed],
-      deleted: [...expiry.deleted, ...changes.deleted],
-    };
+): Effect.Effect<
+  { appliedAt: string } & Pick<HoldingChanges, "sealed" | "deleted">,
+  Forbidden | Invalid | NotFound | Unauthorized | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    yield* checkPatientSigned(crypto, device, revocation);
+    return yield* orgTransaction(
+      device.organizationId,
+      Effect.gen(function* () {
+        yield* assertCurrentDeviceLink(device);
+        const at = yield* nowIso;
+        // An overdue grant is recorded as expired, not revoked; what that expiry sealed or deleted is
+        // still reported to the app.
+        const expiry = yield* expireDue(device.organizationId, device.subject, at);
+        const stored = yield* getGrant(device.organizationId, revocation.body.grantId, { lock: true });
+        if (!stored || stored.grant.body.patientRef !== device.subject) return yield* notFound("Grant");
+        if (stored.status !== "active") {
+          return { appliedAt: stored.endedAt ?? at, sealed: expiry.sealed, deleted: expiry.deleted };
+        }
+        yield* endGrant(device.organizationId, stored.grant.body.id, "revoked", at, revocation);
+        const actor = patientActor(device);
+        yield* appendAudit(device.organizationId, {
+          type: "grant-revoked",
+          at,
+          actor,
+          subject: device.subject,
+          details: { grantId: stored.grant.body.id },
+        });
+        const changes = yield* reconcileHoldings(device.organizationId, device.subject, at, actor, {
+          grantId: stored.grant.body.id,
+          reason: "grant-revoked",
+        });
+        yield* ack(device, "revocation", stored.grant.body.id, at);
+        // Everything this request sealed or deleted, including overdue expiries it processed first.
+        return {
+          appliedAt: at,
+          sealed: [...expiry.sealed, ...changes.sealed],
+          deleted: [...expiry.deleted, ...changes.deleted],
+        };
+      }),
+    );
   });
-}
 
 /** Ends one grant at expiry and seals or deletes what it covered. Runs under the organization lock. */
-async function expireGrant(
-  crypto: CryptoShape,
-  tx: Queryable,
+const expireGrant = (
   organizationId: OrganizationId,
   id: string,
   at: string,
-): Promise<HoldingChanges | null> {
-  const g = await getGrant(tx, organizationId, id, { lock: true });
-  if (g?.status !== "active" || Date.parse(g.grant.body.expiresAt) > Date.parse(at)) return null;
-  const subject = g.grant.body.patientRef;
-  const actor = { kind: "system" as const, id: "expiry" };
-  await endGrant(tx, organizationId, id, "expired", at);
-  await appendAudit(crypto, tx, organizationId, {
-    type: "grant-expired",
-    at,
-    actor,
-    subject,
-    details: { grantId: id },
+): Effect.Effect<HoldingChanges | null, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.gen(function* () {
+    const g = yield* getGrant(organizationId, id, { lock: true });
+    if (g?.status !== "active" || Date.parse(g.grant.body.expiresAt) > Date.parse(at)) return null;
+    const subject = g.grant.body.patientRef;
+    const actor = { kind: "system" as const, id: "expiry" };
+    yield* endGrant(organizationId, id, "expired", at);
+    yield* appendAudit(organizationId, {
+      type: "grant-expired",
+      at,
+      actor,
+      subject,
+      details: { grantId: id },
+    });
+    return yield* reconcileHoldings(organizationId, subject, at, actor, { grantId: id, reason: "grant-expired" });
   });
-  return reconcileHoldings(crypto, tx, organizationId, subject, at, actor, { grantId: id, reason: "grant-expired" });
-}
 
 /** Processes every overdue expiry for one patient, inside the caller's organization transaction. */
-export async function expireDue(
-  crypto: CryptoShape,
-  tx: Queryable,
+export const expireDue = (
   organizationId: OrganizationId,
   subject: Subject,
   at: string,
-): Promise<HoldingChanges> {
-  const all: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
-  for (const g of await listGrants(tx, organizationId, subject)) {
-    if (g.status === "active" && Date.parse(g.grant.body.expiresAt) <= Date.parse(at)) {
-      const changes = await expireGrant(crypto, tx, organizationId, g.grant.body.id, at);
-      if (changes) {
-        all.sealed.push(...changes.sealed);
-        all.deleted.push(...changes.deleted);
-        all.unsealed.push(...changes.unsealed);
+): Effect.Effect<HoldingChanges, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.gen(function* () {
+    const all: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
+    for (const g of yield* listGrants(organizationId, subject)) {
+      if (g.status === "active" && Date.parse(g.grant.body.expiresAt) <= Date.parse(at)) {
+        const changes = yield* expireGrant(organizationId, g.grant.body.id, at);
+        if (changes) {
+          all.sealed.push(...changes.sealed);
+          all.deleted.push(...changes.deleted);
+          all.unsealed.push(...changes.unsealed);
+        }
       }
     }
-  }
-  return all;
-}
+    return all;
+  });
 
 /**
  * Ends every grant whose expiry has passed and seals or deletes what it
  * covered, at expiry time rather than on the next read (ADR-0003 §7).
- * Each grant is processed in its own transaction; one failing grant never
- * holds back the others.
+ *
+ * Lists hosted organizations through the narrow SECURITY DEFINER lookup function,
+ * then inspects and expires each organization's due grants inside its own RLS-scoped
+ * read/transaction (ADR-0008 §8).
  */
-export async function sweepExpiredGrants(deps: NodeDeps): Promise<string[]> {
-  const due = await dueForExpiry(deps.db, nowIso(deps));
-  const expired: string[] = [];
-  for (const { organizationId, id } of due) {
-    try {
-      const done = await orgTransaction(deps, organizationId, (tx) =>
-        expireGrant(deps.crypto, tx, organizationId, id, nowIso(deps)),
+export const sweepExpiredGrants: Effect.Effect<string[], SqlError, SqlClient.SqlClient | Crypto> = Effect.gen(
+  function* () {
+    const orgs = (yield* listOrganizations).filter((o) => o.hosted);
+    const expired: string[] = [];
+    for (const org of orgs) {
+      const now = yield* nowIso;
+      const dueIds = yield* orgRead(org.id, dueForExpiryForOrg(org.id, now)).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError(`listing due grants at ${org.id} failed`, cause).pipe(Effect.as([] as string[])),
+        ),
       );
-      if (done) expired.push(id);
-    } catch (error) {
-      console.error(`expiry of grant ${id} at ${organizationId} failed`, error);
+      for (const id of dueIds) {
+        const done = yield* orgTransaction(
+          org.id,
+          Effect.flatMap(nowIso, (at) => expireGrant(org.id, id, at)),
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError(`expiry of grant ${id} at ${org.id} failed`, cause).pipe(Effect.as(null)),
+          ),
+        );
+        if (done) expired.push(id);
+      }
     }
-  }
-  return expired;
-}
+    return expired;
+  },
+);

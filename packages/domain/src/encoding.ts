@@ -104,6 +104,14 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+/** Constant-time byte-slice equality. */
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= (a[i] as number) ^ (b[i] as number);
+  return diff === 0;
+}
+
 /**
  * UTF-8 encoding of a well-formed string. A lone surrogate is an error, never
  * replaced with U+FFFD as `TextEncoder` does (ADR-0009 §4).

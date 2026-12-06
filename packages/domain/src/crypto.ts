@@ -2,8 +2,8 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
-import { canonicalBytes } from "./canonical";
-import { base64urlDecode, base64urlEncode, bytesToHex, concatBytes, utf8Encode } from "./encoding";
+import { canonicalBytes, parseJson } from "./canonical";
+import { base64urlDecode, base64urlEncode, bytesToHex, concatBytes, utf8Decode, utf8Encode } from "./encoding";
 import { type Digest, KeyId, type PublicKey, SignatureValue, type SigningSeed } from "./primitives";
 
 /** The one signature algorithm on the allow-list (ADR-0009 §1, §3). Anything else is rejected, never downgraded. */
@@ -309,6 +309,76 @@ export function isSignedBy<T extends Typed>(
     return false;
   }
   return signed.signatures.some((s) => s.keyId === keyId && crypto.verify(signed.body, s, publicKey));
+}
+
+/**
+ * Verifies exact stored `signedBytes` (`glanis/v2/<type>\n` ‖ JCS(body)) against `publicKey`
+ * without re-canonicalizing from JSON (ADR-0009 §8).
+ */
+export function verifySignedBytes(
+  crypto: CryptoShape,
+  signedBytes: Uint8Array,
+  signatures: readonly Signature[],
+  publicKey: PublicKey | undefined,
+): boolean {
+  if (!publicKey) return false;
+  let rawKey: Uint8Array;
+  let keyId: KeyId;
+  try {
+    rawKey = base64urlDecode(publicKey);
+    if (rawKey.length !== ML_DSA_87.publicKeyLength) return false;
+    keyId = crypto.keyIdOf(rawKey);
+  } catch {
+    return false;
+  }
+  return signatures.some((s) => {
+    if ((s.alg as string) !== SIGNATURE_ALGORITHM || s.keyId !== keyId) return false;
+    try {
+      return crypto.verifyMessage(rawKey, signedBytes, base64urlDecode(s.sig));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Verifies exact `signedBytes` against a candidate list of non-revoked public keys (e.g. active
+ * plus retired organization keys, ADR-0010 §1). Returns the matched `KeyId`, or `undefined`.
+ */
+export function verifySignedBytesWithKeys(
+  crypto: CryptoShape,
+  signedBytes: Uint8Array,
+  signatures: readonly Signature[],
+  publicKeys: readonly PublicKey[],
+): KeyId | undefined {
+  for (const pk of publicKeys) {
+    if (verifySignedBytes(crypto, signedBytes, signatures, pk)) {
+      return crypto.keyIdOf(pk);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Parses the body JSON out of exact stored `signedBytes` (`glanis/v2/<type>\n` ‖ JCS(body)).
+ * Fails if the domain prefix is missing or the JSON is not strict I-JSON.
+ */
+export function parseSignedBytesBody<T extends Typed>(signedBytes: Uint8Array, expectedType?: string): T {
+  const text = utf8Decode(signedBytes);
+  const newline = text.indexOf("\n");
+  if (newline === -1) fail("invalid-signed-bytes", "Missing signing domain prefix newline");
+  const prefix = text.slice(0, newline);
+  const expectedPrefix = `${SIGNING_DOMAIN}/`;
+  if (!prefix.startsWith(expectedPrefix)) fail("invalid-signed-bytes", `Unexpected signing domain prefix: ${prefix}`);
+  const type = prefix.slice(expectedPrefix.length);
+  if (expectedType !== undefined && type !== expectedType) {
+    fail("invalid-signed-bytes", `Expected signed object type ${expectedType}, got ${type}`);
+  }
+  const body = parseJson(text.slice(newline + 1)) as T;
+  if (!body || typeof body !== "object" || body.type !== type) {
+    fail("invalid-signed-bytes", "Signed body type does not match domain prefix");
+  }
+  return body;
 }
 
 /** True for a well-formed ML-DSA-87 public key encoding (2592 bytes, strict base64url). */

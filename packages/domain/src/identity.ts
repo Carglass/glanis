@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { type CryptoShape, isSignedBy, type Signed } from "./crypto";
-import { IsoDateTime, OrganizationId, PublicKey, Subject } from "./primitives";
+import { IsoDateTime, KeyId, OrganizationId, PublicKey, Subject } from "./primitives";
 
 /** Signed by the organization: "subject X at organization O is bound to key K_O" (ADR-0002 §6). */
 export const LinkStatement = Schema.Struct({
@@ -11,6 +11,33 @@ export const LinkStatement = Schema.Struct({
   issuedAt: IsoDateTime,
 });
 export type LinkStatement = typeof LinkStatement.Type;
+
+/**
+ * Dual-signed organization key rotation statement (ADR-0010 §1): signed by both the
+ * outgoing active key and the incoming successor key to prove possession and chain trust.
+ */
+export const OrgKeyRotation = Schema.Struct({
+  type: Schema.Literal("org-key-rotation"),
+  organizationId: OrganizationId,
+  newKeyId: KeyId,
+  newPublicKey: PublicKey,
+  validFrom: IsoDateTime,
+});
+export type OrgKeyRotation = typeof OrgKeyRotation.Type;
+
+export function verifyOrgKeyRotation(
+  crypto: CryptoShape,
+  rotation: Signed<OrgKeyRotation>,
+  oldPublicKey: PublicKey | undefined,
+): boolean {
+  if (!oldPublicKey) return false;
+  try {
+    if (crypto.keyIdOf(rotation.body.newPublicKey) !== rotation.body.newKeyId) return false;
+  } catch {
+    return false;
+  }
+  return isSignedBy(crypto, rotation, oldPublicKey) && isSignedBy(crypto, rotation, rotation.body.newPublicKey);
+}
 
 export const BindingParty = Schema.Struct({
   organizationId: OrganizationId,
