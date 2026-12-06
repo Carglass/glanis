@@ -201,6 +201,20 @@ describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => 
       crypto,
       argon2: fastArgon2,
     });
+
+    // Failed first-time envelope commit rolls an empty vault back to null (never leaves uncommitted recovery).
+    const emptyBackend = makeMemoryWalletBackend({ crypto });
+    await expect(
+      setupRecoveryCode(emptyBackend.vault, dmk, {
+        crypto,
+        argon2: fastArgon2,
+        stageEnvelope: async () => undefined,
+        commitEnvelope: async () => {
+          throw new Error("first-time envelope commit failed");
+        },
+      }),
+    ).rejects.toThrow("first-time envelope commit failed");
+    expect(await Effect.runPromise(emptyBackend.vault.recovery)).toBeNull();
   });
 });
 

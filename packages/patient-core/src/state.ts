@@ -48,6 +48,8 @@ export interface Connection {
   lastSyncedAt: string | null;
   discovery: { include: CategoryId[]; exclude: CategoryId[] };
   manifest: { categories: CategoryId[]; issuedAt: string; acknowledged: boolean } | null;
+  /** Monotonic set of organization key IDs observed as revoked (never un-revoked by stale responses). */
+  revokedOrgKeys?: KeyId[];
 }
 
 /** Feed position per organization (ADR-0002 §3). */

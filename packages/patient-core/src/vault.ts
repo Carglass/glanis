@@ -49,7 +49,7 @@ export interface VaultStore {
     remove?: readonly { organizationId: string; keyId: string }[],
   ): Promise<void>;
   getRecovery(): Promise<SealedRecovery | null>;
-  putRecovery(recovery: SealedRecovery): Promise<void>;
+  putRecovery(recovery: SealedRecovery | null): Promise<void>;
 }
 
 export function memoryVaultStore(): VaultStore & {
@@ -190,6 +190,10 @@ export function makeKeyVault(
     keys: io("vault read", () => store.listKeys()).pipe(Effect.map((all) => all.map(info))),
     setRecovery: (material) =>
       Effect.gen(function* () {
+        if (material === null) {
+          yield* io("vault write", () => store.putRecovery(null));
+          return;
+        }
         const nonce = crypto.randomBytes(AES_256_GCM.nonceLength);
         const sealed: SealedRecovery = {
           publicKey: material.publicKey.slice(),

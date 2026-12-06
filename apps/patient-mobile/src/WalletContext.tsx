@@ -6,6 +6,7 @@ import {
   DmkInvalidatedError,
   type ExportedBackupFile,
   type OpenedWalletSession,
+  type PendingRecovery,
 } from "./walletCustody";
 import { createWalletCustody } from "./walletStorage";
 
@@ -21,7 +22,8 @@ interface WalletContextValue {
   error: string | null;
   sync(): void;
   lock(): Promise<void>;
-  setupOrRotateRecovery(): Promise<{ readonly recoveryCode: string; readonly createdAt: string } | undefined>;
+  prepareRecovery(): Promise<PendingRecovery | undefined>;
+  confirmRecovery(pending: PendingRecovery): Promise<boolean>;
   exportBackup(): Promise<ExportedBackupFile | undefined>;
   restoreFromBackup(source: BackupByteSource, recoveryCode: string): Promise<boolean>;
   /** Runs a wallet action, then re-renders; errors are surfaced, not thrown. */
@@ -148,7 +150,13 @@ export function WalletProvider({
         await opened.lock().catch(() => undefined);
         return false;
       }
-      const hasRec = await opened.hasRecoveryCode();
+      let hasRec: boolean;
+      try {
+        hasRec = await opened.hasRecoveryCode();
+      } catch (e) {
+        await opened.lock().catch(() => undefined);
+        throw e;
+      }
       if (opEpoch !== epochRef.current || isBackgrounded()) {
         await opened.lock().catch(() => undefined);
         return false;
@@ -289,24 +297,45 @@ export function WalletProvider({
     fiberRef.current?.wake();
   }, [startSyncFor]);
 
-  const setupOrRotateRecovery = useCallback(async () => {
+  const prepareRecovery = useCallback(async () => {
     const current = sessionRef.current;
     if (!current) return undefined;
     setSyncing(true);
     try {
-      const res = await current.setupOrRotateRecovery();
-      setHasRecoveryCode(true);
+      const pending = await current.prepareRecovery();
       setError(null);
-      await refreshStatus().catch(() => undefined);
-      setRevision((r) => r + 1);
-      return res;
+      return pending;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return undefined;
     } finally {
       setSyncing(false);
     }
-  }, [refreshStatus]);
+  }, []);
+
+  const confirmRecovery = useCallback(
+    async (pending: PendingRecovery) => {
+      if (!sessionRef.current) {
+        pending.discard();
+        return false;
+      }
+      setSyncing(true);
+      try {
+        await pending.commit();
+        setHasRecoveryCode(true);
+        setError(null);
+        await refreshStatus().catch(() => undefined);
+        setRevision((r) => r + 1);
+        return true;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return false;
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [refreshStatus],
+  );
 
   const exportBackup = useCallback(async () => {
     const current = sessionRef.current;
@@ -380,7 +409,8 @@ export function WalletProvider({
         error,
         sync,
         lock,
-        setupOrRotateRecovery,
+        prepareRecovery,
+        confirmRecovery,
         exportBackup,
         restoreFromBackup,
         run,

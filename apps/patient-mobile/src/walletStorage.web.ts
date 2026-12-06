@@ -8,21 +8,22 @@ import {
   makeCryptoNoble,
 } from "@glanis/domain";
 import {
+  commitPreparedRecovery,
   exportBackupToBytes,
   makeMemoryWalletBackend,
   openDmkEnvelope,
   PatientWallet,
+  type PreparedRecovery,
+  prepareRecoveryCode,
   restoreBackup,
-  rotateRecoveryCode,
   type SealedRecovery,
   type SealedVaultKey,
   sealDmkEnvelope,
-  setupRecoveryCode,
   type VaultKeyStatus,
   type WalletTable,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
-import type { BackupByteSource, OpenedWalletSession, WalletCustody } from "./walletCustody";
+import type { BackupByteSource, OpenedWalletSession, PendingRecovery, WalletCustody } from "./walletCustody";
 
 const STORAGE_KEY = "glanis.wallet.dev.v2";
 const DMK_KEY = "glanis.wallet.dev.dmk.v2";
@@ -164,7 +165,13 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
   const { backend, repo, persist } = hydrateBackend(dmk);
   const wallet = await PatientWallet.open({ repo, vault: backend.vault, attachments: backend.attachments }, { crypto });
 
+  const pendingRecoveries = new Set<PreparedRecovery>();
+  let locked = false;
   const lock = async () => {
+    if (locked) return;
+    locked = true;
+    for (const p of pendingRecoveries) p.wipe();
+    pendingRecoveries.clear();
     dmk.fill(0);
     await wallet.close();
     backend.repo.close();
@@ -174,16 +181,34 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
     wallet,
     encrypted: false,
     hasRecoveryCode: async () => (await Effect.runPromise(backend.vault.recovery)) !== null,
-    setupOrRotateRecovery: async () => {
-      const existing = await Effect.runPromise(backend.vault.recovery);
-      const res = existing
-        ? await rotateRecoveryCode(wallet, dmk, { crypto, argon2 })
-        : await setupRecoveryCode(backend.vault, dmk, { crypto, argon2 });
-      persist();
-      try {
-        globalThis.localStorage?.setItem(ENVELOPE_KEY, base64urlEncode(res.envelope));
-      } catch {}
-      return { recoveryCode: res.recoveryCode, createdAt: res.createdAt };
+    prepareRecovery: async (): Promise<PendingRecovery> => {
+      if (locked) throw new Error("The wallet is locked");
+      const prepared = await prepareRecoveryCode(dmk, { crypto, argon2 });
+      pendingRecoveries.add(prepared);
+      let settled = false;
+      const discard = () => {
+        if (settled) return;
+        settled = true;
+        pendingRecoveries.delete(prepared);
+        prepared.wipe();
+      };
+      return {
+        recoveryCode: prepared.recoveryCode,
+        createdAt: prepared.createdAt,
+        discard,
+        commit: async () => {
+          if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
+          settled = true;
+          pendingRecoveries.delete(prepared);
+          const hadPrevious = (await Effect.runPromise(backend.vault.recovery)) !== null;
+          await commitPreparedRecovery(backend.vault, prepared);
+          if (hadPrevious) await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt });
+          persist();
+          try {
+            globalThis.localStorage?.setItem(ENVELOPE_KEY, base64urlEncode(prepared.envelope));
+          } catch {}
+        },
+      };
     },
     exportBackupFile: async () => {
       const { bytes, summary } = await exportBackupToBytes(wallet, { crypto });

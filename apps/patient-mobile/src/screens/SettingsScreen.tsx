@@ -4,7 +4,7 @@ import { Text, TextInput, View } from "react-native";
 import { type PickedBackupFile, pickBackupFile, shareExportedBackup } from "../backupFileIo";
 import { Badge, Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
-import type { ExportedBackupFile } from "../walletCustody";
+import type { ExportedBackupFile, PendingRecovery } from "../walletCustody";
 
 const DEFAULT_NODE = process.env.EXPO_PUBLIC_GLANIS_NODE_URL ?? "http://localhost:4000";
 
@@ -15,12 +15,13 @@ function connectionBadge(status: "active" | "relink-required" | "device-revoked"
 }
 
 export function SettingsScreen() {
-  const { wallet, hasRecoveryCode, syncing, setupOrRotateRecovery, exportBackup, restoreFromBackup, run } = useWallet();
+  const { wallet, hasRecoveryCode, syncing, prepareRecovery, confirmRecovery, exportBackup, restoreFromBackup, run } =
+    useWallet();
   const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE);
   const [code, setCode] = useState("");
 
-  // Recovery code shown once after rotation (never stored).
-  const [revealedCode, setRevealedCode] = useState<string | null>(null);
+  // Pending recovery code held in memory until the patient confirms saving it (never committed early).
+  const [pendingRotation, setPendingRotation] = useState<PendingRecovery | null>(null);
   const [freshBackup, setFreshBackup] = useState<ExportedBackupFile | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
@@ -95,52 +96,71 @@ export function SettingsScreen() {
             older recovery code.
           </Muted>
         )}
-        {revealedCode && (
+        {pendingRotation && (
           <View style={s.notice}>
             <Text style={[s.noticeText, { fontWeight: "700", marginBottom: 4 }]}>
               Write this new recovery code down now — it will not be shown again:
             </Text>
             <Text selectable style={[s.body, { fontFamily: "monospace", letterSpacing: 0.5 }]}>
-              {revealedCode}
+              {pendingRotation.recoveryCode}
             </Text>
-            <Muted>Older backups still open only with your previous recovery code.</Muted>
+            <Muted>
+              Confirming activates this code, updates your local device envelope, and creates a fresh encrypted backup.
+              Older backups still open only with your previous recovery code.
+            </Muted>
             <View style={{ marginTop: 8, gap: 8 }}>
-              {freshBackup && (
-                <Button
-                  kind="primary"
-                  label={`Share fresh backup (${freshBackup.fileName})`}
-                  onPress={() => void shareFile(freshBackup)}
-                />
-              )}
               <Button
-                label="I saved my recovery code"
+                kind="primary"
+                label={syncing ? "Activating & backing up…" : "I saved it — activate & make fresh backup"}
+                disabled={syncing}
+                onPress={() =>
+                  void confirmRecovery(pendingRotation).then(async (ok) => {
+                    if (!ok) return;
+                    setPendingRotation(null);
+                    // ADR-0010 §3: rotation activates R', updates envelope, and makes a fresh backup.
+                    const exported = await exportBackup();
+                    if (exported) {
+                      setFreshBackup(exported);
+                      setBackupNotice(
+                        `Recovery code rotated and fresh encrypted backup created (${exported.fileName}). Older backups still open only with the old code.`,
+                      );
+                    }
+                  })
+                }
+              />
+              <Button
+                label="Cancel"
+                disabled={syncing}
                 onPress={() => {
-                  setRevealedCode(null);
-                  setFreshBackup(null);
+                  pendingRotation.discard();
+                  setPendingRotation(null);
                 }}
               />
             </View>
           </View>
         )}
-        <Button
-          kind={hasRecoveryCode ? "secondary" : "primary"}
-          label={hasRecoveryCode ? "Rotate recovery code & make fresh backup" : "Set up recovery code"}
-          disabled={syncing}
-          onPress={() =>
-            void setupOrRotateRecovery().then(async (res) => {
-              if (!res) return;
-              setRevealedCode(res.recoveryCode);
-              // ADR-0010 §3: rotation generates R', re-creates the DMK envelope, and makes a fresh backup.
-              const exported = await exportBackup();
-              if (exported) {
-                setFreshBackup(exported);
-                setBackupNotice(
-                  `Recovery code rotated and fresh encrypted backup created (${exported.fileName}). Older backups still open only with the old code.`,
-                );
-              }
-            })
-          }
-        />
+        {freshBackup && (
+          <Button
+            kind="primary"
+            label={`Share fresh backup (${freshBackup.fileName})`}
+            onPress={() => void shareFile(freshBackup)}
+          />
+        )}
+        {!pendingRotation && (
+          <Button
+            kind={hasRecoveryCode ? "secondary" : "primary"}
+            label={hasRecoveryCode ? "Rotate recovery code & make fresh backup" : "Set up recovery code"}
+            disabled={syncing}
+            onPress={() =>
+              void prepareRecovery().then((p) => {
+                if (p) {
+                  setFreshBackup(null);
+                  setPendingRotation(p);
+                }
+              })
+            }
+          />
+        )}
       </Card>
 
       <Card>

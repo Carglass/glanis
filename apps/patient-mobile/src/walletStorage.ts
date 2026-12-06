@@ -10,20 +10,21 @@ import {
 } from "@glanis/domain";
 import {
   type BlobStore,
+  commitPreparedRecovery,
   exportBackup,
   makeAttachmentStore,
   makeKeyVault,
   openDmkEnvelope,
   openSqliteWalletDatabase,
   PatientWallet,
+  type PreparedRecovery,
+  prepareRecoveryCode,
   restoreBackup,
-  rotateRecoveryCode,
   type SqlDriver,
   type SqliteWalletDatabase,
   type StagedWalletArea,
   type StagedWalletTarget,
   sealDmkEnvelope,
-  setupRecoveryCode,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import { Directory, File, FileMode, Paths } from "expo-file-system";
@@ -33,15 +34,14 @@ import {
   type BackupByteSource,
   DmkInvalidatedError,
   type OpenedWalletSession,
+  type PendingRecovery,
   type WalletCustody,
 } from "./walletCustody";
 
-const ACTIVE_GEN_FILE = "active-generation.json";
-const ACTIVE_GEN_NEXT_FILE = "active-generation.json.next";
+const POINTER_SLOTS = ["pointer-a.json", "pointer-b.json"] as const;
 const DMK_KEY_PREFIX = "glanis.wallet.dmk.gen.";
 const DB_NAME = "wallet.db";
-const DMK_ENVELOPE_NAME = "dmk.envelope.glns";
-const DMK_ENVELOPE_NEXT_NAME = "dmk.envelope.glns.next";
+const ENVELOPE_RE = /^envelope-(\d+)\.glns$/;
 
 /**
  * Hardware-backed DMK options (ADR-0010 §2): never synced to iCloud/backups, deleted if the
@@ -59,7 +59,22 @@ const DMK_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
 
 const crypto = makeCryptoNoble();
 
-interface ActiveGenerationPointer {
+// Module-level serialization for generation lifecycle transitions and pruning protection:
+// prevents a concurrent unlock from pruning a staging generation directory in flight.
+let custodyQueue: Promise<void> = Promise.resolve();
+const inFlightGenerations = new Set<string>();
+
+function runSerialized<A>(fn: () => Promise<A>): Promise<A> {
+  const next = custodyQueue.then(fn, fn);
+  custodyQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+interface GenerationPointer {
+  readonly seq: number;
   readonly generationId: string;
 }
 
@@ -81,35 +96,65 @@ function generationAttachmentsDir(generationId: string): Directory {
   return new Directory(generationDir(generationId), "attachments");
 }
 
-function generationEnvelopeFile(generationId: string): File {
-  return new File(generationDir(generationId), DMK_ENVELOPE_NAME);
-}
-
 function dmkKeyFor(generationId: string): string {
   return `${DMK_KEY_PREFIX}${generationId}`;
 }
 
-async function writeFileAtomic(target: File, next: File, content: string | Uint8Array): Promise<void> {
-  await next.write(content);
-  await next.move(target, { overwrite: true });
-}
-
-async function readActiveGenerationId(): Promise<string | null> {
-  const ptr = new File(rootDir(), ACTIVE_GEN_FILE);
-  if (!ptr.exists) return null;
-  try {
-    const parsed = JSON.parse(await ptr.text()) as Partial<ActiveGenerationPointer>;
-    return typeof parsed.generationId === "string" && /^[0-9a-f]{16}$/.test(parsed.generationId)
-      ? parsed.generationId
-      : null;
-  } catch {
-    return null;
+/**
+ * Reads both A/B generation pointer slots and returns the highest valid `seq`.
+ * Because commits only ever write to the INACTIVE slot, Expo's delete-before-move `overwrite`
+ * can never destroy the active generation pointer on crash or failure.
+ */
+async function readActivePointer(): Promise<(GenerationPointer & { readonly slotIndex: 0 | 1 }) | null> {
+  let best: (GenerationPointer & { readonly slotIndex: 0 | 1 }) | null = null;
+  for (const [idx, name] of POINTER_SLOTS.entries()) {
+    const f = new File(rootDir(), name);
+    if (!f.exists) continue;
+    try {
+      const parsed = JSON.parse(await f.text()) as Partial<GenerationPointer>;
+      if (
+        typeof parsed.seq === "number" &&
+        Number.isInteger(parsed.seq) &&
+        parsed.seq >= 1 &&
+        typeof parsed.generationId === "string" &&
+        /^[0-9a-f]{16}$/.test(parsed.generationId) &&
+        (!best || parsed.seq > best.seq)
+      ) {
+        best = { seq: parsed.seq, generationId: parsed.generationId, slotIndex: idx as 0 | 1 };
+      }
+    } catch {
+      // Ignore torn/corrupt slot; the alternate slot stays intact.
+    }
   }
+  return best;
 }
 
-async function commitActiveGenerationId(generationId: string): Promise<void> {
-  const payload = JSON.stringify({ generationId } satisfies ActiveGenerationPointer);
-  await writeFileAtomic(new File(rootDir(), ACTIVE_GEN_FILE), new File(rootDir(), ACTIVE_GEN_NEXT_FILE), payload);
+async function commitActiveGeneration(generationId: string): Promise<void> {
+  const current = await readActivePointer();
+  const nextSeq = (current?.seq ?? 0) + 1;
+  const targetSlot = POINTER_SLOTS[current?.slotIndex === 0 ? 1 : 0];
+  const tmp = new File(rootDir(), `${targetSlot}.tmp`);
+  const target = new File(rootDir(), targetSlot);
+  const payload = JSON.stringify({ seq: nextSeq, generationId } satisfies GenerationPointer);
+  await tmp.write(payload);
+  await tmp.move(target, { overwrite: true });
+}
+
+/** Lists monotonic `envelope-<seq>.glns` files in `dir`, sorted ascending by sequence number. */
+function listEnvelopes(dir: Directory): { readonly seq: number; readonly file: File }[] {
+  if (!dir.exists) return [];
+  const found: { seq: number; file: File }[] = [];
+  for (const entry of dir.list()) {
+    if (!(entry instanceof File)) continue;
+    const m = ENVELOPE_RE.exec(entry.name);
+    if (m) found.push({ seq: Number(m[1]), file: entry });
+  }
+  return found.sort((a, b) => a.seq - b.seq);
+}
+
+function latestEnvelopeFile(generationId: string): File | null {
+  const list = listEnvelopes(generationDir(generationId));
+  return list.at(-1)?.file ?? null;
 }
 
 function removeDirectoryQuietly(dir: Directory): void {
@@ -121,13 +166,14 @@ function removeDirectoryQuietly(dir: Directory): void {
   }
 }
 
-/** Removes orphaned staging or superseded `gen-*` directories left behind by a crash. */
+/** Removes only generation directories confirmed neither active nor in-flight. */
 function pruneInactiveGenerations(activeGenerationId: string): void {
   const keep = `gen-${activeGenerationId}`;
   for (const entry of rootDir().list()) {
-    if (entry instanceof Directory && entry.name.startsWith("gen-") && entry.name !== keep) {
-      removeDirectoryQuietly(entry);
-    }
+    if (!(entry instanceof Directory) || !entry.name.startsWith("gen-") || entry.name === keep) continue;
+    const id = entry.name.slice(4);
+    if (inFlightGenerations.has(id)) continue;
+    removeDirectoryQuietly(entry);
   }
 }
 
@@ -152,7 +198,10 @@ function fileBlobStore(dir: Directory): BlobStore {
   return {
     write: async (name, bytes) => {
       dir.create({ idempotent: true, intermediates: true });
-      await writeFileAtomic(new File(dir, name), new File(dir, `${name}.tmp`), bytes);
+      const tmp = new File(dir, `${name}.tmp`);
+      const target = new File(dir, name);
+      await tmp.write(bytes);
+      await tmp.move(target, { overwrite: true });
     },
     read: async (name) => {
       const f = new File(dir, name);
@@ -196,15 +245,15 @@ async function deleteDmkQuietly(generationId: string): Promise<void> {
 }
 
 async function readOrCreateActiveGeneration(): Promise<{ generationId: string; dmk: Uint8Array }> {
-  const activeId = await readActiveGenerationId();
-  if (activeId) {
-    const existing = await SecureStore.getItemAsync(dmkKeyFor(activeId), DMK_STORE_OPTIONS);
+  const active = await readActivePointer();
+  if (active) {
+    const existing = await SecureStore.getItemAsync(dmkKeyFor(active.generationId), DMK_STORE_OPTIONS);
     if (existing !== null) {
       const bytes = base64urlDecode(existing);
       if (bytes.length !== DEVICE_MASTER_KEY_LENGTH) {
         throw new DmkInvalidatedError("Stored device master key is invalid. Use your recovery code to unlock.");
       }
-      return { generationId: activeId, dmk: bytes };
+      return { generationId: active.generationId, dmk: bytes };
     }
     // Active generation exists on disk, so null means biometrics/passcode changed: NEVER create a new DMK!
     throw new DmkInvalidatedError();
@@ -212,19 +261,29 @@ async function readOrCreateActiveGeneration(): Promise<{ generationId: string; d
 
   // Genuine first launch: create generation 1 with a fresh 256-bit DMK.
   const generationId = bytesToHex(crypto.randomBytes(8));
+  inFlightGenerations.add(generationId);
   const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
-  generationDir(generationId).create({ idempotent: true, intermediates: true });
-  await storeDmk(generationId, freshDmk);
-  await commitActiveGenerationId(generationId);
-  return { generationId, dmk: freshDmk };
+  try {
+    generationDir(generationId).create({ idempotent: true, intermediates: true });
+    await storeDmk(generationId, freshDmk);
+    await commitActiveGeneration(generationId);
+    return { generationId, dmk: freshDmk };
+  } catch (e) {
+    freshDmk.fill(0);
+    removeDirectoryQuietly(generationDir(generationId));
+    await deleteDmkQuietly(generationId);
+    throw e;
+  } finally {
+    inFlightGenerations.delete(generationId);
+  }
 }
 
 /**
  * Restores a backup stream into a brand-new, isolated wallet generation (`gen-<nextId>`) under a
  * fresh DMK and fresh per-attachment keys. Only after every chunk + EOF authenticate does it store
- * the new DMK under `glanis.wallet.dmk.gen.<nextId>` and atomically move `active-generation.json`.
- * The previous generation and its DMK remain completely untouched until that atomic pointer switch
- * succeeds (ADR-0010 §3).
+ * the new DMK under `glanis.wallet.dmk.gen.<nextId>` and write the alternate A/B pointer slot with
+ * `seq + 1`. The previous generation, its DMK, and its pointer slot remain completely untouched
+ * until that switch succeeds (ADR-0010 §3).
  */
 async function restoreIntoNewGeneration(
   source: BackupByteSource,
@@ -233,6 +292,7 @@ async function restoreIntoNewGeneration(
   previous?: { readonly generationId: string; readonly lock: () => Promise<void> },
 ): Promise<OpenedWalletSession> {
   const nextGenId = bytesToHex(crypto.randomBytes(8));
+  inFlightGenerations.add(nextGenId);
   const nextDir = generationDir(nextGenId);
   const nextAttDir = generationAttachmentsDir(nextGenId);
   const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
@@ -268,22 +328,20 @@ async function restoreIntoNewGeneration(
       return {
         services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
         promote: async () => {
-          // 1. Seal the new generation's local DMK envelope before closing staging.
+          // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) before closing staging.
           const rec = await Effect.runPromise(stageVault.recovery);
           if (rec) {
             const envBytes = sealDmkEnvelope(crypto, freshDmk, rec);
-            await writeFileAtomic(
-              generationEnvelopeFile(nextGenId),
-              new File(nextDir, DMK_ENVELOPE_NEXT_NAME),
-              envBytes,
-            );
+            const tmp = new File(nextDir, "envelope-1.glns.tmp");
+            await tmp.write(envBytes);
+            await tmp.move(new File(nextDir, "envelope-1.glns"), { overwrite: true });
           }
           await closeStage();
           // 2. Store new DMK under its own generation key (previous generation's DMK is untouched).
           await storeDmk(nextGenId, freshDmk);
           dmkStored = true;
-          // 3. Single atomic pointer switch to the complete new generation.
-          await commitActiveGenerationId(nextGenId);
+          // 3. Write inactive A/B pointer slot with `seq + 1` (previous slot untouched).
+          await commitActiveGeneration(nextGenId);
           // 4. Only now lock and clean up the superseded generation (best-effort).
           if (previous) {
             await previous.lock().catch(() => undefined);
@@ -304,6 +362,7 @@ async function restoreIntoNewGeneration(
     await restoreBackup(source, recoveryCode, target, { crypto, argon2 });
     return await openSessionWithDmk(nextGenId, freshDmk, argon2);
   } finally {
+    inFlightGenerations.delete(nextGenId);
     freshDmk.fill(0);
     stageKeys.sqlcipher.fill(0);
     stageKeys.keyVault.fill(0);
@@ -341,10 +400,13 @@ async function openSessionWithDmk(
   const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
   const wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
 
+  const pendingRecoveries = new Set<PreparedRecovery>();
   let locked = false;
   const lock = async () => {
     if (locked) return;
     locked = true;
+    for (const p of pendingRecoveries) p.wipe();
+    pendingRecoveries.clear();
     dmk.fill(0);
     vault.wipe();
     await wallet.close();
@@ -355,25 +417,60 @@ async function openSessionWithDmk(
     wallet,
     encrypted: true,
     hasRecoveryCode: async () => (await Effect.runPromise(vault.recovery)) !== null,
-    setupOrRotateRecovery: async () => {
-      const existing = await Effect.runPromise(vault.recovery);
-      const nextEnv = new File(genDir, DMK_ENVELOPE_NEXT_NAME);
-      const liveEnv = generationEnvelopeFile(generationId);
-      const hook = {
-        crypto,
-        argon2,
-        stageEnvelope: async (envelope: Uint8Array) => {
-          await nextEnv.write(envelope);
-        },
-        commitEnvelope: async () => {
-          await nextEnv.move(liveEnv, { overwrite: true });
-        },
-        discardEnvelope: async () => {
-          if (nextEnv.exists) nextEnv.delete();
+    prepareRecovery: async (): Promise<PendingRecovery> => {
+      if (locked) throw new Error("The wallet is locked");
+      const prepared = await prepareRecoveryCode(dmk, { crypto, argon2 });
+      pendingRecoveries.add(prepared);
+      let settled = false;
+      const discard = () => {
+        if (settled) return;
+        settled = true;
+        pendingRecoveries.delete(prepared);
+        prepared.wipe();
+      };
+      return {
+        recoveryCode: prepared.recoveryCode,
+        createdAt: prepared.createdAt,
+        discard,
+        commit: async () => {
+          if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
+          settled = true;
+          pendingRecoveries.delete(prepared);
+          const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
+          // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): never overwrites
+          // or deletes the previous envelope until both the new file AND vault update succeed.
+          const existingEnvelopes = listEnvelopes(genDir);
+          const nextSeq = (existingEnvelopes.at(-1)?.seq ?? 0) + 1;
+          const tmpEnv = new File(genDir, `envelope-${nextSeq}.glns.tmp`);
+          const nextEnv = new File(genDir, `envelope-${nextSeq}.glns`);
+          await commitPreparedRecovery(vault, prepared, {
+            stageEnvelope: async (envelope) => {
+              await tmpEnv.write(envelope);
+            },
+            commitEnvelope: async () => {
+              await tmpEnv.move(nextEnv, { overwrite: true });
+            },
+            discardEnvelope: async () => {
+              for (const f of [tmpEnv, nextEnv]) {
+                if (f.exists) {
+                  try {
+                    f.delete();
+                  } catch {}
+                }
+              }
+            },
+          });
+          if (hadPrevious) {
+            await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt });
+          }
+          // Only after vault + new envelope are durable, prune older envelope files.
+          for (const old of existingEnvelopes) {
+            try {
+              old.file.delete();
+            } catch {}
+          }
         },
       };
-      const res = existing ? await rotateRecoveryCode(wallet, dmk, hook) : await setupRecoveryCode(vault, dmk, hook);
-      return { recoveryCode: res.recoveryCode, createdAt: res.createdAt };
     },
     exportBackupFile: async () => {
       // Stream encrypted container chunks directly to a temp file (no full-file RAM buffer),
@@ -411,7 +508,7 @@ async function openSessionWithDmk(
       }
     },
     restoreFromBackup: (source, recoveryCode) =>
-      restoreIntoNewGeneration(source, recoveryCode, argon2, { generationId, lock }),
+      runSerialized(() => restoreIntoNewGeneration(source, recoveryCode, argon2, { generationId, lock })),
     lock,
   };
 }
@@ -426,48 +523,51 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
   return {
     encrypted: true,
     status: async () => {
-      const activeId = await readActiveGenerationId();
-      if (!activeId) return { hasWallet: false, hasDmkEnvelope: false };
+      const active = await readActivePointer();
+      if (!active) return { hasWallet: false, hasDmkEnvelope: false };
       return {
-        hasWallet: generationDbFile(activeId).exists,
-        hasDmkEnvelope: generationEnvelopeFile(activeId).exists,
+        hasWallet: generationDbFile(active.generationId).exists,
+        hasDmkEnvelope: latestEnvelopeFile(active.generationId) !== null,
       };
     },
-    unlock: async () => {
-      const { generationId, dmk } = await readOrCreateActiveGeneration();
-      try {
-        return await openSessionWithDmk(generationId, dmk, argon2);
-      } finally {
-        dmk.fill(0);
-      }
-    },
-    unlockWithRecoveryCode: async (recoveryCode) => {
-      const activeId = await readActiveGenerationId();
-      if (!activeId) {
-        throw new Error("No wallet exists on this device. Restore from an encrypted backup file instead.");
-      }
-      const env = generationEnvelopeFile(activeId);
-      if (!env.exists) {
-        throw new Error("No local recovery envelope was found on this device. Restore from a backup file instead.");
-      }
-      const bytes = await env.bytes();
-      const { dmk } = await openDmkEnvelope(bytes, recoveryCode, { crypto, argon2 });
-      try {
-        // Re-store the recovered DMK under the current biometric enrollment.
-        await storeDmk(activeId, dmk);
-        return await openSessionWithDmk(activeId, dmk, argon2);
-      } finally {
-        dmk.fill(0);
-      }
-    },
-    restoreWhileLocked: async (source, recoveryCode) => {
-      const activeId = await readActiveGenerationId();
-      return restoreIntoNewGeneration(
-        source,
-        recoveryCode,
-        argon2,
-        activeId ? { generationId: activeId, lock: async () => undefined } : undefined,
-      );
-    },
+    unlock: () =>
+      runSerialized(async () => {
+        const { generationId, dmk } = await readOrCreateActiveGeneration();
+        try {
+          return await openSessionWithDmk(generationId, dmk, argon2);
+        } finally {
+          dmk.fill(0);
+        }
+      }),
+    unlockWithRecoveryCode: (recoveryCode) =>
+      runSerialized(async () => {
+        const active = await readActivePointer();
+        if (!active) {
+          throw new Error("No wallet exists on this device. Restore from an encrypted backup file instead.");
+        }
+        const env = latestEnvelopeFile(active.generationId);
+        if (!env) {
+          throw new Error("No local recovery envelope was found on this device. Restore from a backup file instead.");
+        }
+        const bytes = await env.bytes();
+        const { dmk } = await openDmkEnvelope(bytes, recoveryCode, { crypto, argon2 });
+        try {
+          // Re-store the recovered DMK under the current biometric enrollment.
+          await storeDmk(active.generationId, dmk);
+          return await openSessionWithDmk(active.generationId, dmk, argon2);
+        } finally {
+          dmk.fill(0);
+        }
+      }),
+    restoreWhileLocked: (source, recoveryCode) =>
+      runSerialized(async () => {
+        const active = await readActivePointer();
+        return restoreIntoNewGeneration(
+          source,
+          recoveryCode,
+          argon2,
+          active ? { generationId: active.generationId, lock: async () => undefined } : undefined,
+        );
+      }),
   };
 }

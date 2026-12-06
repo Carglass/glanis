@@ -262,18 +262,31 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
       },
     });
     await wallet.sync();
-    const old = conn(wallet, "org-northside");
-    await wallet.relink(t.url, await relinkCode(b.subject));
-    const now = conn(wallet, "org-northside");
+    // Queue an offline decline before re-linking: the node never saw it, so it still reports the request pending.
+    const origFetch = t.fetch;
+    const offlineWallet = await PatientWallet.open(wallet.internals.services, {
+      now: () => t.clock.now(),
+      fetch: async () => {
+        throw new Error("offline");
+      },
+    });
+    await offlineWallet.decline(r.id);
+    // Reopen online and re-link: reconciliation MUST preserve the queued decline so adoptNewKey re-signs it.
+    const onlineWallet = await PatientWallet.open(wallet.internals.services, {
+      now: () => t.clock.now(),
+      fetch: origFetch,
+    });
+    const old = conn(onlineWallet, "org-northside");
+    await onlineWallet.relink(t.url, await relinkCode(b.subject));
+    const now = conn(onlineWallet, "org-northside");
     expect(now.keyId).not.toBe(old.keyId);
     expect(now.status).toBe("active");
     // Keys in the vault: the new one active, the old one retired.
-    const keys = await Effect.runPromise(wallet.internals.services.vault.keys);
+    const keys = await Effect.runPromise(onlineWallet.internals.services.vault.keys);
     const northsideKeys = keys.filter((k) => k.organizationId === "org-northside");
     expect(northsideKeys.find((k) => k.keyId === now.keyId)?.status).toBe("active");
     expect(northsideKeys.find((k) => k.keyId === old.keyId)?.status).toBe("retired");
-    // The decline is signed and accepted under the new key.
-    await wallet.decline(r.id);
+    // The queued decline was preserved, re-signed under K'_O, and accepted by the node on sync.
     const chart = await northside().clinician.chart({ params: { subject: b.subject } });
     expect(chart.requests.find((x) => x.id === r.id)?.status).toBe("declined");
     // The re-published manifest is signed with K'_O.

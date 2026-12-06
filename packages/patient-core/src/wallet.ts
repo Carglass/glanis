@@ -482,13 +482,20 @@ export class PatientWallet {
       if (!this.signedByOrg(conn.organizationId, r)) continue;
       const local = this.state.requests[r.body.id];
       const mappedState = rr.status === "granted" ? "approved" : rr.status;
+      // Preserve an unacknowledged local decline while the node still reports the request pending
+      // so `adoptNewKey` re-signs and submits it under K'_O.
+      const keepQueuedDecline = mappedState === "pending" && Boolean(local?.decline && !local.declineAppliedAt);
       this.state.requests[r.body.id] = {
         request: r,
-        state: mappedState,
-        decidedAt: rr.decidedAt ?? local?.decidedAt ?? null,
+        state: keepQueuedDecline ? "declined" : mappedState,
+        decidedAt: keepQueuedDecline ? (local?.decidedAt ?? null) : (rr.decidedAt ?? local?.decidedAt ?? null),
         grantId: grantByRequest.get(r.body.id) ?? local?.grantId ?? null,
-        decline: mappedState === "declined" ? (local?.decline ?? null) : null,
-        declineAppliedAt: mappedState === "declined" ? (rr.decidedAt ?? local?.declineAppliedAt ?? null) : null,
+        decline: keepQueuedDecline || mappedState === "declined" ? (local?.decline ?? null) : null,
+        declineAppliedAt: keepQueuedDecline
+          ? null
+          : mappedState === "declined"
+            ? (rr.decidedAt ?? local?.declineAppliedAt ?? null)
+            : null,
       };
       this.touch("requests", r.body.id);
     }
@@ -595,14 +602,26 @@ export class PatientWallet {
       params: { organizationId: conn.organizationId },
     });
     this.orgKeysCheckedAt.set(conn.organizationId, Date.now());
-    // Revocations are monotonic: once observed as revoked, a stale directory response can never restore trust.
-    const priorRevoked = (this.state.orgKeys[conn.organizationId] ?? [])
-      .filter((k) => k.status === "revoked")
-      .map((k) => k.keyId);
-    const revoked = new Set<string>([
-      ...priorRevoked,
-      ...directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
-    ]);
+    // Revocations are monotonic and persisted independently of the current chain on `conn.revokedOrgKeys`,
+    // so neither an omitted rotation nor a stale/replayed directory response can restore trust in a revoked key.
+    const priorRevoked = [
+      ...(conn.revokedOrgKeys ?? []),
+      ...(this.state.orgKeys[conn.organizationId] ?? []).filter((k) => k.status === "revoked").map((k) => k.keyId),
+    ];
+    const newlyRevoked = directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId);
+    const revoked = new Set<string>([...priorRevoked, ...newlyRevoked]);
+    const persisted = new Set<string>(conn.revokedOrgKeys ?? []);
+    let added = false;
+    for (const id of revoked) {
+      if (!persisted.has(id)) {
+        persisted.add(id);
+        added = true;
+      }
+    }
+    if (added) {
+      conn.revokedOrgKeys = [...persisted] as Connection["revokedOrgKeys"];
+      this.touch("connections", conn.organizationId);
+    }
     const chain = followOrgKeyChain(
       this.crypto,
       conn.organizationId,

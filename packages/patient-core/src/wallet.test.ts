@@ -301,7 +301,7 @@ describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0
       ]),
     );
 
-    let serveStaleDirectory = false;
+    let dirMode: "revoked" | "omitted" | "stale-active" = "revoked";
     const cpByK2 = sign(
       crypto,
       {
@@ -313,48 +313,78 @@ describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0
       },
       k2.seed,
     );
+    const cpByK1 = sign(
+      crypto,
+      {
+        type: "audit-checkpoint",
+        organizationId: orgId,
+        seq: 1,
+        head: Digest.make("A".repeat(64)),
+        at: "2026-12-06T10:05:00.000Z",
+      },
+      k1.seed,
+    );
     const mockFetch: typeof fetch = async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("/keys")) {
+        const keys =
+          dirMode === "omitted"
+            ? [
+                {
+                  keyId: crypto.keyIdOf(k1.publicKey),
+                  publicKey: k1.publicKey,
+                  status: "active",
+                  validFrom: "2026-12-06T00:00:00.000Z",
+                  retiredAt: null,
+                  revokedAt: null,
+                },
+              ]
+            : [
+                {
+                  keyId: crypto.keyIdOf(k1.publicKey),
+                  publicKey: k1.publicKey,
+                  status: "retired",
+                  validFrom: "2026-12-06T00:00:00.000Z",
+                  retiredAt: "2026-12-06T10:00:00.000Z",
+                  revokedAt: null,
+                },
+                {
+                  keyId: k2Id,
+                  publicKey: k2.publicKey,
+                  status: dirMode === "stale-active" ? "active" : "revoked",
+                  validFrom: "2026-12-06T10:00:00.000Z",
+                  retiredAt: null,
+                  revokedAt: dirMode === "stale-active" ? null : "2026-12-06T10:01:00.000Z",
+                },
+              ];
         return new Response(
           JSON.stringify({
             organizationId: orgId,
-            keys: [
-              {
-                keyId: crypto.keyIdOf(k1.publicKey),
-                publicKey: k1.publicKey,
-                status: "retired",
-                validFrom: "2026-12-06T00:00:00.000Z",
-                retiredAt: "2026-12-06T10:00:00.000Z",
-                revokedAt: null,
-              },
-              {
-                keyId: k2Id,
-                publicKey: k2.publicKey,
-                status: serveStaleDirectory ? "active" : "revoked",
-                validFrom: "2026-12-06T10:00:00.000Z",
-                retiredAt: null,
-                revokedAt: serveStaleDirectory ? null : "2026-12-06T10:01:00.000Z",
-              },
-            ],
-            rotations: [rot12],
+            keys,
+            rotations: dirMode === "omitted" ? [] : [rot12],
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
-      return new Response(JSON.stringify({ entries: [], checkpoint: cpByK2 }), {
+      return new Response(JSON.stringify({ entries: [], checkpoint: dirMode === "omitted" ? cpByK1 : cpByK2 }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     };
 
     const wallet = await PatientWallet.open(backend, { crypto, fetch: mockFetch });
-    // First sync sees k2 as revoked -> rejects checkpoint signed by k2 and persists revocation.
+    // 1. Directory revokes k2 -> wallet persists k2 in conn.revokedOrgKeys and rejects cpByK2.
     await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
     expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
+    expect(wallet.connections()[0]?.revokedOrgKeys).toContain(k2Id);
 
-    // Replayed/stale directory claims k2 is active again -> wallet keeps k2 revoked and still rejects it.
-    serveStaleDirectory = true;
+    // 2. An intermediate response omits rot12 entirely -> chain shrinks to [k1], but revokedOrgKeys stays intact.
+    dirMode = "omitted";
+    await wallet.sync();
+    expect(wallet.connections()[0]?.revokedOrgKeys).toContain(k2Id);
+
+    // 3. A later response re-introduces rot12 claiming k2 is active -> wallet still rejects k2!
+    dirMode = "stale-active";
     await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
     expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
   });

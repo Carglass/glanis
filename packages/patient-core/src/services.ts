@@ -83,7 +83,7 @@ export interface KeyVaultShape {
   readonly activate: (organizationId: OrganizationId, keyId: KeyId) => Effect.Effect<void, KeyVaultError>;
   readonly sign: (organizationId: OrganizationId, keyId: KeyId, body: Typed) => Effect.Effect<Signature, KeyVaultError>;
   readonly keys: Effect.Effect<VaultKeyInfo[], KeyVaultError>;
-  readonly setRecovery: (material: RecoveryMaterial) => Effect.Effect<void, KeyVaultError>;
+  readonly setRecovery: (material: RecoveryMaterial | null) => Effect.Effect<void, KeyVaultError>;
   readonly recovery: Effect.Effect<RecoveryMaterial | null, KeyVaultError>;
   /** For the backup writer only: the seeds leave the vault inside an encrypted backup. */
   readonly exportSeeds: Effect.Effect<ExportedSeed[], KeyVaultError>;

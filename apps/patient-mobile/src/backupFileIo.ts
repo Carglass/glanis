@@ -1,4 +1,4 @@
-import { File, FileMode } from "expo-file-system";
+import { File, FileMode, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import type { BackupByteSource, ExportedBackupFile } from "./walletCustody";
 
@@ -26,7 +26,17 @@ export async function shareExportedBackup(exported: ExportedBackupFile): Promise
 }
 
 async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
-  const handle = file.open(FileMode.ReadOnly);
+  // Android SAF `content://` providers can return non-seekable pipes where FileChannel.position()
+  // fails with ESPIPE. Copy `content://` inputs to a private cache file via native sequential I/O
+  // (bounded buffer, never loaded into JS RAM), stream 256 KiB slices, then delete the temp copy.
+  let target = file;
+  let tempCopy: File | null = null;
+  if (file.uri.startsWith("content://")) {
+    tempCopy = new File(Paths.cache, `glanis-restore-${Date.now()}-${Math.random().toString(16).slice(2)}.glnsbk`);
+    await file.copy(tempCopy, { overwrite: true });
+    target = tempCopy;
+  }
+  const handle = target.open(FileMode.ReadOnly);
   try {
     for (;;) {
       const chunk = await handle.readBytes(READ_CHUNK_BYTES);
@@ -34,7 +44,14 @@ async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
       yield chunk;
     }
   } finally {
-    handle.close();
+    try {
+      handle.close();
+    } catch {}
+    if (tempCopy?.exists) {
+      try {
+        tempCopy.delete();
+      } catch {}
+    }
   }
 }
 

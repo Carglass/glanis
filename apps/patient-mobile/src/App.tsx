@@ -10,6 +10,7 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { SharingScreen } from "./screens/SharingScreen";
 import { Button, Card, colors, Muted, s } from "./ui";
 import { type LockGateState, useWallet, WalletProvider } from "./WalletContext";
+import type { PendingRecovery } from "./walletCustody";
 
 const TABS = [
   { id: "records", label: "Records" },
@@ -159,10 +160,12 @@ function LockGate({ gate }: { gate: LockGateState }) {
 }
 
 function Shell() {
-  const { wallet, encrypted, hasRecoveryCode, syncing, error, sync, lock, setupOrRotateRecovery } = useWallet();
+  const { wallet, encrypted, hasRecoveryCode, syncing, error, sync, lock, prepareRecovery, confirmRecovery } =
+    useWallet();
   const [tab, setTab] = useState<TabId>(() => (wallet.connections().length ? "records" : "settings"));
-  // ADR-0010 §3: issue a 256-bit recovery code during wallet setup and show it once.
-  const [setupCode, setSetupCode] = useState<string | null>(null);
+  // ADR-0010 §3: issue a 256-bit recovery code during wallet setup and commit ONLY after the
+  // patient confirms saving it (so background auto-lock before confirmation never loses the code).
+  const [pendingSetup, setPendingSetup] = useState<PendingRecovery | null>(null);
   const pending = wallet.pendingRequests().length;
   return (
     <SafeAreaView style={st.root}>
@@ -191,24 +194,33 @@ function Shell() {
           <Text style={st.errorText}>{error}</Text>
         </View>
       )}
-      {!hasRecoveryCode || setupCode ? (
+      {!hasRecoveryCode ? (
         <ScrollView contentContainerStyle={st.lockContent}>
           <Card>
             <Text style={s.title}>Set up your recovery code</Text>
             <Muted>
               Your 256-bit recovery code protects encrypted backups and unlocks your wallet if your device biometrics
-              change. Glanis never stores this code — write it down or save it in a password manager.
+              change. Glanis never stores this code — write it down or save it in a password manager before continuing.
             </Muted>
-            {setupCode ? (
+            {pendingSetup ? (
               <View style={s.notice}>
                 <Text style={[s.noticeText, { fontWeight: "700", marginBottom: 4 }]}>
                   Save this recovery code now — it is shown only once:
                 </Text>
                 <Text selectable style={[s.body, { fontFamily: "monospace", letterSpacing: 0.5 }]}>
-                  {setupCode}
+                  {pendingSetup.recoveryCode}
                 </Text>
                 <View style={{ marginTop: 10 }}>
-                  <Button kind="primary" label="I saved my recovery code" onPress={() => setSetupCode(null)} />
+                  <Button
+                    kind="primary"
+                    label={syncing ? "Saving…" : "I saved my recovery code"}
+                    disabled={syncing}
+                    onPress={() =>
+                      void confirmRecovery(pendingSetup).then((ok) => {
+                        if (ok) setPendingSetup(null);
+                      })
+                    }
+                  />
                 </View>
               </View>
             ) : (
@@ -217,8 +229,8 @@ function Shell() {
                 label={syncing ? "Generating recovery code…" : "Generate recovery code"}
                 disabled={syncing}
                 onPress={() =>
-                  void setupOrRotateRecovery().then((res) => {
-                    if (res) setSetupCode(res.recoveryCode);
+                  void prepareRecovery().then((p) => {
+                    if (p) setPendingSetup(p);
                   })
                 }
               />

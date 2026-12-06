@@ -98,16 +98,15 @@ function LinkStatus({
         ) : (
           <span className="badge ok">Patient app linked</span>
         )}
-        {relink.data ? (
+        {relink.data && (
           <>
             <span className="muted">Re-link code — valid until {formatDateTime(relink.data.expiresAt)}</span>
             <code className="code">{relink.data.code}</code>
           </>
-        ) : (
-          <button type="button" className="small" onClick={() => relink.mutate()} disabled={relink.isPending}>
-            {relink.isPending ? "Issuing…" : "Issue re-link code"}
-          </button>
         )}
+        <button type="button" className="small" onClick={() => relink.mutate()} disabled={relink.isPending}>
+          {relink.isPending ? "Issuing…" : relink.data ? "Issue new re-link code" : "Issue re-link code"}
+        </button>
         {!deviceRevokedAt && (
           <button type="button" className="small danger" onClick={() => revoke.mutate()} disabled={revoke.isPending}>
             {revoke.isPending ? "Revoking…" : "Revoke lost device"}

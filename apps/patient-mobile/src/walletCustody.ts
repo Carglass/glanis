@@ -22,12 +22,26 @@ export interface ExportedBackupFile {
   readonly bytes?: Uint8Array;
 }
 
+/**
+ * A newly generated recovery code held only in memory until the patient confirms they saved it.
+ * Backgrounding or locking before `commit()` wipes it and leaves previous recovery state intact.
+ */
+export interface PendingRecovery {
+  readonly recoveryCode: string;
+  readonly createdAt: string;
+  readonly commit: () => Promise<void>;
+  readonly discard: () => void;
+}
+
 export interface OpenedWalletSession {
   readonly wallet: PatientWallet;
   readonly encrypted: boolean;
   readonly hasRecoveryCode: () => Promise<boolean>;
-  /** Generates (first time) or rotates (`R -> R'`) the recovery code and updates the local DMK envelope atomically. */
-  readonly setupOrRotateRecovery: () => Promise<{ readonly recoveryCode: string; readonly createdAt: string }>;
+  /**
+   * Generates a fresh 256-bit recovery code `R` and seals its DMK envelope in memory without
+   * mutating vault or disk until `pending.commit()` is called after the patient confirms saving it.
+   */
+  readonly prepareRecovery: () => Promise<PendingRecovery>;
   /**
    * Streams a complete encrypted `glanis-backup/v1` file to private app storage BEFORE any
    * share sheet or Android document picker is opened (ADR-0010 §2: Android background auto-lock).
@@ -41,7 +55,7 @@ export interface OpenedWalletSession {
   readonly restoreFromBackup: (source: BackupByteSource, recoveryCode: string) => Promise<OpenedWalletSession>;
   /**
    * Locks immediately (ADR-0010 §2): closes the wallet and SQLCipher connection and zeroes/drops
-   * the DMK and derived keys from memory with no grace timer.
+   * the DMK, derived keys, and any unconfirmed recovery material from memory with no grace timer.
    */
   readonly lock: () => Promise<void>;
 }

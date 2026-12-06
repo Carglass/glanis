@@ -468,6 +468,10 @@ export async function openSqliteWalletDatabase(
       }),
     putRecovery: (recovery) =>
       withTransaction(async () => {
+        if (recovery === null) {
+          await driver.run("DELETE FROM vault_recovery WHERE id = 1");
+          return;
+        }
         await driver.run(
           `INSERT INTO vault_recovery (id, public_key, salt, nonce, sealed_psk, created_at)
            VALUES (1, ?, ?, ?, ?, ?)

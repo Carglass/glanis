@@ -129,16 +129,26 @@ export interface SetupRecoveryOptions {
   readonly discardEnvelope?: () => Promise<void>;
 }
 
+export interface PreparedRecovery {
+  /** Shown once to the patient as 13 groups of 4 base32 chars; never stored by the app. */
+  readonly recoveryCode: string;
+  readonly createdAt: string;
+  readonly material: RecoveryMaterial;
+  /** Fresh `glanis-dmk-envelope/v1` wrapping the current device master key. */
+  readonly envelope: Uint8Array;
+  /** Zeroes in-memory key material if the patient cancels or locks before confirming. */
+  readonly wipe: () => void;
+}
+
 /**
- * Generates a fresh 256-bit recovery secret `R`, derives `(rpk, rsk, psk)` via Argon2id + HKDF-SHA-384,
- * seals a local DMK envelope, stages it (when provided), updates `KeyVault` (never storing `R` or `rsk`),
- * and commits the envelope — rolling back vault recovery if the commit fails.
+ * Generates a fresh 256-bit recovery secret `R`, derives `(rpk, salt, psk)`, and seals a local
+ * DMK envelope in memory WITHOUT mutating vault or disk yet. Call `commitPreparedRecovery` once
+ * the patient confirms they have saved the code (ADR-0010 §3).
  */
-export async function setupRecoveryCode(
-  vault: KeyVaultShape,
+export async function prepareRecoveryCode(
   dmk: Uint8Array,
-  options: SetupRecoveryOptions = {},
-): Promise<SetupRecoveryResult> {
+  options: { readonly crypto?: CryptoShape; readonly argon2?: Argon2idShape; readonly now?: () => Date } = {},
+): Promise<PreparedRecovery> {
   if (dmk.length !== DEVICE_MASTER_KEY_LENGTH) {
     throw new BackupError({ reason: "locked", message: "The device master key is 32 bytes" });
   }
@@ -149,36 +159,70 @@ export async function setupRecoveryCode(
   const salt = crypto.randomBytes(RECOVERY_SALT_LENGTH);
   const recoveryCode = formatRecoveryCode(secret);
   let kemSeed: Uint8Array | undefined;
-  let psk: Uint8Array | undefined;
-  let previous: RecoveryMaterial | null = null;
   try {
     const derived = await deriveRecoveryKeys(crypto, argon2, secret, salt);
     kemSeed = derived.kemSeed;
-    psk = derived.psk;
-    const material: RecoveryMaterial = { publicKey: derived.publicKey, salt, psk, createdAt };
+    const material: RecoveryMaterial = { publicKey: derived.publicKey, salt, psk: derived.psk, createdAt };
     const envelope = sealDmkEnvelope(crypto, dmk, material, createdAt);
+    return {
+      recoveryCode,
+      createdAt,
+      material,
+      envelope,
+      wipe: () => {
+        material.psk.fill(0);
+      },
+    };
+  } finally {
+    secret.fill(0);
+    kemSeed?.fill(0);
+  }
+}
+
+/**
+ * Atomically installs a prepared recovery material + local DMK envelope into `vault` and disk,
+ * rolling `vault` back (including to empty `null` on first-time setup) if envelope commit fails.
+ */
+export async function commitPreparedRecovery(
+  vault: KeyVaultShape,
+  prepared: PreparedRecovery,
+  options: Pick<SetupRecoveryOptions, "stageEnvelope" | "commitEnvelope" | "discardEnvelope"> = {},
+): Promise<SetupRecoveryResult> {
+  let previous: RecoveryMaterial | null = null;
+  try {
     previous = await run(vault.recovery);
-    if (options.stageEnvelope) await options.stageEnvelope(envelope);
-    await run(vault.setRecovery(material));
+    if (options.stageEnvelope) await options.stageEnvelope(prepared.envelope);
+    await run(vault.setRecovery(prepared.material));
     if (options.commitEnvelope) {
       try {
         await options.commitEnvelope();
       } catch (e) {
-        if (previous) await run(vault.setRecovery(previous)).catch(() => undefined);
+        await run(vault.setRecovery(previous)).catch(() => undefined);
         await options.discardEnvelope?.().catch(() => undefined);
         throw e;
       }
     }
-    return { recoveryCode, envelope, createdAt };
+    return { recoveryCode: prepared.recoveryCode, envelope: prepared.envelope, createdAt: prepared.createdAt };
   } catch (e) {
     await options.discardEnvelope?.().catch(() => undefined);
     throw e;
   } finally {
-    secret.fill(0);
-    kemSeed?.fill(0);
-    psk?.fill(0);
+    prepared.wipe();
     previous?.psk.fill(0);
   }
+}
+
+/**
+ * Generates and commits a fresh 256-bit recovery secret `R`, rolling back vault recovery
+ * (including to empty on first setup) if the envelope commit fails.
+ */
+export async function setupRecoveryCode(
+  vault: KeyVaultShape,
+  dmk: Uint8Array,
+  options: SetupRecoveryOptions = {},
+): Promise<SetupRecoveryResult> {
+  const prepared = await prepareRecoveryCode(dmk, options);
+  return commitPreparedRecovery(vault, prepared, options);
 }
 
 /**
