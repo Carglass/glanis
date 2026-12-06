@@ -5,6 +5,7 @@ import {
   type FeedEntry,
   type LinkResult,
   type OrganizationKeys,
+  type RelinkResult,
   type RelinkTicket,
 } from "@glanis/api-contract";
 import {
@@ -440,6 +441,9 @@ export class PatientWallet {
       this.state.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
       this.touch("cursors", org.id);
     }
+    // Reconcile the organization's authoritative consent state BEFORE adopting K'_O, so grants
+    // accepted before a device loss or after a stale backup are visible, revocable, and never undone.
+    this.reconcileRelinkConsent(conn, res);
     await this.adoptNewKey(conn);
     await this.flush();
     try {
@@ -448,6 +452,46 @@ export class PatientWallet {
       // Re-linked: whatever failed is retried on the next sync.
     }
     return conn;
+  }
+
+  /**
+   * Reconciles grants and access requests returned atomically by `POST /relinks` so a new device
+   * without a backup (or with a stale backup) sees every accepted grant and can revoke or replace
+   * it under `K'_O` (ADR-0010 §4).
+   */
+  private reconcileRelinkConsent(conn: Connection, res: RelinkResult): void {
+    const grantByRequest = new Map<string, string>();
+    for (const rg of res.grants) {
+      const g = rg.grant;
+      if (g.body.grantee.organizationId !== conn.organizationId || g.body.patientRef !== conn.subject) continue;
+      if (g.body.sourceRequestId) grantByRequest.set(g.body.sourceRequestId, g.body.id);
+      const local = this.state.grants[g.body.id];
+      this.state.grants[g.body.id] = {
+        grant: g,
+        appliedAt: rg.appliedAt,
+        revocation: rg.revocation ?? local?.revocation ?? null,
+        revocationAppliedAt: rg.revocationAppliedAt ?? local?.revocationAppliedAt ?? null,
+        replacedBy: rg.replacedBy ?? local?.replacedBy ?? null,
+        delivered: local?.delivered ?? [],
+      };
+      this.touchGrant(g.body.id);
+    }
+    for (const rr of res.requests) {
+      const r = rr.request;
+      if (r.body.organizationId !== conn.organizationId || r.body.patientRef !== conn.subject) continue;
+      if (!this.signedByOrg(conn.organizationId, r)) continue;
+      const local = this.state.requests[r.body.id];
+      const mappedState = rr.status === "granted" ? "approved" : rr.status;
+      this.state.requests[r.body.id] = {
+        request: r,
+        state: mappedState,
+        decidedAt: rr.decidedAt ?? local?.decidedAt ?? null,
+        grantId: grantByRequest.get(r.body.id) ?? local?.grantId ?? null,
+        decline: mappedState === "declined" ? (local?.decline ?? null) : null,
+        declineAppliedAt: mappedState === "declined" ? (rr.decidedAt ?? local?.declineAppliedAt ?? null) : null,
+      };
+      this.touch("requests", r.body.id);
+    }
   }
 
   /**
@@ -551,7 +595,14 @@ export class PatientWallet {
       params: { organizationId: conn.organizationId },
     });
     this.orgKeysCheckedAt.set(conn.organizationId, Date.now());
-    const revoked = new Set<string>(directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId));
+    // Revocations are monotonic: once observed as revoked, a stale directory response can never restore trust.
+    const priorRevoked = (this.state.orgKeys[conn.organizationId] ?? [])
+      .filter((k) => k.status === "revoked")
+      .map((k) => k.keyId);
+    const revoked = new Set<string>([
+      ...priorRevoked,
+      ...directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
+    ]);
     const chain = followOrgKeyChain(
       this.crypto,
       conn.organizationId,

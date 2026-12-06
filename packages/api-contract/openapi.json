@@ -1169,6 +1169,531 @@
                     },
                     "deviceToken": {
                       "type": "string"
+                    },
+                    "grants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "grant": {
+                            "type": "object",
+                            "properties": {
+                              "body": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "grant"
+                                    ]
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "patientRef": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "grantee": {
+                                    "type": "object",
+                                    "properties": {
+                                      "organizationId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "clinicianId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": [
+                                      "organizationId"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "categories": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "allergies",
+                                        "conditions",
+                                        "medications",
+                                        "immunizations",
+                                        "procedures",
+                                        "results",
+                                        "imaging",
+                                        "vitals",
+                                        "devices",
+                                        "pregnancy",
+                                        "social",
+                                        "functional",
+                                        "care-plan",
+                                        "advance-directives",
+                                        "encounters"
+                                      ]
+                                    },
+                                    "minItems": 1
+                                  },
+                                  "taxonomyVersion": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 32
+                                  },
+                                  "includeSensitive": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "mental-health",
+                                        "sexual-reproductive-health",
+                                        "hiv-sti",
+                                        "substance-use",
+                                        "genetic",
+                                        "violence-abuse"
+                                      ]
+                                    }
+                                  },
+                                  "purpose": {
+                                    "type": "object",
+                                    "properties": {
+                                      "code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "continuity-of-care",
+                                          "referral",
+                                          "second-opinion",
+                                          "medication-review",
+                                          "other"
+                                        ]
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                      }
+                                    },
+                                    "required": [
+                                      "code",
+                                      "text"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "issuedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "expiresAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "replaces": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "sourceRequestId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id",
+                                  "patientRef",
+                                  "grantee",
+                                  "categories",
+                                  "taxonomyVersion",
+                                  "includeSensitive",
+                                  "purpose",
+                                  "issuedAt",
+                                  "expiresAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "signatures": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "alg": {
+                                      "type": "string",
+                                      "enum": [
+                                        "ML-DSA-87"
+                                      ]
+                                    },
+                                    "keyId": {
+                                      "type": "string",
+                                      "minLength": 64,
+                                      "maxLength": 64,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    },
+                                    "sig": {
+                                      "type": "string",
+                                      "minLength": 6170,
+                                      "maxLength": 6170,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    }
+                                  },
+                                  "required": [
+                                    "alg",
+                                    "keyId",
+                                    "sig"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "minItems": 1,
+                                "maxItems": 4
+                              }
+                            },
+                            "required": [
+                              "body",
+                              "signatures"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "appliedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "revocation": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "body": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "revocation"
+                                        ]
+                                      },
+                                      "grantId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "patientRef": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "issuedAt": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "grantId",
+                                      "patientRef",
+                                      "issuedAt"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "signatures": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "alg": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ML-DSA-87"
+                                          ]
+                                        },
+                                        "keyId": {
+                                          "type": "string",
+                                          "minLength": 64,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]*$"
+                                        },
+                                        "sig": {
+                                          "type": "string",
+                                          "minLength": 6170,
+                                          "maxLength": 6170,
+                                          "pattern": "^[A-Za-z0-9_-]*$"
+                                        }
+                                      },
+                                      "required": [
+                                        "alg",
+                                        "keyId",
+                                        "sig"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 4
+                                  }
+                                },
+                                "required": [
+                                  "body",
+                                  "signatures"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "revocationAppliedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "replacedBy": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "grant",
+                          "appliedAt",
+                          "revocation",
+                          "revocationAppliedAt",
+                          "replacedBy"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "request": {
+                            "type": "object",
+                            "properties": {
+                              "body": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "access-request"
+                                    ]
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "organizationId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "patientRef": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "requester": {
+                                    "type": "object",
+                                    "properties": {
+                                      "clinicianId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "displayName": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "role": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      }
+                                    },
+                                    "required": [
+                                      "clinicianId",
+                                      "displayName",
+                                      "role"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "categories": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "allergies",
+                                        "conditions",
+                                        "medications",
+                                        "immunizations",
+                                        "procedures",
+                                        "results",
+                                        "imaging",
+                                        "vitals",
+                                        "devices",
+                                        "pregnancy",
+                                        "social",
+                                        "functional",
+                                        "care-plan",
+                                        "advance-directives",
+                                        "encounters"
+                                      ]
+                                    }
+                                  },
+                                  "sensitivityScopes": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "mental-health",
+                                        "sexual-reproductive-health",
+                                        "hiv-sti",
+                                        "substance-use",
+                                        "genetic",
+                                        "violence-abuse"
+                                      ]
+                                    }
+                                  },
+                                  "purpose": {
+                                    "type": "object",
+                                    "properties": {
+                                      "code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "continuity-of-care",
+                                          "referral",
+                                          "second-opinion",
+                                          "medication-review",
+                                          "other"
+                                        ]
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                      }
+                                    },
+                                    "required": [
+                                      "code",
+                                      "text"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "requestedDurationDays": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 3650
+                                  },
+                                  "createdAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id",
+                                  "organizationId",
+                                  "patientRef",
+                                  "requester",
+                                  "categories",
+                                  "sensitivityScopes",
+                                  "purpose",
+                                  "requestedDurationDays",
+                                  "createdAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "signatures": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "alg": {
+                                      "type": "string",
+                                      "enum": [
+                                        "ML-DSA-87"
+                                      ]
+                                    },
+                                    "keyId": {
+                                      "type": "string",
+                                      "minLength": 64,
+                                      "maxLength": 64,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    },
+                                    "sig": {
+                                      "type": "string",
+                                      "minLength": 6170,
+                                      "maxLength": 6170,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    }
+                                  },
+                                  "required": [
+                                    "alg",
+                                    "keyId",
+                                    "sig"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "minItems": 1,
+                                "maxItems": 4
+                              }
+                            },
+                            "required": [
+                              "body",
+                              "signatures"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "declined",
+                              "granted"
+                            ]
+                          },
+                          "decidedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "request",
+                          "status",
+                          "decidedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -1177,7 +1702,9 @@
                     "subject",
                     "linkGeneration",
                     "linkStatement",
-                    "deviceToken"
+                    "deviceToken",
+                    "grants",
+                    "requests"
                   ],
                   "additionalProperties": false
                 }

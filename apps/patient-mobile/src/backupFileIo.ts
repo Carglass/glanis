@@ -1,27 +1,53 @@
-import { File } from "expo-file-system";
-import { Share } from "react-native";
-import type { ExportedBackupFile } from "./walletCustody";
+import { File, FileMode } from "expo-file-system";
+import * as Sharing from "expo-sharing";
+import type { BackupByteSource, ExportedBackupFile } from "./walletCustody";
 
-/**
- * Hands an already-written, encrypted `glanis-backup/v1` file to the platform share sheet.
- * All cryptographic work completed before this call, so an Android background auto-lock while
- * the picker/share activity is open never disrupts the backup (ADR-0010 §2).
- */
-export async function shareExportedBackup(exported: ExportedBackupFile): Promise<void> {
-  await Share.share({
-    title: exported.fileName,
-    url: exported.uri,
-    message: `Glanis encrypted wallet backup (${exported.fileName})`,
-  });
+const READ_CHUNK_BYTES = 256 * 1024;
+
+export interface PickedBackupFile {
+  readonly name: string;
+  readonly openSource: () => BackupByteSource;
 }
 
 /**
- * Picks a `glanis-backup/v1` file from device storage and returns its raw bytes, or `null` if cancelled.
+ * Shares an already-written, encrypted `glanis-backup/v1` file via `expo-sharing`, which uses
+ * Android `FileProvider` (`FLAG_GRANT_READ_URI_PERMISSION`) and iOS `UIActivityViewController`.
+ * All cryptographic work completed before this call (ADR-0010 §2).
  */
-export async function pickBackupFileBytes(): Promise<{ readonly name: string; readonly bytes: Uint8Array } | null> {
+export async function shareExportedBackup(exported: ExportedBackupFile): Promise<void> {
+  if (!(await Sharing.isAvailableAsync())) {
+    throw new Error(`Sharing is not available on this device. Your backup is saved at ${exported.fileName}.`);
+  }
+  await Sharing.shareAsync(exported.uri, {
+    mimeType: "application/octet-stream",
+    dialogTitle: "Save encrypted Glanis backup",
+    UTI: "public.data",
+  });
+}
+
+async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    for (;;) {
+      const chunk = await handle.readBytes(READ_CHUNK_BYTES);
+      if (chunk.length === 0) break;
+      yield chunk;
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+/**
+ * Picks a `glanis-backup/v1` file from device storage and returns a lazy bounded-chunk reader
+ * so large backup files never load whole into memory.
+ */
+export async function pickBackupFile(): Promise<PickedBackupFile | null> {
   const picked = await File.pickFileAsync({ multipleFiles: false });
   if (picked.canceled || !picked.result) return null;
   const file = picked.result;
-  const bytes = await file.bytes();
-  return { name: file.name || "backup.glnsbk", bytes };
+  return {
+    name: file.name || "backup.glnsbk",
+    openSource: () => streamFileChunks(file),
+  };
 }

@@ -245,6 +245,119 @@ describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0
     const forkRot = makeRotation(k1, rogue, "2026-12-06T10:05:00.000Z");
     expect(() => followOrgKeyChain(crypto, orgId, k1.publicKey, [r12, forkRot])).toThrow(OrgKeyChainError);
   });
+
+  it("retains observed org key revocations monotonically across stale directory refreshes", async () => {
+    const backend = makeMemoryWalletBackend({ crypto });
+    const orgId = OrganizationId.make("org-harbor");
+    const k1 = crypto.generateSigningKeyPair();
+    const k2 = crypto.generateSigningKeyPair();
+    const k2Id = crypto.keyIdOf(k2.publicKey);
+    const rotBody: OrgKeyRotation = {
+      type: "org-key-rotation",
+      organizationId: orgId,
+      newKeyId: k2Id,
+      newPublicKey: k2.publicKey,
+      validFrom: "2026-12-06T10:00:00.000Z",
+    };
+    const rot12: Signed<OrgKeyRotation> = {
+      body: rotBody,
+      signatures: [crypto.sign(rotBody, k1.seed), crypto.sign(rotBody, k2.seed)],
+    };
+    const patientKey = await Effect.runPromise(backend.vault.generate(orgId, "active"));
+    const subject = Subject.make("subj-mono");
+    await Effect.runPromise(
+      backend.repo.commit([
+        {
+          table: "connections",
+          key: orgId,
+          value: {
+            organizationId: orgId,
+            organizationName: "Harbor Clinic",
+            organizationKey: k1.publicKey,
+            nodeUrl: "https://harbor.test",
+            nodeId: "node-harbor",
+            subject,
+            keyId: patientKey.keyId,
+            publicKey: patientKey.publicKey,
+            linkGeneration: 1,
+            linkStatement: sign(
+              crypto,
+              {
+                type: "link-statement",
+                organizationId: orgId,
+                subject,
+                patientKey: patientKey.publicKey,
+                issuedAt: "2026-12-06T09:00:00.000Z",
+              },
+              k1.seed,
+            ),
+            deviceToken: "tok-mono",
+            status: "active",
+            lastSyncedAt: null,
+            discovery: { include: [], exclude: [] },
+            manifest: { categories: [], issuedAt: "2026-12-06T09:00:00.000Z", acknowledged: true },
+          },
+        },
+      ]),
+    );
+
+    let serveStaleDirectory = false;
+    const cpByK2 = sign(
+      crypto,
+      {
+        type: "audit-checkpoint",
+        organizationId: orgId,
+        seq: 1,
+        head: Digest.make("A".repeat(64)),
+        at: "2026-12-06T10:05:00.000Z",
+      },
+      k2.seed,
+    );
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/keys")) {
+        return new Response(
+          JSON.stringify({
+            organizationId: orgId,
+            keys: [
+              {
+                keyId: crypto.keyIdOf(k1.publicKey),
+                publicKey: k1.publicKey,
+                status: "retired",
+                validFrom: "2026-12-06T00:00:00.000Z",
+                retiredAt: "2026-12-06T10:00:00.000Z",
+                revokedAt: null,
+              },
+              {
+                keyId: k2Id,
+                publicKey: k2.publicKey,
+                status: serveStaleDirectory ? "active" : "revoked",
+                validFrom: "2026-12-06T10:00:00.000Z",
+                retiredAt: null,
+                revokedAt: serveStaleDirectory ? null : "2026-12-06T10:01:00.000Z",
+              },
+            ],
+            rotations: [rot12],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ entries: [], checkpoint: cpByK2 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const wallet = await PatientWallet.open(backend, { crypto, fetch: mockFetch });
+    // First sync sees k2 as revoked -> rejects checkpoint signed by k2 and persists revocation.
+    await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
+    expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
+
+    // Replayed/stale directory claims k2 is active again -> wallet keeps k2 revoked and still rejects it.
+    serveStaleDirectory = true;
+    await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
+    expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
+  });
 });
 
 describe("Effect sync fiber (ADR-0008 §6, ADR-0010 §2)", () => {

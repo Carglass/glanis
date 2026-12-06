@@ -12,29 +12,33 @@ export class DmkInvalidatedError extends Error {
   }
 }
 
+export type BackupByteSource = Uint8Array | AsyncIterable<Uint8Array>;
+
 export interface ExportedBackupFile {
   readonly uri: string;
   readonly fileName: string;
-  readonly bytes: Uint8Array;
   readonly createdAt: string;
+  /** Present on web for Blob download; omitted on native where chunks stream directly to disk. */
+  readonly bytes?: Uint8Array;
 }
 
 export interface OpenedWalletSession {
   readonly wallet: PatientWallet;
   readonly encrypted: boolean;
   readonly hasRecoveryCode: () => Promise<boolean>;
-  /** Generates (first time) or rotates (`R -> R'`) the recovery code and updates the local DMK envelope. */
+  /** Generates (first time) or rotates (`R -> R'`) the recovery code and updates the local DMK envelope atomically. */
   readonly setupOrRotateRecovery: () => Promise<{ readonly recoveryCode: string; readonly createdAt: string }>;
   /**
-   * Produces a complete encrypted `glanis-backup/v1` file on private app storage BEFORE any
+   * Streams a complete encrypted `glanis-backup/v1` file to private app storage BEFORE any
    * share sheet or Android document picker is opened (ADR-0010 §2: Android background auto-lock).
    */
   readonly exportBackupFile: () => Promise<ExportedBackupFile>;
   /**
-   * Stages and atomically promotes a `glanis-backup/v1` restore, returning a fresh unlocked session.
-   * On any failure, the staging area is discarded and the current session remains intact.
+   * Stages and atomically promotes a `glanis-backup/v1` restore into a new wallet generation,
+   * returning a fresh unlocked session. On any failure, staging is discarded and the current
+   * session and active generation remain intact.
    */
-  readonly restoreFromBackup: (bytes: Uint8Array, recoveryCode: string) => Promise<OpenedWalletSession>;
+  readonly restoreFromBackup: (source: BackupByteSource, recoveryCode: string) => Promise<OpenedWalletSession>;
   /**
    * Locks immediately (ADR-0010 §2): closes the wallet and SQLCipher connection and zeroes/drops
    * the DMK and derived keys from memory with no grace timer.
@@ -49,6 +53,6 @@ export interface WalletCustody {
   readonly unlock: () => Promise<OpenedWalletSession>;
   /** Recovers the DMK from the local `glanis-dmk-envelope/v1` using recovery code `R` (ADR-0010 §3). */
   readonly unlockWithRecoveryCode: (recoveryCode: string) => Promise<OpenedWalletSession>;
-  /** Restores a `glanis-backup/v1` onto this device while locked, under a fresh device DMK. */
-  readonly restoreWhileLocked: (bytes: Uint8Array, recoveryCode: string) => Promise<OpenedWalletSession>;
+  /** Restores a `glanis-backup/v1` onto this device while locked, into a new wallet generation with a fresh DMK. */
+  readonly restoreWhileLocked: (source: BackupByteSource, recoveryCode: string) => Promise<OpenedWalletSession>;
 }

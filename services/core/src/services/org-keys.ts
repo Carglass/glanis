@@ -343,10 +343,13 @@ export const verifyStoredIntegrity = (
               : link && Number(link.gen) === gen + 1
                 ? link.key
                 : undefined;
+            const isSigShape = (s: unknown): s is Signature =>
+              typeof s === "object" && s !== null && typeof (s as { keyId?: unknown }).keyId === "string";
             const sigsValid =
               rotation !== undefined &&
               newKeyId !== undefined &&
               Array.isArray(h.rs) &&
+              h.rs.every(isSigShape) &&
               signedByKey(bytes(h.rb), h.rs, rotation.newPublicKey) &&
               h.rs.every((s) => s.keyId === newKeyId || s.keyId === h.keyId) &&
               (!h.rs.some((s) => s.keyId === h.keyId) || signedByKey(bytes(h.rb), h.rs, h.key));

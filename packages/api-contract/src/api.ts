@@ -30,6 +30,7 @@ import {
   RegisterPatientInput,
   RelinkInput,
   RelinkRedeemInput,
+  RelinkResult,
   RelinkTicket,
   RequestSummary,
   RevocationResult,
@@ -134,7 +135,7 @@ export class PublicApi extends HttpApiGroup.make("public")
       error: DomainErrors,
     }),
   )
-  .add(HttpApiEndpoint.post("relink", "/relinks", { payload: RelinkInput, success: LinkResult, error: DomainErrors }))
+  .add(HttpApiEndpoint.post("relink", "/relinks", { payload: RelinkInput, success: RelinkResult, error: DomainErrors }))
   .add(
     // A remote kill signed with the link's current patient key, e.g. restored from a backup (ADR-0010 §4).
     HttpApiEndpoint.post("revokeDevice", "/device-revocations", {

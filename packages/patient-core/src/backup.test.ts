@@ -178,6 +178,29 @@ describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => 
         argon2: fastArgon2,
       }),
     ).rejects.toMatchObject({ reason: "chunk-auth-failed" });
+
+    // Failed atomic envelope commit rolls vault recovery back to the previous recovery material.
+    let discarded = false;
+    await expect(
+      rotateRecoveryCode(wallet, dmk, {
+        crypto,
+        argon2: fastArgon2,
+        stageEnvelope: async () => undefined,
+        commitEnvelope: async () => {
+          throw new Error("simulated filesystem rename failure");
+        },
+        discardEnvelope: async () => {
+          discarded = true;
+        },
+      }),
+    ).rejects.toThrow("simulated filesystem rename failure");
+    expect(discarded).toBe(true);
+    // Backups exported after the aborted rotation still open under `rotated.recoveryCode`.
+    const { bytes: afterFailedRotate } = await exportBackupToBytes(wallet, { crypto });
+    await restoreBackup(afterFailedRotate, rotated.recoveryCode, makeMemoryWalletBackend({ crypto }).stagingTarget, {
+      crypto,
+      argon2: fastArgon2,
+    });
   });
 });
 

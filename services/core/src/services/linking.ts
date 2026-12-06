@@ -1,4 +1,12 @@
-import type { Conflict, Forbidden, Invalid, LinkResult, NotFound, RelinkTicket } from "@glanis/api-contract";
+import type {
+  Conflict,
+  Forbidden,
+  Invalid,
+  LinkResult,
+  NotFound,
+  RelinkResult,
+  RelinkTicket,
+} from "@glanis/api-contract";
 import {
   Crypto,
   type DeviceRevocation,
@@ -20,6 +28,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, invalid, invalidLinkCode, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
+import { listGrants, listRequests } from "../repos/consent";
 import {
   getHostedOrganization,
   getOrganizationPublic,
@@ -297,7 +306,7 @@ export const relinkDevice = (input: {
   readonly code: string;
   readonly rotation: Signed<PatientKeyRotation>;
 }): Effect.Effect<
-  LinkResult,
+  RelinkResult,
   Invalid | NotFound | Conflict | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
 > =>
@@ -376,6 +385,12 @@ export const relinkDevice = (input: {
             oldKeySigned,
           },
         });
+        const storedGrants = yield* listGrants(current.organizationId, current.subject);
+        const storedRequests = yield* listRequests(current.organizationId, current.subject);
+        const replacedByMap = new Map<string, (typeof storedGrants)[number]["grant"]["body"]["id"]>();
+        for (const sg of storedGrants) {
+          if (sg.grant.body.replaces) replacedByMap.set(sg.grant.body.replaces, sg.grant.body.id);
+        }
         return {
           organization: { id: org.id, name: org.name, publicKey: org.publicKey },
           nodeId,
@@ -383,6 +398,18 @@ export const relinkDevice = (input: {
           linkGeneration: current.linkGeneration + 1,
           linkStatement,
           deviceToken,
+          grants: storedGrants.map((sg) => ({
+            grant: sg.grant,
+            appliedAt: sg.appliedAt,
+            revocation: sg.revocation,
+            revocationAppliedAt: sg.revocation ? sg.endedAt : null,
+            replacedBy: replacedByMap.get(sg.grant.body.id) ?? null,
+          })),
+          requests: storedRequests.map((sr) => ({
+            request: sr.request,
+            status: sr.status,
+            decidedAt: sr.decidedAt,
+          })),
         };
       }),
     );

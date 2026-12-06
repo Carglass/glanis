@@ -296,6 +296,14 @@ export interface SqliteWalletDatabase {
   readonly close: () => Promise<void>;
 }
 
+export interface OpenSqliteWalletOptions {
+  /**
+   * Fail closed if `PRAGMA cipher_version` is empty (plain SQLite ignores `PRAGMA key`).
+   * Native mobile builds ALWAYS set this to `true` before migrating or writing (ADR-0008 §6).
+   */
+  readonly requireSqlCipher?: boolean;
+}
+
 /**
  * Opens and keys a SQLCipher/SQLite database and exposes both `WalletRepo` and `VaultStore` over
  * one serialized connection (no second unkeyed connections, ADR-0008 §6).
@@ -303,8 +311,20 @@ export interface SqliteWalletDatabase {
 export async function openSqliteWalletDatabase(
   driver: SqlDriver,
   sqlcipherKey: Uint8Array,
+  options: OpenSqliteWalletOptions = {},
 ): Promise<SqliteWalletDatabase> {
   await keySqlCipherDatabase(driver, sqlcipherKey);
+  if (options.requireSqlCipher) {
+    const rows = await driver.getAll<Record<string, unknown>>("PRAGMA cipher_version");
+    const val = rows[0] ? Object.values(rows[0])[0] : null;
+    if (typeof val !== "string" || val.length === 0) {
+      throw new WalletStorageError({
+        reason: "corrupt",
+        message:
+          "SQLCipher is not active in this build (PRAGMA cipher_version is empty); refusing to write unencrypted data",
+      });
+    }
+  }
   await migrateWalletSchema(driver);
 
   let closed = false;

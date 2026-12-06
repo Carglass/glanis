@@ -1,9 +1,10 @@
 import type { RelinkTicket } from "@glanis/api-contract";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
-import { pickBackupFileBytes, shareExportedBackup } from "../backupFileIo";
+import { type PickedBackupFile, pickBackupFile, shareExportedBackup } from "../backupFileIo";
 import { Badge, Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
+import type { ExportedBackupFile } from "../walletCustody";
 
 const DEFAULT_NODE = process.env.EXPO_PUBLIC_GLANIS_NODE_URL ?? "http://localhost:4000";
 
@@ -18,19 +19,30 @@ export function SettingsScreen() {
   const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE);
   const [code, setCode] = useState("");
 
-  // Recovery code shown once after setup/rotation (never stored).
+  // Recovery code shown once after rotation (never stored).
   const [revealedCode, setRevealedCode] = useState<string | null>(null);
+  const [freshBackup, setFreshBackup] = useState<ExportedBackupFile | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
 
   // Restore-from-backup state
   const [restoreOpen, setRestoreOpen] = useState(false);
-  const [restoreFile, setRestoreFile] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  const [restoreFile, setRestoreFile] = useState<PickedBackupFile | null>(null);
   const [restoreCode, setRestoreCode] = useState("");
 
   // Re-link after device loss / restore (ADR-0010 §4)
   const [relinkNodeUrl, setRelinkNodeUrl] = useState(DEFAULT_NODE);
   const [relinkCode, setRelinkCode] = useState("");
   const [relinkTicket, setRelinkTicket] = useState<RelinkTicket | null>(null);
+
+  const shareFile = async (exported: ExportedBackupFile) => {
+    setShareError(null);
+    try {
+      await shareExportedBackup(exported);
+    } catch (e) {
+      setShareError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   return (
     <View style={{ gap: 12 }}>
@@ -86,25 +98,45 @@ export function SettingsScreen() {
         {revealedCode && (
           <View style={s.notice}>
             <Text style={[s.noticeText, { fontWeight: "700", marginBottom: 4 }]}>
-              Write this recovery code down now — it will not be shown again:
+              Write this new recovery code down now — it will not be shown again:
             </Text>
             <Text selectable style={[s.body, { fontFamily: "monospace", letterSpacing: 0.5 }]}>
               {revealedCode}
             </Text>
-            <View style={{ marginTop: 8 }}>
-              <Button label="I saved my recovery code" onPress={() => setRevealedCode(null)} />
+            <Muted>Older backups still open only with your previous recovery code.</Muted>
+            <View style={{ marginTop: 8, gap: 8 }}>
+              {freshBackup && (
+                <Button
+                  kind="primary"
+                  label={`Share fresh backup (${freshBackup.fileName})`}
+                  onPress={() => void shareFile(freshBackup)}
+                />
+              )}
+              <Button
+                label="I saved my recovery code"
+                onPress={() => {
+                  setRevealedCode(null);
+                  setFreshBackup(null);
+                }}
+              />
             </View>
           </View>
         )}
         <Button
           kind={hasRecoveryCode ? "secondary" : "primary"}
-          label={hasRecoveryCode ? "Rotate recovery code" : "Set up recovery code"}
+          label={hasRecoveryCode ? "Rotate recovery code & make fresh backup" : "Set up recovery code"}
           disabled={syncing}
           onPress={() =>
-            void setupOrRotateRecovery().then((res) => {
-              if (res) {
-                setRevealedCode(res.recoveryCode);
-                setBackupNotice("Recovery code updated. Make a fresh backup to protect it under the new code.");
+            void setupOrRotateRecovery().then(async (res) => {
+              if (!res) return;
+              setRevealedCode(res.recoveryCode);
+              // ADR-0010 §3: rotation generates R', re-creates the DMK envelope, and makes a fresh backup.
+              const exported = await exportBackup();
+              if (exported) {
+                setFreshBackup(exported);
+                setBackupNotice(
+                  `Recovery code rotated and fresh encrypted backup created (${exported.fileName}). Older backups still open only with the old code.`,
+                );
               }
             })
           }
@@ -123,6 +155,11 @@ export function SettingsScreen() {
             <Text style={s.noticeText}>{backupNotice}</Text>
           </View>
         )}
+        {shareError && (
+          <View style={[s.notice, { backgroundColor: "#fbe5e3" }]}>
+            <Text style={[s.noticeText, { color: "#b3261e" }]}>{shareError}</Text>
+          </View>
+        )}
         <Button
           kind="primary"
           label="Export encrypted backup"
@@ -132,7 +169,7 @@ export function SettingsScreen() {
               if (!exported) return;
               // File is completely written and encrypted BEFORE opening the share sheet (ADR-0010 §2).
               setBackupNotice(`Encrypted backup written (${exported.fileName}).`);
-              await shareExportedBackup(exported).catch(() => undefined);
+              await shareFile(exported);
             })
           }
         />
@@ -149,11 +186,15 @@ export function SettingsScreen() {
             </Muted>
             <Button
               label={restoreFile ? `Selected: ${restoreFile.name}` : "Choose .glnsbk backup file"}
-              onPress={() =>
-                void pickBackupFileBytes().then((f) => {
-                  if (f) setRestoreFile(f);
-                })
-              }
+              onPress={() => {
+                setShareError(null);
+                void pickBackupFile().then(
+                  (f) => {
+                    if (f) setRestoreFile(f);
+                  },
+                  (e: unknown) => setShareError(e instanceof Error ? e.message : String(e)),
+                );
+              }}
             />
             <TextInput
               style={s.input}
@@ -170,7 +211,7 @@ export function SettingsScreen() {
               disabled={syncing || !restoreFile || restoreCode.trim().length < 20}
               onPress={() => {
                 if (!restoreFile) return;
-                void restoreFromBackup(restoreFile.bytes, restoreCode).then((ok) => {
+                void restoreFromBackup(restoreFile.openSource(), restoreCode).then((ok) => {
                   if (ok) {
                     setRestoreOpen(false);
                     setRestoreFile(null);

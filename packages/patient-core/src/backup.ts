@@ -119,14 +119,25 @@ export interface SetupRecoveryResult {
   readonly createdAt: string;
 }
 
+export interface SetupRecoveryOptions {
+  readonly crypto?: CryptoShape;
+  readonly argon2?: Argon2idShape;
+  readonly now?: () => Date;
+  /** Optional two-phase envelope install: stage to disk BEFORE mutating vault, then atomically promote. */
+  readonly stageEnvelope?: (envelope: Uint8Array) => Promise<void>;
+  readonly commitEnvelope?: () => Promise<void>;
+  readonly discardEnvelope?: () => Promise<void>;
+}
+
 /**
  * Generates a fresh 256-bit recovery secret `R`, derives `(rpk, rsk, psk)` via Argon2id + HKDF-SHA-384,
- * stores only `(rpk, salt, psk)` in `KeyVault` (never `R` or `rsk`), and seals a local DMK envelope.
+ * seals a local DMK envelope, stages it (when provided), updates `KeyVault` (never storing `R` or `rsk`),
+ * and commits the envelope — rolling back vault recovery if the commit fails.
  */
 export async function setupRecoveryCode(
   vault: KeyVaultShape,
   dmk: Uint8Array,
-  options: { crypto?: CryptoShape; argon2?: Argon2idShape; now?: () => Date } = {},
+  options: SetupRecoveryOptions = {},
 ): Promise<SetupRecoveryResult> {
   if (dmk.length !== DEVICE_MASTER_KEY_LENGTH) {
     throw new BackupError({ reason: "locked", message: "The device master key is 32 bytes" });
@@ -139,30 +150,46 @@ export async function setupRecoveryCode(
   const recoveryCode = formatRecoveryCode(secret);
   let kemSeed: Uint8Array | undefined;
   let psk: Uint8Array | undefined;
+  let previous: RecoveryMaterial | null = null;
   try {
     const derived = await deriveRecoveryKeys(crypto, argon2, secret, salt);
     kemSeed = derived.kemSeed;
     psk = derived.psk;
     const material: RecoveryMaterial = { publicKey: derived.publicKey, salt, psk, createdAt };
-    await run(vault.setRecovery(material));
     const envelope = sealDmkEnvelope(crypto, dmk, material, createdAt);
+    previous = await run(vault.recovery);
+    if (options.stageEnvelope) await options.stageEnvelope(envelope);
+    await run(vault.setRecovery(material));
+    if (options.commitEnvelope) {
+      try {
+        await options.commitEnvelope();
+      } catch (e) {
+        if (previous) await run(vault.setRecovery(previous)).catch(() => undefined);
+        await options.discardEnvelope?.().catch(() => undefined);
+        throw e;
+      }
+    }
     return { recoveryCode, envelope, createdAt };
+  } catch (e) {
+    await options.discardEnvelope?.().catch(() => undefined);
+    throw e;
   } finally {
     secret.fill(0);
     kemSeed?.fill(0);
     psk?.fill(0);
+    previous?.psk.fill(0);
   }
 }
 
 /**
- * Rotates the recovery code (`R` -> `R'`): replaces vault recovery material, re-creates the local
- * DMK envelope, and records `recoveryCodeChangedAt` in wallet metadata. Older backups still open
+ * Rotates the recovery code (`R` -> `R'`): replaces vault recovery material and local DMK envelope
+ * atomically, and records `recoveryCodeChangedAt` in wallet metadata. Older backups still open
  * only with the older recovery code (ADR-0010 §3).
  */
 export async function rotateRecoveryCode(
   wallet: PatientWallet,
   dmk: Uint8Array,
-  options: { crypto?: CryptoShape; argon2?: Argon2idShape; now?: () => Date } = {},
+  options: SetupRecoveryOptions = {},
 ): Promise<SetupRecoveryResult> {
   const result = await setupRecoveryCode(wallet.internals.services.vault, dmk, options);
   await wallet.updateMeta({ recoveryCodeChangedAt: result.createdAt });

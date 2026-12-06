@@ -1,4 +1,6 @@
 import {
+  type Argon2idShape,
+  argon2idNoble,
   base64urlDecode,
   base64urlEncode,
   DEVICE_MASTER_KEY_LENGTH,
@@ -20,7 +22,7 @@ import {
   type WalletTable,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
-import type { OpenedWalletSession, WalletCustody } from "./walletCustody";
+import type { BackupByteSource, OpenedWalletSession, WalletCustody } from "./walletCustody";
 
 const STORAGE_KEY = "glanis.wallet.dev.v2";
 const DMK_KEY = "glanis.wallet.dev.dmk.v2";
@@ -141,7 +143,6 @@ function hydrateBackend(dmk: Uint8Array) {
     } catch {}
   };
 
-  // Wrap commit and vault/blob writes so dev web persists incrementally to localStorage.
   const origCommit = backend.repo.commit;
   const repo = {
     ...backend.repo,
@@ -158,7 +159,7 @@ function hydrateBackend(dmk: Uint8Array) {
   return { backend, repo, persist };
 }
 
-async function openDevSession(rawDmk: Uint8Array): Promise<OpenedWalletSession> {
+async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promise<OpenedWalletSession> {
   const dmk = rawDmk.slice();
   const { backend, repo, persist } = hydrateBackend(dmk);
   const wallet = await PatientWallet.open({ repo, vault: backend.vault, attachments: backend.attachments }, { crypto });
@@ -176,8 +177,8 @@ async function openDevSession(rawDmk: Uint8Array): Promise<OpenedWalletSession> 
     setupOrRotateRecovery: async () => {
       const existing = await Effect.runPromise(backend.vault.recovery);
       const res = existing
-        ? await rotateRecoveryCode(wallet, dmk, { crypto })
-        : await setupRecoveryCode(backend.vault, dmk, { crypto });
+        ? await rotateRecoveryCode(wallet, dmk, { crypto, argon2 })
+        : await setupRecoveryCode(backend.vault, dmk, { crypto, argon2 });
       persist();
       try {
         globalThis.localStorage?.setItem(ENVELOPE_KEY, base64urlEncode(res.envelope));
@@ -191,10 +192,10 @@ async function openDevSession(rawDmk: Uint8Array): Promise<OpenedWalletSession> 
       const fileName = `glanis-backup-${stamp}.glnsbk`;
       return { uri: `blob:${fileName}`, fileName, bytes, createdAt: summary.createdAt };
     },
-    restoreFromBackup: async (bytes, recoveryCode) => {
+    restoreFromBackup: async (source: BackupByteSource, recoveryCode: string) => {
       const nextDmk = dmk.slice();
       try {
-        await restoreBackup(bytes, recoveryCode, backend.stagingTarget, { crypto });
+        await restoreBackup(source, recoveryCode, backend.stagingTarget, { crypto, argon2 });
         persist();
         const rec = await Effect.runPromise(backend.vault.recovery);
         if (rec) {
@@ -203,7 +204,7 @@ async function openDevSession(rawDmk: Uint8Array): Promise<OpenedWalletSession> 
           } catch {}
         }
         await lock();
-        return await openDevSession(nextDmk);
+        return await openDevSession(nextDmk, argon2);
       } finally {
         nextDmk.fill(0);
       }
@@ -216,7 +217,8 @@ async function openDevSession(rawDmk: Uint8Array): Promise<OpenedWalletSession> 
  * Development-only storage for the web build (ADR-0008 §6, ADR-0010 §2): browsers have no
  * hardware-backed keystore or SQLCipher, so the wallet is NOT encrypted at rest here.
  */
-export function createWalletCustody(): WalletCustody {
+export function createWalletCustody(options: { readonly argon2?: Argon2idShape } = {}): WalletCustody {
+  const argon2 = options.argon2 ?? argon2idNoble;
   return {
     encrypted: false,
     status: async () => ({
@@ -226,7 +228,7 @@ export function createWalletCustody(): WalletCustody {
     unlock: async () => {
       const dmk = loadOrCreateDevDmk();
       try {
-        return await openDevSession(dmk);
+        return await openDevSession(dmk, argon2);
       } finally {
         dmk.fill(0);
       }
@@ -234,26 +236,26 @@ export function createWalletCustody(): WalletCustody {
     unlockWithRecoveryCode: async (recoveryCode) => {
       const raw = globalThis.localStorage?.getItem(ENVELOPE_KEY);
       if (!raw) throw new Error("No local recovery envelope found in this browser.");
-      const { dmk } = await openDmkEnvelope(base64urlDecode(raw), recoveryCode, { crypto });
+      const { dmk } = await openDmkEnvelope(base64urlDecode(raw), recoveryCode, { crypto, argon2 });
       try {
         globalThis.localStorage?.setItem(DMK_KEY, base64urlEncode(dmk));
-        return await openDevSession(dmk);
+        return await openDevSession(dmk, argon2);
       } finally {
         dmk.fill(0);
       }
     },
-    restoreWhileLocked: async (bytes, recoveryCode) => {
+    restoreWhileLocked: async (source, recoveryCode) => {
       const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
       const { backend, persist } = hydrateBackend(freshDmk);
       try {
-        await restoreBackup(bytes, recoveryCode, backend.stagingTarget, { crypto });
+        await restoreBackup(source, recoveryCode, backend.stagingTarget, { crypto, argon2 });
         persist();
         globalThis.localStorage?.setItem(DMK_KEY, base64urlEncode(freshDmk));
         const rec = await Effect.runPromise(backend.vault.recovery);
         if (rec) {
           globalThis.localStorage?.setItem(ENVELOPE_KEY, base64urlEncode(sealDmkEnvelope(crypto, freshDmk, rec)));
         }
-        return await openDevSession(freshDmk);
+        return await openDevSession(freshDmk, argon2);
       } finally {
         freshDmk.fill(0);
       }

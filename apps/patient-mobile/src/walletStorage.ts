@@ -1,6 +1,9 @@
 import {
+  type Argon2idShape,
+  argon2idNoble,
   base64urlDecode,
   base64urlEncode,
+  bytesToHex,
   DEVICE_MASTER_KEY_LENGTH,
   deriveDeviceKeys,
   makeCryptoNoble,
@@ -23,72 +26,107 @@ import {
   setupRecoveryCode,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
-import { Directory, File, Paths } from "expo-file-system";
+import { Directory, File, FileMode, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
-import { DmkInvalidatedError, type OpenedWalletSession, type WalletCustody } from "./walletCustody";
+import {
+  type BackupByteSource,
+  DmkInvalidatedError,
+  type OpenedWalletSession,
+  type WalletCustody,
+} from "./walletCustody";
 
-const DMK_STORE_KEY = "glanis.wallet.dmk.v1";
-const LIVE_DB_NAME = "wallet.db";
-const STAGING_DB_NAME = "wallet.restore.db";
+const ACTIVE_GEN_FILE = "active-generation.json";
+const ACTIVE_GEN_NEXT_FILE = "active-generation.json.next";
+const DMK_KEY_PREFIX = "glanis.wallet.dmk.gen.";
+const DB_NAME = "wallet.db";
 const DMK_ENVELOPE_NAME = "dmk.envelope.glns";
 const DMK_ENVELOPE_NEXT_NAME = "dmk.envelope.glns.next";
 
 /**
- * Hardware-backed DMK options (ADR-0010 §2): never synced to iCloud/backups, requires user
- * authentication on unlock. Biometric changes invalidate the item, and the local
- * `glanis-dmk-envelope/v1` recovers access on the same device.
+ * Hardware-backed DMK options (ADR-0010 §2): never synced to iCloud/backups, deleted if the
+ * device passcode is removed (`WHEN_PASSCODE_SET_THIS_DEVICE_ONLY`), and gated by user
+ * authentication (`requireAuthentication: true`).
+ *
+ * Passcode-only fallback (iOS `.userPresence` / Android `AUTH_DEVICE_CREDENTIAL`) requires a
+ * custom native Expo module compiled with Xcode/Android SDK (Phase 4 native-build gate).
  */
 const DMK_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  keychainAccessible: SecureStore.WHEN_PASSCODE_SET_THIS_DEVICE_ONLY,
   requireAuthentication: true,
   authenticationPrompt: "Unlock your Glanis health wallet",
 };
 
 const crypto = makeCryptoNoble();
 
-function walletDir(): Directory {
+interface ActiveGenerationPointer {
+  readonly generationId: string;
+}
+
+function rootDir(): Directory {
   const dir = new Directory(Paths.document, "glanis-wallet");
   dir.create({ idempotent: true, intermediates: true });
   return dir;
 }
 
-function attachmentsDir(name: "attachments" | "attachments.restore" | "attachments.old"): Directory {
-  return new Directory(walletDir(), name);
+function generationDir(generationId: string): Directory {
+  return new Directory(rootDir(), `gen-${generationId}`);
 }
 
-function dbFile(name: string): File {
-  return new File(walletDir(), name);
+function generationDbFile(generationId: string): File {
+  return new File(generationDir(generationId), DB_NAME);
 }
 
-function envelopeFile(): File {
-  return new File(walletDir(), DMK_ENVELOPE_NAME);
+function generationAttachmentsDir(generationId: string): Directory {
+  return new Directory(generationDir(generationId), "attachments");
 }
 
-async function writeFileAtomic(target: File, next: File, bytes: Uint8Array): Promise<void> {
-  await next.write(bytes);
+function generationEnvelopeFile(generationId: string): File {
+  return new File(generationDir(generationId), DMK_ENVELOPE_NAME);
+}
+
+function dmkKeyFor(generationId: string): string {
+  return `${DMK_KEY_PREFIX}${generationId}`;
+}
+
+async function writeFileAtomic(target: File, next: File, content: string | Uint8Array): Promise<void> {
+  await next.write(content);
   await next.move(target, { overwrite: true });
 }
 
-function removeDbFiles(name: string): void {
-  for (const suffix of ["", "-wal", "-shm"]) {
-    const f = dbFile(`${name}${suffix}`);
-    if (f.exists) {
-      try {
-        f.delete();
-      } catch {
-        // Best-effort cleanup of sidecar files.
-      }
-    }
+async function readActiveGenerationId(): Promise<string | null> {
+  const ptr = new File(rootDir(), ACTIVE_GEN_FILE);
+  if (!ptr.exists) return null;
+  try {
+    const parsed = JSON.parse(await ptr.text()) as Partial<ActiveGenerationPointer>;
+    return typeof parsed.generationId === "string" && /^[0-9a-f]{16}$/.test(parsed.generationId)
+      ? parsed.generationId
+      : null;
+  } catch {
+    return null;
   }
 }
 
-function removeDirectoryIfExists(dir: Directory): void {
-  if (dir.exists) {
-    try {
-      dir.delete();
-    } catch {
-      // Best-effort cleanup.
+async function commitActiveGenerationId(generationId: string): Promise<void> {
+  const payload = JSON.stringify({ generationId } satisfies ActiveGenerationPointer);
+  await writeFileAtomic(new File(rootDir(), ACTIVE_GEN_FILE), new File(rootDir(), ACTIVE_GEN_NEXT_FILE), payload);
+}
+
+function removeDirectoryQuietly(dir: Directory): void {
+  if (!dir.exists) return;
+  try {
+    dir.delete();
+  } catch {
+    // Best-effort cleanup of retired generation directory.
+  }
+}
+
+/** Removes orphaned staging or superseded `gen-*` directories left behind by a crash. */
+function pruneInactiveGenerations(activeGenerationId: string): void {
+  const keep = `gen-${activeGenerationId}`;
+  for (const entry of rootDir().list()) {
+    if (entry instanceof Directory && entry.name.startsWith("gen-") && entry.name !== keep) {
+      removeDirectoryQuietly(entry);
     }
   }
 }
@@ -114,9 +152,7 @@ function fileBlobStore(dir: Directory): BlobStore {
   return {
     write: async (name, bytes) => {
       dir.create({ idempotent: true, intermediates: true });
-      const target = new File(dir, name);
-      const next = new File(dir, `${name}.tmp`);
-      await writeFileAtomic(target, next, bytes);
+      await writeFileAtomic(new File(dir, name), new File(dir, `${name}.tmp`), bytes);
     },
     read: async (name) => {
       const f = new File(dir, name);
@@ -138,83 +174,88 @@ function fileBlobStore(dir: Directory): BlobStore {
   };
 }
 
-async function storeDmk(dmk: Uint8Array): Promise<void> {
-  await SecureStore.setItemAsync(DMK_STORE_KEY, base64urlEncode(dmk), DMK_STORE_OPTIONS);
+function assertBiometricSupport(): void {
+  if (!SecureStore.canUseBiometricAuthentication()) {
+    throw new Error(
+      "Biometric authentication must be enrolled on this device to protect your Glanis wallet (ADR-0010 §2).",
+    );
+  }
 }
 
-async function readOrCreateDmk(): Promise<Uint8Array> {
-  const existing = await SecureStore.getItemAsync(DMK_STORE_KEY, DMK_STORE_OPTIONS);
-  if (existing !== null) {
-    const bytes = base64urlDecode(existing);
-    if (bytes.length !== DEVICE_MASTER_KEY_LENGTH) {
-      throw new DmkInvalidatedError("Stored device master key is invalid. Use your recovery code to unlock.");
-    }
-    return bytes;
+async function storeDmk(generationId: string, dmk: Uint8Array): Promise<void> {
+  assertBiometricSupport();
+  await SecureStore.setItemAsync(dmkKeyFor(generationId), base64urlEncode(dmk), DMK_STORE_OPTIONS);
+}
+
+async function deleteDmkQuietly(generationId: string): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(dmkKeyFor(generationId));
+  } catch {
+    // Best-effort cleanup of retired generation DMK.
   }
-  // If a wallet DB or DMK envelope already exists on disk, SecureStore returning null means
-  // biometric enrollment changed and invalidated the key: NEVER overwrite with a new DMK!
-  if (dbFile(LIVE_DB_NAME).exists || envelopeFile().exists) {
+}
+
+async function readOrCreateActiveGeneration(): Promise<{ generationId: string; dmk: Uint8Array }> {
+  const activeId = await readActiveGenerationId();
+  if (activeId) {
+    const existing = await SecureStore.getItemAsync(dmkKeyFor(activeId), DMK_STORE_OPTIONS);
+    if (existing !== null) {
+      const bytes = base64urlDecode(existing);
+      if (bytes.length !== DEVICE_MASTER_KEY_LENGTH) {
+        throw new DmkInvalidatedError("Stored device master key is invalid. Use your recovery code to unlock.");
+      }
+      return { generationId: activeId, dmk: bytes };
+    }
+    // Active generation exists on disk, so null means biometrics/passcode changed: NEVER create a new DMK!
     throw new DmkInvalidatedError();
   }
-  const fresh = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
-  await storeDmk(fresh);
-  return fresh;
+
+  // Genuine first launch: create generation 1 with a fresh 256-bit DMK.
+  const generationId = bytesToHex(crypto.randomBytes(8));
+  const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
+  generationDir(generationId).create({ idempotent: true, intermediates: true });
+  await storeDmk(generationId, freshDmk);
+  await commitActiveGenerationId(generationId);
+  return { generationId, dmk: freshDmk };
 }
 
 /**
- * Opens the SQLCipher database with `dmk`, returning an unlocked session.
- * Note: native Argon2id module is a Phase 4 native-build gate (ADR-0010 §3); until compiled with
- * native toolchains, `setupRecoveryCode` / `openDmkEnvelope` / `restoreBackup` use the pure-JS
- * `@noble/hashes` Argon2id fallback (byte-identical to RFC 9106 vectors).
+ * Restores a backup stream into a brand-new, isolated wallet generation (`gen-<nextId>`) under a
+ * fresh DMK and fresh per-attachment keys. Only after every chunk + EOF authenticate does it store
+ * the new DMK under `glanis.wallet.dmk.gen.<nextId>` and atomically move `active-generation.json`.
+ * The previous generation and its DMK remain completely untouched until that atomic pointer switch
+ * succeeds (ADR-0010 §3).
  */
-async function openSessionWithDmk(rawDmk: Uint8Array): Promise<OpenedWalletSession> {
-  const dmk = rawDmk.slice();
-  const deviceKeys = deriveDeviceKeys(crypto, dmk);
-  const dir = walletDir();
-  const rawDb = await SQLite.openDatabaseAsync(LIVE_DB_NAME, undefined, dir.uri);
-  let sqlDb: SqliteWalletDatabase;
-  try {
-    sqlDb = await openSqliteWalletDatabase(wrapExpoSqlite(rawDb), deviceKeys.sqlcipher);
-  } catch (e) {
-    deviceKeys.sqlcipher.fill(0);
-    deviceKeys.keyVault.fill(0);
-    dmk.fill(0);
-    await rawDb.closeAsync().catch(() => undefined);
-    throw e;
-  }
-  // The SQLCipher connection is now keyed; drop the derived SQLCipher key immediately.
-  deviceKeys.sqlcipher.fill(0);
+async function restoreIntoNewGeneration(
+  source: BackupByteSource,
+  recoveryCode: string,
+  argon2: Argon2idShape,
+  previous?: { readonly generationId: string; readonly lock: () => Promise<void> },
+): Promise<OpenedWalletSession> {
+  const nextGenId = bytesToHex(crypto.randomBytes(8));
+  const nextDir = generationDir(nextGenId);
+  const nextAttDir = generationAttachmentsDir(nextGenId);
+  const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
+  const stageKeys = deriveDeviceKeys(crypto, freshDmk);
+  let dmkStored = false;
 
-  const vault = makeKeyVault(sqlDb.vaultStore, deviceKeys.keyVault, crypto);
-  deviceKeys.keyVault.fill(0);
-  const attachments = makeAttachmentStore(fileBlobStore(attachmentsDir("attachments")), crypto);
-  const wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
-
-  let locked = false;
-  const lock = async () => {
-    if (locked) return;
-    locked = true;
-    dmk.fill(0);
-    vault.wipe();
-    await wallet.close();
-    await sqlDb.close();
-  };
-
-  const makeStagingTarget = (
-    targetDmk: Uint8Array,
-    closeLiveBeforePromote: () => Promise<void>,
-  ): StagedWalletTarget => ({
+  const target: StagedWalletTarget = {
     begin: async (): Promise<StagedWalletArea> => {
-      const stageKeys = deriveDeviceKeys(crypto, targetDmk);
-      const stageAttDir = attachmentsDir("attachments.restore");
-      removeDbFiles(STAGING_DB_NAME);
-      removeDirectoryIfExists(stageAttDir);
-      const stageRaw = await SQLite.openDatabaseAsync(STAGING_DB_NAME, undefined, walletDir().uri);
-      const stageSql = await openSqliteWalletDatabase(wrapExpoSqlite(stageRaw), stageKeys.sqlcipher);
-      stageKeys.sqlcipher.fill(0);
+      removeDirectoryQuietly(nextDir);
+      nextDir.create({ idempotent: true, intermediates: true });
+      const stageRaw = await SQLite.openDatabaseAsync(DB_NAME, undefined, nextDir.uri);
+      let stageSql: SqliteWalletDatabase;
+      try {
+        // Fail closed if SQLCipher is not active (ADR-0008 §6).
+        stageSql = await openSqliteWalletDatabase(wrapExpoSqlite(stageRaw), stageKeys.sqlcipher, {
+          requireSqlCipher: true,
+        });
+      } catch (e) {
+        await stageRaw.closeAsync().catch(() => undefined);
+        throw e;
+      }
       const stageVault = makeKeyVault(stageSql.vaultStore, stageKeys.keyVault, crypto);
-      stageKeys.keyVault.fill(0);
-      const stageAttachments = makeAttachmentStore(fileBlobStore(stageAttDir), crypto);
+      const stageAttachments = makeAttachmentStore(fileBlobStore(nextAttDir), crypto);
 
       const closeStage = async () => {
         stageVault.wipe();
@@ -227,35 +268,88 @@ async function openSessionWithDmk(rawDmk: Uint8Array): Promise<OpenedWalletSessi
       return {
         services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
         promote: async () => {
-          // Seal a fresh local DMK envelope from the restored recovery material before closing staging.
+          // 1. Seal the new generation's local DMK envelope before closing staging.
           const rec = await Effect.runPromise(stageVault.recovery);
-          const envBytes = rec ? sealDmkEnvelope(crypto, targetDmk, rec) : null;
+          if (rec) {
+            const envBytes = sealDmkEnvelope(crypto, freshDmk, rec);
+            await writeFileAtomic(
+              generationEnvelopeFile(nextGenId),
+              new File(nextDir, DMK_ENVELOPE_NEXT_NAME),
+              envBytes,
+            );
+          }
           await closeStage();
-          await closeLiveBeforePromote();
-          removeDbFiles(LIVE_DB_NAME);
-          await dbFile(STAGING_DB_NAME).move(dbFile(LIVE_DB_NAME), { overwrite: true });
-          removeDbFiles(STAGING_DB_NAME);
-
-          // Atomically replace attachments directory.
-          const liveAtt = attachmentsDir("attachments");
-          const oldAtt = attachmentsDir("attachments.old");
-          removeDirectoryIfExists(oldAtt);
-          if (liveAtt.exists) await liveAtt.move(oldAtt, { overwrite: true });
-          if (stageAttDir.exists) await stageAttDir.move(liveAtt, { overwrite: true });
-          removeDirectoryIfExists(oldAtt);
-
-          if (envBytes) {
-            await writeFileAtomic(envelopeFile(), new File(walletDir(), DMK_ENVELOPE_NEXT_NAME), envBytes);
+          // 2. Store new DMK under its own generation key (previous generation's DMK is untouched).
+          await storeDmk(nextGenId, freshDmk);
+          dmkStored = true;
+          // 3. Single atomic pointer switch to the complete new generation.
+          await commitActiveGenerationId(nextGenId);
+          // 4. Only now lock and clean up the superseded generation (best-effort).
+          if (previous) {
+            await previous.lock().catch(() => undefined);
+            removeDirectoryQuietly(generationDir(previous.generationId));
+            await deleteDmkQuietly(previous.generationId);
           }
         },
         discard: async () => {
           await closeStage().catch(() => undefined);
-          removeDbFiles(STAGING_DB_NAME);
-          removeDirectoryIfExists(stageAttDir);
+          removeDirectoryQuietly(nextDir);
+          if (dmkStored) await deleteDmkQuietly(nextGenId);
         },
       };
     },
-  });
+  };
+
+  try {
+    await restoreBackup(source, recoveryCode, target, { crypto, argon2 });
+    return await openSessionWithDmk(nextGenId, freshDmk, argon2);
+  } finally {
+    freshDmk.fill(0);
+    stageKeys.sqlcipher.fill(0);
+    stageKeys.keyVault.fill(0);
+  }
+}
+
+async function openSessionWithDmk(
+  generationId: string,
+  rawDmk: Uint8Array,
+  argon2: Argon2idShape,
+): Promise<OpenedWalletSession> {
+  const dmk = rawDmk.slice();
+  const deviceKeys = deriveDeviceKeys(crypto, dmk);
+  const genDir = generationDir(generationId);
+  genDir.create({ idempotent: true, intermediates: true });
+  const rawDb = await SQLite.openDatabaseAsync(DB_NAME, undefined, genDir.uri);
+  let sqlDb: SqliteWalletDatabase;
+  try {
+    // Fail closed if SQLCipher is not active (ADR-0008 §6).
+    sqlDb = await openSqliteWalletDatabase(wrapExpoSqlite(rawDb), deviceKeys.sqlcipher, {
+      requireSqlCipher: true,
+    });
+  } catch (e) {
+    deviceKeys.sqlcipher.fill(0);
+    deviceKeys.keyVault.fill(0);
+    dmk.fill(0);
+    await rawDb.closeAsync().catch(() => undefined);
+    throw e;
+  }
+  deviceKeys.sqlcipher.fill(0);
+  pruneInactiveGenerations(generationId);
+
+  const vault = makeKeyVault(sqlDb.vaultStore, deviceKeys.keyVault, crypto);
+  deviceKeys.keyVault.fill(0);
+  const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
+  const wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
+
+  let locked = false;
+  const lock = async () => {
+    if (locked) return;
+    locked = true;
+    dmk.fill(0);
+    vault.wipe();
+    await wallet.close();
+    await sqlDb.close();
+  };
 
   return {
     wallet,
@@ -263,142 +357,117 @@ async function openSessionWithDmk(rawDmk: Uint8Array): Promise<OpenedWalletSessi
     hasRecoveryCode: async () => (await Effect.runPromise(vault.recovery)) !== null,
     setupOrRotateRecovery: async () => {
       const existing = await Effect.runPromise(vault.recovery);
-      const res = existing
-        ? await rotateRecoveryCode(wallet, dmk, { crypto })
-        : await setupRecoveryCode(vault, dmk, { crypto });
-      await writeFileAtomic(envelopeFile(), new File(walletDir(), DMK_ENVELOPE_NEXT_NAME), res.envelope);
+      const nextEnv = new File(genDir, DMK_ENVELOPE_NEXT_NAME);
+      const liveEnv = generationEnvelopeFile(generationId);
+      const hook = {
+        crypto,
+        argon2,
+        stageEnvelope: async (envelope: Uint8Array) => {
+          await nextEnv.write(envelope);
+        },
+        commitEnvelope: async () => {
+          await nextEnv.move(liveEnv, { overwrite: true });
+        },
+        discardEnvelope: async () => {
+          if (nextEnv.exists) nextEnv.delete();
+        },
+      };
+      const res = existing ? await rotateRecoveryCode(wallet, dmk, hook) : await setupRecoveryCode(vault, dmk, hook);
       return { recoveryCode: res.recoveryCode, createdAt: res.createdAt };
     },
     exportBackupFile: async () => {
-      // Complete all cryptographic work and write the encrypted file BEFORE opening any system picker (ADR-0010 §2).
-      const exportsDir = new Directory(walletDir(), "exports");
+      // Stream encrypted container chunks directly to a temp file (no full-file RAM buffer),
+      // then move atomically into place BEFORE any share/document picker opens (ADR-0010 §2, §3).
+      const exportsDir = new Directory(rootDir(), "exports");
       exportsDir.create({ idempotent: true, intermediates: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const fileName = `glanis-backup-${stamp}.glnsbk`;
-      const parts: Uint8Array[] = [];
-      const summary = await exportBackup(
-        wallet,
-        (chunk) => {
-          parts.push(chunk);
-        },
-        { crypto },
-      );
-      let total = 0;
-      for (const p of parts) total += p.length;
-      const bytes = new Uint8Array(total);
-      let off = 0;
-      for (const p of parts) {
-        bytes.set(p, off);
-        off += p.length;
-      }
+      const tmp = new File(exportsDir, `${fileName}.tmp`);
       const target = new File(exportsDir, fileName);
-      const next = new File(exportsDir, `${fileName}.tmp`);
-      await writeFileAtomic(target, next, bytes);
-      return { uri: target.uri, fileName, bytes, createdAt: summary.createdAt };
-    },
-    restoreFromBackup: async (bytes, recoveryCode) => {
-      const nextDmk = dmk.slice();
+      if (tmp.exists) tmp.delete();
+      tmp.create({ overwrite: true });
+      const handle = tmp.open(FileMode.Truncate);
       try {
-        await restoreBackup(bytes, recoveryCode, makeStagingTarget(nextDmk, lock), { crypto });
-        return await openSessionWithDmk(nextDmk);
-      } finally {
-        nextDmk.fill(0);
+        const summary = await exportBackup(
+          wallet,
+          async (chunk) => {
+            await handle.writeBytes(chunk);
+          },
+          { crypto },
+        );
+        handle.close();
+        await tmp.move(target, { overwrite: true });
+        return { uri: target.uri, fileName, createdAt: summary.createdAt };
+      } catch (e) {
+        try {
+          handle.close();
+        } catch {}
+        if (tmp.exists) {
+          try {
+            tmp.delete();
+          } catch {}
+        }
+        throw e;
       }
     },
+    restoreFromBackup: (source, recoveryCode) =>
+      restoreIntoNewGeneration(source, recoveryCode, argon2, { generationId, lock }),
     lock,
   };
 }
 
 /**
  * Native SQLCipher + hardware-backed DMK custody (ADR-0008 §6, ADR-0010 §2–§3).
+ * Accepts an optional native `Argon2idShape` (defaults to the pure-JS `@noble/hashes` fallback
+ * until the native Argon2id module is compiled and vector-verified in the native build gate).
  */
-export function createWalletCustody(): WalletCustody {
+export function createWalletCustody(options: { readonly argon2?: Argon2idShape } = {}): WalletCustody {
+  const argon2 = options.argon2 ?? argon2idNoble;
   return {
     encrypted: true,
-    status: async () => ({
-      hasWallet: dbFile(LIVE_DB_NAME).exists,
-      hasDmkEnvelope: envelopeFile().exists,
-    }),
+    status: async () => {
+      const activeId = await readActiveGenerationId();
+      if (!activeId) return { hasWallet: false, hasDmkEnvelope: false };
+      return {
+        hasWallet: generationDbFile(activeId).exists,
+        hasDmkEnvelope: generationEnvelopeFile(activeId).exists,
+      };
+    },
     unlock: async () => {
-      const dmk = await readOrCreateDmk();
+      const { generationId, dmk } = await readOrCreateActiveGeneration();
       try {
-        return await openSessionWithDmk(dmk);
+        return await openSessionWithDmk(generationId, dmk, argon2);
       } finally {
         dmk.fill(0);
       }
     },
     unlockWithRecoveryCode: async (recoveryCode) => {
-      const env = envelopeFile();
+      const activeId = await readActiveGenerationId();
+      if (!activeId) {
+        throw new Error("No wallet exists on this device. Restore from an encrypted backup file instead.");
+      }
+      const env = generationEnvelopeFile(activeId);
       if (!env.exists) {
         throw new Error("No local recovery envelope was found on this device. Restore from a backup file instead.");
       }
       const bytes = await env.bytes();
-      const { dmk } = await openDmkEnvelope(bytes, recoveryCode, { crypto });
+      const { dmk } = await openDmkEnvelope(bytes, recoveryCode, { crypto, argon2 });
       try {
         // Re-store the recovered DMK under the current biometric enrollment.
-        await storeDmk(dmk);
-        return await openSessionWithDmk(dmk);
+        await storeDmk(activeId, dmk);
+        return await openSessionWithDmk(activeId, dmk, argon2);
       } finally {
         dmk.fill(0);
       }
     },
-    restoreWhileLocked: async (bytes, recoveryCode) => {
-      const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
-      const stageKeys = deriveDeviceKeys(crypto, freshDmk);
-      const stageAttDir = attachmentsDir("attachments.restore");
-      const target: StagedWalletTarget = {
-        begin: async (): Promise<StagedWalletArea> => {
-          removeDbFiles(STAGING_DB_NAME);
-          removeDirectoryIfExists(stageAttDir);
-          const stageRaw = await SQLite.openDatabaseAsync(STAGING_DB_NAME, undefined, walletDir().uri);
-          const stageSql = await openSqliteWalletDatabase(wrapExpoSqlite(stageRaw), stageKeys.sqlcipher);
-          const stageVault = makeKeyVault(stageSql.vaultStore, stageKeys.keyVault, crypto);
-          const stageAttachments = makeAttachmentStore(fileBlobStore(stageAttDir), crypto);
-          const closeStage = async () => {
-            stageVault.wipe();
-            if (!stageSql.isClosed()) {
-              await stageRaw.execAsync("PRAGMA wal_checkpoint(TRUNCATE)").catch(() => undefined);
-              await stageSql.close();
-            }
-          };
-          return {
-            services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
-            promote: async () => {
-              const rec = await Effect.runPromise(stageVault.recovery);
-              const envBytes = rec ? sealDmkEnvelope(crypto, freshDmk, rec) : null;
-              await closeStage();
-              await storeDmk(freshDmk);
-              removeDbFiles(LIVE_DB_NAME);
-              await dbFile(STAGING_DB_NAME).move(dbFile(LIVE_DB_NAME), { overwrite: true });
-              removeDbFiles(STAGING_DB_NAME);
-
-              const liveAtt = attachmentsDir("attachments");
-              const oldAtt = attachmentsDir("attachments.old");
-              removeDirectoryIfExists(oldAtt);
-              if (liveAtt.exists) await liveAtt.move(oldAtt, { overwrite: true });
-              if (stageAttDir.exists) await stageAttDir.move(liveAtt, { overwrite: true });
-              removeDirectoryIfExists(oldAtt);
-
-              if (envBytes) {
-                await writeFileAtomic(envelopeFile(), new File(walletDir(), DMK_ENVELOPE_NEXT_NAME), envBytes);
-              }
-            },
-            discard: async () => {
-              await closeStage().catch(() => undefined);
-              removeDbFiles(STAGING_DB_NAME);
-              removeDirectoryIfExists(stageAttDir);
-            },
-          };
-        },
-      };
-      try {
-        await restoreBackup(bytes, recoveryCode, target, { crypto });
-        return await openSessionWithDmk(freshDmk);
-      } finally {
-        freshDmk.fill(0);
-        stageKeys.sqlcipher.fill(0);
-        stageKeys.keyVault.fill(0);
-      }
+    restoreWhileLocked: async (source, recoveryCode) => {
+      const activeId = await readActiveGenerationId();
+      return restoreIntoNewGeneration(
+        source,
+        recoveryCode,
+        argon2,
+        activeId ? { generationId: activeId, lock: async () => undefined } : undefined,
+      );
     },
   };
 }

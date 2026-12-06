@@ -179,6 +179,30 @@ export const LinkResult = Schema.Struct({
 });
 export type LinkResult = typeof LinkResult.Type;
 
+export const ReconciledGrant = Schema.Struct({
+  grant: SignedGrant,
+  appliedAt: IsoDateTime,
+  revocation: Schema.NullOr(SignedRevocation),
+  revocationAppliedAt: Schema.NullOr(IsoDateTime),
+  replacedBy: Schema.NullOr(GrantId),
+});
+export type ReconciledGrant = typeof ReconciledGrant.Type;
+
+export const ReconciledRequest = Schema.Struct({
+  request: SignedAccessRequest,
+  status: RequestStatus,
+  decidedAt: Schema.NullOr(IsoDateTime),
+});
+export type ReconciledRequest = typeof ReconciledRequest.Type;
+
+/** Returned by `POST /relinks`: new link binding plus authoritative consent state (ADR-0010 §4). */
+export const RelinkResult = Schema.Struct({
+  ...LinkResult.fields,
+  grants: Schema.Array(ReconciledGrant),
+  requests: Schema.Array(ReconciledRequest),
+});
+export type RelinkResult = typeof RelinkResult.Type;
+
 /** One organization signing key in the public directory (ADR-0010 §1). */
 export const OrganizationKey = Schema.Struct({
   keyId: KeyId,

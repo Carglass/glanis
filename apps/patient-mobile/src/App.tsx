@@ -2,7 +2,7 @@ import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { pickBackupFileBytes } from "./backupFileIo";
+import { type PickedBackupFile, pickBackupFile } from "./backupFileIo";
 import { ActivityScreen } from "./screens/ActivityScreen";
 import { RecordsScreen } from "./screens/RecordsScreen";
 import { RequestsScreen } from "./screens/RequestsScreen";
@@ -35,7 +35,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
   const [mode, setMode] = useState<"main" | "envelope" | "restore">(() =>
     gate.phase === "biometric-invalidated" ? "envelope" : "main",
   );
-  const [pickedBackup, setPickedBackup] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  const [pickedBackup, setPickedBackup] = useState<PickedBackupFile | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
   if (gate.phase === "booting" || gate.phase === "unlocking") {
@@ -123,7 +123,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
               label={pickedBackup ? `Selected: ${pickedBackup.name}` : "Choose backup file"}
               onPress={() => {
                 setLocalError(null);
-                void pickBackupFileBytes().then(
+                void pickBackupFile().then(
                   (f) => {
                     if (f) setPickedBackup(f);
                   },
@@ -147,7 +147,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
               onPress={() => {
                 if (!pickedBackup) return;
                 setLocalError(null);
-                void gate.restoreWhileLocked(pickedBackup.bytes, recoveryCode);
+                void gate.restoreWhileLocked(pickedBackup.openSource(), recoveryCode);
               }}
             />
             <Button label="Back" onPress={() => setMode("main")} />
@@ -159,8 +159,10 @@ function LockGate({ gate }: { gate: LockGateState }) {
 }
 
 function Shell() {
-  const { wallet, encrypted, syncing, error, sync, lock } = useWallet();
+  const { wallet, encrypted, hasRecoveryCode, syncing, error, sync, lock, setupOrRotateRecovery } = useWallet();
   const [tab, setTab] = useState<TabId>(() => (wallet.connections().length ? "records" : "settings"));
+  // ADR-0010 §3: issue a 256-bit recovery code during wallet setup and show it once.
+  const [setupCode, setSetupCode] = useState<string | null>(null);
   const pending = wallet.pendingRequests().length;
   return (
     <SafeAreaView style={st.root}>
@@ -189,35 +191,73 @@ function Shell() {
           <Text style={st.errorText}>{error}</Text>
         </View>
       )}
-      <ScrollView contentContainerStyle={st.content}>
-        {tab === "records" && <RecordsScreen />}
-        {tab === "requests" && <RequestsScreen />}
-        {tab === "sharing" && <SharingScreen />}
-        {tab === "activity" && <ActivityScreen />}
-        {tab === "settings" && <SettingsScreen />}
-      </ScrollView>
-      <View style={st.tabs} accessibilityRole="tablist">
-        {TABS.map((t) => (
-          <Pressable
-            key={t.id}
-            onPress={() => setTab(t.id)}
-            style={st.tab}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === t.id }}
-          >
-            <View style={st.row}>
-              <Text style={[st.tabText, tab === t.id && st.tabOn]} numberOfLines={1}>
-                {t.label}
-              </Text>
-              {t.id === "requests" && pending > 0 && (
-                <View style={st.count} accessibilityLabel={`${pending} pending`}>
-                  <Text style={st.countText}>{pending}</Text>
+      {!hasRecoveryCode || setupCode ? (
+        <ScrollView contentContainerStyle={st.lockContent}>
+          <Card>
+            <Text style={s.title}>Set up your recovery code</Text>
+            <Muted>
+              Your 256-bit recovery code protects encrypted backups and unlocks your wallet if your device biometrics
+              change. Glanis never stores this code — write it down or save it in a password manager.
+            </Muted>
+            {setupCode ? (
+              <View style={s.notice}>
+                <Text style={[s.noticeText, { fontWeight: "700", marginBottom: 4 }]}>
+                  Save this recovery code now — it is shown only once:
+                </Text>
+                <Text selectable style={[s.body, { fontFamily: "monospace", letterSpacing: 0.5 }]}>
+                  {setupCode}
+                </Text>
+                <View style={{ marginTop: 10 }}>
+                  <Button kind="primary" label="I saved my recovery code" onPress={() => setSetupCode(null)} />
                 </View>
-              )}
-            </View>
-          </Pressable>
-        ))}
-      </View>
+              </View>
+            ) : (
+              <Button
+                kind="primary"
+                label={syncing ? "Generating recovery code…" : "Generate recovery code"}
+                disabled={syncing}
+                onPress={() =>
+                  void setupOrRotateRecovery().then((res) => {
+                    if (res) setSetupCode(res.recoveryCode);
+                  })
+                }
+              />
+            )}
+          </Card>
+        </ScrollView>
+      ) : (
+        <>
+          <ScrollView contentContainerStyle={st.content}>
+            {tab === "records" && <RecordsScreen />}
+            {tab === "requests" && <RequestsScreen />}
+            {tab === "sharing" && <SharingScreen />}
+            {tab === "activity" && <ActivityScreen />}
+            {tab === "settings" && <SettingsScreen />}
+          </ScrollView>
+          <View style={st.tabs} accessibilityRole="tablist">
+            {TABS.map((t) => (
+              <Pressable
+                key={t.id}
+                onPress={() => setTab(t.id)}
+                style={st.tab}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === t.id }}
+              >
+                <View style={st.row}>
+                  <Text style={[st.tabText, tab === t.id && st.tabOn]} numberOfLines={1}>
+                    {t.label}
+                  </Text>
+                  {t.id === "requests" && pending > 0 && (
+                    <View style={st.count} accessibilityLabel={`${pending} pending`}>
+                      <Text style={st.countText}>{pending}</Text>
+                    </View>
+                  )}
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      )}
     </SafeAreaView>
   );
 }

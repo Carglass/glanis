@@ -122,7 +122,9 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     // A code works once.
     await expect(phone.relink(t.url, code)).rejects.toMatchObject({ status: 404 });
 
-    // The grant accepted under K_O still stands: Northside still reads what was delivered.
+    // The grant accepted under K_O still stands, AND the fresh phone (with no backup) reconciled it
+    // from POST /relinks so it can inspect and revoke or replace it under K'_O (ADR-0010 §4).
+    expect(phone.grants().find((g) => g.grant.body.id === grantId)?.status).toBe("active");
     const chart = await northside().clinician.chart({ params: { subject: b.subject } });
     expect(chart.grants.find((g) => g.id === grantId)?.status).toBe("active");
     const received = await northside().clinician.openReceived({
@@ -215,25 +217,37 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
       invalidRevocations: [],
     });
 
-    // Tampering with stored rotation bytes in patient_key_history is caught by verifyStoredIntegrity.
+    // Tampering with stored rotation_signatures to append a malformed null entry is flagged cleanly
+    // in invalidKeyHistory instead of aborting verifyStoredIntegrity with a TypeError.
     const q = t.schema ? `${t.schema}.` : "";
-    const statements = [
+    const runOwner = async (statements: readonly string[]) => {
+      const base = process.env.TEST_DATABASE_URL;
+      if (t.schema && base) {
+        await runAdminPostgresSql(base, statements);
+      } else {
+        await t.node.runEffect(
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+          ),
+        );
+      }
+    };
+    await runOwner([
+      `ALTER TABLE ${q}patient_key_history DISABLE TRIGGER USER`,
+      `UPDATE ${q}patient_key_history SET rotation_signatures = rotation_signatures || '[null]'::jsonb WHERE organization_id = 'org-northside' AND link_generation = 2`,
+      `ALTER TABLE ${q}patient_key_history ENABLE TRIGGER USER`,
+    ]);
+    const nullSigReport = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
+    expect(nullSigReport.invalidKeyHistory).toEqual([2]);
+
+    // Tampering with stored rotation bytes in patient_key_history is also caught by verifyStoredIntegrity.
+    await runOwner([
       `ALTER TABLE ${q}patient_key_history DISABLE TRIGGER USER`,
       `UPDATE ${q}patient_key_history SET rotation_signed_bytes = decode('00', 'hex') WHERE organization_id = 'org-northside' AND link_generation = 1`,
       `ALTER TABLE ${q}patient_key_history ENABLE TRIGGER USER`,
-    ];
-    const base = process.env.TEST_DATABASE_URL;
-    if (t.schema && base) {
-      await runAdminPostgresSql(base, statements);
-    } else {
-      await t.node.runEffect(
-        Effect.flatMap(SqlClient.SqlClient, (sql) =>
-          Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
-        ),
-      );
-    }
+    ]);
     const tampered = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
-    expect(tampered.invalidKeyHistory).toEqual([1]);
+    expect(tampered.invalidKeyHistory).toEqual([1, 2]);
   });
 
   it("re-links a wallet that already knows the organization, re-signing what the node never saw", async () => {

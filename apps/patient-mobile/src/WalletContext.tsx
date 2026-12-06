@@ -1,7 +1,12 @@
 import { type PatientWallet, type SyncFiberHandle, startSyncFiber } from "@glanis/patient-core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { DmkInvalidatedError, type ExportedBackupFile, type OpenedWalletSession } from "./walletCustody";
+import {
+  type BackupByteSource,
+  DmkInvalidatedError,
+  type ExportedBackupFile,
+  type OpenedWalletSession,
+} from "./walletCustody";
 import { createWalletCustody } from "./walletStorage";
 
 export type LockPhase = "booting" | "locked" | "biometric-invalidated" | "unlocking" | "unlocked";
@@ -18,7 +23,7 @@ interface WalletContextValue {
   lock(): Promise<void>;
   setupOrRotateRecovery(): Promise<{ readonly recoveryCode: string; readonly createdAt: string } | undefined>;
   exportBackup(): Promise<ExportedBackupFile | undefined>;
-  restoreFromBackup(bytes: Uint8Array, recoveryCode: string): Promise<boolean>;
+  restoreFromBackup(source: BackupByteSource, recoveryCode: string): Promise<boolean>;
   /** Runs a wallet action, then re-renders; errors are surfaced, not thrown. */
   run<T>(action: (w: PatientWallet) => Promise<T>): Promise<T | undefined>;
 }
@@ -31,7 +36,7 @@ export interface LockGateState {
   error: string | null;
   unlock(): Promise<void>;
   unlockWithRecoveryCode(recoveryCode: string): Promise<void>;
-  restoreWhileLocked(bytes: Uint8Array, recoveryCode: string): Promise<void>;
+  restoreWhileLocked(source: BackupByteSource, recoveryCode: string): Promise<void>;
 }
 
 const Ctx = createContext<WalletContextValue | null>(null);
@@ -66,6 +71,11 @@ export function WalletProvider({
   const sessionRef = useRef<OpenedWalletSession | null>(null);
   const fiberRef = useRef<SyncFiberHandle | null>(null);
   const busyRef = useRef(false);
+  // Monotonic custody epoch: incremented on every lock, background event, or unmount so an
+  // in-flight unlock/restore that finishes late is immediately locked and discarded (ADR-0010 §2).
+  const epochRef = useRef(0);
+  const appStateRef = useRef<string>(AppState.currentState ?? "active");
+  const isBackgrounded = useCallback(() => appStateRef.current === "background", []);
 
   const refreshStatus = useCallback(async () => {
     const st = await custody.status();
@@ -79,11 +89,48 @@ export function WalletProvider({
     if (f) await f.stop();
   }, []);
 
+  const startSyncFor = useCallback((target: OpenedWalletSession) => {
+    if (fiberRef.current || target.wallet.isClosed || appStateRef.current === "background") return;
+    const handle = startSyncFiber({
+      intervalMs: SYNC_INTERVAL_MS,
+      backoffInitialMs: SYNC_BACKOFF_INITIAL_MS,
+      backoffMaxMs: SYNC_BACKOFF_MAX_MS,
+      sync: async () => {
+        if (busyRef.current || target.wallet.isClosed || appStateRef.current === "background") return;
+        const hasActive = target.wallet.connections().some((c) => c.status === "active");
+        if (!hasActive) return;
+        busyRef.current = true;
+        try {
+          await target.wallet.sync();
+        } finally {
+          busyRef.current = false;
+        }
+      },
+      onStart: () => {
+        if (target.wallet.connections().some((c) => c.status === "active")) setSyncing(true);
+      },
+      onSuccess: () => {
+        setSyncing(false);
+        setError(null);
+        setRevision((r) => r + 1);
+      },
+      onError: (e) => {
+        setSyncing(false);
+        if (!target.wallet.isClosed) {
+          setError(e instanceof Error ? e.message : String(e));
+          setRevision((r) => r + 1);
+        }
+      },
+    });
+    fiberRef.current = handle;
+  }, []);
+
   /**
-   * Locks immediately with zero grace timer (ADR-0010 §2): interrupts the sync fiber, closes the
-   * wallet & SQLCipher database, and wipes the DMK and derived keys from memory.
+   * Locks immediately with zero grace timer (ADR-0010 §2): invalidates any pending unlock/restore,
+   * interrupts the sync fiber, closes the wallet & SQLCipher database, and wipes keys from memory.
    */
   const lock = useCallback(async () => {
+    epochRef.current++;
     const active = sessionRef.current;
     sessionRef.current = null;
     setSession(null);
@@ -94,26 +141,40 @@ export function WalletProvider({
     await refreshStatus().catch(() => undefined);
   }, [refreshStatus, stopSync]);
 
-  const adoptSession = useCallback(
-    async (opened: OpenedWalletSession) => {
+  /** Adopts a newly opened session only if its custody epoch is still active and app is not backgrounded. */
+  const adoptSessionIfCurrent = useCallback(
+    async (opened: OpenedWalletSession, opEpoch: number): Promise<boolean> => {
+      if (opEpoch !== epochRef.current || isBackgrounded()) {
+        await opened.lock().catch(() => undefined);
+        return false;
+      }
+      const hasRec = await opened.hasRecoveryCode();
+      if (opEpoch !== epochRef.current || isBackgrounded()) {
+        await opened.lock().catch(() => undefined);
+        return false;
+      }
       sessionRef.current = opened;
       setSession(opened);
-      setHasRecoveryCode(await opened.hasRecoveryCode());
+      setHasRecoveryCode(hasRec);
       setError(null);
       setPhase("unlocked");
       setRevision((r) => r + 1);
       await refreshStatus().catch(() => undefined);
+      return true;
     },
-    [refreshStatus],
+    [isBackgrounded, refreshStatus],
   );
 
   const unlock = useCallback(async () => {
+    if (appStateRef.current === "background") return;
+    const opEpoch = ++epochRef.current;
     setPhase("unlocking");
     setError(null);
     try {
       const opened = await custody.unlock();
-      await adoptSession(opened);
+      await adoptSessionIfCurrent(opened, opEpoch);
     } catch (e) {
+      if (opEpoch !== epochRef.current) return;
       await refreshStatus().catch(() => undefined);
       if (e instanceof DmkInvalidatedError) {
         setError(e.message);
@@ -123,38 +184,44 @@ export function WalletProvider({
         setPhase("locked");
       }
     }
-  }, [adoptSession, custody, refreshStatus]);
+  }, [adoptSessionIfCurrent, custody, refreshStatus]);
 
   const unlockWithRecoveryCode = useCallback(
     async (recoveryCode: string) => {
+      if (appStateRef.current === "background") return;
+      const opEpoch = ++epochRef.current;
       setPhase("unlocking");
       setError(null);
       try {
         const opened = await custody.unlockWithRecoveryCode(recoveryCode);
-        await adoptSession(opened);
+        await adoptSessionIfCurrent(opened, opEpoch);
       } catch (e) {
+        if (opEpoch !== epochRef.current) return;
         await refreshStatus().catch(() => undefined);
         setError((e instanceof Error ? e.message : String(e)) || "Invalid recovery code");
         setPhase((prev) => (prev === "unlocking" ? "biometric-invalidated" : prev));
       }
     },
-    [adoptSession, custody, refreshStatus],
+    [adoptSessionIfCurrent, custody, refreshStatus],
   );
 
   const restoreWhileLocked = useCallback(
-    async (bytes: Uint8Array, recoveryCode: string) => {
+    async (source: BackupByteSource, recoveryCode: string) => {
+      if (appStateRef.current === "background") return;
+      const opEpoch = ++epochRef.current;
       setPhase("unlocking");
       setError(null);
       try {
-        const opened = await custody.restoreWhileLocked(bytes, recoveryCode);
-        await adoptSession(opened);
+        const opened = await custody.restoreWhileLocked(source, recoveryCode);
+        await adoptSessionIfCurrent(opened, opEpoch);
       } catch (e) {
+        if (opEpoch !== epochRef.current) return;
         await refreshStatus().catch(() => undefined);
         setError((e instanceof Error ? e.message : String(e)) || "Backup restore failed");
         setPhase("locked");
       }
     },
-    [adoptSession, custody, refreshStatus],
+    [adoptSessionIfCurrent, custody, refreshStatus],
   );
 
   // Initial unlock on mount (first launch creates DMK; returning launch prompts biometrics on native).
@@ -162,10 +229,11 @@ export function WalletProvider({
     let active = true;
     void (async () => {
       await refreshStatus().catch(() => undefined);
-      if (active) await unlock();
+      if (active && appStateRef.current !== "background") await unlock();
     })();
     return () => {
       active = false;
+      epochRef.current++;
       const current = sessionRef.current;
       sessionRef.current = null;
       void stopSync().then(() => current?.lock());
@@ -173,59 +241,31 @@ export function WalletProvider({
   }, [refreshStatus, stopSync, unlock]);
 
   // Immediate auto-lock on background transition with ZERO grace timer (ADR-0010 §2).
-  // iOS system sheets only enter "inactive", not "background", so they do not lock prematurely.
+  // Bumps epoch even if no session is open yet so in-flight unlock/restore calls close on arrival.
   useEffect(() => {
     const onAppStateChange = (next: AppStateStatus) => {
+      appStateRef.current = next;
       if (next === "background") {
-        if (sessionRef.current) void lock();
+        void lock();
       } else if (next === "active") {
-        fiberRef.current?.wake();
+        if (sessionRef.current) {
+          startSyncFor(sessionRef.current);
+          fiberRef.current?.wake();
+        }
       }
     };
     const sub = AppState.addEventListener("change", onAppStateChange);
     return () => sub.remove();
-  }, [lock]);
+  }, [lock, startSyncFor]);
 
-  // Effect sync fiber: runs ONLY while unlocked; backs off exponentially on failure, pauses immediately on lock.
+  // Effect sync fiber: runs ONLY while unlocked and not backgrounded; stops immediately on lock.
   useEffect(() => {
     if (!session) return;
-    const handle = startSyncFiber({
-      intervalMs: SYNC_INTERVAL_MS,
-      backoffInitialMs: SYNC_BACKOFF_INITIAL_MS,
-      backoffMaxMs: SYNC_BACKOFF_MAX_MS,
-      sync: async () => {
-        if (busyRef.current || session.wallet.isClosed) return;
-        const hasActive = session.wallet.connections().some((c) => c.status === "active");
-        if (!hasActive) return;
-        busyRef.current = true;
-        try {
-          await session.wallet.sync();
-        } finally {
-          busyRef.current = false;
-        }
-      },
-      onStart: () => {
-        if (session.wallet.connections().some((c) => c.status === "active")) setSyncing(true);
-      },
-      onSuccess: () => {
-        setSyncing(false);
-        setError(null);
-        setRevision((r) => r + 1);
-      },
-      onError: (e) => {
-        setSyncing(false);
-        if (!session.wallet.isClosed) {
-          setError(e instanceof Error ? e.message : String(e));
-          setRevision((r) => r + 1);
-        }
-      },
-    });
-    fiberRef.current = handle;
+    startSyncFor(session);
     return () => {
-      if (fiberRef.current === handle) fiberRef.current = null;
-      void handle.stop();
+      void stopSync();
     };
-  }, [session]);
+  }, [session, startSyncFor, stopSync]);
 
   const run = useCallback(async <T,>(action: (w: PatientWallet) => Promise<T>): Promise<T | undefined> => {
     const current = sessionRef.current;
@@ -245,8 +285,9 @@ export function WalletProvider({
   }, []);
 
   const sync = useCallback(() => {
+    if (sessionRef.current && !fiberRef.current) startSyncFor(sessionRef.current);
     fiberRef.current?.wake();
-  }, []);
+  }, [startSyncFor]);
 
   const setupOrRotateRecovery = useCallback(async () => {
     const current = sessionRef.current;
@@ -285,23 +326,30 @@ export function WalletProvider({
   }, []);
 
   const restoreFromBackup = useCallback(
-    async (bytes: Uint8Array, recoveryCode: string) => {
+    async (source: BackupByteSource, recoveryCode: string) => {
       const current = sessionRef.current;
-      if (!current) return false;
+      if (!current || appStateRef.current === "background") return false;
+      const opEpoch = ++epochRef.current;
       setSyncing(true);
       try {
         await stopSync();
-        const nextSession = await current.restoreFromBackup(bytes, recoveryCode);
-        await adoptSession(nextSession);
-        return true;
+        const nextSession = await current.restoreFromBackup(source, recoveryCode);
+        const adopted = await adoptSessionIfCurrent(nextSession, opEpoch);
+        return adopted;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (opEpoch === epochRef.current) {
+          setError(e instanceof Error ? e.message : String(e));
+          // Resume sync on the surviving session when restore fails (wrong code / corrupt file).
+          if (sessionRef.current === current && !current.wallet.isClosed) {
+            startSyncFor(current);
+          }
+        }
         return false;
       } finally {
         setSyncing(false);
       }
     },
-    [adoptSession, stopSync],
+    [adoptSessionIfCurrent, startSyncFor, stopSync],
   );
 
   if (phase !== "unlocked" || !session) {

@@ -275,4 +275,18 @@ describe("SQLCipher / SQLite wallet adapter (ADR-0008 §6, ADR-0009 §2, ADR-001
     const packed = packSignatures(signed.signatures);
     expect(unpackSignatures(packed)).toEqual(signed.signatures);
   });
+
+  it("fails closed when requireSqlCipher is set on a plain SQLite driver without SQLCipher", async () => {
+    const dbPath = tempDb("plain.db");
+    const keys = deriveDeviceKeys(crypto, crypto.randomBytes(32));
+    const log: string[] = [];
+    const { driver } = makeNodeSqliteDriver(dbPath, log);
+    await expect(openSqliteWalletDatabase(driver, keys.sqlcipher, { requireSqlCipher: true })).rejects.toMatchObject({
+      reason: "corrupt",
+    });
+    expect(log[0]).toBe(`PRAGMA key = "x'${bytesToHex(keys.sqlcipher)}'"`);
+    expect(log[1]).toBe("PRAGMA cipher_version");
+    expect(log.some((s) => s.includes("CREATE TABLE"))).toBe(false);
+    await driver.close();
+  });
 });
