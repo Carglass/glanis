@@ -151,7 +151,7 @@ const WalletMetaSchema = Schema.Struct({
   recoveryCodeChangedAt: Schema.NullOr(IsoDateTime),
   lastBackupAt: Schema.NullOr(IsoDateTime),
   restoredAt: Schema.NullOr(IsoDateTime),
-  pendingRelink: Schema.optionalKey(Schema.NullOr(PendingRelinkRecordSchema)),
+  pendingRelinks: Schema.optionalKey(Schema.Array(PendingRelinkRecordSchema)),
 });
 
 const ConnectionSchema = Schema.Struct({

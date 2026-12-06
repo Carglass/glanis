@@ -389,7 +389,7 @@ export async function openSqliteWalletDatabase(
               const snapshot: WalletChange[] = changes.map((c) => {
                 assertWalletChangeIdentity(c);
                 return c.value === null
-                  ? c
+                  ? { table: c.table, key: c.key, value: null }
                   : { table: c.table, key: c.key, value: JSON.parse(JSON.stringify(c.value)) };
               });
               return withTransaction(async () => {

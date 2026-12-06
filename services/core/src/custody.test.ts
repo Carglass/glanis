@@ -474,43 +474,56 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
       fetch: flakyFetch,
     });
     await expect(w1.relink(t.url, code)).rejects.toThrow("Connection dropped before response");
-    const savedRotation = w1.meta.pendingRelink?.rotation;
+    const savedRotation = w1.meta.pendingRelinks?.[0]?.rotation;
     expect(savedRotation).toBeDefined();
     await w1.close();
 
-    // Overlapping direct recovery retries: hold response 1 until retry 2 commits, then confirm
-    // both returned the exact same usable device token that Core still accepts.
+    // Overlapping direct recovery retries: both return the exact same usable device token that Core accepts.
     const r1 = await t.client().public.relink({ payload: { code, rotation: savedRotation as never } });
     const r2 = await t.client().public.relink({ payload: { code, rotation: savedRotation as never } });
     expect(r1.deviceToken).toBe(r2.deviceToken);
     expect(r1.linkGeneration).toBe(2);
     await t.client(r1.deviceToken).device.feed({ query: {} });
 
-    // Reopen wallet from the same storage backend and resume with the same code.
+    // Reopen wallet from the same storage backend: redeemRelinkCode surfaces the saved ticket so
+    // the mobile Settings confirmation flow can resume even though Core already marked the code used.
     const w2 = await PatientWallet.open(backend, {
       crypto: t.node.crypto,
       now: () => t.clock.now(),
       fetch: t.fetch,
     });
+    const savedTicket = await w2.redeemRelinkCode(t.url, code);
+    expect(savedTicket.organization.id).toBe(northsideId);
+    expect(savedTicket.linkGeneration).toBe(1);
     const resumed = await w2.relink(t.url, code);
     expect(resumed.linkGeneration).toBe(2);
     expect(resumed.status).toBe("active");
-    expect(w2.meta.pendingRelink).toBeNull();
+    expect(w2.meta.pendingRelinks ?? []).toHaveLength(0);
     expect(w2.grants().some((g) => g.grant.body.id === grantId)).toBe(true);
     await w2.sync();
   });
 
-  it("verifies historical patient keys and grants on a fresh phone after the clinic rotates its signing key", async () => {
+  it("verifies historical patient keys, grants, and K1-signed feed records on a fresh phone after clinic key rotation", async () => {
     const { b, grantId } = await sharedPatient();
-    // Clinic rotates its organization signing key O1 -> O2 AFTER the patient linked and granted under O1.
+    // Clinic signs off a record under O1 BEFORE rotating its signing key O1 -> O2.
+    const preRotDraft = await northside().clinician.createDraft({
+      params: { subject: b.subject },
+      payload: { category: "conditions", labels: [], content: { title: "Signed under O1" } },
+    });
+    const preRotVersion = (await northside().clinician.signOffDraft({ params: { draftId: preRotDraft.id } })).header
+      .body.versionId;
+
+    // Clinic rotates its organization signing key O1 -> O2 AFTER the patient linked, received a record, and granted under O1.
     await t.node.runEffect(rotateOrganizationKey(northsideId));
 
-    // A brand-new phone with NO backup re-links under O2 and must still verify the O1-signed
-    // historical link statement, reconcile the active grant, and be able to revoke it.
+    // A brand-new phone with NO backup re-links under O2: must verify the O1-signed historical link
+    // statement, reconcile and revoke the active grant, AND preserve O1 across directory refresh on
+    // sync so the O1-signed feed record is verified and stored before the cursor advances.
     const freshPhone = await newWallet();
     const relinked = await freshPhone.relink(t.url, await relinkCode(b.subject));
     expect(relinked.linkGeneration).toBe(2);
     expect(freshPhone.grants().some((g) => g.grant.body.id === grantId && g.status === "active")).toBe(true);
+    expect(freshPhone.records().some((r) => r.version.header.body.versionId === preRotVersion)).toBe(true);
     const rev = await freshPhone.revoke(grantId);
     expect(rev.applied).toBe(true);
   });

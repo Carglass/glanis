@@ -331,7 +331,7 @@ function sanitizeConnectionForBackup(conn: Connection): Connection {
 
 function sanitizeMetaForBackup(meta: WalletMeta): WalletMeta {
   // Transient in-flight re-link proofs belong only to this device session, never to backups.
-  const { pendingRelink: _p, ...rest } = meta;
+  const { pendingRelinks: _p, ...rest } = meta;
   return rest;
 }
 

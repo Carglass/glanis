@@ -129,8 +129,8 @@ export interface WalletMeta {
   recoveryCodeChangedAt: string | null;
   lastBackupAt: string | null;
   restoredAt: string | null;
-  /** Transient in-flight re-link proof (cleared on durable adoption or expiry; never backed up). */
-  pendingRelink?: PendingRelinkRecord | null;
+  /** Transient in-flight re-link proofs keyed by `(nodeUrl, codeHash)` (cleared on adoption/expiry; never backed up). */
+  pendingRelinks?: PendingRelinkRecord[];
 }
 
 /** The wallet's read model, loaded from the `WalletRepo` at unlock and written back incrementally. */
