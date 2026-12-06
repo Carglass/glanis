@@ -300,6 +300,11 @@ function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument, onRepl
   // The file at `filePath` is now the new one: the caller's state follows it before the directory sync, so
   // a failed sync (reported below) never leaves the running signer behind the file, e.g. a revocation.
   onReplaced?.();
+  syncDirectoryOf(filePath);
+}
+
+/** Makes a rename in `filePath`'s directory durable. */
+function syncDirectoryOf(filePath: string): void {
   let dirFd: number | undefined;
   try {
     dirFd = openSync(dirname(filePath), "r");
@@ -409,10 +414,15 @@ export function makeOrgSignerSealedFile(
 
       // The keyfile on disk changes first: a write that fails before the rename leaves the in-memory state
       // untouched; once the rename lands, memory follows the file even if the directory sync then fails.
+      // A rename whose directory sync failed is not yet durable: every later operation, including an
+      // idempotent retry that would otherwise return early, first completes that sync or fails.
+      let pendingDirectorySync = false;
       const commitDoc = (next: SealedKeyfileDocument) => {
         writeKeyfileAtomic(options.path, next, () => {
           doc = next;
+          pendingDirectorySync = true;
         });
+        pendingDirectorySync = false;
       };
 
       const sealNewKey = (
@@ -475,7 +485,13 @@ export function makeOrgSignerSealedFile(
 
       const runSync = <A>(fn: () => A): Effect.Effect<A, OrgSignerError> =>
         Effect.try({
-          try: fn,
+          try: () => {
+            if (pendingDirectorySync) {
+              syncDirectoryOf(options.path);
+              pendingDirectorySync = false;
+            }
+            return fn();
+          },
           catch: (e) =>
             e instanceof OrgSignerError ? e : new OrgSignerError({ reason: "io-error", message: String(e), cause: e }),
         });

@@ -7,8 +7,11 @@
  *   node dist/recover-keyfile.mjs <keyfile> <recovery-secret-file> <kek-out>
  *     On a replacement host: writes the 32-byte KEK to <kek-out> (mode 0600, never overwritten) and rewrites
  *     the keyfile for external-KEK protection. Seal <kek-out> to the new host (systemd-creds) and delete it,
- *     then start the node with GLANIS_KEK_FILE.
+ *     then start the node with GLANIS_KEK_FILE. A re-run after an interruption is safe: an existing
+ *     <kek-out> is kept if it holds this same KEK, and refused otherwise.
  */
+
+import { timingSafeEqual } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { base64urlDecode } from "@glanis/domain";
 import { coreCrypto } from "./crypto/node";
@@ -31,9 +34,17 @@ try {
     checkKeyfileRecovery(coreCrypto, keyfile, secret);
     console.log(`${keyfile}: the recovery secret opens its envelope and every key that is not revoked.`);
   } else {
-    recoverKeyfileOnReplacementHost(coreCrypto, keyfile, secret, (kek) =>
-      writeFileSync(kekOut as string, kek, { mode: 0o600, flag: "wx" }),
-    );
+    recoverKeyfileOnReplacementHost(coreCrypto, keyfile, secret, (kek) => {
+      try {
+        writeFileSync(kekOut as string, kek, { mode: 0o600, flag: "wx" });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        const existing = readFileSync(kekOut as string);
+        if (existing.length !== kek.length || !timingSafeEqual(existing, kek)) {
+          throw new Error(`${kekOut} already exists and does not hold this keyfile's KEK`);
+        }
+      }
+    });
     console.log(`Recovered the KEK into ${kekOut}; ${keyfile} now expects GLANIS_KEK_FILE.`);
   }
   secret.fill(0);
