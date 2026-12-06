@@ -3,7 +3,7 @@ import { Crypto, isValidPublicKey, type LinkStatement, newId, PublicKey, Subject
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { OrgSigner, type OrgSignerError } from "../crypto/org-signer";
+import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, invalid, invalidLinkCode, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getHostedOrganization } from "../repos/organizations";
@@ -21,6 +21,7 @@ import {
 } from "../repos/patients";
 import { hashSecret, randomLinkCode, randomToken } from "../tokens";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, nowMillis, orgTransaction } from "./context";
+import { signAsOrganization } from "./org-keys";
 
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
 
@@ -104,7 +105,6 @@ export const linkDevice = (input: {
 > =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
-    const signer = yield* OrgSigner;
     const { nodeId } = yield* NodeIdentity;
     // A well-formed ML-DSA-87 key: 2592 bytes, as canonical base64url (ADR-0009 §2).
     if (!isValidPublicKey(input.patientKey)) {
@@ -136,7 +136,7 @@ export const linkDevice = (input: {
           return yield* conflict("Patient keys are never reused across links");
         }
         const org = yield* getHostedOrganization(organizationId);
-        const linkStatement = yield* signer.sign<LinkStatement>(organizationId, {
+        const linkStatement = yield* signAsOrganization<LinkStatement>(organizationId, {
           type: "link-statement",
           organizationId,
           subject,

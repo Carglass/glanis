@@ -205,6 +205,22 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
         kind: "signed",
         select: "SELECT object AS projection, signed_bytes AS bytes FROM received_attachments",
       },
+      {
+        org: "org-northside",
+        kind: "signed",
+        select: "SELECT payload AS projection, signed_bytes AS bytes FROM feed_entries WHERE kind = 'access-request'",
+      },
+      {
+        org: "org-harbor",
+        kind: "signed",
+        select:
+          "SELECT payload->'header' AS projection, signed_bytes AS bytes FROM feed_entries WHERE kind = 'record-version'",
+      },
+      {
+        org: "org-harbor",
+        kind: "audit",
+        select: "SELECT payload AS projection, preimage_bytes AS bytes FROM feed_entries WHERE kind = 'audit-event'",
+      },
     ];
     for (const { org, kind, select } of projections) {
       const rows = await t.node.runEffect(
@@ -362,13 +378,53 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const failed = await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch((e: unknown) => e);
     expect(errorDetail(failed)).toMatch(/simulated commit failure/);
 
-    const custody = await node.runEffect(node.orgSigner.keys(harbor));
-    expect(custody.find((k) => k.status === "active")?.keyId).toBe(before.keyId);
-    expect(custody).toHaveLength(1);
+    // The database never committed the rotation: its directory still names the previous key as active.
     const directory = await node.runEffect(orgRead("org-harbor", listOrganizationKeys));
     expect(directory.filter((k) => k.organizationId === harbor).map((k) => [k.keyId, k.status])).toEqual([
       [before.keyId, "active"],
     ]);
+    // Custody may or may not have switched (an ambiguous COMMIT keeps the successor), but the next
+    // signature follows the database's committed active key.
+    const okafor = t.clinician("dev-okafor");
+    const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
+    const d = await okafor.clinician.createDraft({
+      params: { subject: p.subject },
+      payload: { category: "allergies", labels: [], content: { title: "Latex allergy" } },
+    });
+    const v = await okafor.clinician.signOffDraft({ params: { draftId: d.id } });
+    expect(v.header.signatures.map((sig) => sig.keyId)).toEqual([before.keyId]);
+    const custody = await node.runEffect(node.orgSigner.keys(harbor));
+    expect(custody.find((k) => k.status === "active")?.keyId).toBe(before.keyId);
+  });
+
+  it("reports stored rows whose bytes do not decode instead of aborting the integrity check", async () => {
+    t = await startTestNode();
+    const { b, grantId } = await setupSharedFlow(t);
+    // Corrupt signed bytes behind the freeze triggers, as an operator with table ownership could.
+    const q = t.schema ? `${t.schema}.` : "";
+    const statements = [
+      `ALTER TABLE ${q}grants DISABLE TRIGGER USER`,
+      `ALTER TABLE ${q}received_versions DISABLE TRIGGER USER`,
+      `UPDATE ${q}grants SET grant_signed_bytes = decode('00', 'hex') WHERE id = '${grantId}'`,
+      `UPDATE ${q}received_versions SET source_link_signed_bytes = decode('00', 'hex')`,
+      `ALTER TABLE ${q}grants ENABLE TRIGGER USER`,
+      `ALTER TABLE ${q}received_versions ENABLE TRIGGER USER`,
+    ];
+    const base = process.env.TEST_DATABASE_URL;
+    if (t.schema && base) {
+      await runAdminPostgresSql(base, statements);
+    } else {
+      await t.node.runEffect(
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+        ),
+      );
+    }
+    const report = await t.node.runEffect(verifyStoredIntegrity(OrganizationId.make("org-northside"), b.subject));
+    expect(report.invalidGrants).toEqual([grantId]);
+    expect(report.invalidReceivedVersions).toHaveLength(1);
+    expect(report.invalidLinkStatement).toBe(false);
+    expect(report.auditChainBreakIndex).toBe(-1);
   });
 
   it("stores zero private key material in PostgreSQL, rotates dual-signed, keeps retired keys valid, and rejects revoked keys", async () => {

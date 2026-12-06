@@ -15,7 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { OrgSigner, type OrgSignerError } from "../crypto/org-signer";
+import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { forbidden, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
@@ -35,6 +35,7 @@ import {
 } from "../repos/records";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, setOrgContext } from "./context";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
+import { signAsOrganization } from "./org-keys";
 
 const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 const draftView = (d: Draft) => ({
@@ -108,7 +109,6 @@ export const signOff = (
     c.organizationId,
     Effect.gen(function* () {
       const crypto = yield* Crypto;
-      const signer = yield* OrgSigner;
       const { nodeId } = yield* NodeIdentity;
       const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
       if (!draft) return yield* notFound("Draft");
@@ -130,7 +130,7 @@ export const signOff = (
         taxonomyVersion: TAXONOMY_VERSION,
         contentHash: contentHash(crypto, draft.content),
       };
-      const header = yield* signer.sign(org.id, headerBody);
+      const header = yield* signAsOrganization(org.id, headerBody);
       const version: RecordVersion = { header, content: draft.content };
       yield* insertVersion(version);
       yield* deleteDraft(c.organizationId, draftId);

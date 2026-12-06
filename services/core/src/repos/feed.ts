@@ -1,9 +1,17 @@
 import type { FeedEntry } from "@glanis/api-contract";
-import type { Signature } from "@glanis/domain";
+import {
+  type AccessRequest,
+  type AuditEvent,
+  Crypto,
+  digest,
+  type RecordContent,
+  type RecordVersionHeader,
+  type Signature,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { json } from "./rows";
+import { fromCanonicalBytes, fromSignedBytes, json, toUint8Array } from "./rows";
 
 export type FeedKind = FeedEntry["kind"];
 
@@ -52,19 +60,71 @@ export const appendFeed = (
     return seq;
   });
 
+/**
+ * Reads a patient's feed. Signed and hashed entries are rebuilt from their stored bytes, never from the
+ * `payload` jsonb projection (ADR-0009 §8): access requests from the entry's signed bytes, record versions
+ * from the header's signed bytes and the record's stored canonical content, audit events from their hash
+ * preimage. Consent acknowledgements are not signed and are served as stored.
+ */
 export const readFeed = (
   organizationId: string,
   subject: string,
   after: number,
   limit = 500,
-): Effect.Effect<FeedEntry[], SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<FeedEntry[], SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ seq: number | bigint; kind: FeedKind; payload: unknown }>`
-      SELECT seq, kind, payload FROM feed_entries
-       WHERE organization_id = ${organizationId} AND subject = ${subject} AND seq > ${after}::bigint
-       ORDER BY seq
+    const crypto = yield* Crypto;
+    const rows = yield* sql<{
+      seq: number | bigint;
+      kind: FeedKind;
+      payload: unknown;
+      signed_bytes: Uint8Array | null;
+      signatures: Signature[] | null;
+      preimage_bytes: Uint8Array | null;
+      content_bytes: Uint8Array | null;
+    }>`
+      SELECT f.seq, f.kind, f.payload, f.signed_bytes, f.signatures, f.preimage_bytes,
+             rv.content_canonical_bytes AS content_bytes
+        FROM feed_entries f
+        LEFT JOIN record_versions rv
+          ON f.kind = 'record-version' AND rv.organization_id = f.organization_id
+         AND rv.header_signed_bytes = f.signed_bytes
+       WHERE f.organization_id = ${organizationId} AND f.subject = ${subject} AND f.seq > ${after}::bigint
+       ORDER BY f.seq
        LIMIT ${limit}
     `;
-    return rows.map((r) => ({ seq: Number(r.seq), kind: r.kind, payload: r.payload }) as FeedEntry);
+    return rows.map((r): FeedEntry => {
+      const seq = Number(r.seq);
+      const missing = () => {
+        throw new Error(`feed entry ${seq} (${r.kind}) has no stored bytes`);
+      };
+      switch (r.kind) {
+        case "access-request":
+          if (!r.signed_bytes || !r.signatures) return missing();
+          return {
+            seq,
+            kind: r.kind,
+            payload: fromSignedBytes<AccessRequest>(r.signed_bytes, r.signatures, "access-request"),
+          } as FeedEntry;
+        case "record-version":
+          if (!r.signed_bytes || !r.signatures || !r.content_bytes) return missing();
+          return {
+            seq,
+            kind: r.kind,
+            payload: {
+              header: fromSignedBytes<RecordVersionHeader>(r.signed_bytes, r.signatures, "record-version"),
+              content: fromCanonicalBytes<RecordContent>(r.content_bytes),
+            },
+          } as FeedEntry;
+        case "audit-event": {
+          if (!r.preimage_bytes) return missing();
+          const preimage = toUint8Array(r.preimage_bytes);
+          const event = { ...fromCanonicalBytes<Omit<AuditEvent, "hash">>(preimage), hash: digest(crypto, preimage) };
+          return { seq, kind: r.kind, payload: event } as FeedEntry;
+        }
+        default:
+          return { seq, kind: r.kind, payload: r.payload } as FeedEntry;
+      }
+    });
   });

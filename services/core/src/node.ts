@@ -133,11 +133,23 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
 const assertIsolatedRuntimeRole = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (driverOf(sql) !== "postgres") return;
-  const [role] = yield* sql<{ name: string; superuser: boolean; bypassrls: boolean; owned: number }>`
+  // Ownership is checked in the schema the Glanis tables actually resolve to, and covers roles whose
+  // privileges the runtime role inherits.
+  const [role] = yield* sql<{
+    name: string;
+    superuser: boolean;
+    bypassrls: boolean;
+    resolved: boolean;
+    owned: number;
+  }>`
     SELECT r.rolname AS name, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
-           (SELECT count(*)::int FROM pg_tables t WHERE t.schemaname = current_schema() AND t.tableowner = current_user) AS owned
+           to_regclass('organizations') IS NOT NULL AS resolved,
+           (SELECT count(*)::int FROM pg_class c
+             WHERE c.relkind IN ('r', 'p')
+               AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('organizations'))
+               AND pg_has_role(current_user, c.relowner, 'USAGE')) AS owned
       FROM pg_roles r WHERE r.rolname = current_user`;
-  if (!role || role.superuser || role.bypassrls || role.owned > 0) {
+  if (!role || role.superuser || role.bypassrls || !role.resolved || role.owned > 0) {
     return yield* Effect.die(
       new Error(
         `The runtime database role ${role?.name ?? "(unknown)"} is not subject to row-level security ` +

@@ -26,8 +26,8 @@ const sweepMs = Number(process.env.GLANIS_EXPIRY_SWEEP_MS ?? 30_000);
 const nodeId = process.env.GLANIS_NODE_ID ?? "node-local";
 const databaseUrl = process.env.DATABASE_URL ?? (dev ? "pglite://.data/node" : undefined);
 
-if (!dev && !databaseUrl) {
-  console.error("DATABASE_URL is required (set GLANIS_DEV=1 for a development node)");
+if (!dev && !isPostgresUrl(databaseUrl)) {
+  console.error("DATABASE_URL must be a postgres:// URL (set GLANIS_DEV=1 for a development node on PGlite)");
   process.exit(1);
 }
 // Production migrates as the owner role over its own connection, never as the serving role (ADR-0008 §8).
@@ -80,7 +80,8 @@ function buildServerLayer() {
   const keyPath = process.env.GLANIS_TLS_KEY;
   const caPath = process.env.GLANIS_TLS_CA;
   const profileName = process.env.GLANIS_TLS_PROFILE;
-  if (!certPath && !keyPath && !caPath && !profileName) {
+  // Any TLS variable that is set, even to an empty string, selects TLS and goes through validation.
+  if (certPath === undefined && keyPath === undefined && caPath === undefined && profileName === undefined) {
     return { scheme: "http", layer: NodeHttpServer.layer(createHttpServer, { port }) };
   }
   // A partial TLS configuration never falls back to plaintext.

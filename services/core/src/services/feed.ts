@@ -2,10 +2,11 @@ import type { AuditCheckpoint, Crypto, Signed } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { OrgSigner, type OrgSignerError } from "../crypto/org-signer";
+import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { appendAudit, auditHead } from "../repos/audit";
 import { readFeed } from "../repos/feed";
 import { type DevicePrincipal, nowIso, orgTransaction } from "./context";
+import { signAsOrganization } from "./org-keys";
 
 /**
  * A device pulls its feed from a cursor. The pull itself is audited (kept on
@@ -23,7 +24,6 @@ export const pullFeed = (
   orgTransaction(
     device.organizationId,
     Effect.gen(function* () {
-      const signer = yield* OrgSigner;
       // Read under the organization lock: the checkpoint time orders against every grant application.
       const at = yield* nowIso;
       const entries = yield* readFeed(device.organizationId, device.subject, after);
@@ -35,7 +35,7 @@ export const pullFeed = (
         details: { after, count: entries.length },
       });
       const head = yield* auditHead(device.organizationId);
-      const checkpoint = yield* signer.sign<AuditCheckpoint>(device.organizationId, {
+      const checkpoint = yield* signAsOrganization<AuditCheckpoint>(device.organizationId, {
         type: "audit-checkpoint",
         organizationId: device.organizationId,
         seq: head.seq,

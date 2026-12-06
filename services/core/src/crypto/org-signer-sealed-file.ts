@@ -340,7 +340,11 @@ export function makeOrgSignerSealedFile(
         writeKeyfileAtomic(options.path, doc);
       }
 
-      const persist = () => writeKeyfileAtomic(options.path, doc);
+      // The keyfile on disk changes first: a failed write leaves the in-memory state untouched.
+      const commitDoc = (next: SealedKeyfileDocument) => {
+        writeKeyfileAtomic(options.path, next);
+        doc = next;
+      };
 
       const sealNewKey = (
         organizationId: OrganizationId,
@@ -417,8 +421,7 @@ export function makeOrgSignerSealedFile(
             if (existing) return toKeyInfo(existing);
             const { record, rawSeed } = sealNewKey(organizationId, validFrom, "active");
             rawSeed.fill(0);
-            doc.keys.push(record);
-            persist();
+            commitDoc({ ...doc, keys: [...doc.keys, record] });
             return toKeyInfo(record);
           }),
 
@@ -469,8 +472,7 @@ export function makeOrgSignerSealedFile(
             } finally {
               rawSeed.fill(0);
             }
-            doc.keys.push(successor);
-            persist();
+            commitDoc({ ...doc, keys: [...doc.keys, successor] });
 
             const newKeyInfo: OrgKeyInfo = { ...toKeyInfo(successor), status: "active" };
             return {
@@ -481,27 +483,24 @@ export function makeOrgSignerSealedFile(
                 runSync(() => {
                   const current = findActive(organizationId);
                   if (current.keyId !== expectedActiveKeyId) {
-                    doc = { ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) };
-                    persist();
+                    commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
                     throw new OrgSignerError({
                       reason: "active-key-mismatch",
                       message: `Active key changed before rotation commit (${current.keyId})`,
                     });
                   }
-                  doc = {
+                  commitDoc({
                     ...doc,
                     keys: doc.keys.map((k) => {
                       if (k.keyId === current.keyId) return { ...k, status: "retired", retiredAt: validFrom };
                       if (k.keyId === successor.keyId) return { ...k, status: "active" };
                       return k;
                     }),
-                  };
-                  persist();
+                  });
                 }),
               abort: () =>
                 runSync(() => {
-                  doc = { ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) };
-                  persist();
+                  commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
                 }),
             };
           }),
@@ -515,7 +514,7 @@ export function makeOrgSignerSealedFile(
                 message: `No unrevoked key ${keyId} held for organization ${organizationId}`,
               });
             }
-            doc = {
+            commitDoc({
               ...doc,
               keys: doc.keys.map((k) => {
                 if (k.organizationId !== organizationId) return k;
@@ -523,8 +522,7 @@ export function makeOrgSignerSealedFile(
                 if (k.status === "active") return { ...k, status: "retired", retiredAt: at };
                 return k;
               }),
-            };
-            persist();
+            });
             return toKeyInfo(doc.keys.find((k) => k.keyId === keyId) as SealedKeyRecord);
           }),
 
@@ -542,8 +540,7 @@ export function makeOrgSignerSealedFile(
             const target = doc.keys[idx] as SealedKeyRecord;
             if (target.status === "revoked") return toKeyInfo(target);
             const updated: SealedKeyRecord = { ...target, status: "revoked", revokedAt };
-            doc.keys[idx] = updated;
-            persist();
+            commitDoc({ ...doc, keys: doc.keys.map((k, i) => (i === idx ? updated : k)) });
             return toKeyInfo(updated);
           }),
       };

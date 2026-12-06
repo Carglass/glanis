@@ -137,6 +137,18 @@ export const revokeOrganizationKeyRow = (
     `),
   );
 
+/** The key ID the database names as an organization's active signing key (inside its `orgTransaction`). */
+export const activeOrganizationKeyId = (
+  organizationId: OrganizationId,
+): Effect.Effect<KeyId | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ key_id: KeyId }>`
+      SELECT key_id FROM organization_keys WHERE organization_id = ${organizationId} AND status = 'active'
+    `;
+    return rows[0]?.key_id;
+  });
+
 export const lockOrganizationActiveKey = (
   organizationId: OrganizationId,
 ): Effect.Effect<OrganizationKeyRow | undefined, SqlError, SqlClient.SqlClient> =>

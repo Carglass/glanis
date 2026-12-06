@@ -20,7 +20,7 @@ import {
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { OrgSigner, type OrgSignerError } from "../crypto/org-signer";
+import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, forbidden, invalid, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
 import {
@@ -47,6 +47,7 @@ import {
   orgRead,
   orgTransaction,
 } from "./context";
+import { signAsOrganization } from "./org-keys";
 import { type HoldingChanges, reconcileHoldings } from "./retention";
 
 const patientActor = (d: DevicePrincipal) => ({ kind: "patient" as const, id: d.subject });
@@ -151,7 +152,6 @@ export const createAccessRequest = (
   orgTransaction(
     c.organizationId,
     Effect.gen(function* () {
-      const signer = yield* OrgSigner;
       const patient = yield* getPatient(c.organizationId, subject);
       if (!patient) return yield* notFound("Patient");
       // A care relationship (link) is a prerequisite for discovery and requests (ADR-0003 §2).
@@ -179,7 +179,7 @@ export const createAccessRequest = (
         requestedDurationDays: input.requestedDurationDays,
         createdAt: at,
       };
-      const request = yield* signer.sign(org.id, body);
+      const request = yield* signAsOrganization(org.id, body);
       yield* insertRequest(request);
       yield* appendFeed(org.id, subject, "access-request", request, at, {
         signedBytes: signingInput(body),
