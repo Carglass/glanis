@@ -7,7 +7,7 @@ import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { unauthorized } from "../errors";
 import { appendAudit, auditHead } from "../repos/audit";
 import { readFeed } from "../repos/feed";
-import { getLink } from "../repos/patients";
+import { getLink, isValidDeviceTokenHash } from "../repos/patients";
 import { CurrentDeviceTokenHash, type DevicePrincipal, nowIso, orgTransaction } from "./context";
 import { signAsOrganization } from "./org-keys";
 
@@ -31,7 +31,7 @@ export const pullFeed = (
       const tokenHash = yield* CurrentDeviceTokenHash;
       const link = yield* getLink(device.organizationId, device.subject, { lock: "share" });
       if (!link || link.deviceRevokedAt !== null) return yield* unauthorized("Device credential has been revoked");
-      if (tokenHash !== undefined && link.deviceTokenHash !== tokenHash) {
+      if (tokenHash !== undefined && !isValidDeviceTokenHash(link, tokenHash)) {
         return yield* unauthorized("Device credential is no longer valid");
       }
       // Read under the organization lock: the checkpoint time orders against every grant application.

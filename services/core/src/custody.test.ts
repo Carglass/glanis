@@ -479,12 +479,16 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(savedRotation).toBeDefined();
     await w1.close();
 
-    // Overlapping direct recovery retries: both return the exact same usable device token that Core accepts.
+    // Overlapping direct recovery retries: BOTH the first response's token AND subsequent retry
+    // tokens remain valid in PostgreSQL (no process-local cache dependency), so delayed responses
+    // never authenticate with an invalidated token.
     const r1 = await t.client().public.relink({ payload: { code, rotation: savedRotation as never } });
     const r2 = await t.client().public.relink({ payload: { code, rotation: savedRotation as never } });
-    expect(r1.deviceToken).toBe(r2.deviceToken);
     expect(r1.linkGeneration).toBe(2);
+    expect(r2.linkGeneration).toBe(2);
+    // Both r1 (earlier delayed response) and r2 (retry response) authenticate cleanly.
     await t.client(r1.deviceToken).device.feed({ query: {} });
+    await t.client(r2.deviceToken).device.feed({ query: {} });
 
     // Reopen wallet from the same storage backend: redeemRelinkCode surfaces the saved ticket so
     // the mobile Settings confirmation flow can resume even though Core already marked the code used.
@@ -502,6 +506,11 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(w2.meta.pendingRelinks ?? []).toHaveLength(0);
     expect(w2.grants().some((g) => g.grant.body.id === grantId)).toBe(true);
     await w2.sync();
+    // Remote kill revokes BOTH the primary token AND every recovery retry token in PostgreSQL.
+    await northside().clinician.revokeDevice({ params: { subject: b.subject }, payload: { linkGeneration: 2 } });
+    await expect(t.client(r1.deviceToken).device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
+    await expect(t.client(r2.deviceToken).device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
+    await expect(t.client(resumed.deviceToken).device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
   });
 
   it("verifies historical patient keys, grants, and K1-signed feed records on a fresh phone after clinic key rotation", async () => {
@@ -519,14 +528,47 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
 
     // A brand-new phone with NO backup re-links under O2: must verify the O1-signed historical link
     // statement, reconcile and revoke the active grant, AND preserve O1 across directory refresh on
-    // sync so the O1-signed feed record is verified and stored before the cursor advances.
-    const freshPhone = await newWallet();
+    // sync (even if a later directory response omits the O1 -> O2 rotation) so O1-signed records verify.
+    let omitRotations = false;
+    const staleDirFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await t.fetch(input, init);
+      if (omitRotations && url.includes(`/organizations/${northsideId}/keys`)) {
+        const dir = (await res.json()) as { organizationId: string; keys: unknown[]; rotations: unknown[] };
+        return new Response(JSON.stringify({ ...dir, rotations: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return res;
+    };
+    const freshBackend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    const freshPhone = await PatientWallet.open(freshBackend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: staleDirFetch,
+    });
     const relinked = await freshPhone.relink(t.url, await relinkCode(b.subject));
     expect(relinked.linkGeneration).toBe(2);
     expect(freshPhone.grants().some((g) => g.grant.body.id === grantId && g.status === "active")).toBe(true);
     expect(freshPhone.records().some((r) => r.version.header.body.versionId === preRotVersion)).toBe(true);
-    const rev = await freshPhone.revoke(grantId);
+
+    // Even when a later forced directory refresh omits the O1 -> O2 rotation, the already-verified
+    // non-revoked predecessor O1 is retained in the org key chain.
+    const chainBefore = freshPhone.organizationKeys(northsideId);
+    expect(chainBefore).toHaveLength(2);
+    omitRotations = true;
+    await freshPhone.close();
+    const reopened = await PatientWallet.open(freshBackend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: staleDirFetch,
+    });
+    await reopened.sync();
+    expect(reopened.organizationKeys(northsideId).map((k) => k.keyId)).toEqual(chainBefore.map((k) => k.keyId));
+    const rev = await reopened.revoke(grantId);
     expect(rev.applied).toBe(true);
+    await reopened.close();
   });
 
   it("keeps recovery proof retryable when the key directory fails during fresh-phone re-link", async () => {
@@ -778,12 +820,18 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     );
 
     // 1. Start Northside re-link; pause inside its final adoption `repo.commit`.
-    const northsideAttempt = w1.relink(t.url, northsideCode);
+    const northsideAttempt = w1.relink(t.url, northsideCode).then(
+      () => null,
+      (e: unknown) => e,
+    );
     await delayedCommitStartedPromise;
 
     // 2. While Northside's adoption commit is pending, start Harbor re-link: wait until Harbor
     //    stages its `pendingRelinks` proof into `this.state.meta` + `this.dirty` and queues `flush()`.
-    const harborAttempt = w1.relink(t.url, harborCode);
+    const harborAttempt = w1.relink(t.url, harborCode).then(
+      () => null,
+      (e: unknown) => e,
+    );
     for (let i = 0; i < 100 && !w1.meta.pendingRelinks?.some((p) => p.organizationId === harborId); i++) {
       await new Promise((r) => setTimeout(r, 10));
     }
@@ -792,8 +840,8 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     // 3. Now fail Northside's delayed adoption commit; Harbor's queued `flush()` runs right after,
     //    then Harbor's POST /relinks commits on Core and drops its response.
     releaseDelayedFail();
-    await expect(northsideAttempt).rejects.toThrow("Delayed Northside adoption commit failure");
-    await expect(harborAttempt).rejects.toThrow("Harbor re-link response dropped after server commit");
+    expect(String(await northsideAttempt)).toMatch(/Delayed Northside adoption commit failure/);
+    expect(String(await harborAttempt)).toMatch(/Harbor re-link response dropped after server commit/);
 
     // Both proofs must survive in memory AND on disk across close/reopen.
     expect(w1.meta.pendingRelinks?.map((p) => p.organizationId).sort()).toEqual([harborId, northsideId].sort());
@@ -887,8 +935,14 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     const priorMetaUpdate = w1.updateMeta({ lastBackupAt: t.clock.now().toISOString() });
     await priorFlushStartedPromise;
 
-    const northsideAttempt = w1.relink(t.url, northsideCode);
-    const harborAttempt = w1.relink(t.url, harborCode);
+    const northsideAttempt = w1.relink(t.url, northsideCode).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    const harborAttempt = w1.relink(t.url, harborCode).then(
+      () => null,
+      (e: unknown) => e,
+    );
     const prefUpdate = w1.setDiscoveryPreferences(northsideId, { include: ["medications"], exclude: [] });
 
     // Wait until Harbor stages its proof into `meta.pendingRelinks` while `priorMetaUpdate` is still held.
@@ -899,8 +953,8 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
 
     await priorMetaUpdate;
     await prefUpdate;
-    await expect(northsideAttempt).rejects.toThrow("Simulated adoption commit failure");
-    await expect(harborAttempt).rejects.toThrow("Harbor reply dropped");
+    expect(String(await northsideAttempt)).toMatch(/Simulated adoption commit failure/);
+    expect(String(await harborAttempt)).toMatch(/Harbor reply dropped/);
     await w1.close();
 
     // Reopen: Northside's discovery preference change and BOTH clinics' proofs must be persisted.

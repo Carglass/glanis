@@ -33,8 +33,13 @@ export interface PatientLink {
   readonly linkStatementSignedBytes: Uint8Array;
   readonly linkStatementSignatures: Signed<LinkStatement>["signatures"];
   readonly deviceTokenHash: string;
+  readonly recoveryTokenHashes: readonly string[];
   readonly deviceRevokedAt: string | null;
 }
+
+/** True when `tokenHash` matches the link's primary or recovery device credential hash. */
+export const isValidDeviceTokenHash = (link: PatientLink, tokenHash: string): boolean =>
+  link.deviceTokenHash === tokenHash || link.recoveryTokenHashes.includes(tokenHash);
 
 export interface DeviceLookup {
   readonly organizationId: OrganizationId;
@@ -217,6 +222,7 @@ const toLink = (r: {
   linkStatementSignedBytes: Uint8Array;
   linkStatementSignatures: Signed<LinkStatement>["signatures"];
   deviceTokenHash: string;
+  recoveryTokenHashes: readonly string[] | null;
   deviceRevokedAt: Date | string | null;
 }): PatientLink => ({
   organizationId: r.organizationId,
@@ -233,6 +239,7 @@ const toLink = (r: {
   linkStatementSignedBytes: toUint8Array(r.linkStatementSignedBytes),
   linkStatementSignatures: r.linkStatementSignatures,
   deviceTokenHash: r.deviceTokenHash,
+  recoveryTokenHashes: r.recoveryTokenHashes ?? [],
   deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
 });
 
@@ -253,6 +260,7 @@ export const getLink = (
       linkStatementSignedBytes: Uint8Array;
       linkStatementSignatures: Signed<LinkStatement>["signatures"];
       deviceTokenHash: string;
+      recoveryTokenHashes: readonly string[] | null;
       deviceRevokedAt: Date | string | null;
     }>(
       `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
@@ -260,6 +268,7 @@ export const getLink = (
               link_statement_signed_bytes AS "linkStatementSignedBytes",
               link_statement_signatures AS "linkStatementSignatures",
               device_token_hash AS "deviceTokenHash",
+              recovery_token_hashes AS "recoveryTokenHashes",
               device_revoked_at AS "deviceRevokedAt"
          FROM patient_links
         WHERE organization_id = $1 AND subject = $2${lockClause}`,
@@ -308,6 +317,7 @@ export const rotateLink = (r: {
              link_statement_signed_bytes = ${signedBytes},
              link_statement_signatures = ${json(r.linkStatement.signatures)}::jsonb,
              device_token_hash = ${r.deviceTokenHash},
+             recovery_token_hashes = '{}',
              device_revoked_at = NULL,
              linked_at = ${r.linkedAt}::timestamptz
        WHERE organization_id = ${c.organizationId} AND subject = ${c.subject}
@@ -315,7 +325,7 @@ export const rotateLink = (r: {
     `;
   });
 
-/** Revokes a device credential (remote kill, ADR-0010 §4). Requires org RLS context. */
+/** Revokes all device credentials (primary + recovery) for a link (remote kill, ADR-0010 §4). Requires org RLS context. */
 export const revokeDeviceToken = (
   organizationId: string,
   subject: string,
@@ -323,13 +333,19 @@ export const revokeDeviceToken = (
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      UPDATE patient_links SET device_revoked_at = ${at}::timestamptz
+      UPDATE patient_links
+         SET device_revoked_at = ${at}::timestamptz,
+             recovery_token_hashes = '{}'
        WHERE organization_id = ${organizationId} AND subject = ${subject}
     `),
   );
 
-/** Replaces the device token hash on the current unrevoked link (used to recover a dropped re-link response). */
-export const replaceDeviceToken = (
+/**
+ * Records a hashed recovery device token on the current unrevoked link without overwriting
+ * `device_token_hash`, so overlapping re-link recovery retries across processes never invalidate
+ * an earlier in-flight response.
+ */
+export const addRecoveryDeviceToken = (
   organizationId: string,
   subject: string,
   linkGeneration: number,
@@ -337,7 +353,13 @@ export const replaceDeviceToken = (
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      UPDATE patient_links SET device_token_hash = ${deviceTokenHash}
+      UPDATE patient_links
+         SET recovery_token_hashes = (
+           CASE
+             WHEN ${deviceTokenHash} = ANY(recovery_token_hashes) THEN recovery_token_hashes
+             ELSE (ARRAY[${deviceTokenHash}] || recovery_token_hashes)[1:16]
+           END
+         )
        WHERE organization_id = ${organizationId} AND subject = ${subject}
          AND link_generation = ${linkGeneration} AND device_revoked_at IS NULL
     `),

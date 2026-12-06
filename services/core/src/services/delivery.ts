@@ -27,7 +27,7 @@ import { conflict, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getGrant } from "../repos/consent";
 import { listOrganizationKeys, lockOrganizationKeysForShare } from "../repos/organizations";
-import { getLink, type PatientLink } from "../repos/patients";
+import { getLink, isValidDeviceTokenHash, type PatientLink } from "../repos/patients";
 import {
   getReceivedState,
   insertDisclosure,
@@ -271,7 +271,7 @@ export const ingestDelivery = (
     if (!linkSnapshot || linkSnapshot.deviceRevokedAt !== null) {
       return yield* unauthorized("Device credential has been revoked");
     }
-    if (currentTokenHash !== undefined && linkSnapshot.deviceTokenHash !== currentTokenHash) {
+    if (currentTokenHash !== undefined && !isValidDeviceTokenHash(linkSnapshot, currentTokenHash)) {
       return yield* unauthorized("Device credential is no longer valid");
     }
 
@@ -287,7 +287,7 @@ export const ingestDelivery = (
         if (!lockedLink || lockedLink.deviceRevokedAt !== null) {
           return yield* unauthorized("Device credential has been revoked");
         }
-        if (currentTokenHash !== undefined && lockedLink.deviceTokenHash !== currentTokenHash) {
+        if (currentTokenHash !== undefined && !isValidDeviceTokenHash(lockedLink, currentTokenHash)) {
           return yield* unauthorized("Device credential is no longer valid");
         }
         const patientKeyCurrent =

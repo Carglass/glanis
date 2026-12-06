@@ -1115,13 +1115,36 @@ export class PatientWallet {
       directory.rotations,
       revoked,
     );
-    const chain = this.prependVerifiedPredecessors(
+    let chain = this.prependVerifiedPredecessors(
       directory,
       conn.organizationId,
       conn.organizationKey,
       forward,
       revoked,
     );
+    // Retain previously verified, non-revoked predecessors from our stored chain even if a
+    // stale or incomplete directory response omits their rotation statement.
+    const priorChain = this.state.orgKeys[conn.organizationId] ?? [];
+    const earliest = chain[0];
+    if (earliest && !revoked.has(earliest.keyId)) {
+      const priorIdx = priorChain.findIndex((k) => k.keyId === earliest.keyId);
+      if (priorIdx > 0) {
+        const retained: ChainedOrgKey[] = [];
+        for (let i = priorIdx - 1; i >= 0; i--) {
+          const prev = priorChain[i];
+          if (!prev || prev.status === "revoked" || revoked.has(prev.keyId)) break;
+          retained.push(prev);
+        }
+        if (retained.length > 0) {
+          const priorMatch = priorChain[priorIdx];
+          chain = [
+            ...retained.reverse(),
+            { ...earliest, rotation: earliest.rotation ?? priorMatch?.rotation ?? null },
+            ...chain.slice(1),
+          ];
+        }
+      }
+    }
     this.setOrgChain(conn.organizationId, chain);
   }
 

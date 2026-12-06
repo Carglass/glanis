@@ -8,6 +8,12 @@ ALTER TABLE link_codes
   ADD COLUMN link_generation integer,
   ADD CONSTRAINT link_codes_generation_matches_purpose CHECK ((purpose = 'relink') = (link_generation IS NOT NULL));
 
+-- 1b. Recovery device token hashes for idempotent re-link retries (ADR-0010 §4): retries append
+--     hashed credentials without overwriting `device_token_hash`, so delayed responses from earlier
+--     in-flight attempts stay valid across processes until revoked or rotated to the next generation.
+ALTER TABLE patient_links
+  ADD COLUMN recovery_token_hashes text[] NOT NULL DEFAULT '{}';
+
 -- 2. Every patient key an organization has retired, with the link statement that bound it and the
 --    rotation that retired it. Append-only: retired keys stay on record, and are never reused.
 CREATE TABLE patient_key_history (
@@ -85,6 +91,18 @@ BEGIN
        AS $b$
          SELECT EXISTS (SELECT 1 FROM patient_links WHERE patient_key_id = p_key_id)
              OR EXISTS (SELECT 1 FROM patient_key_history WHERE patient_key_id = p_key_id)
+       $b$ $f$,
+    current_schema(), current_schema());
+  EXECUTE format(
+    $f$CREATE OR REPLACE FUNCTION %I.glanis_lookup_device(p_token_hash text)
+       RETURNS TABLE(organization_id text, subject text, patient_key text, patient_key_id text, link_generation integer)
+       LANGUAGE sql SECURITY DEFINER STABLE
+       SET search_path = pg_catalog, %I, pg_temp
+       AS $b$
+         SELECT organization_id, subject, patient_key, patient_key_id, link_generation
+           FROM patient_links
+          WHERE (device_token_hash = p_token_hash OR p_token_hash = ANY(recovery_token_hashes))
+            AND device_revoked_at IS NULL
        $b$ $f$,
     current_schema(), current_schema());
   RESET ROLE;
