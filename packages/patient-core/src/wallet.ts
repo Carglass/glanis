@@ -680,39 +680,76 @@ export class PatientWallet {
       );
     }
 
-    // Synchronous atomic state adoption: ZERO awaits between mutating `this.state` and `flush()`.
-    // Snapshot pre-adoption state so a failed atomic `flush()` rolls back in-memory state cleanly.
-    const priorState = structuredClone(this.state);
-    const priorDirty = new Map(this.dirty);
-    if (existing && candidateOrgKeys) {
-      // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
-      this.setOrgChain(org.id, candidateOrgKeys);
-      this.orgKeysCheckedAt.set(org.id, Date.now());
-    }
-    this.state.connections[org.id] = conn;
-    this.touch("connections", org.id);
-    if (!existing && freshChain) {
-      this.setOrgChain(org.id, freshChain);
-      this.state.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
-      this.touch("cursors", org.id);
-    }
-    this.reconcileRelinkConsent(conn, res, currentVaultKeys);
-    this.applyAdoptNewKey(conn, resignedRevocations, resignedDeclines, reconciledGrantIds);
-    // Clear ONLY this attempt's recovery proof in the same atomic transaction that commits `conn`.
-    this.removePendingRelink(nodeUrl, codeHash);
-    try {
-      await this.flush();
-    } catch (e) {
-      // Restore pre-adoption in-memory state (including savedProof and any unacknowledged grants)
-      // so memory stays consistent with the rolled-back database transaction and retry succeeds.
-      Object.assign(this.state, priorState);
-      this.dirty.clear();
-      for (const [k, v] of priorDirty) this.dirty.set(k, v);
-      if (!this.findSavedPendingRelink(nodeUrl, normalized)) {
-        this.upsertPendingRelink(savedProof);
+    // Synchronous atomic state adoption inside the serialized `this.saving` queue: ZERO awaits
+    // between mutating `this.state` and `repo.commit`, and scoped rollback on failure runs BEFORE
+    // releasing `this.saving` without touching concurrent mutations (e.g. another clinic's proof).
+    await this.commitAtomic(() => {
+      const priorConn = this.state.connections[org.id] ? structuredClone(this.state.connections[org.id]) : undefined;
+      const priorOrgKeys = this.state.orgKeys[org.id] ? structuredClone(this.state.orgKeys[org.id]) : undefined;
+      const priorCursor = this.state.cursors[org.id] ? structuredClone(this.state.cursors[org.id]) : undefined;
+      const priorCheckedAt = this.orgKeysCheckedAt.get(org.id);
+      const priorGrants = new Map<string, StoredGrant>();
+      for (const [id, g] of Object.entries(this.state.grants)) {
+        if (g.grant.body.grantee.organizationId === org.id) priorGrants.set(id, structuredClone(g));
       }
-      throw e;
-    }
+      const priorRequests = new Map<string, StoredRequest>();
+      for (const [id, r] of Object.entries(this.state.requests)) {
+        if (r.request.body.organizationId === org.id) priorRequests.set(id, structuredClone(r));
+      }
+      const priorBindings = new Map<string, Signed<DeliveryBinding>>();
+      for (const [key, b] of Object.entries(this.state.bindings)) {
+        if (b.body.source.organizationId === org.id || b.body.target.organizationId === org.id) {
+          priorBindings.set(key, structuredClone(b));
+        }
+      }
+
+      if (existing && candidateOrgKeys) {
+        // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
+        this.setOrgChain(org.id, candidateOrgKeys);
+        this.orgKeysCheckedAt.set(org.id, Date.now());
+      }
+      this.state.connections[org.id] = conn;
+      this.touch("connections", org.id);
+      if (!existing && freshChain) {
+        this.setOrgChain(org.id, freshChain);
+        this.state.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
+        this.touch("cursors", org.id);
+      }
+      this.reconcileRelinkConsent(conn, res, currentVaultKeys);
+      this.applyAdoptNewKey(conn, resignedRevocations, resignedDeclines, reconciledGrantIds);
+      // Clear ONLY this attempt's recovery proof in the same atomic transaction that commits `conn`.
+      this.removePendingRelink(nodeUrl, codeHash);
+
+      return () => {
+        if (priorConn) this.state.connections[org.id] = priorConn;
+        else delete this.state.connections[org.id];
+        if (priorOrgKeys) this.state.orgKeys[org.id] = priorOrgKeys;
+        else delete this.state.orgKeys[org.id];
+        if (priorCursor) this.state.cursors[org.id] = priorCursor;
+        else delete this.state.cursors[org.id];
+        if (priorCheckedAt !== undefined) this.orgKeysCheckedAt.set(org.id, priorCheckedAt);
+        else this.orgKeysCheckedAt.delete(org.id);
+        for (const [id, g] of Object.entries(this.state.grants)) {
+          if (g.grant.body.grantee.organizationId === org.id && !priorGrants.has(id)) {
+            delete this.state.grants[id];
+          }
+        }
+        for (const [id, g] of priorGrants) this.state.grants[id] = g;
+        for (const [id, r] of Object.entries(this.state.requests)) {
+          if (r.request.body.organizationId === org.id && !priorRequests.has(id)) {
+            delete this.state.requests[id];
+          }
+        }
+        for (const [id, r] of priorRequests) this.state.requests[id] = r;
+        for (const [key, b] of priorBindings) this.state.bindings[key] = b;
+        // Restore ONLY this attempt's proof without clobbering concurrent `meta` mutations
+        // (such as another clinic staging its own `pendingRelinks` entry while commit was pending).
+        const currentPending = this.state.meta.pendingRelinks ?? [];
+        if (!currentPending.some((r) => r.nodeUrl === nodeUrl && r.codeHash === codeHash)) {
+          this.state.meta.pendingRelinks = [...currentPending, savedProof];
+        }
+      };
+    });
     try {
       await this.sync();
     } catch {
@@ -1832,6 +1869,53 @@ export class PatientWallet {
   }
 
   private saving: Promise<void> = Promise.resolve();
+
+  /**
+   * Executes a state mutation and its `repo.commit` inside the serialized `this.saving` queue.
+   * Flushes unrelated pending rows first, then runs `mutate()` (which returns a scoped `rollback`
+   * closure). If `repo.commit` fails, `rollback()` runs synchronously BEFORE releasing `this.saving`
+   * and without clearing `this.dirty`, so concurrent callers' staged rows (e.g. another clinic's
+   * `pendingRelinks` proof) are preserved and committed by their queued `flush()`.
+   */
+  private commitAtomic(mutate: () => () => void): Promise<void> {
+    const next = this.saving.then(async () => {
+      if (this.closed) throw new WalletLockedError();
+      if (this.dirty.size > 0) {
+        const prePending = [...this.dirty.values()];
+        this.dirty.clear();
+        const preChanges: WalletChange[] = prePending.map(({ table, key }) => ({
+          table,
+          key,
+          value: rowValue(this.state, table, key),
+        }));
+        try {
+          await run(this.services.repo.commit(preChanges));
+        } catch (e) {
+          for (const p of prePending) this.dirty.set(`${p.table}\u0000${p.key}`, p);
+          if (e instanceof WalletStorageError && e.reason === "closed") throw new WalletLockedError();
+          throw e;
+        }
+      }
+      const rollback = mutate();
+      const pending = [...this.dirty.values()];
+      this.dirty.clear();
+      if (pending.length === 0) return;
+      const changes: WalletChange[] = pending.map(({ table, key }) => ({
+        table,
+        key,
+        value: rowValue(this.state, table, key),
+      }));
+      try {
+        await run(this.services.repo.commit(changes));
+      } catch (e) {
+        rollback();
+        if (e instanceof WalletStorageError && e.reason === "closed") throw new WalletLockedError();
+        throw e;
+      }
+    });
+    this.saving = next.catch(() => undefined);
+    return next;
+  }
 
   /**
    * Commits the rows changed since the last commit, in one transaction. Commits are serialized,

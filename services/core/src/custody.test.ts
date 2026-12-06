@@ -39,6 +39,7 @@ afterEach(() => t.close());
 const MINUTE_MS = 60_000;
 const harbor = () => t.clinician("dev-okafor");
 const northside = () => t.clinician("dev-brandt");
+const harborId = OrganizationId.make("org-harbor");
 const northsideId = OrganizationId.make("org-northside");
 const auditLog = (orgId: string) => t.node.runEffect(orgRead(orgId, listAudit(orgId)));
 const newWallet = () => openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
@@ -725,6 +726,93 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(w.grants().some((g) => g.grant.body.id === pendingGrantId)).toBe(false);
     expect(w.pendingRequests().some((r) => r.request.body.id === req.id)).toBe(true);
     await w.close();
+  });
+
+  it("preserves a concurrent second clinic's staged re-link proof when the first clinic's delayed adoption commit fails", async () => {
+    const { a, b } = await sharedPatient();
+    const northsideCode = await relinkCode(b.subject);
+    const harborCode = (await harbor().clinician.issueRelinkCode({ params: { subject: a.subject } })).code;
+
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    let releaseDelayedFail!: () => void;
+    let delayedCommitStarted!: () => void;
+    const delayedCommitStartedPromise = new Promise<void>((r) => {
+      delayedCommitStarted = r;
+    });
+    const delayedGate = new Promise<void>((r) => {
+      releaseDelayedFail = r;
+    });
+    let interceptNorthsideAdopt = true;
+    const origCommit = backend.repo.commit;
+    const wrappedRepo = {
+      ...backend.repo,
+      commit: (changes: Parameters<typeof origCommit>[0]) => {
+        if (interceptNorthsideAdopt && changes.some((c) => c.table === "connections" && c.key === northsideId)) {
+          interceptNorthsideAdopt = false;
+          return Effect.promise(async () => {
+            delayedCommitStarted();
+            await delayedGate;
+          }).pipe(Effect.flatMap(() => Effect.fail(new Error("Delayed Northside adoption commit failure") as never)));
+        }
+        return origCommit(changes);
+      },
+    };
+
+    let dropHarborRelinkResponse = true;
+    const mixedFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await t.fetch(input, init);
+      if (dropHarborRelinkResponse && url.endsWith("/relinks")) {
+        const cloned = (await res.clone().json()) as { organization?: { id?: string } };
+        if (cloned.organization?.id === harborId) {
+          dropHarborRelinkResponse = false;
+          throw new Error("Harbor re-link response dropped after server commit");
+        }
+      }
+      return res;
+    };
+
+    const w1 = await PatientWallet.open(
+      { repo: wrappedRepo, vault: backend.vault, attachments: backend.attachments },
+      { crypto: t.node.crypto, now: () => t.clock.now(), fetch: mixedFetch },
+    );
+
+    // 1. Start Northside re-link; pause inside its final adoption `repo.commit`.
+    const northsideAttempt = w1.relink(t.url, northsideCode);
+    await delayedCommitStartedPromise;
+
+    // 2. While Northside's adoption commit is pending, start Harbor re-link: wait until Harbor
+    //    stages its `pendingRelinks` proof into `this.state.meta` + `this.dirty` and queues `flush()`.
+    const harborAttempt = w1.relink(t.url, harborCode);
+    for (let i = 0; i < 100 && !w1.meta.pendingRelinks?.some((p) => p.organizationId === harborId); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(w1.meta.pendingRelinks?.some((p) => p.organizationId === harborId)).toBe(true);
+
+    // 3. Now fail Northside's delayed adoption commit; Harbor's queued `flush()` runs right after,
+    //    then Harbor's POST /relinks commits on Core and drops its response.
+    releaseDelayedFail();
+    await expect(northsideAttempt).rejects.toThrow("Delayed Northside adoption commit failure");
+    await expect(harborAttempt).rejects.toThrow("Harbor re-link response dropped after server commit");
+
+    // Both proofs must survive in memory AND on disk across close/reopen.
+    expect(w1.meta.pendingRelinks?.map((p) => p.organizationId).sort()).toEqual([harborId, northsideId].sort());
+    await w1.close();
+
+    const w2 = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: t.fetch,
+    });
+    expect(w2.meta.pendingRelinks?.map((p) => p.organizationId).sort()).toEqual([harborId, northsideId].sort());
+    const recoveredHarbor = await w2.relink(t.url, harborCode);
+    expect(recoveredHarbor.organizationId).toBe(harborId);
+    expect(recoveredHarbor.linkGeneration).toBe(2);
+    const recoveredNorthside = await w2.relink(t.url, northsideCode);
+    expect(recoveredNorthside.organizationId).toBe(northsideId);
+    expect(recoveredNorthside.linkGeneration).toBe(2);
+    expect(w2.meta.pendingRelinks ?? []).toHaveLength(0);
+    await w2.close();
   });
 });
 
