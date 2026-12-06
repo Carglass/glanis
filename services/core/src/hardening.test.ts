@@ -62,6 +62,39 @@ function errorDetail(err: unknown): string {
   return parts.join(" | ");
 }
 
+/** Runs DDL as the schema owner: the admin connection on PostgreSQL, the node itself on PGlite. */
+async function runAsSchemaOwner(t: TestNode, statements: readonly string[]) {
+  const base = process.env.TEST_DATABASE_URL;
+  if (t.schema && base) return runAdminPostgresSql(base, statements);
+  await t.node.runEffect(
+    Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+    ),
+  );
+}
+
+/** A deferred constraint trigger that fails every rotation at COMMIT, after custody has switched. */
+async function installFailingRotationCommit(t: TestNode) {
+  const q = t.schema ? `${t.schema}.` : "";
+  await runAsSchemaOwner(t, [
+    `CREATE FUNCTION ${q}glanis_test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN RAISE EXCEPTION 'simulated commit failure'; END $$`,
+    `CREATE CONSTRAINT TRIGGER glanis_test_fail_rotation AFTER INSERT ON ${q}organization_key_rotations
+     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${q}glanis_test_fail_commit()`,
+  ]);
+}
+
+/** Registers a patient at Harbor and signs off one record for them. */
+async function signOffNewRecord(t: TestNode) {
+  const okafor = t.clinician("dev-okafor");
+  const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
+  const d = await okafor.clinician.createDraft({
+    params: { subject: p.subject },
+    payload: { category: "allergies", labels: [], content: { title: "Latex allergy" } },
+  });
+  return okafor.clinician.signOffDraft({ params: { draftId: d.id } });
+}
+
 async function setupSharedFlow(t: TestNode) {
   const harbor = t.clinician("dev-okafor");
   const northside = t.clinician("dev-brandt");
@@ -348,29 +381,11 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     }
   });
 
-  it("returns custody to the previous key when the rotation's database commit fails", async () => {
+  it("follows the database's committed key after a rotation whose COMMIT fails, and lets the rotation retry", async () => {
     t = await startTestNode();
     const node = t.node;
     const harbor = OrganizationId.make("org-harbor");
-    // A deferred constraint trigger fails the transaction at COMMIT, after custody has switched.
-    // Creating it needs the schema owner: the admin connection on PostgreSQL, the node itself on PGlite.
-    const q = t.schema ? `${t.schema}.` : "";
-    const statements = [
-      `CREATE FUNCTION ${q}glanis_test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$
-       BEGIN RAISE EXCEPTION 'simulated commit failure'; END $$`,
-      `CREATE CONSTRAINT TRIGGER glanis_test_fail_rotation AFTER INSERT ON ${q}organization_key_rotations
-       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${q}glanis_test_fail_commit()`,
-    ];
-    const base = process.env.TEST_DATABASE_URL;
-    if (t.schema && base) {
-      await runAdminPostgresSql(base, statements);
-    } else {
-      await node.runEffect(
-        Effect.flatMap(SqlClient.SqlClient, (sql) =>
-          Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
-        ),
-      );
-    }
+    await installFailingRotationCommit(t);
     const before = must(
       (await node.runEffect(node.orgSigner.keys(harbor))).find((k) => k.status === "active"),
       "active key",
@@ -385,46 +400,71 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     ]);
     // Custody may or may not have switched (an ambiguous COMMIT keeps the successor), but the next
     // signature follows the database's committed active key.
-    const okafor = t.clinician("dev-okafor");
-    const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
-    const d = await okafor.clinician.createDraft({
-      params: { subject: p.subject },
-      payload: { category: "allergies", labels: [], content: { title: "Latex allergy" } },
-    });
-    const v = await okafor.clinician.signOffDraft({ params: { draftId: d.id } });
+    const v = await signOffNewRecord(t);
     expect(v.header.signatures.map((sig) => sig.keyId)).toEqual([before.keyId]);
     const custody = await node.runEffect(node.orgSigner.keys(harbor));
     expect(custody.find((k) => k.status === "active")?.keyId).toBe(before.keyId);
+
+    // A retry right after another failed COMMIT starts from the committed key, not the leftover successor.
+    const failedAgain = await node.runEffect(rotateOrganizationKey(harbor)).catch((e: unknown) => e);
+    expect(errorDetail(failedAgain)).toMatch(/simulated commit failure/);
+    await runAsSchemaOwner(t, [
+      `DROP TRIGGER glanis_test_fail_rotation ON ${t.schema ? `${t.schema}.` : ""}organization_key_rotations`,
+    ]);
+    const rotated = await node.runEffect(rotateOrganizationKey(harbor, before.keyId));
+    expect(rotated.oldKeyId).toBe(before.keyId);
+    const after = await signOffNewRecord(t);
+    expect(after.header.signatures.map((sig) => sig.keyId)).toEqual([rotated.newKey.keyId]);
+  });
+
+  it("refuses to sign when the database names no active key, whatever custody holds", async () => {
+    t = await startTestNode();
+    const node = t.node;
+    const harbor = OrganizationId.make("org-harbor");
+    await installFailingRotationCommit(t);
+    const before = must(
+      (await node.runEffect(node.orgSigner.keys(harbor))).find((k) => k.status === "active"),
+      "active key",
+    );
+    // The rolled-back rotation leaves its successor active in custody; revoking the committed key
+    // then leaves the database with no active key.
+    await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch(() => undefined);
+    await node.runEffect(revokeOrganizationKey(harbor, before.keyId));
+    const refused = await signOffNewRecord(t).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(Error);
+    const versions = await node.runEffect(
+      orgRead(
+        "org-harbor",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ n: number }>`SELECT count(*)::int AS n FROM record_versions`,
+        ),
+      ),
+    );
+    expect(versions[0]?.n).toBe(0);
   });
 
   it("reports stored rows whose bytes do not decode instead of aborting the integrity check", async () => {
     t = await startTestNode();
     const { b, grantId } = await setupSharedFlow(t);
-    // Corrupt signed bytes behind the freeze triggers, as an operator with table ownership could.
+    // Corrupt stored bytes behind the freeze triggers, as an operator with table ownership could.
     const q = t.schema ? `${t.schema}.` : "";
-    const statements = [
+    await runAsSchemaOwner(t, [
       `ALTER TABLE ${q}grants DISABLE TRIGGER USER`,
       `ALTER TABLE ${q}received_versions DISABLE TRIGGER USER`,
+      `ALTER TABLE ${q}audit_events DISABLE TRIGGER USER`,
       `UPDATE ${q}grants SET grant_signed_bytes = decode('00', 'hex') WHERE id = '${grantId}'`,
       `UPDATE ${q}received_versions SET source_link_signed_bytes = decode('00', 'hex')`,
+      `UPDATE ${q}audit_events SET preimage_bytes = decode('00', 'hex') WHERE organization_id = 'org-northside' AND seq = 2`,
       `ALTER TABLE ${q}grants ENABLE TRIGGER USER`,
       `ALTER TABLE ${q}received_versions ENABLE TRIGGER USER`,
-    ];
-    const base = process.env.TEST_DATABASE_URL;
-    if (t.schema && base) {
-      await runAdminPostgresSql(base, statements);
-    } else {
-      await t.node.runEffect(
-        Effect.flatMap(SqlClient.SqlClient, (sql) =>
-          Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
-        ),
-      );
-    }
+      `ALTER TABLE ${q}audit_events ENABLE TRIGGER USER`,
+    ]);
     const report = await t.node.runEffect(verifyStoredIntegrity(OrganizationId.make("org-northside"), b.subject));
     expect(report.invalidGrants).toEqual([grantId]);
     expect(report.invalidReceivedVersions).toHaveLength(1);
     expect(report.invalidLinkStatement).toBe(false);
-    expect(report.auditChainBreakIndex).toBe(-1);
+    expect(report.auditChainBreakIndex).toBe(1);
   });
 
   it("stores zero private key material in PostgreSQL, rotates dual-signed, keeps retired keys valid, and rejects revoked keys", async () => {

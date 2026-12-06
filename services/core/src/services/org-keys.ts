@@ -1,7 +1,10 @@
 import type { Conflict, NotFound } from "@glanis/api-contract";
 import {
+  type AuditEvent,
+  base64urlEncode,
   Crypto,
   type DeliveryBinding,
+  type Digest,
   digest,
   findStoredAuditChainBreak,
   type KeyId,
@@ -14,18 +17,18 @@ import {
   type RecordVersionHeader,
   type Signature,
   type Signed,
+  type StoredAuditRow,
   type Typed,
   verifyOrgKeyRotation,
   verifySignedBytes,
   verifySignedBytesWithKeys,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { type OrgKeyInfo, OrgSigner, type OrgSignerError } from "../crypto/org-signer";
+import { type OrgKeyInfo, OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, notFound } from "../errors";
-import { appendAudit, listStoredAuditRows } from "../repos/audit";
+import { appendAudit } from "../repos/audit";
 import {
   activeOrganizationKeyId,
   insertOrganizationKey,
@@ -37,7 +40,7 @@ import {
   updateOrganizationPublicKey,
   verifiableOrganizationKeys,
 } from "../repos/organizations";
-import { toUint8Array } from "../repos/rows";
+import { fromCanonicalBytes, toUint8Array } from "../repos/rows";
 import { nowIso, orgRead, orgTransaction } from "./context";
 
 /**
@@ -51,12 +54,30 @@ export const signAsOrganization = <T extends Typed>(
 ): Effect.Effect<Signed<T>, SqlError | OrgSignerError, SqlClient.SqlClient | OrgSigner> =>
   Effect.gen(function* () {
     const signer = yield* OrgSigner;
-    const committed = yield* activeOrganizationKeyId(organizationId);
-    if (committed !== undefined) {
-      const custody = (yield* signer.keys(organizationId)).find((k) => k.status === "active");
-      if (custody?.keyId !== committed) yield* signer.activate(organizationId, committed, yield* nowIso);
-    }
+    yield* followCommittedKey(organizationId);
     return yield* signer.sign(organizationId, body);
+  });
+
+/**
+ * Makes custody's active key the one the database has committed as active, and returns it. Fails with
+ * `no-active-key` when the database names none: custody alone never decides which key signs.
+ * Callers hold the organization lock.
+ */
+const followCommittedKey = (
+  organizationId: OrganizationId,
+): Effect.Effect<OrgKeyInfo, SqlError | OrgSignerError, SqlClient.SqlClient | OrgSigner> =>
+  Effect.gen(function* () {
+    const signer = yield* OrgSigner;
+    const committed = yield* activeOrganizationKeyId(organizationId);
+    if (committed === undefined) {
+      return yield* new OrgSignerError({
+        reason: "no-active-key",
+        message: `Organization ${organizationId} has no active signing key in the database`,
+      });
+    }
+    const custody = (yield* signer.keys(organizationId)).find((k) => k.status === "active");
+    if (custody?.keyId === committed) return custody;
+    return yield* signer.activate(organizationId, committed, yield* nowIso);
   });
 
 /**
@@ -78,9 +99,13 @@ export const rotateOrganizationKey = (
   Effect.gen(function* () {
     const signer = yield* OrgSigner;
     const crypto = yield* Crypto;
-    const currentKeys = yield* signer.keys(organizationId);
-    const active = currentKeys.find((k) => k.status === "active");
-    if (!active) return yield* notFound("Active organization key");
+    // Start from the committed key, not from custody: after a rotation whose COMMIT rolled back,
+    // custody may still hold the successor the database never named.
+    const active = yield* orgTransaction(organizationId, followCommittedKey(organizationId)).pipe(
+      Effect.catchTag("OrgSignerError", (e) =>
+        Effect.fail(e.reason === "no-active-key" ? notFound("Active organization key") : e),
+      ),
+    );
     const targetOldKeyId = expectedActiveKeyId ?? active.keyId;
     if (active.keyId !== targetOldKeyId) {
       return yield* conflict(`Active key is ${active.keyId}, expected ${targetOldKeyId}`);
@@ -218,9 +243,25 @@ export const verifyStoredIntegrity = (
       organizationId,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        // A preimage that does not decode breaks the chain where the report starts.
-        const audit = yield* Effect.exit(listStoredAuditRows(organizationId));
-        const auditChainBreakIndex = Exit.isSuccess(audit) ? findStoredAuditChainBreak(crypto, audit.value) : 0;
+        // Each preimage is decoded on its own: the first one that does not decode breaks the chain there.
+        const auditRows = yield* sql<{ p: Uint8Array; h: Uint8Array }>`
+          SELECT preimage_bytes AS p, hash_bytes AS h FROM audit_events
+           WHERE organization_id = ${organizationId} ORDER BY seq`;
+        const storedAudit: StoredAuditRow[] = [];
+        for (const r of auditRows) {
+          const preimageBytes = bytes(r.p);
+          const hashBytes = bytes(r.h);
+          const unhashed = decoded(() => fromCanonicalBytes<Omit<AuditEvent, "hash">>(preimageBytes));
+          if (unhashed === undefined) break;
+          storedAudit.push({
+            event: { ...unhashed, hash: base64urlEncode(hashBytes) as Digest },
+            preimageBytes,
+            hashBytes,
+          });
+        }
+        const decodedBreak = findStoredAuditChainBreak(crypto, storedAudit);
+        const auditChainBreakIndex =
+          decodedBreak !== -1 ? decodedBreak : storedAudit.length < auditRows.length ? storedAudit.length : -1;
 
         const invalidRecordVersions: string[] = [];
         let invalidLinkStatement = false;
