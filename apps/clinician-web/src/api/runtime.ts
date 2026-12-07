@@ -18,7 +18,21 @@ export class Api extends Context.Service<Api, GlanisClient>()("glanis/clinician-
 
 export const nodeBaseUrl: string = import.meta.env.VITE_GLANIS_NODE_URL ?? window.location.origin;
 
-const ApiLive = Layer.effect(Api, makeClient({ baseUrl: nodeBaseUrl, credentials: "include" }));
+let boundSession: string | null = null;
+
+/**
+ * Binds every later request to this cookie session (`x-glanis-session`): if another tab swaps the
+ * browser's cookie for another session, the node answers 401 instead of acting under it, and a
+ * logout for this session no longer ends the new one.
+ */
+export function bindSession(sessionId: string | null): void {
+  boundSession = sessionId;
+}
+
+const ApiLive = Layer.effect(
+  Api,
+  makeClient({ baseUrl: nodeBaseUrl, credentials: "include", sessionBinding: () => boundSession }),
+);
 
 export const runtime = ManagedRuntime.make(ApiLive);
 

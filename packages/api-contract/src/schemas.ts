@@ -73,6 +73,11 @@ export type SessionMethod = typeof SessionMethod.Type;
 export const ClinicianSession = Schema.Struct({
   clinician: Clinician,
   method: SessionMethod,
+  /**
+   * The cookie session's id (not a credential); `null` for a bearer token. The web app sends it back
+   * in `SESSION_BINDING_HEADER`, so a request never acts under a session the browser swapped in since.
+   */
+  sessionId: Schema.NullOr(Schema.String),
   /** Absolute end of a cookie session; `null` for a bearer token. */
   expiresAt: Schema.NullOr(IsoDateTime),
   /** A cookie session ends after this many seconds without a request; `null` for a bearer token. */

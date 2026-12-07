@@ -99,6 +99,12 @@ export const DEV_SESSION_COOKIE = "glanis_session";
  * sibling subdomain or other path can plant or shadow it.
  */
 export const LOGIN_STATE_COOKIE = "__Host-glanis_oidc_login";
+/**
+ * Optional on cookie-authenticated requests: the session id the caller believes it holds. When the
+ * cookie names another session (another tab signed in meanwhile), the request is refused with 401
+ * and a logout revokes nothing.
+ */
+export const SESSION_BINDING_HEADER = "x-glanis-session";
 /** The login-state cookie on a plain-HTTP development node. */
 export const DEV_LOGIN_STATE_COOKIE = "glanis_oidc_login";
 

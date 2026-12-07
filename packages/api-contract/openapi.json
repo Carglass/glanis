@@ -2342,6 +2342,16 @@
                         "bearer"
                       ]
                     },
+                    "sessionId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "expiresAt": {
                       "anyOf": [
                         {
@@ -2370,6 +2380,7 @@
                   "required": [
                     "clinician",
                     "method",
+                    "sessionId",
                     "expiresAt",
                     "idleTimeoutSeconds"
                   ],
@@ -2985,6 +2996,16 @@
                         "bearer"
                       ]
                     },
+                    "sessionId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "expiresAt": {
                       "anyOf": [
                         {
@@ -3013,6 +3034,7 @@
                   "required": [
                     "clinician",
                     "method",
+                    "sessionId",
                     "expiresAt",
                     "idleTimeoutSeconds"
                   ],

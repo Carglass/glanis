@@ -65,7 +65,12 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
       // The composer was read-only meanwhile; still, only clear it if it holds the note just signed.
       if (target.current && draft.getState().draftId === signed) draft.reset();
     },
-    onSettled: refresh,
+    // Awaited: the controls stay disabled until the refetched chart no longer lists the signed draft.
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: chartKey(subject) }),
+        qc.invalidateQueries({ queryKey: patientsKey }),
+      ]),
   });
   /**
    * While any of this patient's drafts is being signed off (also one started before the chart was
@@ -74,6 +79,8 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
   const signing = useIsMutating({ mutationKey: signOffKey }) > 0;
   const switchTo = async (action: (d: DraftAutosaver) => void) => {
     if (!(await draft.flush())) return;
+    // A sign-off that started while saving may be deleting the draft about to be opened.
+    if (qc.isMutating({ mutationKey: signOffKey }) > 0) return;
     action(draft);
     // The note just left was saved after the chart loaded: the saved-drafts list shows it as saved.
     refresh();

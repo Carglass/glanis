@@ -13,6 +13,7 @@ import {
   NotFound,
   PayloadTooLarge,
   RequestGate,
+  SESSION_BINDING_HEADER,
   Unauthorized,
   UnsupportedMediaType,
 } from "@glanis/api-contract";
@@ -63,6 +64,7 @@ import {
   revokeSessionToken,
   type SessionInfo,
   type SessionPolicy,
+  sessionIsLive,
 } from "../services/sessions";
 import { hashSecret } from "../tokens";
 import {
@@ -259,6 +261,11 @@ const authLayers = (
               const { principal, info } = yield* toAuth(authenticateSession(token, lifetimes)).pipe(
                 Effect.provide(services),
               );
+              // The browser's cookie now names another session than the one this page acts for.
+              const bound = request.headers[SESSION_BINDING_HEADER];
+              if (bound !== undefined && bound !== info.sessionId) {
+                return yield* unauthorized("The browser's session changed");
+              }
               return yield* httpEffect.pipe(
                 Effect.provideService(CurrentClinician, principal),
                 Effect.provideService(CurrentClinicianSession, info),
@@ -296,6 +303,7 @@ const sessionView = (p: ClinicianPrincipal, info: SessionInfo | undefined) =>
       organization: { id: org.id, name: org.name, publicKey: org.publicKey },
     },
     method: info?.method ?? ("bearer" as const),
+    sessionId: info?.sessionId ?? null,
     expiresAt: info?.expiresAt ?? null,
     idleTimeoutSeconds: info?.idleTimeoutSeconds ?? null,
   }));
@@ -361,7 +369,13 @@ const authHandlers = (options: AppOptions) => {
           Effect.gen(function* () {
             if (!(yield* checkOrigin(policy))) return yield* untrusted();
             const token = yield* sessionCookie(policy);
-            if (token) yield* revokeSessionToken(token, lifetimes);
+            // Bound to a session the cookie no longer names (another tab signed in since): that one
+            // already ended, and the session the cookie holds now is not this caller's to end.
+            const bound = (yield* HttpServerRequest.HttpServerRequest).headers[SESSION_BINDING_HEADER];
+            if (token) {
+              const revoked = yield* revokeSessionToken(token, lifetimes, bound);
+              if (!revoked && bound !== undefined && (yield* sessionIsLive(token, lifetimes))) return;
+            }
             yield* clearSessionCookie(policy);
           }),
         ),

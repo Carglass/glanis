@@ -221,6 +221,33 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(elapsedMinutes).toBeLessThanOrEqual(12 * 60 + 9);
   });
 
+  it("binds requests and logout to the session the page holds (x-glanis-session)", async () => {
+    const signIn = async (id: string) => {
+      const res = await devLogin(id);
+      const body = (await res.json()) as { sessionId: string | null };
+      return { token: setCookie(res, "glanis_session")?.value, sessionId: body.sessionId ?? "" };
+    };
+    const first = await signIn("clin-okafor");
+    // Another tab signs in: the browser's cookie now names a second session.
+    const second = await signIn("clin-brandt");
+    expect(first.sessionId).not.toBe(second.sessionId);
+    const cookie = `glanis_session=${second.token}`;
+    const as = (bound: string) => ({ cookie, origin: null, headers: { "x-glanis-session": bound } });
+    expect((await call(t, "/v1/patients", as(first.sessionId))).status).toBe(401);
+    expect((await call(t, "/v1/patients", as(second.sessionId))).status).toBe(200);
+    // The first page's deferred logout leaves the new session and its cookie alone.
+    const stale = await call(t, "/v1/auth/logout", { ...as(first.sessionId), method: "POST", origin: WEB });
+    expect(stale.status).toBe(204);
+    expect(setCookie(stale, "glanis_session")).toBeUndefined();
+    expect((await call(t, "/v1/auth/session", { cookie, origin: null })).status).toBe(200);
+    const own = await call(t, "/v1/auth/logout", { ...as(second.sessionId), method: "POST", origin: WEB });
+    expect(own.status).toBe(204);
+    expect((await call(t, "/v1/auth/session", { cookie, origin: null })).status).toBe(401);
+    // A bearer caller has no session id.
+    const bearer = await call(t, "/v1/auth/session", { origin: null, headers: { authorization: "Bearer dev-okafor" } });
+    expect(await bearer.json()).toMatchObject({ method: "bearer", sessionId: null });
+  });
+
   it("replaces the browser's previous session on a new sign-in", async () => {
     const first = `glanis_session=${setCookie(await devLogin("clin-okafor"), "glanis_session")?.value}`;
     const second = await call(t, "/v1/auth/dev-login", {

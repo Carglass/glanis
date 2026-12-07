@@ -1,4 +1,10 @@
-import { DEV_LOGIN_STATE_COOKIE, DEV_SESSION_COOKIE, LOGIN_STATE_COOKIE, SESSION_COOKIE } from "@glanis/api-contract";
+import {
+  DEV_LOGIN_STATE_COOKIE,
+  DEV_SESSION_COOKIE,
+  LOGIN_STATE_COOKIE,
+  SESSION_BINDING_HEADER,
+  SESSION_COOKIE,
+} from "@glanis/api-contract";
 import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -105,7 +111,7 @@ export const checkOrigin = (p: BrowserPolicy) =>
   );
 
 const ALLOWED_METHODS = "GET, POST, PUT, PATCH, OPTIONS";
-const ALLOWED_HEADERS = "authorization,content-type";
+const ALLOWED_HEADERS = `authorization,content-type,${SESSION_BINDING_HEADER}`;
 
 /**
  * CORS for two kinds of caller (ADR-0008 §5):

@@ -87,7 +87,7 @@ export const createSession = (
   });
 
 /** The SHA-384 hash a session token is stored and looked up by. */
-export const sessionTokenHash = (token: string): Effect.Effect<string, never, Crypto> =>
+const sessionTokenHash = (token: string): Effect.Effect<string, never, Crypto> =>
   Effect.map(Crypto, (crypto) => hashSecret(crypto, token));
 
 const liveSession = (
@@ -109,6 +109,13 @@ const liveSessionByHash = (
     if (Date.parse(row.lastSeenAt) + policy.idleMs <= now) return undefined;
     return { row, now };
   });
+
+/** Whether a session cookie names a live session (no activity is recorded). */
+export const sessionIsLive = (
+  token: string,
+  policy: SessionPolicy,
+): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.map(liveSession(token, policy), (live) => live !== undefined);
 
 /** Resolves a session cookie to its clinician and records the activity. */
 export const authenticateSession = (
@@ -143,21 +150,29 @@ export const authenticateSession = (
     };
   });
 
-/** Revokes the session a cookie names, if it is still live. Unknown tokens are ignored. */
+/**
+ * Revokes the session a cookie names, if it is still live. Unknown tokens are ignored. With
+ * `onlySessionId`, a live session with another id is left alone.
+ */
 export const revokeSessionToken = (
   token: string,
   policy: SessionPolicy,
+  onlySessionId?: string,
 ): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
-  token ? Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, policy)) : Effect.succeed(false);
+  token
+    ? Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, policy, onlySessionId))
+    : Effect.succeed(false);
 
 /** Revokes the session with this token hash, if it is still live. */
 export const revokeSessionHash = (
   tokenHash: string,
   policy: SessionPolicy,
+  onlySessionId?: string,
 ): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const live = yield* liveSessionByHash(tokenHash, policy);
     if (!live) return false;
+    if (onlySessionId !== undefined && live.row.sessionId !== onlySessionId) return false;
     yield* inOrg(live.row.organizationId, revokeSession(live.row.sessionId, iso(live.now)));
     return true;
   });

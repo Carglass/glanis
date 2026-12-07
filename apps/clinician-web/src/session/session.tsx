@@ -2,7 +2,7 @@ import type { Clinician, ClinicianSession, SessionMethod } from "@glanis/api-con
 import type { ClinicianId, Subject } from "@glanis/domain";
 import { QueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { call, classify, isTransient, nodeBaseUrl, onUnauthenticated, probe } from "../api/runtime";
+import { bindSession, call, classify, isTransient, nodeBaseUrl, onUnauthenticated, probe } from "../api/runtime";
 import { DraftAutosaver, type DraftFields } from "../drafts/autosaver";
 import { WorkspaceStore } from "../workspace/store";
 import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordination";
@@ -120,13 +120,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Ends the previous session before a new one starts, so a late logout never revokes the new cookie. */
   const ending = useRef<Promise<void>>(Promise.resolve());
   const channel = useRef<{ post: (event: SessionEvent) => void }>({ post: () => undefined });
-  /** Counts sign-ins seen in any tab: a deferred logout must not revoke a session begun after it. */
-  const signIns = useRef(0);
 
   const enter = useCallback(
     (session: ClinicianSession) => {
       const previous = stateRef.current;
-      signIns.current++;
+      bindSession(session.sessionId);
       channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       workspace.bind(session.clinician.id);
       // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
@@ -181,15 +179,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         pendingLogout.mark();
         channel.current.post({ type: "ended" });
       }
-      const signInsAtLeave = signIns.current;
       const previous = ending.current;
       ending.current = (async () => {
         await previous;
         if (opts.revoke) {
+          // Both stay bound to the session being ended: if another tab signed in meanwhile, the saves
+          // are refused (kept in memory) and the logout leaves the new session alone.
           await workspace.flushAll();
-          // A sign-in (here or in another tab) while drafts were saving already replaced the session
-          // this logout was for; revoking now would end the new one instead.
-          if (signIns.current === signInsAtLeave) await revokeServerSession();
+          await revokeServerSession();
         }
         if (opts.wipe) workspace.wipe();
         else workspace.lock();
@@ -263,7 +260,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // this tab's view belongs to a session it no longer holds, so it locks (without revoking again).
   useEffect(() => {
     const opened = openSessionChannel((event) => {
-      if (event.type === "signed-in") signIns.current++;
       const current = stateRef.current;
       if (current.status !== "signed-in") return;
       if (event.type === "ended" || event.clinicianId !== current.session.clinician.id) lock("expired");
