@@ -22,13 +22,19 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "record-sealed": "A record was sealed (kept only for legal retention)",
   "record-deleted": "A record was deleted",
   "record-unsealed": "A sealed record became visible again",
+  "relink-code-issued": "A clinician issued a re-link code for you",
+  "patient-key-rotated": "A new device took over your link (your previous device can no longer act for you)",
+  "device-revoked": "A device's access was revoked",
 };
 
 export function ActivityScreen() {
   const { wallet } = useWallet();
   const events = wallet.activity();
   const orgName = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
-  const checkpoints = wallet.connections().map((c) => ({ name: c.organizationName, cp: c.checkpoints.at(-1) }));
+  const checkpoints = wallet.connections().map((c) => ({
+    name: c.organizationName,
+    cp: wallet.checkpoints(c.organizationId).at(-1),
+  }));
   return (
     <View style={{ gap: 12 }}>
       <Card>

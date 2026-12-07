@@ -18,6 +18,8 @@ export interface Patient {
   readonly displayName: string;
   readonly birthDate: string;
   readonly linked: boolean;
+  readonly linkGeneration: number | null;
+  readonly deviceRevokedAt: string | null;
   readonly createdAt: string;
 }
 
@@ -31,8 +33,13 @@ export interface PatientLink {
   readonly linkStatementSignedBytes: Uint8Array;
   readonly linkStatementSignatures: Signed<LinkStatement>["signatures"];
   readonly deviceTokenHash: string;
+  readonly recoveryTokenHashes: readonly string[];
   readonly deviceRevokedAt: string | null;
 }
+
+/** True when `tokenHash` matches the link's primary or recovery device credential hash. */
+export const isValidDeviceTokenHash = (link: PatientLink, tokenHash: string): boolean =>
+  link.deviceTokenHash === tokenHash || link.recoveryTokenHashes.includes(tokenHash);
 
 export interface DeviceLookup {
   readonly organizationId: OrganizationId;
@@ -58,32 +65,33 @@ export const insertPatient = (p: {
     yield* initFeedHead(p.organizationId, p.subject);
   });
 
-const toPatient = (r: {
+interface PatientRow {
   subject: Subject;
   displayName: string;
   birthDate: string;
   linked: boolean;
+  linkGeneration: number | null;
+  deviceRevokedAt: Date | string | null;
   createdAt: Date | string;
-}): Patient => ({
+}
+
+const toPatient = (r: PatientRow): Patient => ({
   subject: r.subject,
   displayName: r.displayName,
   birthDate: r.birthDate,
   linked: r.linked,
+  linkGeneration: r.linkGeneration === null ? null : Number(r.linkGeneration),
+  deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
   createdAt: iso(r.createdAt),
 });
 
 export const listPatients = (organizationId: string): Effect.Effect<Patient[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      subject: Subject;
-      displayName: string;
-      birthDate: string;
-      linked: boolean;
-      createdAt: Date | string;
-    }>`
+    const rows = yield* sql<PatientRow>`
       SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-             (l.subject IS NOT NULL) AS linked, p.created_at AS "createdAt"
+             (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
+             l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p
         LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
        WHERE p.organization_id = ${organizationId}
@@ -98,15 +106,10 @@ export const getPatient = (
 ): Effect.Effect<Patient | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      subject: Subject;
-      displayName: string;
-      birthDate: string;
-      linked: boolean;
-      createdAt: Date | string;
-    }>`
+    const rows = yield* sql<PatientRow>`
       SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-             (l.subject IS NOT NULL) AS linked, p.created_at AS "createdAt"
+             (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
+             l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p
         LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
        WHERE p.organization_id = ${organizationId} AND p.subject = ${subject}
@@ -114,16 +117,23 @@ export const getPatient = (
     return rows[0] ? toPatient(rows[0]) : undefined;
   });
 
+/** A link code links a new patient; a re-link code transfers an existing link to a new key (ADR-0010 §4). */
+export type LinkCodePurpose = "link" | "relink";
+
 export const insertLinkCode = (c: {
   readonly codeHash: string;
   readonly organizationId: string;
   readonly subject: string;
   readonly expiresAt: string;
+  readonly purpose: LinkCodePurpose;
+  /** Re-link codes only: the link generation the code was issued for. */
+  readonly linkGeneration: number | null;
 }): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      INSERT INTO link_codes (code_hash, organization_id, subject, expires_at)
-      VALUES (${c.codeHash}, ${c.organizationId}, ${c.subject}, ${c.expiresAt}::timestamptz)
+      INSERT INTO link_codes (code_hash, organization_id, subject, expires_at, purpose, link_generation)
+      VALUES (${c.codeHash}, ${c.organizationId}, ${c.subject}, ${c.expiresAt}::timestamptz,
+              ${c.purpose}, ${c.linkGeneration})
     `),
   );
 
@@ -140,30 +150,31 @@ export const lookupLinkCodeOrg = (
     return r ? { organizationId: r.organization_id, subject: r.subject } : undefined;
   });
 
-/** Locks and returns a link code inside its organization's RLS transaction. */
+export interface LinkCodeRow {
+  organization_id: OrganizationId;
+  subject: Subject;
+  expires_at: Date | string;
+  used_at: Date | string | null;
+  purpose: LinkCodePurpose;
+  link_generation: number | null;
+}
+
+/** Returns a link code inside its organization's RLS transaction, locked `FOR UPDATE` unless `lock` is false. */
 export const lockLinkCode = (
   organizationId: string,
   codeHash: string,
-): Effect.Effect<
-  | { organization_id: OrganizationId; subject: Subject; expires_at: Date | string; used_at: Date | string | null }
-  | undefined,
-  SqlError,
-  SqlClient.SqlClient
-> =>
+  lock = true,
+): Effect.Effect<LinkCodeRow | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      organization_id: OrganizationId;
-      subject: Subject;
-      expires_at: Date | string;
-      used_at: Date | string | null;
-    }>`
-      SELECT organization_id, subject, expires_at, used_at
-        FROM link_codes
-       WHERE organization_id = ${organizationId} AND code_hash = ${codeHash}
-       FOR UPDATE
-    `;
-    return rows[0];
+    const rows = yield* sql.unsafe<LinkCodeRow>(
+      `SELECT organization_id, subject, expires_at, used_at, purpose, link_generation
+         FROM link_codes
+        WHERE organization_id = $1 AND code_hash = $2${lock ? " FOR UPDATE" : ""}`,
+      [organizationId, codeHash],
+    );
+    const r = rows[0];
+    return r ? { ...r, link_generation: r.link_generation === null ? null : Number(r.link_generation) } : undefined;
   });
 
 export const markLinkCodeUsed = (
@@ -211,6 +222,7 @@ const toLink = (r: {
   linkStatementSignedBytes: Uint8Array;
   linkStatementSignatures: Signed<LinkStatement>["signatures"];
   deviceTokenHash: string;
+  recoveryTokenHashes: readonly string[] | null;
   deviceRevokedAt: Date | string | null;
 }): PatientLink => ({
   organizationId: r.organizationId,
@@ -227,6 +239,7 @@ const toLink = (r: {
   linkStatementSignedBytes: toUint8Array(r.linkStatementSignedBytes),
   linkStatementSignatures: r.linkStatementSignatures,
   deviceTokenHash: r.deviceTokenHash,
+  recoveryTokenHashes: r.recoveryTokenHashes ?? [],
   deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
 });
 
@@ -247,6 +260,7 @@ export const getLink = (
       linkStatementSignedBytes: Uint8Array;
       linkStatementSignatures: Signed<LinkStatement>["signatures"];
       deviceTokenHash: string;
+      recoveryTokenHashes: readonly string[] | null;
       deviceRevokedAt: Date | string | null;
     }>(
       `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
@@ -254,6 +268,7 @@ export const getLink = (
               link_statement_signed_bytes AS "linkStatementSignedBytes",
               link_statement_signatures AS "linkStatementSignatures",
               device_token_hash AS "deviceTokenHash",
+              recovery_token_hashes AS "recoveryTokenHashes",
               device_revoked_at AS "deviceRevokedAt"
          FROM patient_links
         WHERE organization_id = $1 AND subject = $2${lockClause}`,
@@ -262,7 +277,55 @@ export const getLink = (
     return rows[0] ? toLink(rows[0]) : undefined;
   });
 
-/** Revokes a device credential (remote kill, ADR-0010 §4). Requires org RLS context. */
+/**
+ * Moves a link to a new patient key (ADR-0010 §4): keeps the retired key and its statement in
+ * `patient_key_history`, then rebinds the link at the next generation with a new device credential,
+ * which revokes every earlier one. Runs in the organization transaction, with the link locked.
+ */
+export const rotateLink = (r: {
+  readonly current: PatientLink;
+  readonly linkedAt: string;
+  readonly retiredAt: string;
+  readonly rotationSignedBytes: Uint8Array;
+  readonly rotationSignatures: readonly unknown[];
+  readonly patientKey: PublicKey;
+  readonly patientKeyId: KeyId;
+  readonly linkStatement: Signed<LinkStatement>;
+  readonly deviceTokenHash: string;
+}): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const c = r.current;
+    yield* sql`
+      INSERT INTO patient_key_history
+        (organization_id, subject, link_generation, patient_key, patient_key_id,
+         link_statement_signed_bytes, link_statement_signatures, linked_at, retired_at,
+         rotation_signed_bytes, rotation_signatures)
+      SELECT organization_id, subject, link_generation, patient_key, patient_key_id,
+             link_statement_signed_bytes, link_statement_signatures, linked_at, ${r.retiredAt}::timestamptz,
+             ${r.rotationSignedBytes}, ${json(r.rotationSignatures)}::jsonb
+        FROM patient_links
+       WHERE organization_id = ${c.organizationId} AND subject = ${c.subject}
+    `;
+    const signedBytes = signingInput(r.linkStatement.body);
+    yield* sql`
+      UPDATE patient_links
+         SET patient_key = ${r.patientKey},
+             patient_key_id = ${r.patientKeyId},
+             link_generation = ${c.linkGeneration + 1},
+             link_statement = ${json(r.linkStatement)}::jsonb,
+             link_statement_signed_bytes = ${signedBytes},
+             link_statement_signatures = ${json(r.linkStatement.signatures)}::jsonb,
+             device_token_hash = ${r.deviceTokenHash},
+             recovery_token_hashes = '{}',
+             device_revoked_at = NULL,
+             linked_at = ${r.linkedAt}::timestamptz
+       WHERE organization_id = ${c.organizationId} AND subject = ${c.subject}
+         AND link_generation = ${c.linkGeneration}
+    `;
+  });
+
+/** Revokes all device credentials (primary + recovery) for a link (remote kill, ADR-0010 §4). Requires org RLS context. */
 export const revokeDeviceToken = (
   organizationId: string,
   subject: string,
@@ -270,8 +333,91 @@ export const revokeDeviceToken = (
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      UPDATE patient_links SET device_revoked_at = ${at}::timestamptz
+      UPDATE patient_links
+         SET device_revoked_at = ${at}::timestamptz,
+             recovery_token_hashes = '{}'
        WHERE organization_id = ${organizationId} AND subject = ${subject}
+    `),
+  );
+
+/**
+ * Records a hashed recovery device token on the current unrevoked link without overwriting
+ * `device_token_hash`, so overlapping re-link recovery retries across processes never invalidate
+ * an earlier in-flight response.
+ */
+export const addRecoveryDeviceToken = (
+  organizationId: string,
+  subject: string,
+  linkGeneration: number,
+  deviceTokenHash: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE patient_links
+         SET recovery_token_hashes = (
+           CASE
+             WHEN ${deviceTokenHash} = ANY(recovery_token_hashes) THEN recovery_token_hashes
+             ELSE (ARRAY[${deviceTokenHash}] || recovery_token_hashes)[1:16]
+           END
+         )
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+         AND link_generation = ${linkGeneration} AND device_revoked_at IS NULL
+    `),
+  );
+
+export interface PatientKeyHistoryEntry {
+  readonly linkGeneration: number;
+  readonly patientKey: PublicKey;
+  readonly patientKeyId: KeyId;
+  readonly linkStatement: Signed<LinkStatement>;
+}
+
+/** Ordered historical link bindings for one patient inside the organization's RLS context. */
+export const listPatientKeyHistory = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<PatientKeyHistoryEntry[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      linkGeneration: number;
+      patientKey: PublicKey;
+      patientKeyId: KeyId;
+      linkStatementSignedBytes: Uint8Array;
+      linkStatementSignatures: Signed<LinkStatement>["signatures"];
+    }>`
+      SELECT link_generation AS "linkGeneration",
+             patient_key AS "patientKey",
+             patient_key_id AS "patientKeyId",
+             link_statement_signed_bytes AS "linkStatementSignedBytes",
+             link_statement_signatures AS "linkStatementSignatures"
+        FROM patient_key_history
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       ORDER BY link_generation
+    `;
+    return rows.map((r) => ({
+      linkGeneration: Number(r.linkGeneration),
+      patientKey: r.patientKey,
+      patientKeyId: r.patientKeyId,
+      linkStatement: fromSignedBytes<LinkStatement>(
+        r.linkStatementSignedBytes,
+        r.linkStatementSignatures,
+        "link-statement",
+      ),
+    }));
+  });
+
+/**
+ * Transaction-scoped advisory lock keyed by patient key ID so the cross-organization key-reuse
+ * check and subsequent insert/rotation are atomic even across concurrent rotations (ADR-0002 §6).
+ */
+export const lockPatientKey = (patientKeyId: KeyId): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      SELECT pg_advisory_xact_lock(
+        hashtext('glanis:pk:1:' || ${patientKeyId}),
+        hashtext('glanis:pk:2:' || ${patientKeyId})
+      )
     `),
   );
 

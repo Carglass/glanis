@@ -1,11 +1,4 @@
-import {
-  type ClinicianId,
-  type OrganizationId,
-  type PublicKey,
-  RecordVersion,
-  Subject,
-  VersionId,
-} from "@glanis/domain";
+import { type ClinicianId, OrganizationId, type PublicKey, RecordVersion, Subject, VersionId } from "@glanis/domain";
 import * as Context from "effect/Context";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
@@ -20,8 +13,11 @@ import {
   Applied,
   Chart,
   Clinician,
+  ClinicianDeviceRevocationInput,
   DeliveryInput,
   DeliveryResult,
+  DeviceRevocationInput,
+  DeviceRevoked,
   Draft,
   DraftInput,
   Feed,
@@ -29,9 +25,14 @@ import {
   LinkInput,
   LinkResult,
   OpenedRecord,
+  OrganizationKeys,
   OrganizationSummary,
   Patient,
   RegisterPatientInput,
+  RelinkInput,
+  RelinkRedeemInput,
+  RelinkResult,
+  RelinkTicket,
   RequestSummary,
   RevocationResult,
   SignedDiscoveryManifest,
@@ -47,7 +48,7 @@ import {
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "1.1.0";
+export const CONTRACT_VERSION = "1.2.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 
@@ -119,7 +120,31 @@ export class PublicApi extends HttpApiGroup.make("public")
       error: DomainErrors,
     }),
   )
-  .add(HttpApiEndpoint.post("link", "/links", { payload: LinkInput, success: LinkResult, error: DomainErrors })) {}
+  .add(HttpApiEndpoint.post("link", "/links", { payload: LinkInput, success: LinkResult, error: DomainErrors }))
+  .add(
+    // Public keys only: the patient app follows the rotation chain from the key it pinned (ADR-0010 §1).
+    HttpApiEndpoint.get("organizationKeys", "/organizations/:organizationId/keys", {
+      params: { organizationId: OrganizationId },
+      success: OrganizationKeys,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("redeemRelink", "/relinks/redeem", {
+      payload: RelinkRedeemInput,
+      success: RelinkTicket,
+      error: DomainErrors,
+    }),
+  )
+  .add(HttpApiEndpoint.post("relink", "/relinks", { payload: RelinkInput, success: RelinkResult, error: DomainErrors }))
+  .add(
+    // A remote kill signed with the link's current patient key, e.g. restored from a backup (ADR-0010 §4).
+    HttpApiEndpoint.post("revokeDevice", "/device-revocations", {
+      payload: DeviceRevocationInput,
+      success: DeviceRevoked,
+      error: DomainErrors,
+    }),
+  ) {}
 
 export class ClinicianApi extends HttpApiGroup.make("clinician")
   .add(HttpApiEndpoint.get("me", "/me", { success: Clinician, error: DomainErrors }))
@@ -140,6 +165,23 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
     HttpApiEndpoint.post("issueLinkCode", "/patients/:subject/link-codes", {
       params: subjectParam,
       success: LinkCode,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // After in-person proofing, for a patient whose device was lost (ADR-0010 §4).
+    HttpApiEndpoint.post("issueRelinkCode", "/patients/:subject/relink-codes", {
+      params: subjectParam,
+      success: LinkCode,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // A remote kill at the patient's request, after proofing (ADR-0010 §4).
+    HttpApiEndpoint.post("revokeDevice", "/patients/:subject/device-revocations", {
+      params: subjectParam,
+      payload: ClinicianDeviceRevocationInput,
+      success: DeviceRevoked,
       error: DomainErrors,
     }),
   )

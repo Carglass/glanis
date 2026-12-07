@@ -37,7 +37,7 @@ import {
 } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
 import { careTeam, getHostedOrganization, listOrganizations } from "../repos/organizations";
-import { getLink, getPatient } from "../repos/patients";
+import { getLink, getPatient, isValidDeviceTokenHash } from "../repos/patients";
 import {
   type ClinicianPrincipal,
   CurrentDeviceTokenHash,
@@ -80,7 +80,7 @@ const assertCurrentDeviceLink = (
     if (!link || link.deviceRevokedAt !== null) {
       return yield* unauthorized("Device credential has been revoked");
     }
-    if (tokenHash !== undefined && link.deviceTokenHash !== tokenHash) {
+    if (tokenHash !== undefined && !isValidDeviceTokenHash(link, tokenHash)) {
       return yield* unauthorized("Device credential is no longer valid");
     }
     if (link.patientKey !== device.patientKey) {

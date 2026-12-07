@@ -12,6 +12,7 @@ import {
   type LinkStatement,
   type OrganizationId,
   type OrgKeyRotation,
+  type PatientKeyRotation,
   type PublicKey,
   parseSignedBytesBody,
   type RecordVersionHeader,
@@ -41,7 +42,7 @@ import {
   verifiableOrganizationKeys,
 } from "../repos/organizations";
 import { fromCanonicalBytes, toUint8Array } from "../repos/rows";
-import { nowIso, orgRead, orgTransaction } from "./context";
+import { nowIso, orgReadSnapshot, orgTransaction } from "./context";
 
 /**
  * Signs as an organization (ADR-0010 §1). Runs inside the organization's `orgTransaction`: under its lock,
@@ -202,6 +203,7 @@ export interface StoredVerificationReport {
   readonly auditChainBreakIndex: number;
   readonly invalidRecordVersions: string[];
   readonly invalidLinkStatement: boolean;
+  readonly invalidKeyHistory: number[];
   readonly invalidGrants: string[];
   readonly invalidRevocations: string[];
   readonly invalidReceivedVersions: string[];
@@ -233,8 +235,6 @@ export const verifyStoredIntegrity = (
 ): Effect.Effect<StoredVerificationReport, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
-    const orgKeys = yield* verifiableOrganizationKeys;
-    const keysFor = (orgId: OrganizationId): readonly PublicKey[] => orgKeys.get(orgId) ?? [];
     // Signatures come from jsonb columns: a malformed value marks its row invalid instead of aborting the report.
     const signedBy = (bytes: Uint8Array, signatures: readonly Signature[], keys: readonly PublicKey[]) =>
       decoded(() => verifySignedBytesWithKeys(crypto, bytes, signatures, keys)) !== undefined;
@@ -242,10 +242,12 @@ export const verifyStoredIntegrity = (
       decoded(() => verifySignedBytes(crypto, bytes, signatures, key)) === true;
     const bytes = toUint8Array;
 
-    return yield* orgRead(
+    return yield* orgReadSnapshot(
       organizationId,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        const orgKeys = yield* verifiableOrganizationKeys;
+        const keysFor = (orgId: OrganizationId): readonly PublicKey[] => orgKeys.get(orgId) ?? [];
         // Each preimage is decoded on its own: the first one that does not decode breaks the chain there.
         const auditRows = yield* sql<{ p: Uint8Array; h: Uint8Array }>`
           SELECT preimage_bytes AS p, hash_bytes AS h FROM audit_events
@@ -268,6 +270,7 @@ export const verifyStoredIntegrity = (
 
         const invalidRecordVersions: string[] = [];
         let invalidLinkStatement = false;
+        const invalidKeyHistory: number[] = [];
         const invalidGrants: string[] = [];
         const invalidRevocations: string[] = [];
         const invalidReceivedVersions: string[] = [];
@@ -286,14 +289,110 @@ export const verifyStoredIntegrity = (
             if (!ok) invalidRecordVersions.push(v.id);
           }
 
-          const [link] = yield* sql<{ b: Uint8Array; sigs: Signature[]; key: PublicKey }>`
-            SELECT link_statement_signed_bytes AS b, link_statement_signatures AS sigs, patient_key AS key
+          const [link] = yield* sql<{
+            b: Uint8Array;
+            sigs: Signature[];
+            key: PublicKey;
+            keyId: KeyId;
+            gen: number;
+          }>`
+            SELECT link_statement_signed_bytes AS b, link_statement_signatures AS sigs,
+                   patient_key AS key, patient_key_id AS "keyId", link_generation AS gen
               FROM patient_links WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+          const history = yield* sql<{
+            gen: number;
+            key: PublicKey;
+            keyId: KeyId;
+            lb: Uint8Array;
+            ls: Signature[];
+            rb: Uint8Array;
+            rs: Signature[];
+          }>`
+            SELECT link_generation AS gen, patient_key AS key, patient_key_id AS "keyId",
+                   link_statement_signed_bytes AS lb, link_statement_signatures AS ls,
+                   rotation_signed_bytes AS rb, rotation_signatures AS rs
+              FROM patient_key_history
+             WHERE organization_id = ${organizationId} AND subject = ${subject}
+             ORDER BY link_generation`;
+
           if (link) {
             const statement = decoded(() => parseSignedBytesBody<LinkStatement>(bytes(link.b), "link-statement"));
+            const keyIdMatches = decoded(() => crypto.keyIdOf(link.key)) === link.keyId;
             invalidLinkStatement =
-              statement === undefined || !signedBy(bytes(link.b), link.sigs, keysFor(organizationId));
+              statement === undefined ||
+              statement.organizationId !== organizationId ||
+              statement.subject !== subject ||
+              statement.patientKey !== link.key ||
+              !keyIdMatches ||
+              !signedBy(bytes(link.b), link.sigs, keysFor(organizationId));
           }
+
+          const invalidKeyHistorySet = new Set<number>();
+          for (const [i, h] of history.entries()) {
+            const gen = Number(h.gen);
+            const statement = decoded(() => parseSignedBytesBody<LinkStatement>(bytes(h.lb), "link-statement"));
+            const rotation = decoded(() =>
+              parseSignedBytesBody<PatientKeyRotation>(bytes(h.rb), "patient-key-rotation"),
+            );
+            const keyIdMatches = decoded(() => crypto.keyIdOf(h.key)) === h.keyId;
+            const newKeyId = rotation ? decoded(() => crypto.keyIdOf(rotation.newPublicKey)) : undefined;
+            const nextRow = history[i + 1];
+            const nextKey = nextRow
+              ? Number(nextRow.gen) === gen + 1
+                ? nextRow.key
+                : undefined
+              : link && Number(link.gen) === gen + 1
+                ? link.key
+                : undefined;
+            const isSigShape = (s: unknown): s is Signature =>
+              typeof s === "object" && s !== null && typeof (s as { keyId?: unknown }).keyId === "string";
+            const sigsValid =
+              rotation !== undefined &&
+              newKeyId !== undefined &&
+              Array.isArray(h.rs) &&
+              h.rs.every(isSigShape) &&
+              signedByKey(bytes(h.rb), h.rs, rotation.newPublicKey) &&
+              h.rs.every((s) => s.keyId === newKeyId || s.keyId === h.keyId) &&
+              (!h.rs.some((s) => s.keyId === h.keyId) || signedByKey(bytes(h.rb), h.rs, h.key));
+            const ok =
+              gen === i + 1 &&
+              keyIdMatches &&
+              statement !== undefined &&
+              statement.organizationId === organizationId &&
+              statement.subject === subject &&
+              statement.patientKey === h.key &&
+              signedBy(bytes(h.lb), h.ls, keysFor(organizationId)) &&
+              rotation !== undefined &&
+              rotation.organizationId === organizationId &&
+              rotation.subject === subject &&
+              rotation.linkGeneration === gen &&
+              rotation.oldKeyId === h.keyId &&
+              rotation.newPublicKey === nextKey &&
+              sigsValid;
+            if (!ok) invalidKeyHistorySet.add(gen);
+          }
+          if (link) {
+            // Detect gaps from the sorted history rows with bounded work so a corrupt huge
+            // link_generation cannot stall the verifier.
+            const MAX_MISSING_REPORTED = 64;
+            let expected = 1;
+            let reportedMissing = 0;
+            const recordGap = (from: number, toExclusive: number) => {
+              for (let g = from; g < toExclusive && reportedMissing < MAX_MISSING_REPORTED; g++) {
+                invalidKeyHistorySet.add(g);
+                reportedMissing++;
+              }
+            };
+            const targetGen = Number(link.gen);
+            for (const h of history) {
+              const g = Number(h.gen);
+              if (g > expected) recordGap(expected, Math.min(g, targetGen));
+              if (g >= expected) expected = g + 1;
+              if (reportedMissing >= MAX_MISSING_REPORTED) break;
+            }
+            if (expected < targetGen) recordGap(expected, targetGen);
+          }
+          invalidKeyHistory.push(...[...invalidKeyHistorySet].sort((a, b) => a - b));
 
           const grants = yield* sql<{
             id: string;
@@ -302,15 +401,22 @@ export const verifyStoredIntegrity = (
             r: Uint8Array | null;
             rs: Signature[] | null;
             key: PublicKey;
+            gen: number;
           }>`
             SELECT id, grant_signed_bytes AS g, grant_signatures AS gs, revocation_signed_bytes AS r,
-                   revocation_signatures AS rs, accepted_signer_key AS key
+                   revocation_signatures AS rs, accepted_signer_key AS key, accepted_link_generation AS gen
               FROM grants WHERE organization_id = ${organizationId} AND subject = ${subject}`;
           for (const g of grants) {
             if (!signedByKey(bytes(g.g), g.gs, g.key)) invalidGrants.push(g.id);
             // Revocation bytes without valid signatures (missing, null or malformed) are an invalid revocation.
+            // A revocation may be signed by the key that accepted the grant or any successor generation.
             if (g.r) {
-              const signers = link ? [g.key, link.key] : [g.key];
+              const grantGen = Number(g.gen);
+              const signers: PublicKey[] = [
+                g.key,
+                ...history.filter((h) => Number(h.gen) >= grantGen).map((h) => h.key),
+                ...(link && Number(link.gen) >= grantGen ? [link.key] : []),
+              ];
               if (!signedBy(bytes(g.r), g.rs ?? [], signers)) invalidRevocations.push(g.id);
             }
           }
@@ -366,6 +472,7 @@ export const verifyStoredIntegrity = (
           auditChainBreakIndex,
           invalidRecordVersions,
           invalidLinkStatement,
+          invalidKeyHistory,
           invalidGrants,
           invalidRevocations,
           invalidReceivedVersions,

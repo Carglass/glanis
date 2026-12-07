@@ -8,7 +8,7 @@ import {
   type Typed,
   type VersionId,
 } from "@glanis/domain";
-import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
+import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
 import { listAudit } from "./repos/audit";
 import { assertPostQuantumKeys } from "./repos/organizations";
 import { DAY_MS, orgRead, setOrgContext } from "./services/context";
-import { startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, startTestNode, type TestNode, walletSeed } from "./testing";
 
 let t: TestNode;
 beforeEach(async () => {
@@ -38,7 +38,7 @@ const nurse = () => t.clinician("dev-moreau");
 
 /** A patient linked to both organizations, with records at Harbor and an active Northside grant on allergies. */
 async function sharedPatient(opts: { requesterOnly?: boolean; durationDays?: number } = {}) {
-  const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: t.fetch });
+  const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
   const a = await harbor().clinician.registerPatient({
     payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
   });
@@ -115,7 +115,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
   it("rejects records outside the grant even when the app sends them", async () => {
     const { wallet, grantId, device, versions } = await sharedPatient();
     const med = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin);
-    const allergyBundle = wallet.snapshot.bindings["org-harbor→org-northside"];
+    const allergyBundle = wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")];
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const bundle: DeliveryBundle = {
       version: med?.version as never,
@@ -136,7 +136,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
     const bundle = {
       version: { ...latex?.version, content: { title: "No known allergies" } },
       sourceLink: harborConn?.linkStatement,
-      binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+      binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
       labelAssertions: [],
       restrictions: [],
     } as DeliveryBundle;
@@ -146,7 +146,6 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
 
   it("rejects a grant signed with the wrong key", async () => {
     const { wallet, device } = await sharedPatient();
-    const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const northsideConn = wallet.connections().find((c) => c.organizationId === "org-northside");
     const forged = forge(
       {
@@ -161,7 +160,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
         issuedAt: t.clock.now().toISOString(),
         expiresAt: new Date(t.clock.now().getTime() + DAY_MS).toISOString(),
       },
-      harborConn?.keys.seed,
+      await walletSeed(wallet, "org-harbor"),
     );
     await expect(device.device.submitGrant({ payload: { grant: forged } })).rejects.toMatchObject({ status: 422 });
   });
@@ -415,7 +414,7 @@ describe("review fixes", () => {
 
   it("ignores a manifest older than the one applied", async () => {
     const { wallet, b, device } = await sharedPatient();
-    const conn = wallet.connections().find((c) => c.organizationId === "org-northside");
+    const seed = await walletSeed(wallet, "org-northside");
     const manifest = (categories: ("allergies" | "medications")[], issuedAt: string) =>
       forge(
         {
@@ -426,7 +425,7 @@ describe("review fixes", () => {
           categories,
           issuedAt,
         },
-        conn?.keys.seed,
+        seed,
       );
     const current = manifest([], "2026-06-01T10:00:00.000Z");
     await device.device.putManifest({ payload: { manifest: current } });
@@ -482,7 +481,7 @@ describe("review fixes", () => {
         expiresAt: new Date(now.getTime() + 90 * DAY_MS).toISOString(),
         sourceRequestId: r.id,
       },
-      conn?.keys.seed,
+      await walletSeed(wallet, "org-northside"),
     );
     await expect(device.device.submitGrant({ payload: { grant: widened } })).rejects.toMatchObject({ status: 422 });
   });
@@ -504,7 +503,7 @@ describe("review fixes", () => {
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
     const base = {
       sourceLink: harborConn?.linkStatement,
-      binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+      binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
       restrictions: [],
     };
     // The assertion about the peanut record rides on the latex bundle.
@@ -551,7 +550,7 @@ describe("review fixes, round 2", () => {
           {
             version: peanut?.version,
             sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
             labelAssertions: [disguised, covered],
             restrictions: [],
           } as DeliveryBundle,
@@ -580,7 +579,7 @@ describe("patient app resilience", () => {
       if (down(auth)) throw new TypeError("network unreachable");
       return t.fetch(input, init);
     };
-    const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: flaky });
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: flaky });
     const a = await harbor().clinician.registerPatient({ payload: { displayName: "Ana", birthDate: "1980-01-01" } });
     await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject: a.subject } })).code);
     const d = await harbor().clinician.createDraft({
@@ -627,7 +626,7 @@ describe("patient app resilience", () => {
       return t.fetch(input, init);
     };
     const { b } = await sharedPatient();
-    const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: flaky });
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: flaky });
     const p = await northside().clinician.registerPatient({ payload: { displayName: "Bo", birthDate: "1990-01-01" } });
     await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: p.subject } })).code);
     const ask = () =>
@@ -729,7 +728,7 @@ describe("council review fixes", () => {
           {
             version: latex?.version,
             sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
             labelAssertions: [label],
             restrictions: [],
           } as DeliveryBundle,
@@ -748,7 +747,7 @@ describe("council review fixes", () => {
           {
             version: latex?.version,
             sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings["org-harbor→org-northside"],
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
             labelAssertions: [],
             restrictions: [],
           } as DeliveryBundle,
@@ -941,7 +940,7 @@ describe("HTTP API contract invariants (ADR-0008 §4)", () => {
     const seenUrls: string[] = [];
     const deviceClient = createClient({
       baseUrl: t.url,
-      token: northsideConn?.deviceToken,
+      token: northsideConn?.deviceToken ?? undefined,
       fetch: (input, init) => {
         const req = new Request(input, init);
         seenUrls.push(req.url);

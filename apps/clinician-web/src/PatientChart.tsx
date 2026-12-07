@@ -50,7 +50,13 @@ export function PatientChart({ subject }: { subject: Subject }) {
           <button type="button" className="small" onClick={refresh} disabled={chart.isFetching}>
             {chart.isFetching ? "Refreshing…" : "Refresh"}
           </button>
-          <LinkStatus subject={subject} linked={c.patient.linked} />
+          <LinkStatus
+            subject={subject}
+            linked={c.patient.linked}
+            linkGeneration={c.patient.linkGeneration}
+            deviceRevokedAt={c.patient.deviceRevokedAt}
+            onChanged={refresh}
+          />
         </div>
       </header>
       <div className="columns">
@@ -67,10 +73,60 @@ export function PatientChart({ subject }: { subject: Subject }) {
   );
 }
 
-function LinkStatus({ subject, linked }: { subject: Subject; linked: boolean }) {
+function LinkStatus({
+  subject,
+  linked,
+  linkGeneration,
+  deviceRevokedAt,
+  onChanged,
+}: {
+  subject: Subject;
+  linked: boolean;
+  linkGeneration: number | null;
+  deviceRevokedAt: string | null;
+  onChanged: () => void;
+}) {
   const client = useClient();
   const issue = useMutation({ mutationFn: () => client.clinician.issueLinkCode({ params: { subject } }) });
-  if (linked) return <span className="badge ok">Patient app linked</span>;
+  const relink = useMutation({ mutationFn: () => client.clinician.issueRelinkCode({ params: { subject } }) });
+  const revoke = useMutation({
+    mutationFn: () => {
+      if (linkGeneration === null) throw new Error("Patient is not linked");
+      return client.clinician.revokeDevice({ params: { subject }, payload: { linkGeneration } });
+    },
+    onSuccess: onChanged,
+    onError: () => {
+      // Refresh chart if the patient's linked generation changed concurrently (409 Conflict).
+      onChanged();
+    },
+  });
+  if (linked) {
+    return (
+      <div className="link-code">
+        {deviceRevokedAt ? (
+          <span className="badge warn">Device revoked ({formatDateTime(deviceRevokedAt)})</span>
+        ) : (
+          <span className="badge ok">Patient app linked</span>
+        )}
+        {relink.data && (
+          <>
+            <span className="muted">Re-link code — valid until {formatDateTime(relink.data.expiresAt)}</span>
+            <code className="code">{relink.data.code}</code>
+          </>
+        )}
+        <button type="button" className="small" onClick={() => relink.mutate()} disabled={relink.isPending}>
+          {relink.isPending ? "Issuing…" : relink.data ? "Issue new re-link code" : "Issue re-link code"}
+        </button>
+        {!deviceRevokedAt && (
+          <button type="button" className="small danger" onClick={() => revoke.mutate()} disabled={revoke.isPending}>
+            {revoke.isPending ? "Revoking…" : "Revoke lost device"}
+          </button>
+        )}
+        {relink.error && <p className="error">{errorMessage(relink.error)}</p>}
+        {revoke.error && <p className="error">{errorMessage(revoke.error)}</p>}
+      </div>
+    );
+  }
   return (
     <div className="link-code">
       {issue.data ? (

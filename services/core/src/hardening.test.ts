@@ -16,7 +16,7 @@ import {
   type VersionId,
   verifyOrgKeyRotation,
 } from "@glanis/domain";
-import { MemoryStorage, PatientWallet } from "@glanis/patient-core";
+import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -37,6 +37,7 @@ import {
   createRoleSchema,
   ensureTestRoles,
   ManualEffectClock,
+  openMemoryWallet,
   roleUrl,
   runAdminPostgresSql,
   startTestNode,
@@ -98,7 +99,7 @@ async function signOffNewRecord(t: TestNode) {
 async function setupSharedFlow(t: TestNode) {
   const harbor = t.clinician("dev-okafor");
   const northside = t.clinician("dev-brandt");
-  const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => t.clock.now(), fetch: t.fetch });
+  const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
   const a = await harbor.clinician.registerPatient({
     payload: { displayName: "Elena Vance", birthDate: "1982-09-14" },
   });
@@ -149,6 +150,7 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
       auditChainBreakIndex: -1,
       invalidRecordVersions: [],
       invalidLinkStatement: false,
+      invalidKeyHistory: [],
       invalidGrants: [],
       invalidRevocations: [],
       invalidReceivedVersions: [],
@@ -161,6 +163,7 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
       auditChainBreakIndex: -1,
       invalidRecordVersions: [],
       invalidLinkStatement: false,
+      invalidKeyHistory: [],
       invalidGrants: [],
       invalidRevocations: [],
       invalidReceivedVersions: [],
@@ -571,7 +574,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const bundleV1: DeliveryBundle = {
       version: v1Record.version,
       sourceLink: harborConn.linkStatement,
-      binding: must(wallet.snapshot.bindings["org-harbor→org-northside"], "binding"),
+      binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
       labelAssertions: [],
       restrictions: [],
     };
@@ -651,7 +654,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     const bundle: DeliveryBundle = {
       version: v2,
       sourceLink: harborConn.linkStatement,
-      binding: must(wallet.snapshot.bindings["org-harbor→org-northside"], "binding"),
+      binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
       labelAssertions: [],
       restrictions: [],
     };
@@ -695,7 +698,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
             kind: "device",
             organizationId: OrganizationId.make("org-northside"),
             subject: b.subject,
-            patientKey: northsideConn.keys.publicKey,
+            patientKey: northsideConn.publicKey,
           },
           grantId,
           [bundle],
@@ -734,7 +737,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
       bundles.push({
         version: v,
         sourceLink: harborConn.linkStatement,
-        binding: must(wallet.snapshot.bindings["org-harbor→org-northside"], "binding"),
+        binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
         labelAssertions: [],
         restrictions: [],
       });
@@ -795,11 +798,11 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
     });
 
     try {
-      const url = "http://node.rls.test";
+      const url = "https://node.rls.test";
       const fetchFn: typeof globalThis.fetch = (input, init) => node.fetch(new Request(input, init));
       const harbor = createClient({ baseUrl: url, token: "dev-okafor", fetch: fetchFn });
       const northside = createClient({ baseUrl: url, token: "dev-brandt", fetch: fetchFn });
-      const wallet = await PatientWallet.open(new MemoryStorage(), { now: () => clock.now(), fetch: fetchFn });
+      const wallet = await openMemoryWallet({ now: () => clock.now(), fetch: fetchFn });
 
       // Full end-to-end flow running strictly under the non-superuser, NOBYPASSRLS app role!
       const a = await harbor.clinician.registerPatient({
