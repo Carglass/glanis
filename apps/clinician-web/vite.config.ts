@@ -5,6 +5,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { "/v1": process.env.GLANIS_NODE_URL ?? "http://localhost:4000" },
+    // Same-origin API in development: the browser talks to Vite, which forwards `/v1` to the node,
+    // so the session cookie is first-party (`SameSite=Strict`) and no CORS is involved. The `Host`
+    // header is kept (no `changeOrigin`): a development node accepts a state-changing request whose
+    // `Origin` matches it, which is how its CSRF check recognises the proxied app.
+    proxy: { "/v1": { target: process.env.GLANIS_NODE_URL ?? "http://localhost:4000", changeOrigin: false } },
   },
 });
