@@ -21,6 +21,8 @@ Every verification run uses three free ports starting from a hash of the canonic
 
 ## Launch
 
+A fresh checkout or worktree has no `node_modules`; `launch.sh` refuses to start until you run `mise exec -- pnpm install --frozen-lockfile` once from the repository root.
+
 Start the launch helper **in the background** from the repository root with an explicit `<run-id>` (must match `^[A-Za-z0-9._-]+$`, must not start with `.` or contain `..`, and must not collide with a feature filename):
 
 ```bash
@@ -80,7 +82,10 @@ Doctor verifies server/HTTP readiness. Confirm browser bundle mount and cross-or
    - Clinician Workspace: `preview_open` with `target: {kind: "environment-port", port: <CLINICIAN_PORT>, path: "/"}` and `reuseExistingTab: false`. Save the returned `tabId` as `clinicianTabId`.
    - Patient App (web): `preview_open` with `target: {kind: "environment-port", port: <PATIENT_PORT>, path: "/"}` and `reuseExistingTab: false`. Save the returned `tabId` as `patientTabId`.
    Pass the matching `tabId` on every subsequent `preview_*` call.
-3. **Act:** Call `preview_snapshot` → find the target element by ARIA role + accessible name in `accessibilityTree` → call `preview_act` with `locator: "aria-ref=<ref>"`.
+3. **Act:** Call `preview_snapshot` → find the target element by ARIA role + accessible name in `accessibilityTree` → call `preview_act` with `locator: "aria-ref=<ref>"`. A Playwright role locator also works directly and survives re-renders, which saves a snapshot per step:
+   - `locator: 'role=button[name="Sign off"]'`. Names match **exactly**: `role=tab[name="Record"]` does not match a tab whose name is `Record1` because it carries a count badge. Use a regex prefix such as `role=tab[name=/^Record/]`. An `exact=true` option is rejected as an invalid locator.
+   - Narrow an ambiguous name with `>>`: `role=alert >> role=button[name="Retry now"]`, `role=group[name="Sensitivity labels"] >> role=checkbox[name="Mental health"]`, `role=row[name=/Allergies and intolerances/i] >> role=button[name="Open"]`.
+   - Date inputs have no textbox role: use `locator: 'internal:label="Date of birth"'` with `clear: true` (see Gotchas).
 4. **Wait:** Use `preview_wait_for` with `text`, `locator`, `selector`, or `urlIncludes` that **only matches after the intended state change**. Never wait on text that is already present on screen, and never use a fixed sleep.
 5. **Prove:** Call `preview_snapshot` (without `save`) to capture the `accessibilityTree` excerpt, and `preview_snapshot` with `save: true` to write the PNG (note that `save: true` returns only `{url, screenshotPath}`). Copy `screenshotPath` into `.verify-artifacts/<feature>/<run-id>/`, and save the accessibility-tree excerpt next to it as `.aria.txt`.
 6. **Close tabs** with `t3_preview_close` during cleanup.
@@ -99,7 +104,7 @@ Always assert both the JSON body and the HTTP status code.
 
 ### Patient App on native iOS Simulator / Android Emulator (optional)
 
-When verifying mobile-only behavior (such as `expo-secure-store` hardware-backed encryption or native navigation), launch Core + Clinician Web with `launch.sh --no-patient <run-id>`, then run Expo for the simulator separately:
+When verifying mobile-only behavior (such as the SQLCipher wallet database keyed from biometric-protected `expo-secure-store`, or native navigation), launch Core + Clinician Web with `launch.sh --no-patient <run-id>`, then run Expo for the simulator separately:
 
 1. Call `device_list` to discover available simulators/emulators.
 2. Call `device_open` with `deviceId` and `hostId`, and note the pinned `agent-device` command it returns.
@@ -120,7 +125,7 @@ Proof standards:
 - **Capture both the action and the resulting state**, not only the final screen (for example: draft saved + signed off, or approval warnings + opened received record).
 - **Verify side effects alongside visible UI** — confirm persisted state via a page reload and/or read-only `curl` check against `/v1/patients` or `/v1/patients/:subject/chart` (remembering that `GET /v1/patients/:subject/chart` writes a `chart-viewed` audit event, and `GET /v1/received/:versionId` marks a record as accessed/opened).
 - **Use mocks only where a production boundary already isolates an external system.** In Glanis Foundation, PGlite and `GLANIS_DEV=1` seeded clinicians are the repo's documented local dev boundaries; do not stub signatures, consent evaluation, or delivery verification.
-- **Observe what dev/dry-run modes actually skip:** On the web build of `apps/patient-mobile`, `walletStorage.web.ts` stores the wallet unencrypted in `localStorage` (`Development build — wallet is not encrypted on this platform`). Never claim web proof verifies `expo-secure-store` hardware encryption.
+- **Observe what dev/dry-run modes actually skip:** On the web build of `apps/patient-mobile`, `walletStorage.web.ts` stores the wallet unencrypted in `localStorage` (`Development build — wallet is not encrypted on this platform`). Never claim web proof verifies native SQLCipher custody or `expo-secure-store` hardware-backed keys.
 
 Report evidence to the user as absolute-path Markdown images and links so T3 Code renders them inline:
 
@@ -156,11 +161,13 @@ All runnable scripts live in `.agents/skills/verify-glanis/scripts/` and are exe
 - **Invoking `verify-glanis` is the user's request for browser work.** T3 discourages unasked preview use, and this skill is the ask. Drive the preview without asking again.
 - **Parallel subagents** that each drive must use `reuseExistingTab: false` and their own `tabId`. Prefer one driver per run.
 - **Node >= 26 is required (`mise.toml`).** Non-interactive shells may have an older system Node on `PATH`. `launch.sh` automatically loads `mise env -s bash` (run `mise trust` if a fresh worktree rejects `mise.toml`).
-- **Consecutive runs in the same checkout reuse the same deterministic `PATIENT_PORT`.** Because `apps/patient-mobile` web stores the wallet in origin-scoped `localStorage` under `glanis.wallet.dev`, a new run on the same port can inherit an older run's wallet! Before any fresh Patient App journey, verify `localStorage.getItem("glanis.wallet.dev") === null` via `preview_evaluate` (and remove + reload if non-null).
+- **Consecutive runs in the same checkout reuse the same deterministic `PATIENT_PORT`.** `apps/patient-mobile` web stores the wallet in origin-scoped `localStorage` under `glanis.wallet.dev.v3`, so a new run on the same port can inherit an older run's wallet. The app unlocks and writes that key on its very first load, so a non-null key does **not** mean a stale wallet. Before any fresh Patient App journey, always reset: `preview_evaluate` `localStorage.removeItem("glanis.wallet.dev.v3"); localStorage.removeItem("glanis.wallet.dev")`, then navigate the tab back to `/`.
 - **Clinician charts do not auto-refetch on focus.** Every `GET /v1/patients/:subject/chart` is an audited `chart-viewed` event (`refetchOnWindowFocus: false`). After Patient App actions (linking, granting, delivering, revoking), click `Refresh` in the chart header — `Refresh` updates both the chart and the sidebar patient list.
 - **Opened received records auto-hide after 5 minutes** (`OPENED_TTL_MS`) and clear on row unmount/navigation; re-opening triggers a fresh audited `GET /v1/received/:versionId`.
 - **Clinician session is an `HttpOnly` cookie set by the node** (`POST /v1/auth/dev-login` on development nodes); the page never sees a token. It survives reloads, is shared by every `localhost` port, and is revoked server-side by `Sign out` and `Lock`. Each sign-in gets a fresh React Query cache. Use bearer tokens (`dev-okafor`, …) only for `curl`.
-- **First load of Patient App web compiles the Metro bundle.** `launch.sh` confirms Expo answers `/`, and the first browser open compiles the bundle on demand; wait for the shell to mount with `preview_wait_for` (`selector: '[role="tablist"]'`), clear any stale `glanis.wallet.dev` wallet in `localStorage` and reload if needed, then wait for `text: "Link a clinic"` — never a fixed sleep.
+- **First load of Patient App web compiles the Metro bundle.** `launch.sh` confirms Expo answers `/`, and the first browser open compiles the bundle on demand; wait for `text: "Glanis"` (allow up to 30s), reset the wallet as above, then wait for `text: "Set up your recovery code"`. A wallet without a recovery code shows only that card, with **no tab bar**: click `Generate recovery code`, wait for `Save this recovery code now`, click `I saved my recovery code`, then wait for `selector: '[role="tablist"]'` and `text: "Link a clinic"`. Never use a fixed sleep.
 - **Discovery works per category, not per individual record:** a category is discoverable by default only if `discoverableByDefault` is true (`Encounter notes` is false) **and** the patient holds at least one record in that category with no sensitivity labels (`Pregnancy` records automatically receive `sexual-reproductive-health` at sign-off). Patients can override visibility per clinic in `Settings`.
 - **Dev server network binding:** `services/core` listens on all interfaces (`serve({ port })`) with `GLANIS_DEV=1` and `CORS *` (without credentials; cookie sessions only work same-origin through the Vite proxy or from `GLANIS_WEB_ORIGINS`) so local web/mobile dev clients work; run verification only on trusted local/dev networks.
-- **Date inputs (`<input type="date">`)** in Clinician Workspace expect `YYYY-MM-DD` format (e.g. `1988-04-12`), while rendered birth dates (`Born ...`) follow the browser's locale.
+- **Date inputs (`<input type="date">`)** in Clinician Workspace take `YYYY-MM-DD` (e.g. `1988-04-12`) only through `preview_act` `type` with `clear: true` (a fill). Typing the same text without `clear` sends keystrokes into the locale's date segments and stores garbage such as `80412-12-08`. Confirm with `preview_evaluate` `document.querySelector('input[type=date]').value`. Rendered birth dates (`Born ...`) follow the browser's locale.
+- **Chart section tabs carry count badges** once they hold items (`Record1`, `Shared with us2`, Patient App `Requests1`), so match them by prefix. Section content renders only in the selected tab: click `Notes`, `Record`, `Shared with us` or `Access & link` before acting on or waiting for anything inside it. Switching between open charts reopens the chart on `Record`.
+- **The Patient App wallet locks itself** (`Wallet locked`) when its page is hidden and on the header `Lock` button (accessible name `Lock wallet`). Click `Unlock wallet` to continue (on web there is no biometric prompt). A background preview tab did not trigger the lock in practice.
