@@ -62,9 +62,21 @@ export interface OidcClient {
     readonly codeVerifier: string;
     readonly reauth: boolean;
   }) => Effect.Effect<string, OidcError>;
-  /** Exchanges the code (with the PKCE verifier) and verifies the ID token against `nonce`. */
-  readonly signIn: (code: string, codeVerifier: string, nonce: string) => Effect.Effect<OidcIdentity, OidcError>;
+  /**
+   * Exchanges the code (with the PKCE verifier) and verifies the ID token against `nonce`. With
+   * `authenticatedSince` (epoch milliseconds), the token's `auth_time` must show the user
+   * authenticated at or after that moment: a re-authentication the provider really performed.
+   */
+  readonly signIn: (
+    code: string,
+    codeVerifier: string,
+    nonce: string,
+    options?: { readonly authenticatedSince?: number },
+  ) => Effect.Effect<OidcIdentity, OidcError>;
 }
+
+/** Clock skew allowed between the node and the provider when comparing `auth_time`. */
+const AUTH_TIME_SKEW_MS = 60_000;
 
 const DEFAULT_ALGORITHMS: ReadonlyArray<Jwk.AsymmetricAlgorithm> = [
   "RS256",
@@ -101,6 +113,7 @@ const IdTokenClaims = Schema.Struct({
   aud: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
   nonce: Schema.String,
   azp: Schema.optionalKey(Schema.String),
+  auth_time: Schema.optionalKey(Schema.Number),
 });
 
 /** The PKCE `S256` challenge of a verifier (RFC 7636 §4.2). */
@@ -237,7 +250,7 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
         }
         return url.toString();
       }),
-    signIn: (code, codeVerifier, nonce) =>
+    signIn: (code, codeVerifier, nonce, signInOptions = {}) =>
       Effect.gen(function* () {
         const doc = yield* discover;
         const raw = yield* fetchJson(
@@ -278,6 +291,15 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
           return yield* fail("id_token", "ID token is not authorized for this client");
         }
         if (!sameSecret(claims.nonce, nonce)) return yield* fail("id_token", "ID token nonce does not match");
+        // `prompt=login`/`max_age=0` are requests a provider may ignore (an existing SSO session);
+        // `auth_time` is what proves it authenticated the user again (OIDC Core §3.1.2.1).
+        const since = signInOptions.authenticatedSince;
+        if (since !== undefined) {
+          if (claims.auth_time === undefined) return yield* fail("id_token", "ID token has no auth_time");
+          if (claims.auth_time * 1000 < since - AUTH_TIME_SKEW_MS) {
+            return yield* fail("id_token", "The provider did not authenticate the user again");
+          }
+        }
         return { issuer: claims.iss, subject: claims.sub };
       }),
   };

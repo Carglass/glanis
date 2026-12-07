@@ -146,6 +146,12 @@ button.link {
   flex-direction: column;
   gap: 10px;
 }
+fieldset.bare {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
 .row {
   display: flex;
   gap: 10px;

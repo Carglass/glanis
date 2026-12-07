@@ -20,6 +20,9 @@ export class WorkspaceStore {
   readonly opened = new ExpiringStore<string, RecordContent>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
+  /** Bumped whenever all opened content goes (lock, sign-out, another clinician), and per patient. */
+  private openedEpoch = 0;
+  private readonly subjectEpochs = new Map<Subject, number>();
 
   constructor(private readonly makeDraft: DraftFactory) {}
 
@@ -94,9 +97,27 @@ export class WorkspaceStore {
     for (const { autosaver } of this.drafts.values()) autosaver.retryNow();
   }
 
+  /**
+   * Captured before opening received content: the returned check is false once that patient's
+   * opened content was forgotten, or the workspace locked or signed out, since. A response that
+   * arrives late must then be dropped, not stored.
+   */
+  openGuard(subject: Subject): () => boolean {
+    const epoch = this.openedEpoch;
+    const subjectEpoch = this.subjectEpochs.get(subject) ?? 0;
+    return () => this.openedEpoch === epoch && (this.subjectEpochs.get(subject) ?? 0) === subjectEpoch;
+  }
+
   /** Wipes opened content for one patient (the chart unmounted or the patient switched). */
   forgetOpened(subject: Subject): void {
+    this.subjectEpochs.set(subject, (this.subjectEpochs.get(subject) ?? 0) + 1);
     this.opened.deleteWhere((key) => key.startsWith(`${subject}/`));
+  }
+
+  /** Wipes all opened content, including any still being fetched. */
+  clearOpened(): void {
+    this.openedEpoch++;
+    this.opened.clear();
   }
 
   /**
@@ -104,7 +125,7 @@ export class WorkspaceStore {
    * the server does not hold yet, stay in memory, unrendered, for the same clinician's unlock.
    */
   lock(): void {
-    this.opened.clear();
+    this.clearOpened();
     for (const [subject, { autosaver }] of [...this.drafts]) {
       if (!autosaver.hasUnsavedChanges) this.dropDraft(subject);
     }
@@ -113,7 +134,7 @@ export class WorkspaceStore {
 
   /** Signing out (or another clinician signing in): everything goes. */
   wipe(): void {
-    this.opened.clear();
+    this.clearOpened();
     for (const subject of [...this.drafts.keys()]) this.dropDraft(subject);
     this.tabs = [];
     this.clinician = null;

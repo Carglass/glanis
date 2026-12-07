@@ -28,10 +28,9 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
         ? t("lock.reason.manual")
         : t("lock.reason.expired");
   const unlock = () => {
-    if (state.method === "oidc") return oidcSignIn(true);
     setBusy(true);
     setError(null);
-    devSignIn(state.clinician.id)
+    (state.method === "oidc" ? oidcSignIn(true) : devSignIn(state.clinician.id))
       .catch((e: unknown) => setError(classify(e).message))
       .finally(() => setBusy(false));
   };

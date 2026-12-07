@@ -88,8 +88,10 @@ function ReceivedContent({ subject, versionId }: { subject: Subject; versionId: 
   const expiresAt = workspace.opened.expiresAt(key);
   const open = useMutation({
     mutationFn: async (): Promise<void> => {
+      const current = workspace.openGuard(subject);
       const opened = await call((api) => api.clinician.openReceived({ params: { versionId } }));
-      workspace.opened.set(key, opened.version.content, OPENED_TTL_MS);
+      // Switched patient, locked or signed out meanwhile: the content is not kept.
+      if (current()) workspace.opened.set(key, opened.version.content, OPENED_TTL_MS);
     },
     // An open may find the grant revoked or expired: show the chart's current state.
     onSettled: () => qc.invalidateQueries({ queryKey: chartKey(subject) }),

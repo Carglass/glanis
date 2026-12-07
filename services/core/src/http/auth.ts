@@ -1,10 +1,4 @@
-import {
-  DEV_LOGIN_STATE_COOKIE,
-  DEV_SESSION_COOKIE,
-  LOGIN_STATE_COOKIE,
-  OIDC_CALLBACK_PATH,
-  SESSION_COOKIE,
-} from "@glanis/api-contract";
+import { DEV_LOGIN_STATE_COOKIE, DEV_SESSION_COOKIE, LOGIN_STATE_COOKIE, SESSION_COOKIE } from "@glanis/api-contract";
 import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -53,13 +47,16 @@ export const clearSessionCookie = (p: BrowserPolicy) =>
     ),
   );
 
-/** The login-state cookie: `SameSite=Lax` (the provider's redirect back is cross-site), callback path only. */
+/**
+ * The login-state cookie: `SameSite=Lax` (the provider's redirect back is cross-site) and `Path=/`, as
+ * the `__Host-` prefix requires. It holds only a one-use random reference to the server-side state.
+ */
 export const loginStateCookieOptions = (p: BrowserPolicy, maxAgeSeconds: number) =>
   ({
     httpOnly: true,
     secure: p.secure,
     sameSite: "lax",
-    path: OIDC_CALLBACK_PATH,
+    path: "/",
     maxAge: `${maxAgeSeconds} seconds`,
     ...(maxAgeSeconds === 0 ? { expires: new Date(0) } : {}),
   }) as const;

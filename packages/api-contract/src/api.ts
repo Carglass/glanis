@@ -94,12 +94,13 @@ export const SESSION_COOKIE = "__Host-glanis_session";
  * place of `SESSION_COOKIE`; a production node ignores it.
  */
 export const DEV_SESSION_COOKIE = "glanis_session";
-/** The short-lived OIDC login-state cookie, scoped to the callback path (ADR-0008 §5). */
-export const LOGIN_STATE_COOKIE = "__Secure-glanis_oidc_login";
+/**
+ * The short-lived OIDC login-state cookie (ADR-0008 §5). `__Host-` (so `Path=/`, no `Domain`): no
+ * sibling subdomain or other path can plant or shadow it.
+ */
+export const LOGIN_STATE_COOKIE = "__Host-glanis_oidc_login";
 /** The login-state cookie on a plain-HTTP development node. */
 export const DEV_LOGIN_STATE_COOKIE = "glanis_oidc_login";
-/** The path the login-state cookie is scoped to: the OIDC redirect URI's path. */
-export const OIDC_CALLBACK_PATH = "/v1/auth/oidc/callback";
 
 /**
  * A clinician's credential, tried in this order: a bearer token (command-line tools, tests and

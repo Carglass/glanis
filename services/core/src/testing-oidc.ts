@@ -22,6 +22,7 @@ const Claims = Schema.Struct({
   iat: Schema.Number,
   exp: Schema.Number,
   azp: Schema.optionalKey(Schema.String),
+  auth_time: Schema.optionalKey(Schema.Number),
 });
 
 interface PendingCode {
@@ -30,6 +31,8 @@ interface PendingCode {
   readonly codeChallenge: string;
   readonly nonce: string;
   readonly subject: string;
+  /** When the user authenticated (seconds): now, unless the provider reused an earlier session. */
+  readonly authTime: number;
 }
 
 /** How the next ID token the provider issues deviates from a correct one (negative tests). */
@@ -41,6 +44,14 @@ export interface TokenTampering {
   ageSeconds?: number;
   /** Signed with a key the JWKS does not publish. */
   foreignKey?: boolean;
+}
+
+/** How the next authorization authenticates the user (re-authentication tests). */
+export interface AuthenticationMode {
+  /** Reuses a provider session this many seconds old instead of authenticating again. */
+  reuseSessionAgeSeconds?: number;
+  /** Omits `auth_time` from the ID token. */
+  omitAuthTime?: boolean;
 }
 
 /**
@@ -60,8 +71,10 @@ export async function startMockIdp(options: {
   const foreignKey = await run(Jwk.importPrivate(foreign.privateKey, "ES256"));
   const codes = new Map<string, PendingCode>();
   const tokenRequests: URLSearchParams[] = [];
+  const omitAuthTimeCodes = new Set<string>();
   let subject = "idp-user-1";
   let tampering: TokenTampering = {};
+  let authentication: AuthenticationMode = {};
   let issuer = "";
 
   const server: Server = createServer(async (req, res) => {
@@ -94,7 +107,11 @@ export async function startMockIdp(options: {
         codeChallenge: p.get("code_challenge") ?? "",
         nonce: p.get("nonce") ?? "",
         subject,
+        authTime: Math.floor(options.now().getTime() / 1000) - (authentication.reuseSessionAgeSeconds ?? 0),
       });
+      const omitAuthTime = authentication.omitAuthTime === true;
+      authentication = {};
+      if (omitAuthTime) omitAuthTimeCodes.add(code);
       const back = new URL(p.get("redirect_uri") ?? "");
       back.searchParams.set("code", code);
       back.searchParams.set("state", p.get("state") ?? "");
@@ -133,6 +150,7 @@ export async function startMockIdp(options: {
         nonce: tampering.nonce ?? pending.nonce,
         iat: now,
         exp: now + 300,
+        ...(omitAuthTimeCodes.delete(code) ? {} : { auth_time: pending.authTime }),
       };
       const token = await run(
         Jwt.sign(Claims, claims, tampering.foreignKey ? foreignKey : signingKey, { kid, typ: "JWT" }),
@@ -160,6 +178,10 @@ export async function startMockIdp(options: {
     },
     tamperNextToken(t: TokenTampering) {
       tampering = t;
+    },
+    /** How the next authorization authenticates the user. */
+    authenticateNext(mode: AuthenticationMode) {
+      authentication = mode;
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

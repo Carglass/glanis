@@ -187,7 +187,7 @@ GRANT pg_read_all_data TO glanis_backup;
 
 ### Scripted logical backup and restore (restore-tested in CI)
 
-`scripts/db/backup.sh` writes a compressed `pg_dump` custom-format archive and refuses to keep it if the schema has any key-material column (`secret_key`, `private_key`, `signing_key`, seeds). `scripts/db/restore.sh` restores an archive into a **fresh, empty** database in a single transaction.
+`scripts/db/backup.sh` writes a compressed `pg_dump` custom-format archive, readable by its owner only (`umask 077`, written to a private temporary file and linked into place without ever overwriting an existing backup), and refuses to keep it if the schema has any key-material column (`secret_key`, `private_key`, `signing_key`, seeds). Sign-in state is left out: `clinician_sessions` and `oidc_login_states` are backed up as schema only, so a restore never revives a browser session and clinicians sign in again afterwards. `scripts/db/restore.sh` restores an archive into a **fresh, empty** database in a single transaction.
 
 ```sh
 # Back up (as glanis_backup)
@@ -208,7 +208,7 @@ CI runs `pnpm db:backup-restore-check` (the *PostgreSQL backup & restore* job). 
 
 1. provisions the roles of §3 and this section, and populates a database through a node served as `glanis_app` (patients, a linked wallet, signed records, a draft, a cross-organization grant and delivery, a web session);
 2. backs it up with `scripts/db/backup.sh` as `glanis_backup` and restores it with `scripts/db/restore.sh` into a fresh database;
-3. boots a node on the restore as the isolated application role with the same keyfile, checks that no migration is pending, that every organization table matches the source row for row, that every stored signature and audit chain verifies, that charts and a delivered record read back identically, and that a pre-backup web session still resolves;
+3. boots a node on the restore as the isolated application role with the same keyfile, checks that no migration is pending, that every organization table matches the source row for row, that every stored signature and audit chain verifies, that charts and a delivered record read back identically, and that a web session created before the backup does not resolve after it;
 4. checks row-level security (enabled and forced on every organization-keyed table; `glanis_app` reads nothing without an organization context and only its own rows with one), that the `SECURITY DEFINER` lookups belong to `glanis_lookup` with a pinned `search_path` and no `PUBLIC` execute, and that no column in the restored database can hold key material.
 
 Run it locally against a disposable cluster: `ADMIN_DATABASE_URL=postgres://postgres:glanis@localhost:55432/postgres pnpm db:backup-restore-check`.
@@ -242,7 +242,7 @@ The node is the clinician web app's OpenID Connect **confidential client** (auth
 Cookies:
 
 - **Session:** `__Host-glanis_session`, `HttpOnly; Secure; SameSite=Strict; Path=/`. The database stores only its SHA-384 hash, in `clinician_sessions` (row-level security; resolved through the `glanis_lookup_clinician_session` lookup). Logout and the web app's screen lock revoke it server-side.
-- **Login state:** `__Secure-glanis_oidc_login`, `HttpOnly; Secure; SameSite=Lax; Path=/v1/auth/oidc/callback; Max-Age=600`. It holds only a random reference; the `state`, `nonce` and PKCE verifier stay in `oidc_login_states`, which the callback consumes once and deletes, whatever the outcome.
+- **Login state:** `__Host-glanis_oidc_login`, `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`. It holds only a random reference; the `state`, `nonce` and PKCE verifier stay in `oidc_login_states`, which the callback consumes once and deletes, whatever the outcome.
 
 Map each provider identity to a clinician account by setting `clinicians.oidc_issuer` and `clinicians.oidc_subject` (the ID token's `iss` and `sub`). An identity mapped to no active account is refused (`/?signin_error=unknown_account`).
 

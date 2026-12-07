@@ -58,13 +58,20 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
         draftId = draft.getState().draftId;
       }
       if (draftId === null) throw new Error(t("compose.signOffNeedsServer"));
-      await call((api) => api.clinician.signOffDraft({ params: { draftId } }));
-      if (target.current) draft.reset();
+      const signed = draftId;
+      await call((api) => api.clinician.signOffDraft({ params: { draftId: signed } }));
+      // The composer was read-only meanwhile; still, only clear it if it holds the note just signed.
+      if (target.current && draft.getState().draftId === signed) draft.reset();
     },
     onSettled: refresh,
   });
+  /** While the note on screen is being signed off, it cannot change or be swapped for another. */
+  const signingCurrent = signOff.isPending && signOff.variables?.current === true;
   const switchTo = async (action: (d: DraftAutosaver) => void) => {
-    if (await draft.flush()) action(draft);
+    if (!(await draft.flush())) return;
+    action(draft);
+    // The note just left was saved after the chart loaded: the saved-drafts list shows it as saved.
+    refresh();
   };
   const others = drafts.filter((d) => d.id !== state.draftId);
   const f = state.fields;
@@ -78,7 +85,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
             type="button"
             className="small"
             onClick={() => void switchTo((d) => d.reset())}
-            disabled={state.status === "empty"}
+            disabled={state.status === "empty" || signingCurrent}
           >
             {t("compose.new")}
           </button>
@@ -90,31 +97,37 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
             signOff.mutate({ draftId: state.draftId, current: true });
           }}
         >
-          <label>
-            {t("compose.category")}
-            <select value={f.category} onChange={(e) => draft.update({ category: e.target.value as CategoryId })}>
-              {CATEGORY_IDS.map((c) => (
-                <option key={c} value={c}>
-                  {category(c)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t("compose.title")}
-            <input
-              id="compose-title"
-              value={f.title}
-              onChange={(e) => draft.update({ title: e.target.value })}
-              maxLength={500}
-              autoComplete="off"
+          <fieldset className="bare stack" disabled={signingCurrent}>
+            <label>
+              {t("compose.category")}
+              <select value={f.category} onChange={(e) => draft.update({ category: e.target.value as CategoryId })}>
+                {CATEGORY_IDS.map((c) => (
+                  <option key={c} value={c}>
+                    {category(c)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("compose.title")}
+              <input
+                id="compose-title"
+                value={f.title}
+                onChange={(e) => draft.update({ title: e.target.value })}
+                maxLength={500}
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              {t("compose.details")}
+              <textarea value={f.text} onChange={(e) => draft.update({ text: e.target.value })} rows={6} />
+            </label>
+            <LabelPicker
+              legend={t("compose.labels")}
+              value={f.labels}
+              onChange={(labels) => draft.update({ labels })}
             />
-          </label>
-          <label>
-            {t("compose.details")}
-            <textarea value={f.text} onChange={(e) => draft.update({ text: e.target.value })} rows={6} />
-          </label>
-          <LabelPicker legend={t("compose.labels")} value={f.labels} onChange={(labels) => draft.update({ labels })} />
+          </fieldset>
           <div className="compose-foot">
             <SaveStatus state={state} onRetry={() => draft.retryNow()} />
             <button
@@ -141,6 +154,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                   <button
                     type="button"
                     className="small"
+                    disabled={signingCurrent}
                     onClick={() =>
                       void switchTo((a) =>
                         a.load(d.id, {

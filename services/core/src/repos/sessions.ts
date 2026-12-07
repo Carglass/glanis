@@ -31,6 +31,7 @@ export interface LoginState {
   readonly nonce: string;
   readonly codeVerifier: string;
   readonly reauth: boolean;
+  readonly createdAt: string;
   readonly expiresAt: string;
 }
 
@@ -178,8 +179,9 @@ export const consumeLoginState = (
         nonce: string;
         code_verifier: string;
         reauth: boolean;
+        created_at: Date | string;
         expires_at: Date | string;
-      }>`DELETE FROM oidc_login_states WHERE ref_hash = ${refHash} RETURNING state, nonce, code_verifier, reauth, expires_at`,
+      }>`DELETE FROM oidc_login_states WHERE ref_hash = ${refHash} RETURNING state, nonce, code_verifier, reauth, created_at, expires_at`,
       (rows) => {
         const r = rows[0];
         return r
@@ -188,6 +190,7 @@ export const consumeLoginState = (
               nonce: r.nonce,
               codeVerifier: r.code_verifier,
               reauth: r.reauth,
+              createdAt: iso(r.created_at),
               expiresAt: iso(r.expires_at),
             }
           : undefined;

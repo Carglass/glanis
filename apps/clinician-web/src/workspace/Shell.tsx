@@ -18,7 +18,13 @@ export function Shell() {
   useIdleLock(
     idleLockMs(session.idleTimeoutSeconds),
     () => lock("idle"),
-    () => void call((api) => api.clinician.session()).catch(() => undefined),
+    // The keepalive also notices a cookie that now belongs to someone else (another tab signed in).
+    () =>
+      void call((api) => api.clinician.session())
+        .then((current) => {
+          if (current.clinician.id !== session.clinician.id) lock("expired");
+        })
+        .catch(() => undefined),
   );
 
   const confirmSignOut = useCallback(() => {

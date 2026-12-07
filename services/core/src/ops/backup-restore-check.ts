@@ -12,7 +12,8 @@
  *   reads nothing without an organization context and only its own organization's rows with one,
  *   and the SECURITY DEFINER lookups belong to glanis_lookup with a pinned search_path;
  * - no column anywhere in the database can hold key material;
- * - a web session created before the backup still resolves after the restore.
+ * - sign-in state is not in the backup: a web session created before it does not resolve after the
+ *   restore, and the restored session tables are empty.
  *
  * Usage: `pnpm db:backup-restore-check` with `ADMIN_DATABASE_URL` (a superuser URL; any database on
  * the cluster) and, when the host's PostgreSQL client is older than the server, `GLANIS_PG_CLIENT_IMAGE`.
@@ -271,10 +272,17 @@ async function main() {
     try {
       check(true, "a node boots on the restore as the isolated glanis_app role with the same keyfile (custody check)");
       const restoredPrint = await fingerprint(restored);
-      const mismatched = Object.keys(sourcePrint).filter((k) => sourcePrint[k] !== restoredPrint[k]);
+      const compared = Object.keys(sourcePrint).filter((k) => !k.endsWith(".clinician_sessions"));
+      const mismatched = compared.filter((k) => sourcePrint[k] !== restoredPrint[k]);
       check(
         mismatched.length === 0,
-        `all ${Object.keys(sourcePrint).length} organization tables match the source row for row${mismatched.length ? ` (differs: ${mismatched.join(", ")})` : ""}`,
+        `all ${compared.length} organization tables match the source row for row${mismatched.length ? ` (differs: ${mismatched.join(", ")})` : ""}`,
+      );
+      const sessionsBefore = ORGS.map((org) => sourcePrint[`${org}.clinician_sessions`] ?? "");
+      const sessionsAfter = ORGS.map((org) => restoredPrint[`${org}.clinician_sessions`] ?? "");
+      check(
+        sessionsBefore.some((s) => !s.startsWith("0:")) && sessionsAfter.every((s) => s.startsWith("0:")),
+        "web sessions are left out of the backup: the restored clinician_sessions table is empty",
       );
       for (const org of ORGS) {
         const report = await restored.runEffect(verifyStoredIntegrity(OrganizationId.make(org)));
@@ -303,8 +311,10 @@ async function main() {
       );
       const reopened = await northsideAfter.clinician.openReceived({ params: { versionId: versions[0] as VersionId } });
       check(reopened.version.content.title === "Penicillin allergy", "a delivered record opens after the restore");
-      const resumed = await restored.runEffect(authenticateSession(session.token, DEFAULT_SESSION_POLICY));
-      check(resumed.principal.clinicianId === "clin-okafor", "a web session from before the backup resolves after it");
+      const resumed = await restored.runEffect(
+        Effect.result(authenticateSession(session.token, DEFAULT_SESSION_POLICY)),
+      );
+      check(resumed._tag === "Failure", "a web session from before the backup does not resolve after the restore");
     } finally {
       await restored.close();
     }

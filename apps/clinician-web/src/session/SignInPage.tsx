@@ -67,7 +67,14 @@ export function SignInPage({ error }: { error: SignInError | null }) {
       )}
       {methods === null && !failed && <p className="muted">{t("signin.loading")}</p>}
       {methods?.providers.oidc && (
-        <button type="button" className="primary" onClick={() => oidcSignIn(false)}>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => {
+            setDevError(null);
+            oidcSignIn(false).catch((e: unknown) => setDevError(classify(e).message));
+          }}
+        >
           {t("signin.oidc")}
         </button>
       )}

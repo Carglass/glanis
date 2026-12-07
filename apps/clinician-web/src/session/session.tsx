@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { call, classify, isTransient, nodeBaseUrl, onUnauthenticated, probe } from "../api/runtime";
 import { DraftAutosaver, type DraftFields } from "../drafts/autosaver";
 import { WorkspaceStore } from "../workspace/store";
+import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordination";
 
 export type LockReason = "idle" | "manual" | "expired";
 
@@ -34,8 +35,11 @@ export interface SessionApi {
   readonly workspace: WorkspaceStore;
   readonly refresh: () => Promise<void>;
   readonly devSignIn: (clinicianId: ClinicianId) => Promise<void>;
-  /** Navigates to the node's OIDC start (a full page load: the provider redirects back). */
-  readonly oidcSignIn: (reauth: boolean) => void;
+  /**
+   * Navigates to the node's OIDC start (a full page load: the provider redirects back). Rejects,
+   * without leaving, while a previous session cannot be revoked (the node is unreachable).
+   */
+  readonly oidcSignIn: (reauth: boolean) => Promise<void>;
   readonly lock: (reason: LockReason) => void;
   readonly signOut: () => Promise<void>;
 }
@@ -66,6 +70,20 @@ const saveDraft = (subject: Subject) => (draftId: string | null, fields: DraftFi
       : api.clinician.updateDraft({ params: { draftId }, payload }),
   );
 };
+
+/**
+ * Revokes the browser's server session and clears the pending-logout flag. Resolves to the failure
+ * when the node could not be reached, in which case the flag stays for the next attempt.
+ */
+async function revokeServerSession(): Promise<{ readonly failure: unknown } | null> {
+  try {
+    await probe((api) => api.auth.logout());
+    pendingLogout.clear();
+    return null;
+  } catch (failure) {
+    return { failure };
+  }
+}
 
 /** Reads (and removes from the address bar) the enumerated `signin_error` the node's OIDC callback redirects with. */
 function takeSignInError(): SignInError | null {
@@ -100,10 +118,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
   /** Ends the previous session before a new one starts, so a late logout never revokes the new cookie. */
   const ending = useRef<Promise<void>>(Promise.resolve());
+  const channel = useRef<{ post: (event: SessionEvent) => void }>({ post: () => undefined });
 
   const enter = useCallback(
     (session: ClinicianSession) => {
       const previous = stateRef.current;
+      // A session the node issued just now replaced any earlier one: no logout is owed any more.
+      pendingLogout.clear();
+      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       workspace.bind(session.clinician.id);
       setState({ status: "signed-in", session, queries: newQueryClient() });
       // Unlocked by the same clinician: drafts kept through the lock are saved now.
@@ -113,6 +135,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const refresh = useCallback(async () => {
+    // A lock or sign-out whose logout never reached the node: revoke first, never resume that session.
+    if (pendingLogout.pending) {
+      const failed = await revokeServerSession();
+      setState({ status: "signed-out", error: failed ? "unreachable" : null });
+      return;
+    }
     try {
       enter(await probe((api) => api.clinician.session()));
     } catch (error) {
@@ -132,14 +160,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const current = stateRef.current;
       // Unmount every PHI view first; saving and revoking happen behind the lock screen.
       if (current.status === "signed-in") current.queries.clear();
-      workspace.opened.clear();
+      workspace.clearOpened();
       setState(next);
+      if (opts.revoke) {
+        // Owed until the node confirms it: a reload, or another tab, revokes it before resuming.
+        pendingLogout.mark();
+        channel.current.post({ type: "ended" });
+      }
       const previous = ending.current;
       ending.current = (async () => {
         await previous;
         if (opts.revoke) {
           await workspace.flushAll();
-          await call((api) => api.auth.logout()).catch(() => undefined);
+          await revokeServerSession();
         }
         if (opts.wipe) workspace.wipe();
         else workspace.lock();
@@ -180,14 +213,46 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [enter, workspace],
   );
 
-  const oidcSignIn = useCallback((reauth: boolean) => {
-    void ending.current.then(() => {
-      window.location.assign(`${nodeBaseUrl.replace(/\/$/, "")}/v1/auth/oidc/start${reauth ? "?reauth=1" : ""}`);
-    });
+  const oidcSignIn = useCallback(async (reauth: boolean) => {
+    await ending.current;
+    // Leaving for the provider with the old session still live would let "back" resume it.
+    if (pendingLogout.pending) {
+      const failed = await revokeServerSession();
+      if (failed) throw failed.failure;
+    }
+    window.location.assign(`${nodeBaseUrl.replace(/\/$/, "")}/v1/auth/oidc/start${reauth ? "?reauth=1" : ""}`);
   }, []);
 
   // Any 401 while signed in means the server ended the session (idle, expiry, revoked elsewhere).
   useEffect(() => onUnauthenticated(() => lock("expired")), [lock]);
+
+  // A logout owed from an offline lock or sign-out goes out as soon as the network is back.
+  useEffect(() => {
+    const onOnline = () => {
+      if (pendingLogout.pending && stateRef.current.status !== "signed-in") {
+        ending.current = ending.current.then(async () => {
+          if (pendingLogout.pending && stateRef.current.status !== "signed-in") await revokeServerSession();
+        });
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  // Every tab shares the one session cookie: when another tab ends it or signs in as someone else,
+  // this tab's view belongs to a session it no longer holds, so it locks (without revoking again).
+  useEffect(() => {
+    const opened = openSessionChannel((event) => {
+      const current = stateRef.current;
+      if (current.status !== "signed-in") return;
+      if (event.type === "ended" || event.clinicianId !== current.session.clinician.id) lock("expired");
+    });
+    channel.current = opened;
+    return () => {
+      opened.close();
+      channel.current = { post: () => undefined };
+    };
+  }, [lock]);
 
   const api = useMemo<SessionApi>(
     () => ({ state, workspace, refresh, devSignIn, oidcSignIn, lock, signOut }),

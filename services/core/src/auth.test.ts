@@ -89,6 +89,11 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(await session.json()).toMatchObject({ clinician: { displayName: "Dr. Amara Okafor" }, method: "dev" });
     const patients = await call(t, "/v1/patients", { cookie: `glanis_session=${cookie?.value}`, origin: null });
     expect(patients.status).toBe(200);
+    // No browser or intermediary cache keeps PHI or session state, success or error alike.
+    expect(session.headers.get("cache-control")).toBe("no-store");
+    expect(patients.headers.get("cache-control")).toBe("no-store");
+    expect((await call(t, "/v1/patients", { origin: null })).headers.get("cache-control")).toBe("no-store");
+    expect((await call(t, "/v1/no-such-route", { origin: null })).headers.get("cache-control")).toBe("no-store");
   });
 
   it("requires an exact trusted Origin on cookie-authenticated state changes (CSRF)", async () => {
@@ -313,7 +318,7 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
   async function start(query = "") {
     const res = await call(t, `/v1/auth/oidc/start${query}`, { origin: null });
     expect(res.status).toBe(302);
-    const cookie = setCookie(res, "__Secure-glanis_oidc_login");
+    const cookie = setCookie(res, "__Host-glanis_oidc_login");
     expect(cookie).toBeDefined();
     return { location: new URL(res.headers.get("location") ?? ""), cookie: cookie as NonNullable<typeof cookie> };
   }
@@ -330,7 +335,7 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
   const callback = (back: URL, cookie?: string) =>
     call(t, `/v1/auth/oidc/callback${back.search}`, {
       origin: null,
-      ...(cookie ? { cookie: `__Secure-glanis_oidc_login=${cookie}` } : {}),
+      ...(cookie ? { cookie: `__Host-glanis_oidc_login=${cookie}` } : {}),
     });
 
   const expectFailure = (res: Response, code: string) => {
@@ -350,12 +355,12 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
     expect(p.get("code_challenge_method")).toBe("S256");
     expect(p.get("state")?.length).toBeGreaterThanOrEqual(43);
     expect(p.get("nonce")?.length).toBeGreaterThanOrEqual(43);
-    // The login-state cookie: HttpOnly, Secure, SameSite=Lax, callback path only, short-lived, and an
+    // The login-state cookie: __Host- (Secure, Path=/), HttpOnly, SameSite=Lax, short-lived, and an
     // opaque reference: neither the state, the nonce nor the verifier travels in it.
     expect(cookie.attributes.get("httponly")).toBe("");
     expect(cookie.attributes.has("secure")).toBe(true);
     expect(cookie.attributes.get("samesite")).toBe("Lax");
-    expect(cookie.attributes.get("path")).toBe("/v1/auth/oidc/callback");
+    expect(cookie.attributes.get("path")).toBe("/");
     expect(Number(cookie.attributes.get("max-age"))).toBeLessThanOrEqual(600);
     expect(cookie.value).not.toBe(p.get("state"));
     expect(cookie.value).not.toBe(p.get("nonce"));
@@ -368,10 +373,10 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
     // The token request carried the PKCE verifier, which the provider checked against the challenge.
     expect(idp.tokenRequests.at(-1)?.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     // Login state deleted on use, the session cookie set, and no provider token anywhere in the response.
-    const deleted = setCookie(res, "__Secure-glanis_oidc_login");
+    const deleted = setCookie(res, "__Host-glanis_oidc_login");
     expect(deleted?.value).toBe("");
     expect(deleted?.attributes.get("max-age")).toBe("0");
-    expect(deleted?.attributes.get("path")).toBe("/v1/auth/oidc/callback");
+    expect(deleted?.attributes.get("path")).toBe("/");
     const session = setCookie(res, SESSION_COOKIE);
     expect(session?.attributes.has("secure")).toBe(true);
     expect(session?.attributes.get("httponly")).toBe("");
@@ -440,9 +445,24 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
     expectFailure(await callback(back, b.cookie.value), "invalid_state");
   });
 
-  it("asks the provider to authenticate again when unlocking", async () => {
-    const { location } = await start("?reauth=1");
+  it("asks the provider to authenticate again when unlocking, and checks that it did", async () => {
+    const { location, cookie } = await start("?reauth=1");
     expect(location.searchParams.get("prompt")).toBe("login");
     expect(location.searchParams.get("max_age")).toBe("0");
+    const res = await callback(await authorize(location), cookie.value);
+    expect(res.headers.get("location")).toBe("/");
+    expect(setCookie(res, SESSION_COOKIE)).toBeDefined();
+
+    // A provider that ignored prompt=login and reused an older session, or that says nothing of when
+    // the user authenticated, does not unlock.
+    for (const mode of [{ reuseSessionAgeSeconds: 15 * 60 }, { omitAuthTime: true }]) {
+      const again = await start("?reauth=1");
+      idp.authenticateNext(mode);
+      expectFailure(await callback(await authorize(again.location), again.cookie.value), "invalid_token");
+    }
+    // An ordinary sign-in accepts a reused provider session.
+    const plain = await start();
+    idp.authenticateNext({ reuseSessionAgeSeconds: 15 * 60 });
+    expect((await callback(await authorize(plain.location), plain.cookie.value)).headers.get("location")).toBe("/");
   });
 });

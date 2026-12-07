@@ -422,7 +422,12 @@ const authHandlers = (options: AppOptions) => {
                 if (!query.state || !sameSecret(query.state, login.state)) return yield* fail("invalid_state");
                 if (query.error !== undefined || !query.code) return yield* fail("provider_error");
                 const identity = yield* oidc
-                  .signIn(query.code, login.codeVerifier, login.nonce)
+                  .signIn(
+                    query.code,
+                    login.codeVerifier,
+                    login.nonce,
+                    login.reauth ? { authenticatedSince: Date.parse(login.createdAt) } : {},
+                  )
                   .pipe(
                     Effect.catchTag("OidcError", (e) =>
                       Effect.as(
@@ -537,10 +542,24 @@ const NotFoundFallback = HttpRouter.middleware<{ handles: HttpServerError.HttpSe
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
             { _tag: "NotFound", code: "not_found", message: "No such route" },
-            { status: 404 },
+            { status: 404, headers: { "cache-control": "no-store" } },
           ),
         ),
     ) as typeof httpEffect,
+  { global: true },
+);
+
+/**
+ * Every response may carry PHI or session state: no browser or intermediary keeps a copy
+ * (`no-store`), so nothing is left in a disk cache or back/forward cache after sign-out.
+ */
+const NoStore = HttpRouter.middleware(
+  (httpEffect) =>
+    Effect.map(httpEffect, (response) =>
+      response.headers["cache-control"] === undefined
+        ? HttpServerResponse.setHeader(response, "cache-control", "no-store")
+        : response,
+    ),
   { global: true },
 );
 
@@ -550,6 +569,6 @@ export function createAppRoutes(options: AppOptions) {
   return HttpApiBuilder.layer(GlanisApi).pipe(
     Layer.provide(handlers(options)),
     Layer.provide([authLayers(options), RequestGateLive]),
-    Layer.provide([NotFoundFallback, cors]),
+    Layer.provide([NotFoundFallback, cors, NoStore]),
   );
 }
