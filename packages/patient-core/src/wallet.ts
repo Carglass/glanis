@@ -203,6 +203,8 @@ export class PatientWallet {
   private readonly requestLocks = new Map<string, Promise<void>>();
   /** Deduplicates concurrent `relink()` calls for the same `(nodeUrl, code)` so only one POST runs. */
   private readonly inflightRelinks = new Map<string, Promise<Connection>>();
+  /** Gates same-clinic consent signing while `vault.activate` + `commitStaged` are in progress. */
+  private readonly pendingOrgAdoptions = new Map<string, Promise<boolean>>();
   private readonly aborter = new AbortController();
   private closed = false;
 
@@ -631,145 +633,191 @@ export class PatientWallet {
         : this.trustedKeys(org.id)
       : [org.publicKey];
     this.checkLinkResult(res, freshPublicKey, verifyOrgKeys);
-    await run(vault.activate(org.id, freshKeyId));
 
-    // Complete ALL async preparation (org chain fetch, vault key listing, re-signing pending
-    // revocations & declines) BEFORE mutating `this.state` or marking rows dirty, so no concurrent
-    // sync pass or intermediate flush can persist a half-adopted connection.
-    const freshChain = !existing ? await this.buildFreshOrgChain(nodeUrl, org.id, org.publicKey) : null;
-    const currentVaultKeys = await run(vault.keys);
-
-    const conn: Connection = {
-      ...(existing ?? {
-        organizationId: org.id,
-        organizationKey: org.publicKey,
-        discovery: { include: [], exclude: [] },
-        lastSyncedAt: null,
-      }),
-      organizationName: org.name,
-      nodeUrl,
-      nodeId: res.nodeId,
-      subject: res.subject,
-      keyId: freshKeyId,
-      publicKey: freshPublicKey,
-      linkGeneration: res.linkGeneration,
-      linkStatement: res.linkStatement,
-      deviceToken: res.deviceToken,
-      status: "active",
-      // Published again under K'_O on the next sync.
-      manifest: null,
-    };
-
-    // Pre-sign pending revocations and declines under the newly activated K'_O before touching state.
-    const reconciledGrantIds = new Set(res.grants.map((rg) => rg.grant.body.id));
-    const resignedRevocations = new Map<string, Signed<Revocation>>();
-    for (const g of Object.values(this.state.grants)) {
-      if (g.grant.body.grantee.organizationId !== conn.organizationId) continue;
-      if (g.revocation && !g.revocationAppliedAt) {
-        const rg = res.grants.find((x) => x.grant.body.id === g.grant.body.id);
-        if (rg?.revocationAppliedAt) continue;
-        resignedRevocations.set(
-          g.grant.body.id,
-          await this.signAs(conn, { ...g.revocation.body, patientRef: conn.subject, issuedAt: this.now() }),
-        );
-      }
-    }
-    const resignedDeclines = new Map<string, Signed<RequestDecline>>();
-    for (const r of Object.values(this.state.requests)) {
-      if (r.request.body.organizationId !== conn.organizationId || !r.decline || r.declineAppliedAt) continue;
-      const rr = res.requests.find((x) => x.request.body.id === r.request.body.id);
-      if (rr && rr.status !== "pending") continue;
-      resignedDeclines.set(
-        r.request.body.id,
-        await this.signAs(conn, { ...r.decline.body, patientRef: conn.subject, issuedAt: this.now() }),
-      );
-    }
-
-    // Stage and commit adoption onto a private draft inside `this.saving`: `this.state` and
-    // `this.dirty` are NEVER modified until `repo.commit(changes)` succeeds, so concurrent
-    // callers never see uncommitted replacement connections/grants and failed commits never
-    // drop concurrent dirty markers (e.g. another clinic staging its `pendingRelinks` proof).
-    let committedConn = conn;
-    await this.commitStaged((draft, stageTouch) => {
-      const beforeDiscovery = this.state.connections[org.id]?.discovery;
-      const beforeDiscoveryJson = beforeDiscovery ? JSON.stringify(beforeDiscovery) : null;
-      const stagedConn: Connection = {
-        ...conn,
-        discovery: draft.connections[org.id]?.discovery ?? conn.discovery,
-      };
-      if (existing && candidateOrgKeys) {
-        // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
-        this.setOrgChainIn(draft, org.id, candidateOrgKeys, stageTouch);
-      }
-      draft.connections[org.id] = stagedConn;
-      stageTouch("connections", org.id);
-      if (!existing && freshChain) {
-        this.setOrgChainIn(draft, org.id, freshChain, stageTouch);
-        draft.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
-        stageTouch("cursors", org.id);
-      }
-      this.reconcileRelinkConsent(draft, stagedConn, res, currentVaultKeys, stageTouch);
-      this.applyAdoptNewKey(draft, stagedConn, resignedRevocations, resignedDeclines, reconciledGrantIds, stageTouch);
-      this.removePendingRelinkIn(draft, nodeUrl, codeHash, stageTouch);
-
-      return () => {
-        const liveDiscovery = this.state.connections[org.id]?.discovery;
-        const discoveryChangedConcurrently =
-          liveDiscovery !== undefined && JSON.stringify(liveDiscovery) !== beforeDiscoveryJson;
-        committedConn = discoveryChangedConcurrently
-          ? { ...stagedConn, discovery: structuredClone(liveDiscovery) }
-          : stagedConn;
-        this.state.connections[org.id] = committedConn;
-        if (existing && candidateOrgKeys) {
-          this.state.orgKeys[org.id] = draft.orgKeys[org.id] ?? candidateOrgKeys;
-          this.orgKeysCheckedAt.set(org.id, Date.now());
-        } else if (!existing && freshChain) {
-          this.state.orgKeys[org.id] = draft.orgKeys[org.id] ?? freshChain;
-          this.state.cursors[org.id] = draft.cursors[org.id] ?? { cursor: 0, lastNewsSeq: null };
-        }
-        // Apply grants/requests/bindings for `org.id` from `draft`, preserving any concurrent
-        // revocations or declines staged on `this.state` while `repo.commit` was awaiting.
-        for (const [id, g] of Object.entries(this.state.grants)) {
-          if (g.grant.body.grantee.organizationId === org.id && !(id in draft.grants)) {
-            delete this.state.grants[id];
-          }
-        }
-        for (const [id, g] of Object.entries(draft.grants)) {
-          if (g.grant.body.grantee.organizationId !== org.id) continue;
-          const live = this.state.grants[id];
-          this.state.grants[id] =
-            live?.revocation && !g.revocation
-              ? { ...g, revocation: live.revocation, revocationAppliedAt: live.revocationAppliedAt }
-              : g;
-        }
-        for (const [id, r] of Object.entries(draft.requests)) {
-          if (r.request.body.organizationId !== org.id) continue;
-          const live = this.state.requests[id];
-          this.state.requests[id] =
-            live?.decline && !r.decline
-              ? {
-                  ...r,
-                  state: live.state,
-                  decidedAt: live.decidedAt,
-                  decline: live.decline,
-                  declineAppliedAt: live.declineAppliedAt,
-                }
-              : r;
-        }
-        for (const [key, b] of Object.entries(this.state.bindings)) {
-          if (b.body.source.organizationId === org.id || b.body.target.organizationId === org.id) {
-            delete this.state.bindings[key];
-          }
-        }
-        // Remove ONLY this attempt's proof from `this.state.meta.pendingRelinks` without clobbering
-        // concurrent `meta` mutations (such as another clinic's newly staged recovery proof).
-        const currentPending = this.state.meta.pendingRelinks ?? [];
-        const nowMs = Date.parse(this.now());
-        this.state.meta.pendingRelinks = currentPending.filter(
-          (r) => Date.parse(r.expiresAt) > nowMs && !(r.nodeUrl === nodeUrl && r.codeHash === codeHash),
-        );
-      };
+    // Gate same-clinic consent actions (`revoke`, `approve`, `decline`, `share`) across `vault.activate`
+    // and `commitStaged` so they never try to sign with the just-retired key before adoption publishes.
+    let settleAdoption!: (failed: boolean) => void;
+    const adoptionGate = new Promise<boolean>((resolve) => {
+      settleAdoption = resolve;
     });
+    this.pendingOrgAdoptions.set(org.id, adoptionGate);
+    let adoptionFailed = true;
+    let committedConn!: Connection;
+    try {
+      await run(vault.activate(org.id, freshKeyId));
+
+      // Complete ALL async preparation (org chain fetch, vault key listing, re-signing pending
+      // revocations & declines) BEFORE staging adoption, so no intermediate flush can persist
+      // a half-adopted connection.
+      const freshChain = !existing ? await this.buildFreshOrgChain(nodeUrl, org.id, org.publicKey) : null;
+      const currentVaultKeys = await run(vault.keys);
+
+      const conn: Connection = {
+        ...(existing ?? {
+          organizationId: org.id,
+          organizationKey: org.publicKey,
+          discovery: { include: [], exclude: [] },
+          lastSyncedAt: null,
+        }),
+        organizationName: org.name,
+        nodeUrl,
+        nodeId: res.nodeId,
+        subject: res.subject,
+        keyId: freshKeyId,
+        publicKey: freshPublicKey,
+        linkGeneration: res.linkGeneration,
+        linkStatement: res.linkStatement,
+        deviceToken: res.deviceToken,
+        status: "active",
+        // Published again under K'_O on the next sync.
+        manifest: null,
+      };
+      committedConn = conn;
+
+      // Pre-sign pending revocations and declines under the newly activated K'_O before staging state.
+      const reconciledGrantIds = new Set(res.grants.map((rg) => rg.grant.body.id));
+      const resignedRevocations = new Map<string, Signed<Revocation>>();
+      for (const g of Object.values(this.state.grants)) {
+        if (g.grant.body.grantee.organizationId !== conn.organizationId) continue;
+        if (g.revocation && !g.revocationAppliedAt) {
+          const rg = res.grants.find((x) => x.grant.body.id === g.grant.body.id);
+          if (rg?.revocationAppliedAt) continue;
+          resignedRevocations.set(
+            g.grant.body.id,
+            await this.signAs(conn, { ...g.revocation.body, patientRef: conn.subject, issuedAt: this.now() }),
+          );
+        }
+      }
+      const resignedDeclines = new Map<string, Signed<RequestDecline>>();
+      for (const r of Object.values(this.state.requests)) {
+        if (r.request.body.organizationId !== conn.organizationId || !r.decline || r.declineAppliedAt) continue;
+        const rr = res.requests.find((x) => x.request.body.id === r.request.body.id);
+        if (rr && rr.status !== "pending") continue;
+        resignedDeclines.set(
+          r.request.body.id,
+          await this.signAs(conn, { ...r.decline.body, patientRef: conn.subject, issuedAt: this.now() }),
+        );
+      }
+
+      // Stage and commit adoption onto a private draft inside `this.saving`: `this.state` and
+      // `this.dirty` are NEVER modified until `repo.commit(changes)` succeeds, so concurrent
+      // callers never see uncommitted replacement connections/grants and failed commits never
+      // drop concurrent dirty markers (e.g. another clinic staging its `pendingRelinks` proof).
+      await this.commitStaged((draft, stageTouch) => {
+        const beforeDiscovery = this.state.connections[org.id]?.discovery;
+        const beforeDiscoveryJson = beforeDiscovery ? JSON.stringify(beforeDiscovery) : null;
+        const draftInitialGrantIds = new Set(Object.keys(draft.grants));
+        const stagedRevoked = new Set<string>([
+          ...(conn.revokedOrgKeys ?? []),
+          ...(draft.connections[org.id]?.revokedOrgKeys ?? []),
+        ]);
+        const stagedConn: Connection = {
+          ...conn,
+          discovery: draft.connections[org.id]?.discovery ?? conn.discovery,
+          ...(stagedRevoked.size > 0 ? { revokedOrgKeys: [...stagedRevoked] as Connection["revokedOrgKeys"] } : {}),
+        };
+        if (existing && candidateOrgKeys) {
+          // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
+          const candidateChain = candidateOrgKeys.map((k) =>
+            stagedRevoked.has(k.keyId) ? { ...k, status: "revoked" as const } : k,
+          );
+          this.setOrgChainIn(draft, org.id, candidateChain, stageTouch);
+        }
+        draft.connections[org.id] = stagedConn;
+        stageTouch("connections", org.id);
+        if (!existing && freshChain) {
+          this.setOrgChainIn(draft, org.id, freshChain, stageTouch);
+          draft.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
+          stageTouch("cursors", org.id);
+        }
+        this.reconcileRelinkConsent(draft, stagedConn, res, currentVaultKeys, stageTouch);
+        this.applyAdoptNewKey(draft, stagedConn, resignedRevocations, resignedDeclines, reconciledGrantIds, stageTouch);
+        this.removePendingRelinkIn(draft, nodeUrl, codeHash, stageTouch);
+
+        return () => {
+          const liveConn = this.state.connections[org.id];
+          const liveDiscovery = liveConn?.discovery;
+          const discoveryChangedConcurrently =
+            liveDiscovery !== undefined && JSON.stringify(liveDiscovery) !== beforeDiscoveryJson;
+          // Preserve accepted revocations recorded on the live connection while commit was pending,
+          // without ever adding unsigned revocation flags from a candidate directory.
+          const mergedAcceptedRevoked = new Set<string>([
+            ...(stagedConn.revokedOrgKeys ?? []),
+            ...(liveConn?.revokedOrgKeys ?? []),
+          ]);
+          committedConn = {
+            ...stagedConn,
+            ...(discoveryChangedConcurrently ? { discovery: structuredClone(liveDiscovery) } : {}),
+            ...(mergedAcceptedRevoked.size > 0
+              ? { revokedOrgKeys: [...mergedAcceptedRevoked] as Connection["revokedOrgKeys"] }
+              : {}),
+          };
+          this.state.connections[org.id] = committedConn;
+          const baseChain =
+            existing && candidateOrgKeys
+              ? (draft.orgKeys[org.id] ?? candidateOrgKeys)
+              : !existing && freshChain
+                ? (draft.orgKeys[org.id] ?? freshChain)
+                : null;
+          if (baseChain) {
+            this.state.orgKeys[org.id] = baseChain.map((k) =>
+              mergedAcceptedRevoked.has(k.keyId) ? { ...k, status: "revoked" as const } : k,
+            );
+            if (existing && candidateOrgKeys) this.orgKeysCheckedAt.set(org.id, Date.now());
+            if (!existing && freshChain) {
+              this.state.cursors[org.id] = draft.cursors[org.id] ?? { cursor: 0, lastNewsSeq: null };
+            }
+          }
+          // Delete ONLY grants that existed in `draft` and were explicitly removed by adoption,
+          // preserving any new grants queued concurrently (e.g. via `share()`) during commit.
+          for (const id of draftInitialGrantIds) {
+            if (!(id in draft.grants)) {
+              delete this.state.grants[id];
+            }
+          }
+          for (const [id, g] of Object.entries(draft.grants)) {
+            if (g.grant.body.grantee.organizationId !== org.id) continue;
+            const live = this.state.grants[id];
+            this.state.grants[id] =
+              live?.revocation && !g.revocation
+                ? { ...g, revocation: live.revocation, revocationAppliedAt: live.revocationAppliedAt }
+                : g;
+          }
+          for (const [id, r] of Object.entries(draft.requests)) {
+            if (r.request.body.organizationId !== org.id) continue;
+            const live = this.state.requests[id];
+            this.state.requests[id] =
+              live?.decline && !r.decline
+                ? {
+                    ...r,
+                    state: live.state,
+                    decidedAt: live.decidedAt,
+                    decline: live.decline,
+                    declineAppliedAt: live.declineAppliedAt,
+                  }
+                : r;
+          }
+          for (const [key, b] of Object.entries(this.state.bindings)) {
+            if (b.body.source.organizationId === org.id || b.body.target.organizationId === org.id) {
+              delete this.state.bindings[key];
+            }
+          }
+          // Remove ONLY this attempt's proof from `this.state.meta.pendingRelinks` without clobbering
+          // concurrent `meta` mutations (such as another clinic's newly staged recovery proof).
+          const currentPending = this.state.meta.pendingRelinks ?? [];
+          const nowMs = Date.parse(this.now());
+          this.state.meta.pendingRelinks = currentPending.filter(
+            (r) => Date.parse(r.expiresAt) > nowMs && !(r.nodeUrl === nodeUrl && r.codeHash === codeHash),
+          );
+        };
+      });
+      adoptionFailed = false;
+    } finally {
+      if (this.pendingOrgAdoptions.get(org.id) === adoptionGate) {
+        this.pendingOrgAdoptions.delete(org.id);
+      }
+      settleAdoption(adoptionFailed);
+    }
     try {
       await this.sync();
     } catch {
@@ -1001,12 +1049,25 @@ export class PatientWallet {
     }
   }
 
+  private async waitForOrgAdoption(organizationId: string): Promise<void> {
+    for (;;) {
+      const gate = this.pendingOrgAdoptions.get(organizationId);
+      if (!gate) return;
+      const failed = await gate;
+      this.assertOpen();
+      if (failed) {
+        throw new Error("Re-link recovery did not finish; retry re-link recovery before signing new consent actions");
+      }
+    }
+  }
+
   /**
    * Remote kill (ADR-0010 §4): revokes the device credentials at an organization, signed with the
    * link's current key as restored from a backup. Used before any new device is set up.
    */
   async revokeLostDevice(organizationId: string): Promise<{ revokedAt: string }> {
     this.assertOpen();
+    await this.waitForOrgAdoption(organizationId);
     const conn = this.connection(organizationId);
     const body: DeviceRevocation = {
       type: "device-revocation",
@@ -1422,6 +1483,8 @@ export class PatientWallet {
   /** Approves (fully or partially) a request: signs a grant with K_B and submits it (ADR-0003 §5). */
   async approve(requestId: string, choices: ApprovalChoices): Promise<GrantId> {
     return this.withRequestLock(requestId, async () => {
+      this.assertOpen();
+      await this.waitForOrgAdoption(this.request(requestId).request.body.organizationId);
       const stored = this.request(requestId);
       if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
       const r = stored.request.body;
@@ -1464,6 +1527,7 @@ export class PatientWallet {
     extra: { sourceRequestId?: RequestId; replaces?: GrantId; clinicianId?: ClinicianId | undefined },
   ): Promise<GrantId> {
     this.assertOpen();
+    await this.waitForOrgAdoption(organizationId);
     if (choices.categories.length === 0) throw new Error("Choose at least one category");
     if (!(choices.durationDays > 0)) throw new Error("A grant must expire");
     const conn = this.activeConnection(organizationId);
@@ -1572,6 +1636,7 @@ export class PatientWallet {
   async decline(requestId: string): Promise<void> {
     return this.withRequestLock(requestId, async () => {
       this.assertOpen();
+      await this.waitForOrgAdoption(this.request(requestId).request.body.organizationId);
       const stored = this.request(requestId);
       if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
       const r = stored.request.body;
@@ -1626,6 +1691,7 @@ export class PatientWallet {
    */
   async revoke(grantId: string): Promise<{ applied: boolean; sealed: string[]; deleted: string[] }> {
     this.assertOpen();
+    await this.waitForOrgAdoption(this.grant(grantId).grant.body.grantee.organizationId);
     const g = this.grant(grantId);
     if (!g.revocation) {
       const conn = this.activeConnection(g.grant.body.grantee.organizationId);

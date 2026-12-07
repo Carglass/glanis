@@ -973,6 +973,68 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     expect(recoveredNorthside.discovery.include).toEqual(["medications"]);
     await w2.close();
   });
+
+  it("waits for pending re-link adoption before signing a concurrent revoke and uses the replacement key", async () => {
+    const { wallet, b, grantId } = await sharedPatient();
+    const code = await relinkCode(b.subject);
+
+    const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+    for (const [k, v] of Object.entries(wallet.snapshot.connections)) {
+      await Effect.runPromise(backend.repo.commit([{ table: "connections", key: k, value: v }]));
+    }
+    for (const [k, v] of Object.entries(wallet.snapshot.grants)) {
+      await Effect.runPromise(backend.repo.commit([{ table: "grants", key: k, value: v }]));
+    }
+    for (const seed of await Effect.runPromise(wallet.internals.services.vault.exportSeeds)) {
+      await Effect.runPromise(backend.vault.importSeed(seed));
+      if (seed.organizationId === northsideId) {
+        await Effect.runPromise(backend.vault.activate(seed.organizationId, seed.keyId));
+      }
+    }
+
+    let releaseAdopt!: () => void;
+    let adoptStarted!: () => void;
+    const adoptStartedPromise = new Promise<void>((r) => {
+      adoptStarted = r;
+    });
+    const adoptGate = new Promise<void>((r) => {
+      releaseAdopt = r;
+    });
+    let interceptAdopt = true;
+    const origCommit = backend.repo.commit;
+    const wrappedRepo = {
+      ...backend.repo,
+      commit: (changes: Parameters<typeof origCommit>[0]) => {
+        if (interceptAdopt && changes.some((c) => c.table === "connections" && c.key === northsideId)) {
+          interceptAdopt = false;
+          return Effect.promise(async () => {
+            adoptStarted();
+            await adoptGate;
+          }).pipe(Effect.flatMap(() => origCommit(changes)));
+        }
+        return origCommit(changes);
+      },
+    };
+
+    const w = await PatientWallet.open(
+      { repo: wrappedRepo, vault: backend.vault, attachments: backend.attachments },
+      { crypto: t.node.crypto, now: () => t.clock.now(), fetch: t.fetch },
+    );
+
+    const relinkPromise = w.relink(t.url, code);
+    await adoptStartedPromise;
+    // Trigger `revoke()` while `vault.activate` already retired the old key and adoption commit is pending.
+    const revokePromise = w.revoke(grantId);
+    releaseAdopt();
+
+    const adopted = await relinkPromise;
+    const revResult = await revokePromise;
+    expect(adopted.linkGeneration).toBe(2);
+    expect(revResult.applied).toBe(true);
+    const chart = await northside().clinician.chart({ params: { subject: b.subject } });
+    expect(chart.grants.find((g) => g.id === grantId)?.status).toBe("revoked");
+    await w.close();
+  });
 });
 
 describe("remote kill (ADR-0010 §4)", () => {
