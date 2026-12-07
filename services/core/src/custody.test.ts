@@ -1174,7 +1174,8 @@ describe("organization key directory (ADR-0010 §1)", () => {
     const dir = await t.client().public.organizationKeys({ params: { organizationId: northsideId } });
     expect(dir.keys.map((k) => k.status).sort()).toEqual(["active", "retired"]);
     expect(dir.rotations).toHaveLength(1);
-    expect(JSON.stringify(dir)).not.toMatch(/seed|private/i);
+    // Check JSON property names rather than random base64url key/signature bytes (which can contain "seed").
+    expect(JSON.stringify(dir)).not.toMatch(/"[^"]*(?:seed|private)[^"]*"\s*:/i);
     await expect(
       t.client().public.organizationKeys({ params: { organizationId: OrganizationId.make("org-nowhere") } }),
     ).rejects.toMatchObject({ status: 404 });
