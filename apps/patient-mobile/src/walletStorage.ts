@@ -326,6 +326,27 @@ interface ReconcileLifecycle {
  * and `false` if verification/repair failed or was cancelled by `lock()` so unlock stays
  * non-blocking while the UI can warn the patient and offer a retry.
  */
+/**
+ * A recovery-code rotation can commit its `vault_recovery` row and then be interrupted by a lock (or
+ * the process dying) before confirmation records it. On unlock, a recovery row newer than every
+ * recorded rotation and backup means a NEW code is active: record the change so Settings tells the
+ * patient that older backups need the previous code and that a fresh backup is required.
+ */
+async function noteCommittedRecoveryRotation(wallet: PatientWallet, vault: KeyVaultShape): Promise<void> {
+  const rec = await Effect.runPromise(vault.recovery);
+  if (!rec) return;
+  const createdAt = rec.createdAt;
+  rec.psk.fill(0);
+  const { lastBackupAt, recoveryCodeChangedAt } = wallet.meta;
+  // No earlier code or backup exists on a first setup: nothing older to warn about.
+  if (lastBackupAt === null && recoveryCodeChangedAt === null) return;
+  const newest = Math.max(
+    lastBackupAt ? Date.parse(lastBackupAt) : 0,
+    recoveryCodeChangedAt ? Date.parse(recoveryCodeChangedAt) : 0,
+  );
+  if (Date.parse(createdAt) > newest) await wallet.updateMeta({ recoveryCodeChangedAt: createdAt });
+}
+
 async function reconcileRecoveryEnvelope(
   genDir: Directory,
   dmk: Uint8Array,
@@ -737,6 +758,7 @@ async function openSessionWithDmk(
     // but before the new envelope moved into place): vault_recovery is ACID-committed inside
     // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
     recoveryEnvelopeNeedsRepair = !(await reconcileRecoveryEnvelope(genDir, dmk, vault));
+    await noteCommittedRecoveryRotation(wallet, vault).catch(() => undefined);
   } catch (e) {
     dmk.fill(0);
     vault.wipe();
@@ -771,7 +793,12 @@ async function openSessionWithDmk(
     wallet,
     encrypted: true,
     recoveryEnvelopeNeedsRepair,
-    hasRecoveryCode: async () => (await Effect.runPromise(vault.recovery)) !== null,
+    hasRecoveryCode: async () => {
+      // Presence only: wipe the decrypted PSK copy at once.
+      const rec = await Effect.runPromise(vault.recovery);
+      rec?.psk.fill(0);
+      return rec !== null;
+    },
     repairRecoveryEnvelope: () =>
       runSerialized(async () => {
         if (locked) return false;
@@ -826,7 +853,10 @@ async function openSessionWithDmk(
             // Stays registered with the lock until the confirmation finishes, so backgrounding during
             // the database and envelope writes still wipes it immediately.
             try {
-              const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
+              const previousRecord = await Effect.runPromise(vault.recovery);
+              // Presence only: the decrypted copy is wiped immediately.
+              previousRecord?.psk.fill(0);
+              const hadPrevious = previousRecord !== null;
               if (locked) throw new Error("The wallet locked before recovery setup was confirmed");
               // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): serialized through
               // `runSerialized` so two confirmations in one generation never share a sequence slot.

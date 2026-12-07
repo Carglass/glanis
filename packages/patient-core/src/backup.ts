@@ -238,6 +238,8 @@ export async function commitPreparedRecovery(
       vaultCommitted = true;
       if (options.commitEnvelope) {
         try {
+          // A lock during the pending `setRecovery` must still stop promotion (rolled back below).
+          assertLive();
           await options.commitEnvelope();
         } catch (e) {
           let rolledBack = false;

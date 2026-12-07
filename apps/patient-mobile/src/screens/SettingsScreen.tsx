@@ -105,6 +105,17 @@ export function SettingsScreen() {
             {!hasRecoveryCode ? "Not set up" : recoveryEnvelopeNeedsRepair ? "Needs repair" : "Configured"}
           </Badge>
         </View>
+        {hasRecoveryCode &&
+          wallet.meta.recoveryCodeChangedAt !== null &&
+          (wallet.meta.lastBackupAt === null ||
+            Date.parse(wallet.meta.lastBackupAt) < Date.parse(wallet.meta.recoveryCodeChangedAt)) && (
+            <View style={s.notice}>
+              <Text style={s.noticeText}>
+                A new recovery code is active and no backup protected by it exists yet. Export a fresh encrypted backup
+                below; older backups still open only with your previous code.
+              </Text>
+            </View>
+          )}
         {recoveryEnvelopeNeedsRepair && (
           <View style={s.notice}>
             <Text style={s.noticeText}>
