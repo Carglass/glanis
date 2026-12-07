@@ -137,6 +137,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (session: ClinicianSession) => {
       const previous = stateRef.current;
       bindSession(session.sessionId);
+      // Every entry, OIDC callbacks included: the other tabs check whether their session survived.
+      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       workspace.bind(session.clinician.id);
       // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
       const queries =
@@ -237,8 +239,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const session = await call((api) => api.auth.devLogin({ payload: { clinicianId } }));
       // The node replaced the browser's previous session with this one: no logout is owed any more.
       pendingLogout.clear();
-      // Other tabs showing another clinician lock at once (their requests would be refused anyway).
-      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       enter(session);
     },
     [enter, workspace],
@@ -276,7 +276,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const opened = openSessionChannel((event) => {
       const current = stateRef.current;
       if (current.status !== "signed-in") return;
-      if (event.type === "ended" || event.clinicianId !== current.session.clinician.id) lock("expired");
+      if (event.type === "ended") return lock("expired");
+      // Another tab entered a session: a bound probe answers 401 (and locks this tab at once) when
+      // the cookie no longer holds this tab's session. A stale entry elsewhere changes nothing here.
+      void call((api) => api.clinician.session()).catch(() => undefined);
     });
     channel.current = opened;
     return () => {

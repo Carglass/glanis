@@ -12,8 +12,12 @@ const PENDING_LOGOUT_KEY = "glanis.pendingLogout";
  * with the id (not a credential) of the session it ends. While set, that session may still be live:
  * a reload must revoke it before showing anything, and only it, never a session begun since.
  */
+/** This page's copy, for when storage is unavailable (the logout is still owed while it stays open). */
+let owedHere: string | null = null;
+
 export const pendingLogout = {
   mark(sessionId: string | null): void {
+    owedHere = sessionId ?? "";
     try {
       localStorage.setItem(PENDING_LOGOUT_KEY, sessionId ?? "");
     } catch {
@@ -21,6 +25,7 @@ export const pendingLogout = {
     }
   },
   clear(): void {
+    owedHere = null;
     try {
       localStorage.removeItem(PENDING_LOGOUT_KEY);
     } catch {
@@ -33,9 +38,9 @@ export const pendingLogout = {
   /** The session the owed logout is for (`""` if unknown), or `null` when none is owed. */
   get sessionId(): string | null {
     try {
-      return localStorage.getItem(PENDING_LOGOUT_KEY);
+      return localStorage.getItem(PENDING_LOGOUT_KEY) ?? owedHere;
     } catch {
-      return null;
+      return owedHere;
     }
   },
 };

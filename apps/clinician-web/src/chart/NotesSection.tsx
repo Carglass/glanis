@@ -62,7 +62,9 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
       if (draftId === null) throw new Error(t("compose.signOffNeedsServer"));
       const signed = draftId;
       await call((api) => api.clinician.signOffDraft({ params: { draftId: signed } }));
-      // The server deleted the draft: drop it from the chart now, whether or not the refetch succeeds.
+      // The server deleted the draft: drop it from the chart now, whether or not the refetch succeeds
+      // (a read already in flight could otherwise put it back).
+      await qc.cancelQueries({ queryKey: chartKey(subject) });
       qc.setQueryData<Chart>(chartKey(subject), (c) => c && { ...c, drafts: c.drafts.filter((x) => x.id !== signed) });
       // The composer was read-only meanwhile; still, only clear it if it holds the note just signed.
       if (target.current && draft.getState().draftId === signed) draft.reset();
