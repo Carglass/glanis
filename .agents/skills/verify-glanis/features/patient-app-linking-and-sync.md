@@ -7,7 +7,7 @@ Patient app linking and sync let a clinician issue a one-time link code for a re
 - `link-code-issue` generates a one-time link code with expiry in the Clinician Workspace chart header.
 - `link-redeem` links the clinic in the Patient App `Settings` tab using the code and node URL.
 - `link-sync-records` pulls and cryptographically verifies signed-off records into the Patient App `Records` tab.
-- `link-status-reflect` updates both the Clinician Workspace chart header (`Patient app linked`) and the sidebar patient row (`app linked`) after clicking `Refresh`.
+- `link-status-reflect` updates both the Clinician Workspace identity banner (`Patient app linked`) and the sidebar patient row (`app linked`) after clicking `Refresh`.
 
 ## How to get to it (user POV)
 
@@ -27,7 +27,7 @@ Preconditions:
 - **Issue a link code.** On `clinicianTabId`, take a fresh `preview_snapshot`, then `preview_act` `click` on button `"Issue link code"`. `preview_wait_for` `text: "Link code — valid until"`. Take a fresh snapshot and read the literal link code displayed next to the expiry text.
 - **Link the clinic in the Patient App.** On `patientTabId`, take a fresh `preview_snapshot`, confirm textbox `"Clinic server address"` contains `http://localhost:$CORE_PORT` (if not, `type` `clear: true` with `http://localhost:$CORE_PORT`), snapshot if needed, then `type` `clear: true` `text: "<LINK_CODE>"` on textbox `"Link code"`. Take a fresh snapshot and `click` button `"Link"`. `preview_wait_for` `text: "Harbor Family Clinic"`. A connection card for `Harbor Family Clinic` appears in `Settings` with `Last synced`.
 - **Confirm records synced to the patient wallet.** On `patientTabId`, take a fresh snapshot, `click` tab `"Records"`, and `preview_wait_for` `text: "Penicillin — anaphylaxis"` (if `No records yet` appears initially, `click` button `"Sync now"` in the header and wait for `Penicillin — anaphylaxis`). Confirm all 5 signed-off records from `Harbor Family Clinic` appear grouped under their category headings (DOM text uses mixed case such as `Allergies and intolerances`, styled uppercase via CSS).
-- **Confirm header and sidebar link status in Clinician Workspace.** On `clinicianTabId`, take a fresh snapshot and `click` button `"Refresh"`. `preview_wait_for` `text: "Patient app linked"`. Take a fresh snapshot and verify BOTH the chart header badge `Patient app linked` AND Maya's sidebar row updated to `1988-04-12 · app linked`, and `Request access` now shows the discovery form instead of the unlinked message.
+- **Confirm header and sidebar link status in Clinician Workspace.** On `clinicianTabId`, take a fresh snapshot and `click` button `"Refresh"`. `preview_wait_for` `text: "Patient app linked"`. Take a fresh snapshot and verify BOTH the identity banner badge `Patient app linked` AND Maya's sidebar row updated to `<birth date> · app linked`, and the `Access & link` section's `Request access` now shows the discovery form instead of the unlinked message.
 - **Proof.** Capture `preview_snapshot` (`.aria.txt`) and `preview_snapshot` with `save: true` (`.png`) on `clinicianTabId` (`clinician-linked.png` + `clinician-linked.aria.txt`) and on `patientTabId` (`patient-records.png` + `patient-records.aria.txt`) under `.verify-artifacts/patient-app-linking-and-sync/<run-id>/`.
 
 ## Gotchas

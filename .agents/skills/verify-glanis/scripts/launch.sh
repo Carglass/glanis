@@ -357,7 +357,7 @@ core_ready() {
   dir="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/directory" 2>/dev/null)" || return 1
   [[ "$dir" == *"\"nodeId\":\"$NODE_ID\""* ]] || return 1
   clinicians="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicians" 2>/dev/null)" || return 1
-  [[ "$clinicians" == *'"dev-okafor"'* ]]
+  [[ "$clinicians" == *'"clin-okafor"'* ]]
 }
 wait_until "core API" "$CORE_PID" "$LOG_DIR/core.log" 30 core_ready
 

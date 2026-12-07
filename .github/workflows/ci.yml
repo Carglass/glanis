@@ -58,6 +58,35 @@ jobs:
       - name: Patient app bundle size
         run: node scripts/check-bundle-size.mjs /tmp/export-android /tmp/export-ios
 
+  backup-restore:
+    name: PostgreSQL backup & restore
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: glanis
+          POSTGRES_DB: glanis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      # Populates a PG19 database through a node, backs it up with scripts/db/backup.sh, restores it
+      # into a fresh database with scripts/db/restore.sh and verifies records, signatures, the audit
+      # chains, row-level security and the absence of key material (docs/deployment.md §5).
+      - name: Back up, restore and verify
+        run: pnpm db:backup-restore-check
+        env:
+          ADMIN_DATABASE_URL: postgres://postgres:glanis@localhost:5432/postgres
+          # The runner's PostgreSQL client is older than the server: run pg_dump and pg_restore from the server's image.
+          GLANIS_PG_CLIENT_IMAGE: postgres:19
+
   hermes:
     name: Conformance on Hermes
     # The image is part of the cache key: the cached VM links against this release's ICU.

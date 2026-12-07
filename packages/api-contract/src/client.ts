@@ -10,7 +10,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
-import { GlanisApi } from "./api";
+import { GlanisApi, SESSION_BINDING_HEADER } from "./api";
 import { type ContractError, isContractError, statusOf } from "./errors";
 
 export interface ClientOptions {
@@ -18,6 +18,13 @@ export interface ClientOptions {
   /** A clinician or device bearer token. */
   token?: string;
   fetch?: typeof fetch;
+  /**
+   * The fetch `credentials` mode. The clinician web app uses `"include"`, so the browser sends its
+   * `HttpOnly` session cookie and the app never holds a token (ADR-0008 §5).
+   */
+  credentials?: "include" | "same-origin" | "omit";
+  /** The cookie session id to bind each request to (`SESSION_BINDING_HEADER`), read per request. */
+  sessionBinding?: () => string | null;
 }
 
 /** The generated client: one Effect-returning method per endpoint, grouped as in the API. */
@@ -56,10 +63,15 @@ const strictJson = (response: HttpClientResponse.HttpClientResponse) =>
     }
   });
 
-const httpLayer = (options: ClientOptions) =>
-  options.fetch === undefined
-    ? FetchHttpClient.layer
-    : FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
+const httpLayer = (options: ClientOptions) => {
+  let layer = FetchHttpClient.layer;
+  if (options.fetch !== undefined)
+    layer = layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
+  if (options.credentials !== undefined) {
+    layer = layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { credentials: options.credentials })));
+  }
+  return layer;
+};
 
 /** Builds the generated client for one node and credential. */
 export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> =>
@@ -70,9 +82,13 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
         HttpClient.mapRequest((request) =>
           options.token === undefined ? request : HttpClientRequest.bearerToken(request, options.token),
         ),
+        HttpClient.mapRequest((request) => {
+          const session = options.sessionBinding?.() ?? null;
+          return session === null ? request : HttpClientRequest.setHeader(request, SESSION_BINDING_HEADER, session);
+        }),
         HttpClient.transformResponse(Effect.flatMap(strictJson)),
         // Disable W3C/B3 trace header injection so cross-origin browser requests only send
-        // headers allowed by the node's CORS preflight policy (authorization, content-type).
+        // headers allowed by the node's CORS preflight policy (authorization, content-type, x-glanis-session).
         HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)),
       ),
   }).pipe(Effect.provide(httpLayer(options))) as Effect.Effect<GlanisClient>;

@@ -4,20 +4,25 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
+import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { BadRequest, DomainErrors, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
+import { BadRequest, DomainErrors, Forbidden, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
 import {
   AccessRequestInput,
   Applied,
+  AuthProviders,
   Chart,
   Clinician,
   ClinicianDeviceRevocationInput,
+  ClinicianSession,
   DeliveryInput,
   DeliveryResult,
+  DevClinicianAccount,
   DeviceRevocationInput,
   DeviceRevoked,
+  DevLoginInput,
   Draft,
   DraftInput,
   Feed,
@@ -48,7 +53,7 @@ import {
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "1.2.0";
+export const CONTRACT_VERSION = "1.3.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 
@@ -77,10 +82,47 @@ export class CurrentDevice extends Context.Service<CurrentDevice, DevicePrincipa
   "@glanis/api-contract/CurrentDevice",
 ) {}
 
-/** A clinician's bearer token. Development tokens until OIDC sessions replace them (ADR-0008 §5). */
+/**
+ * The clinician web app's session cookie (ADR-0008 §5): `HttpOnly`, `Secure`, `SameSite=Strict`,
+ * `Path=/`. The `__Host-` prefix makes browsers refuse it unless it is `Secure`, host-only and
+ * scoped to `/`, so no sibling host or plain-HTTP page can plant one.
+ */
+export const SESSION_COOKIE = "__Host-glanis_session";
+/**
+ * The same session cookie on a plain-HTTP development node (`GLANIS_DEV=1` on localhost), where it
+ * cannot be `Secure` and therefore cannot carry the `__Host-` prefix. Only such a node reads it, in
+ * place of `SESSION_COOKIE`; a production node ignores it.
+ */
+export const DEV_SESSION_COOKIE = "glanis_session";
+/**
+ * The short-lived OIDC login-state cookie (ADR-0008 §5). `__Host-` (so `Path=/`, no `Domain`): no
+ * sibling subdomain or other path can plant or shadow it.
+ */
+export const LOGIN_STATE_COOKIE = "__Host-glanis_oidc_login";
+/**
+ * Optional on cookie-authenticated requests: the session id the caller believes it holds. When the
+ * cookie names another session (another tab signed in meanwhile), the request is refused with 401
+ * and a logout revokes nothing.
+ */
+export const SESSION_BINDING_HEADER = "x-glanis-session";
+/** The login-state cookie on a plain-HTTP development node. */
+export const DEV_LOGIN_STATE_COOKIE = "glanis_oidc_login";
+
+/**
+ * A clinician's credential, tried in this order: a bearer token (command-line tools, tests and
+ * other non-browser callers), then the web app's session cookie. A cookie-authenticated request
+ * that changes state must carry an `Origin` the node trusts, or it is refused with 403 (CSRF
+ * defense, ADR-0008 §5). Bearer requests are not ambient credentials and skip that check.
+ */
 export class ClinicianAuth extends HttpApiMiddleware.Service<ClinicianAuth, { provides: CurrentClinician }>()(
   "@glanis/api-contract/ClinicianAuth",
-  { security: { bearer: HttpApiSecurity.bearer }, error: Unauthorized },
+  {
+    security: {
+      bearer: HttpApiSecurity.bearer,
+      session: HttpApiSecurity.apiKey({ key: SESSION_COOKIE, in: "cookie" }),
+    },
+    error: [Unauthorized, Forbidden],
+  },
 ) {}
 
 /** A linked patient device's bearer token, issued at link time (ADR-0007). */
@@ -112,11 +154,7 @@ export class PublicApi extends HttpApiGroup.make("public")
   .add(
     // Answers 404 unless the node runs with GLANIS_DEV=1.
     HttpApiEndpoint.get("devClinicians", "/dev/clinicians", {
-      success: Schema.Struct({
-        clinicians: Schema.Array(
-          Schema.Struct({ token: Schema.String, displayName: Schema.String, organizationName: Schema.String }),
-        ),
-      }),
+      success: Schema.Struct({ clinicians: Schema.Array(DevClinicianAccount) }),
       error: DomainErrors,
     }),
   )
@@ -146,8 +184,52 @@ export class PublicApi extends HttpApiGroup.make("public")
     }),
   ) {}
 
+/**
+ * The clinician web app's backend-for-frontend sign-in (ADR-0008 §5). The node is the OIDC client;
+ * the browser only ever holds the `HttpOnly` session cookie, never a token.
+ */
+export class AuthApi extends HttpApiGroup.make("auth")
+  .add(HttpApiEndpoint.get("providers", "/auth/providers", { success: AuthProviders }))
+  .add(
+    // Development nodes only (GLANIS_DEV=1): signs in as a seeded account and sets the session
+    // cookie. Requires a trusted Origin, like every cookie-setting request (login CSRF).
+    HttpApiEndpoint.post("devLogin", "/auth/dev-login", {
+      payload: DevLoginInput,
+      success: ClinicianSession,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Revokes the cookie's session server-side and clears the cookie. Requires a trusted Origin.
+    HttpApiEndpoint.post("logout", "/auth/logout", { success: HttpApiSchema.NoContent, error: DomainErrors }),
+  )
+  .add(
+    // Redirects the browser to the identity provider (authorization code with PKCE) and sets the
+    // login-state cookie. The provider must authenticate the user afresh: an existing provider
+    // session never signs anyone in (or unlocks a locked workspace) on its own.
+    HttpApiEndpoint.get("oidcStart", "/auth/oidc/start", {
+      success: HttpApiSchema.Empty(302),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // The identity provider's redirect back. Consumes the login state, exchanges the code, verifies
+    // the ID token, sets the session cookie and redirects to the web app (with `signin_error=<code>`
+    // on failure). The login-state cookie is deleted either way.
+    HttpApiEndpoint.get("oidcCallback", "/auth/oidc/callback", {
+      query: {
+        code: Schema.optionalKey(Schema.String),
+        state: Schema.optionalKey(Schema.String),
+        error: Schema.optionalKey(Schema.String),
+      },
+      success: HttpApiSchema.Empty(302),
+      error: DomainErrors,
+    }),
+  ) {}
+
 export class ClinicianApi extends HttpApiGroup.make("clinician")
   .add(HttpApiEndpoint.get("me", "/me", { success: Clinician, error: DomainErrors }))
+  .add(HttpApiEndpoint.get("session", "/auth/session", { success: ClinicianSession, error: DomainErrors }))
   .add(
     HttpApiEndpoint.get("listPatients", "/patients", {
       success: Schema.Struct({ patients: Schema.Array(Patient) }),
@@ -300,6 +382,7 @@ export const DEFAULT_BODY_LIMIT = 256 * 1024;
 
 export class GlanisApi extends HttpApi.make("glanis")
   .add(PublicApi)
+  .add(AuthApi)
   .add(ClinicianApi)
   .add(DeviceApi)
   .prefix("/v1")

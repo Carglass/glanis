@@ -1,0 +1,46 @@
+import type { RecordContent, Subject } from "@glanis/domain";
+import { describe, expect, it } from "vitest";
+import { DraftAutosaver } from "../drafts/autosaver";
+import { OPENED_TTL_MS, WorkspaceStore } from "./store";
+
+const maya = "subject-maya" as Subject;
+const jonas = "subject-jonas" as Subject;
+const content = { title: "Penicillin allergy" } as RecordContent;
+
+const store = () =>
+  new WorkspaceStore(
+    () => new DraftAutosaver({ save: async () => ({ id: "d1" }), isTransient: () => false, describe: () => "failed" }),
+  );
+
+describe("WorkspaceStore.openGuard", () => {
+  it("lets a response store content while nothing was forgotten meanwhile", () => {
+    const w = store();
+    const current = w.openGuard(maya);
+    expect(current()).toBe(true);
+    w.forgetOpened(jonas);
+    expect(current()).toBe(true);
+  });
+
+  it("drops a late response after its patient's content was forgotten, a lock or a sign-out", () => {
+    const w = store();
+    const switched = w.openGuard(maya);
+    w.forgetOpened(maya);
+    expect(switched()).toBe(false);
+    // A new open after the switch is allowed again.
+    expect(w.openGuard(maya)()).toBe(true);
+
+    const locked = w.openGuard(maya);
+    w.lock();
+    expect(locked()).toBe(false);
+
+    const signedOut = w.openGuard(jonas);
+    w.wipe();
+    expect(signedOut()).toBe(false);
+
+    const cleared = w.openGuard(jonas);
+    w.opened.set(`${jonas}/v1`, content, OPENED_TTL_MS);
+    w.clearOpened();
+    expect(cleared()).toBe(false);
+    expect(w.opened.size).toBe(0);
+  });
+});

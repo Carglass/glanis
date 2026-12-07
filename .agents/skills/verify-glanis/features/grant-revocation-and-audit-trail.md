@@ -24,7 +24,7 @@ Preconditions:
 
 - **Revoke the grant in the Patient App.** On `patientTabId`, take a fresh `preview_snapshot`, `click` tab `"Sharing"`, and `preview_wait_for` `text: "Stop sharing"`. Confirm the `Northside Hospital` card shows badge `Sharing`, `2 records delivered`, and button `Stop sharing`. Take a fresh snapshot and `click` button `"Stop sharing"`. `preview_wait_for` `text: "Revoked"`.
 - **Verify sealed vs. deleted retention counts.** On `patientTabId`, `preview_wait_for` `text: "1 sealed"`. Take a fresh snapshot and confirm the `Northside Hospital` card shows badge `Revoked` and `2 records delivered · 1 sealed · 1 deleted`, and the `Stop sharing` button is gone.
-- **Verify clinic UI and API refusal.** On `clinicianTabId` (signed in as `Dr. Lucas Brandt`, `Northside Hospital`), take a fresh snapshot and `click` button `"Refresh"`. `preview_wait_for` `text: "Grant revoked"`. Confirm `Received records` disappeared completely from `Shared by the patient`. Verify API refusal against the `$ALLERGY_VERSION_ID` captured in Feature 4:
+- **Verify clinic UI and API refusal.** On `clinicianTabId` (signed in as `Dr. Lucas Brandt`, `Northside Hospital`), take a fresh snapshot and `click` button `"Refresh"`. `preview_wait_for` `text: "Grant revoked"`. Confirm the `Shared with us` section's `Received records` table is empty (`No records delivered yet.`). Verify API refusal against the `$ALLERGY_VERSION_ID` captured in Feature 4:
   ```bash
   source .verify-artifacts/<run-id>/instance.env
   curl -sS -w '\nHTTP %{http_code}\n' \
