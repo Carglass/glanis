@@ -7,12 +7,15 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as JoseError from "effect/jose/JoseError";
 import type * as Jwk from "effect/jose/Jwk";
 import * as Jwks from "effect/jose/Jwks";
 import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 /**
  * The node as an OpenID Connect confidential client for the clinician web app (ADR-0008 §5):
@@ -158,14 +161,45 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
   );
   const cryptoLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
 
+  /** Cancels an unconsumed fetch response body so sockets are released promptly. */
+  const cancelBody = (response: HttpClientResponse.HttpClientResponse) =>
+    Effect.sync(() => {
+      const web = HttpClientResponse.toWeb(response);
+      if (Option.isSome(web)) void web.value.body?.cancel().catch(() => {});
+    });
+
+  /** Reads at most `MAX_RESPONSE_BYTES` from the response stream, aborting before buffering more. */
+  const readBoundedText = (response: HttpClientResponse.HttpClientResponse, reason: OidcError["reason"]) =>
+    Effect.gen(function* () {
+      const contentLength = response.headers["content-length"];
+      if (contentLength !== undefined) {
+        const declared = Number(contentLength);
+        if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+          yield* cancelBody(response);
+          return yield* fail(reason, "Provider response is too large");
+        }
+      }
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      yield* Stream.runForEach(response.stream, (chunk) => {
+        total += chunk.byteLength;
+        if (total > MAX_RESPONSE_BYTES) return Effect.fail(fail(reason, "Provider response is too large"));
+        chunks.push(chunk);
+        return Effect.void;
+      });
+      return Buffer.concat(chunks, total).toString("utf8");
+    });
+
   /** Sends a request and reads a bounded JSON body; any non-200 answer is a failure. */
   const fetchJson = (request: HttpClientRequest.HttpClientRequest, reason: OidcError["reason"]) =>
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const response = yield* client.execute(HttpClientRequest.acceptJson(request));
-      const text = yield* response.text;
-      if (text.length > MAX_RESPONSE_BYTES) return yield* fail(reason, "Provider response is too large");
-      if (response.status !== 200) return yield* fail(reason, `Provider answered HTTP ${response.status}`);
+      if (response.status !== 200) {
+        yield* cancelBody(response);
+        return yield* fail(reason, `Provider answered HTTP ${response.status}`);
+      }
+      const text = yield* readBoundedText(response, reason);
       try {
         return JSON.parse(text) as unknown;
       } catch (cause) {

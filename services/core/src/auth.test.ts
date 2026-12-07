@@ -589,4 +589,38 @@ describe("OIDC provider requests", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it("aborts an oversized provider response while streaming, without buffering the rest", async () => {
+    let chunksPulled = 0;
+    let canceled = false;
+    const chunk = new Uint8Array(64 * 1024).fill(0x20); // 64 KiB each; limit is 256 KiB
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled++;
+        // Would stream 1 MiB if buffered to completion.
+        if (chunksPulled <= 16) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        canceled = true;
+      },
+    });
+    const client = makeOidcClient({
+      issuer: "https://idp.example",
+      clientId: "glanis-web",
+      clientSecret: "secret",
+      redirectUri: `${WEB}/v1/auth/oidc/callback`,
+      fetch: async () => new Response(stream, { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const result = await Effect.runPromise(
+      Effect.result(client.authorizationUrl({ state: "s", nonce: "n", codeVerifier: "v".repeat(43) })),
+    );
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") {
+      expect(result.failure).toMatchObject({ reason: "discovery", message: "Provider response is too large" });
+    }
+    expect(canceled).toBe(true);
+    // 4 chunks = 256 KiB, 5th chunk crosses the limit and cancels before the remaining chunks are read.
+    expect(chunksPulled).toBeLessThanOrEqual(6);
+  });
 });

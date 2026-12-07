@@ -200,7 +200,7 @@ psql "$ADMIN_URL" -c "CREATE DATABASE glanis OWNER glanis_owner"
 scripts/db/restore.sh /backups/glanis-20261207T0300.dump "postgres://postgres:<pw>@db:5432/glanis?sslmode=verify-full"
 ```
 
-The client tools must be at least as new as the server. When the host's `pg_dump` is older than PostgreSQL 19, set `GLANIS_PG_CLIENT_IMAGE=postgres:19` (and `CONTAINER_RUNTIME=podman` if needed) to run them from the server's image on the host network. In that mode the tools see the `PG*` environment variables that are set (`PGPASSWORD`, `PGSSLMODE`, ...) but no host file: give the password in the URL or `PGPASSWORD`, since `~/.pgpass`, `pg_service.conf` and client certificates on the host are not visible to the container.
+The client tools must be at least as new as the server. When the host's `pg_dump` is older than PostgreSQL 19, set `GLANIS_PG_CLIENT_IMAGE=postgres:19` (and `CONTAINER_RUNTIME=podman` if needed) to run them from the server's image on the host network. In that mode the tools see the `PG*` environment variables that are set (`PGPASSWORD`, `PGSSLMODE`, ...) and mount host files named by `PGPASSFILE`, `PGSERVICEFILE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` and `PGSSLCRL` read-only inside the container (default `~/.pgpass` and URL-embedded host paths such as `sslrootcert=...` are not mounted).
 
 After a restore, start the node with the **same organization keyfile** (§4): its start-up check refuses a database whose active organization keys the custody layer does not hold. Link codes in the archive keep their own expiry. The archive holds no web session or in-flight OIDC login, so clinicians sign in again.
 

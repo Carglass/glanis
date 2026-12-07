@@ -391,7 +391,7 @@ const authHandlers = (options: AppOptions) => {
                   .authorizationUrl({ state, nonce, codeVerifier })
                   .pipe(
                     Effect.catchTag("OidcError", (e) =>
-                      Effect.as(Effect.logError("OIDC discovery failed", e), undefined),
+                      Effect.as(Effect.logError(`OIDC discovery failed (${e.reason}): ${e.message}`), undefined),
                     ),
                   );
                 if (location === undefined) {

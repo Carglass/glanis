@@ -4,17 +4,30 @@
 # The PostgreSQL client tools must be at least as new as the server (PostgreSQL 19). Set
 # GLANIS_PG_CLIENT_IMAGE (e.g. postgres:19) to run them from that image on the host network when
 # the host has no matching pg_dump/pg_restore; CONTAINER_RUNTIME picks docker (default) or podman.
-# The container sees the libpq environment variables that are set (PGPASSWORD, PGSSLMODE, ...) but
-# no host file: ~/.pgpass, pg_service.conf and client certificates are not available in that mode.
+# The container sees the libpq environment variables that are set (PGPASSWORD, PGSSLMODE, ...),
+# and host files named by PGPASSFILE, PGSERVICEFILE, PGSSLROOTCERT, PGSSLCERT, PGSSLKEY or PGSSLCRL
+# are mounted read-only at /run/glanis-pg/<VAR>. Default ~/.pgpass and URL-embedded file paths are
+# not mounted.
 set -euo pipefail
 
 pg_tool() {
   local tool="$1"
   shift
   if [[ -n "${GLANIS_PG_CLIENT_IMAGE:-}" ]]; then
-    local forward=() name
+    local forward=() name val
     while IFS= read -r name; do
-      forward+=(-e "$name")
+      case "$name" in
+        PGPASSFILE | PGSERVICEFILE | PGSSLROOTCERT | PGSSLCERT | PGSSLKEY | PGSSLCRL)
+          val="${!name}"
+          [[ -n "$val" ]] || continue
+          [[ -f "$val" ]] || die "$name points to a missing file: $val"
+          val="$(cd -- "$(dirname -- "$val")" && printf '%s/%s' "$(pwd -P)" "$(basename -- "$val")")"
+          forward+=(-v "$val:/run/glanis-pg/$name:ro" -e "$name=/run/glanis-pg/$name")
+          ;;
+        *)
+          forward+=(-e "$name")
+          ;;
+      esac
     done < <(compgen -e | grep -E '^PG[A-Z_]+$' || true)
     "${CONTAINER_RUNTIME:-docker}" run --rm -i --network host "${forward[@]}" "$GLANIS_PG_CLIENT_IMAGE" "$tool" "$@"
   else
