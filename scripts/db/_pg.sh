@@ -20,6 +20,10 @@ pg_tool() {
         PGPASSFILE | PGSERVICEFILE | PGSSLROOTCERT | PGSSLCERT | PGSSLKEY | PGSSLCRL)
           val="${!name}"
           [[ -n "$val" ]] || continue
+          if [[ "$name" == PGSSLROOTCERT && "$val" == system ]]; then
+            forward+=(-e "$name")
+            continue
+          fi
           [[ -f "$val" ]] || die "$name points to a missing file: $val"
           val="$(cd -- "$(dirname -- "$val")" && printf '%s/%s' "$(pwd -P)" "$(basename -- "$val")")"
           forward+=(-v "$val:/run/glanis-pg/$name:ro" -e "$name=/run/glanis-pg/$name")
