@@ -68,6 +68,7 @@ import {
   AttachmentStore,
   type AttachmentStoreShape,
   KeyVault,
+  type KeyVaultError,
   type KeyVaultShape,
   type VaultKeyInfo,
   WalletRepo,
@@ -221,18 +222,38 @@ export class PatientWallet {
 
   static async open(services: WalletServices, options: WalletOptions = {}): Promise<PatientWallet> {
     const rows = await run(services.repo.load);
-    return new PatientWallet(stateFromRows(rows), services, options);
+    const wallet = new PatientWallet(stateFromRows(rows), services, options);
+    wallet.restoreAdoptionGuards(await run(services.vault.keys));
+    return wallet;
   }
 
   /** Opens the wallet on the services of the current Effect context. */
   static readonly make = (
     options: WalletOptions = {},
-  ): Effect.Effect<PatientWallet, WalletStorageError, WalletRepo | KeyVault | AttachmentStore> =>
+  ): Effect.Effect<PatientWallet, WalletStorageError | KeyVaultError, WalletRepo | KeyVault | AttachmentStore> =>
     Effect.gen(function* () {
       const services = { repo: yield* WalletRepo, vault: yield* KeyVault, attachments: yield* AttachmentStore };
       const rows = yield* services.repo.load;
-      return new PatientWallet(stateFromRows(rows), services, options);
+      const wallet = new PatientWallet(stateFromRows(rows), services, options);
+      wallet.restoreAdoptionGuards(yield* services.vault.keys);
+      return wallet;
     });
+
+  /**
+   * Rebuilds the re-link recovery guard after unlock: a connection whose stored key is no longer
+   * usable while another key of its organization is active means a re-link activated K'_O but never
+   * committed the replacement connection. Same-clinic consent signing stays blocked with the recovery
+   * message until a re-link adoption succeeds; a connection whose stored key is still active is untouched.
+   */
+  private restoreAdoptionGuards(keys: readonly VaultKeyInfo[]): void {
+    for (const conn of Object.values(this.state.connections)) {
+      const own = keys.find((k) => k.organizationId === conn.organizationId && k.keyId === conn.keyId);
+      const replaced = keys.some(
+        (k) => k.organizationId === conn.organizationId && k.status === "active" && k.keyId !== conn.keyId,
+      );
+      if (own?.status !== "active" && replaced) this.failedAdoptionOrgs.add(conn.organizationId);
+    }
+  }
 
   /**
    * Locks the wallet (ADR-0010 §2): aborts requests in flight, waits for the commit in progress, and
@@ -614,6 +635,11 @@ export class PatientWallet {
       freshKeyId = matchingSaved.freshKeyId;
       freshPublicKey = matchingSaved.freshPublicKey;
       rotation = matchingSaved.rotation;
+      // Commit the exact proof about to be submitted: one left dirty by an earlier failed commit (or
+      // replaced in memory by a failed attempt) must be durable before POST /relinks, or a dropped
+      // response would lose the proof for a consumed code. If this commit fails, nothing is sent.
+      this.upsertPendingRelink(savedProof);
+      await this.flush();
     }
 
     const org = ticket.organization;
@@ -645,6 +671,16 @@ export class PatientWallet {
       async () => {
         let activated = false;
         try {
+          // A delayed response for an older generation must never reactivate a retired key or overwrite
+          // a newer adopted connection. Same-generation recovery with the matching key stays allowed.
+          const current = this.state.connections[org.id];
+          if (
+            current &&
+            (current.linkGeneration > res.linkGeneration ||
+              (current.linkGeneration === res.linkGeneration && current.keyId !== freshKeyId))
+          ) {
+            throw new Error(`A newer re-link already replaced this one at ${org.name}`);
+          }
           await run(vault.activate(org.id, freshKeyId));
           activated = true;
 
@@ -1082,11 +1118,10 @@ export class PatientWallet {
    * Remote kill (ADR-0010 §4): revokes the device credentials at an organization, signed with the
    * link's current key as restored from a backup. Used before any new device is set up.
    */
-  async revokeLostDevice(organizationId: string): Promise<{ revokedAt: string }> {
+  async revokeLostDevice(organizationId: string, targetGeneration: number): Promise<{ revokedAt: string }> {
     this.assertOpen();
-    // Bind to the generation the patient intended to kill before waiting on any in-flight adoption,
-    // so a pending re-link to generation + 1 never silently retargets remote kill to the new device.
-    const targetGeneration = this.connection(organizationId).linkGeneration;
+    // Bound to the generation the patient saw when choosing to kill: if a re-link adoption has
+    // replaced it since (even before the screen re-rendered), the replacement device is never revoked.
     const { nodeUrl, revocation } = await this.withOrgMutationLock(
       organizationId,
       async () => {
@@ -1283,11 +1318,15 @@ export class PatientWallet {
       // acks in the same transaction it applies a grant, refuses expired ones, and serializes both
       // with feed reads, so this grant never took effect and never can.
       const nodeTime = readAt.get(g.grant.body.grantee.organizationId);
+      const live = this.state.grants[g.grant.body.id];
       const neverApplied =
-        !g.appliedAt && nodeTime !== undefined && Date.parse(nodeTime) >= Date.parse(g.grant.body.expiresAt);
+        live !== undefined &&
+        !live.appliedAt &&
+        nodeTime !== undefined &&
+        Date.parse(nodeTime) >= Date.parse(live.grant.body.expiresAt);
       // Revoked or not, it never existed at the node: forget it, re-open its request and
       // restore any grant it was meant to replace.
-      if (neverApplied) await attempt(() => this.undoGrant(g));
+      if (neverApplied) await attempt(() => this.undoGrant(live));
     }
     // A grant acknowledged in this pull may have a revocation waiting on it.
     for (const g of Object.values(this.state.grants)) {
@@ -1631,19 +1670,33 @@ export class PatientWallet {
     return grantId;
   }
 
-  /** Submits a signed grant. If the node refuses it outright, the local decision is undone. */
-  private async submitGrant(g: StoredGrant): Promise<void> {
+  /**
+   * Submits a signed grant. If the node refuses it outright, the local decision is undone, but only
+   * while the grant row is still unapplied and the link generation it was submitted under is current:
+   * a stale retry must never delete a grant that re-link reconciliation has since recorded as applied.
+   */
+  private async submitGrant(snapshot: StoredGrant): Promise<void> {
+    const id = snapshot.grant.body.id;
+    // Re-read the row: a caller may hold a copy that re-link reconciliation has since replaced.
+    const g = this.state.grants[id];
+    if (!g || g.appliedAt) return;
     if (g.revocation) return; // Cancelled before it reached the node.
     const conn = this.connection(g.grant.body.grantee.organizationId);
+    const submittedGeneration = conn.linkGeneration;
     try {
       const res = await this.asDevice(conn, () =>
         this.deviceClient(conn).device.submitGrant({ payload: { grant: g.grant } }),
       );
-      g.appliedAt = res.appliedAt;
-      this.touchGrant(g.grant.body.id);
+      const live = this.state.grants[id];
+      if (live && !live.appliedAt) {
+        live.appliedAt = res.appliedAt;
+        this.touchGrant(id);
+      }
     } catch (e) {
       if (!isRejection(e) || isUnauthorized(e)) throw e;
-      await this.undoGrant(g);
+      const live = this.state.grants[id];
+      const sameLink = this.state.connections[conn.organizationId]?.linkGeneration === submittedGeneration;
+      if (live && !live.appliedAt && sameLink) await this.undoGrant(live);
       throw e;
     }
     await this.flush();

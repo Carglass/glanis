@@ -431,7 +431,7 @@ export function SettingsScreen() {
               disabled={syncing}
               onPress={() =>
                 void run(async (w) => {
-                  const res = await w.revokeLostDevice(c.organizationId);
+                  const res = await w.revokeLostDevice(c.organizationId, c.linkGeneration);
                   setBackupNotice(`Device access at ${c.organizationName} revoked (${formatDateTime(res.revokedAt)}).`);
                 })
               }

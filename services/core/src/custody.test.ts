@@ -1037,6 +1037,105 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
   });
 });
 
+/** Copies a wallet's connections, grants, requests and seeds into a fresh memory backend. */
+async function cloneIntoBackend(wallet: PatientWallet) {
+  const backend = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
+  for (const table of ["connections", "grants", "requests"] as const) {
+    for (const [k, v] of Object.entries(wallet.snapshot[table])) {
+      await Effect.runPromise(backend.repo.commit([{ table, key: k, value: v }]));
+    }
+  }
+  for (const seed of await Effect.runPromise(wallet.internals.services.vault.exportSeeds)) {
+    await Effect.runPromise(backend.vault.importSeed(seed));
+    if (seed.status === "active") await Effect.runPromise(backend.vault.activate(seed.organizationId, seed.keyId));
+  }
+  return backend;
+}
+
+describe("re-link adoption guards (ADR-0010 §4)", () => {
+  it("keeps same-clinic signing blocked after reopening a wallet whose adoption commit failed, until re-link succeeds", async () => {
+    const { wallet, b, grantId } = await sharedPatient();
+    const backend = await cloneIntoBackend(wallet);
+    let failAdoption = true;
+    const origCommit = backend.repo.commit;
+    const failingRepo = {
+      ...backend.repo,
+      commit: (changes: Parameters<typeof origCommit>[0]) => {
+        if (failAdoption && changes.some((c) => c.table === "connections" && c.key === northsideId)) {
+          failAdoption = false;
+          return Effect.fail(new Error("Simulated disk write failure") as never);
+        }
+        return origCommit(changes);
+      },
+    };
+    const opts = { crypto: t.node.crypto, now: () => t.clock.now(), fetch: t.fetch };
+    const w = await PatientWallet.open({ ...backend, repo: failingRepo }, opts);
+    const code = await relinkCode(b.subject);
+    await expect(w.relink(t.url, code)).rejects.toThrow("Simulated disk write failure");
+    await w.close();
+
+    // Unlock again: the vault already activated K'_O, the stored connection still names the old key.
+    const reopened = await PatientWallet.open(backend, opts);
+    await expect(reopened.revoke(grantId)).rejects.toThrow("Re-link recovery did not finish");
+    // A connection whose stored key is still active is not blocked.
+    expect(conn(reopened, "org-harbor").status).toBe("active");
+
+    const adopted = await reopened.relink(t.url, code);
+    expect(adopted.linkGeneration).toBe(2);
+    const rev = await reopened.revoke(grantId);
+    expect(rev.applied).toBe(true);
+    // A remote kill aimed at the generation the patient saw before adoption never hits the replacement.
+    await expect(reopened.revokeLostDevice("org-northside", 1)).rejects.toThrow("newer link generation");
+    await reopened.close();
+  });
+
+  it("rejects a delayed older re-link response without reactivating its key or overwriting the newer link", async () => {
+    const { wallet, b } = await sharedPatient();
+    const backend = await cloneIntoBackend(wallet);
+    let holdNext = true;
+    let release!: () => void;
+    const released = new Promise<void>((r) => {
+      release = r;
+    });
+    let reached!: () => void;
+    const reachedHold = new Promise<void>((r) => {
+      reached = r;
+    });
+    const holdingFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (holdNext && req.method === "POST" && new URL(req.url).pathname.endsWith("/relinks")) {
+        holdNext = false;
+        const res = await t.fetch(input, init);
+        reached();
+        await released;
+        return res;
+      }
+      return t.fetch(input, init);
+    };
+    const w = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: holdingFetch,
+    });
+    // Core commits generation 2, but its response is delayed.
+    const first = w.relink(t.url, await relinkCode(b.subject));
+    await reachedHold;
+    // Generation 3 is issued and adopted first.
+    const second = await w.relink(t.url, await relinkCode(b.subject));
+    expect(second.linkGeneration).toBe(3);
+    release();
+    await expect(first).rejects.toThrow("A newer re-link already replaced this one");
+    expect(conn(w, "org-northside").linkGeneration).toBe(3);
+    expect(conn(w, "org-northside").keyId).toBe(second.keyId);
+    const active = (await Effect.runPromise(backend.vault.keys)).filter(
+      (k) => k.organizationId === northsideId && k.status === "active",
+    );
+    expect(active.map((k) => k.keyId)).toEqual([second.keyId]);
+    await w.sync();
+    await w.close();
+  });
+});
+
 describe("remote kill (ADR-0010 §4)", () => {
   it("lets a clinician revoke a lost device after proofing; the wallet sees it, and a re-link restores access", async () => {
     const { wallet, a, b } = await sharedPatient();
@@ -1233,7 +1332,7 @@ describe("end-to-end backup -> staged restore -> remote kill -> re-link (ADR-001
     expect(conn(restored, "org-northside").deviceToken).toBeNull();
 
     // Remote kill the lost device using the restored (retired) key before re-linking.
-    const killRes = await restored.revokeLostDevice("org-northside");
+    const killRes = await restored.revokeLostDevice("org-northside", conn(restored, "org-northside").linkGeneration);
     expect(killRes.revokedAt).toBeTruthy();
     await expect(t.client(conn(lost, "org-northside").deviceToken).device.feed({ query: {} })).rejects.toMatchObject({
       status: 401,
