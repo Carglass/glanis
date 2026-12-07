@@ -29,7 +29,8 @@ export function PatientChart({ subject }: { subject: Subject }) {
   const navigate = route.useNavigate();
   const section = search.section ?? "record";
   if (chart.isPending) return <div className="empty">{t("chart.loading")}</div>;
-  if (chart.error) {
+  // A failed refresh keeps the chart on screen; only a chart that never loaded shows the error.
+  if (chart.error && !chart.data) {
     const failure = classify(chart.error);
     return <div className="empty error">{failure.kind === "not-found" ? t("error.notFound") : failure.message}</div>;
   }

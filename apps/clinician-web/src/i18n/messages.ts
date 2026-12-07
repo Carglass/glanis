@@ -89,7 +89,7 @@ const en = {
   "table.sort.oldest": "Oldest first",
   "table.sort.category": "Category",
   "table.sort.title": "Title",
-  "table.count": { one: "{count} of {total} entry", other: "{count} of {total} entries" },
+  "table.count": "Showing {count} of {total}",
   "table.col.category": "Category",
   "table.col.title": "Entry",
   "table.col.labels": "Labels",

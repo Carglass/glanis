@@ -136,7 +136,7 @@ else
 fi
 
 SEED_BODY="$(curl -fsS --max-time 3 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicians" 2>/dev/null || true)"
-if [[ "$SEED_BODY" == *'"dev-okafor"'* && "$SEED_BODY" == *'"dev-brandt"'* && "$SEED_BODY" == *'"dev-moreau"'* ]]; then
+if [[ "$SEED_BODY" == *'"clin-okafor"'* && "$SEED_BODY" == *'"clin-brandt"'* && "$SEED_BODY" == *'"clin-moreau"'* ]]; then
   ok "seed: development clinicians present (Harbor Family Clinic & Northside Hospital)"
 else
   fail "seed: /v1/dev/clinicians missing seeded clinicians (is GLANIS_DEV=1 set?)"
@@ -161,6 +161,13 @@ if [[ "$PROXY_DIR_BODY" == *"\"nodeId\":\"$EXPECTED_NODE_ID\""* ]]; then
   ok "clinician-web proxy: http://localhost:$CLINICIAN_PORT/v1/directory reaches nodeId=$EXPECTED_NODE_ID"
 else
   fail "clinician-web proxy: /v1/directory through Vite did not reach nodeId=$EXPECTED_NODE_ID"
+fi
+
+PROVIDERS_BODY="$(curl -fsS --max-time 3 "http://127.0.0.1:$CLINICIAN_PORT/v1/auth/providers" 2>/dev/null || true)"
+if [[ "$PROVIDERS_BODY" == *'"devLogin":true'* ]]; then
+  ok "clinician-web sign-in: /v1/auth/providers through Vite offers development sign-in"
+else
+  fail "clinician-web sign-in: /v1/auth/providers through Vite does not offer development sign-in"
 fi
 
 if [[ -n "${PATIENT_PORT:-}" ]]; then

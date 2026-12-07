@@ -42,8 +42,17 @@ export interface SessionApi {
 
 const SessionContext = createContext<SessionApi | null>(null);
 
+/**
+ * `networkMode: "always"`: the app classifies failures itself (offline drafts, sign-off needing the
+ * server), so a request is never silently paused because the browser reported `offline`.
+ */
 const newQueryClient = () =>
-  new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: false }, mutations: { gcTime: 0 } } });
+  new QueryClient({
+    defaultOptions: {
+      queries: { staleTime: 5_000, retry: false, networkMode: "always" },
+      mutations: { gcTime: 0, networkMode: "always" },
+    },
+  });
 
 const saveDraft = (subject: Subject) => (draftId: string | null, fields: DraftFields) => {
   const payload = {
