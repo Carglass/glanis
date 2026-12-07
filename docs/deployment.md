@@ -174,14 +174,78 @@ Implement `ExternalSignerBackend` (`services/core/src/crypto/org-signer-kms.ts`)
 
 ## 5. PostgreSQL Backup & Restore
 
-Database backups contain **zero signing keys** and are backed up independently of the sealed keyfile:
+Database backups contain **zero signing keys** and are backed up independently of the sealed keyfile (ADR-0010 §1). Back up the keyfile separately (below).
 
-```sh
-# Base backup + WAL archiving (or use pgBackRest for continuous PITR)
-pg_basebackup -h db -U glanis_backup -D /backups/glanis-$(date +%Y%m%d) -Ft -z -X stream -P
+### Backup role
 
-# Logical dump check (confirm zero private key columns exist)
-pg_dump --schema-only "$MIGRATION_DATABASE_URL" | grep -i secret_key && exit 1 || echo "OK: no secret_key column"
+Every tenant table forces row-level security, so a backup must run as a role that bypasses it. Use a dedicated read-only role, never the application or owner role:
+
+```sql
+CREATE ROLE glanis_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS PASSWORD '<backup-password>';
+GRANT pg_read_all_data TO glanis_backup;
 ```
 
+### Scripted logical backup and restore (restore-tested in CI)
+
+`scripts/db/backup.sh` writes a compressed `pg_dump` custom-format archive and refuses to keep it if the schema has any key-material column (`secret_key`, `private_key`, `signing_key`, seeds). `scripts/db/restore.sh` restores an archive into a **fresh, empty** database in a single transaction.
+
+```sh
+# Back up (as glanis_backup)
+scripts/db/backup.sh "postgres://glanis_backup:<pw>@db:5432/glanis?sslmode=verify-full" /backups/glanis-$(date +%Y%m%dT%H%M).dump
+
+# Restore: provision the roles of §3 on the target cluster first (roles are cluster-wide and not in
+# the archive), create an empty database owned by glanis_owner, then restore as a superuser so owners,
+# grants, row-level security and the glanis_lookup functions come back exactly.
+psql "$ADMIN_URL" -c "CREATE DATABASE glanis OWNER glanis_owner"
+scripts/db/restore.sh /backups/glanis-20261207T0300.dump "postgres://postgres:<pw>@db:5432/glanis?sslmode=verify-full"
+```
+
+The client tools must be at least as new as the server. When the host's `pg_dump` is older than PostgreSQL 19, set `GLANIS_PG_CLIENT_IMAGE=postgres:19` (and `CONTAINER_RUNTIME=podman` if needed) to run them from the server's image on the host network.
+
+After a restore, start the node with the **same organization keyfile** (§4): its start-up check refuses a database whose active organization keys the custody layer does not hold. Sessions, link codes and in-flight OIDC logins in the archive keep their own expiry.
+
+CI runs `pnpm db:backup-restore-check` (the *PostgreSQL backup & restore* job). Against a PostgreSQL 19 service, it:
+
+1. provisions the roles of §3 and this section, and populates a database through a node served as `glanis_app` (patients, a linked wallet, signed records, a draft, a cross-organization grant and delivery, a web session);
+2. backs it up with `scripts/db/backup.sh` as `glanis_backup` and restores it with `scripts/db/restore.sh` into a fresh database;
+3. boots a node on the restore as the isolated application role with the same keyfile, checks that no migration is pending, that every organization table matches the source row for row, that every stored signature and audit chain verifies, that charts and a delivered record read back identically, and that a pre-backup web session still resolves;
+4. checks row-level security (enabled and forced on every organization-keyed table; `glanis_app` reads nothing without an organization context and only its own rows with one), that the `SECURITY DEFINER` lookups belong to `glanis_lookup` with a pinned `search_path` and no `PUBLIC` execute, and that no column in the restored database can hold key material.
+
+Run it locally against a disposable cluster: `ADMIN_DATABASE_URL=postgres://postgres:glanis@localhost:55432/postgres pnpm db:backup-restore-check`.
+
+### Continuous archiving (point-in-time recovery)
+
+For recovery to a point in time, also take physical base backups with WAL archiving (pgBackRest, or `pg_basebackup` plus `archive_command`). They are cluster-level and restore whole clusters, roles included; the logical archive above is the portable, per-database copy that CI restore-tests.
+
+```sh
+pg_basebackup -h db -U glanis_replication -D /backups/base-$(date +%Y%m%d) -Ft -z -X stream -P
+```
+
+### Keyfile backups
+
 Always back up `/var/lib/glanis/keys/org-keys.sealed.json` (including its `glanis-kek-envelope/v1` recovery envelope) separately from PostgreSQL backups, and periodically test restoring both onto an isolated host using `R_op`.
+
+## 6. Clinician Web Sign-In (OIDC Backend-for-Frontend, ADR-0008 §5)
+
+The node is the clinician web app's OpenID Connect **confidential client** (authorization code with PKCE `S256`, `state` and `nonce`, `client_secret_basic`). The browser never holds a token: after the callback the node sets its own session cookie, and provider tokens never leave the node. Serve the web app's static assets and `/v1` from the **same origin** (for example through the reverse proxy of §2), and register `https://<web-origin>/v1/auth/oidc/callback` as the redirect URI.
+
+| Variable | Meaning |
+| --- | --- |
+| `GLANIS_WEB_ORIGINS` | Comma-separated exact origins of the web app (`https://clinic.example`). Required with OIDC. Cookie-authenticated requests that change state must carry one of them as `Origin` (CSRF defense), and they alone get credentialed CORS. Never `*`. |
+| `GLANIS_OIDC_ISSUER` | The provider's issuer identifier, exactly as its discovery document states it (HTTPS). |
+| `GLANIS_OIDC_CLIENT_ID`, `GLANIS_OIDC_CLIENT_SECRET` (or `GLANIS_OIDC_CLIENT_SECRET_FILE`) | Client credentials. |
+| `GLANIS_OIDC_REDIRECT_URI` | `https://<web-origin>/v1/auth/oidc/callback`. |
+| `GLANIS_OIDC_POST_LOGIN_URL` | Where the browser lands after sign-in (default `/`). Never taken from the request. |
+| `GLANIS_OIDC_SCOPES` | Default `openid`. |
+| `GLANIS_SESSION_TTL_MINUTES`, `GLANIS_SESSION_IDLE_MINUTES` | Absolute lifetime (default 720) and idle timeout (default 30) of a session. |
+
+Cookies:
+
+- **Session:** `__Host-glanis_session`, `HttpOnly; Secure; SameSite=Strict; Path=/`. The database stores only its SHA-384 hash, in `clinician_sessions` (row-level security; resolved through the `glanis_lookup_clinician_session` lookup). Logout and the web app's screen lock revoke it server-side.
+- **Login state:** `__Secure-glanis_oidc_login`, `HttpOnly; Secure; SameSite=Lax; Path=/v1/auth/oidc/callback; Max-Age=600`. It holds only a random reference; the `state`, `nonce` and PKCE verifier stay in `oidc_login_states`, which the callback consumes once and deletes, whatever the outcome.
+
+Map each provider identity to a clinician account by setting `clinicians.oidc_issuer` and `clinicians.oidc_subject` (the ID token's `iss` and `sub`). An identity mapped to no active account is refused (`/?signin_error=unknown_account`).
+
+Non-browser callers (scripts, adapters' operators, tests) keep using bearer tokens; they are not ambient credentials and skip the `Origin` check.
+
+A development node (`GLANIS_DEV=1`) on plain HTTP drops `Secure` and the name prefixes (`glanis_session`, `glanis_oidc_login`), offers `POST /v1/auth/dev-login` for the seeded accounts, and also trusts an `Origin` equal to the request's own host, so the Vite dev server's same-origin `/v1` proxy works without configuration.
