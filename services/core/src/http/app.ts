@@ -323,7 +323,7 @@ const authHandlers = (options: AppOptions) => {
   const startSession = (account: Parameters<typeof createSession>[0], method: "oidc" | "dev") =>
     Effect.gen(function* () {
       const previous = yield* sessionCookie(policy);
-      if (previous) yield* revokeSessionToken(previous, lifetimes);
+      if (previous) yield* revokeSessionToken(previous);
       const { token, info } = yield* createSession(account, method, lifetimes);
       yield* setSessionCookie(policy, token);
       return info;
@@ -368,10 +368,10 @@ const authHandlers = (options: AppOptions) => {
             // may have set a newer session under the same name, which a late deletion would wipe.
             const bound = (yield* HttpServerRequest.HttpServerRequest).headers[SESSION_BINDING_HEADER];
             if (bound !== undefined) {
-              if (token) yield* revokeSessionToken(token, lifetimes, bound);
+              if (token) yield* revokeSessionToken(token, bound);
               return;
             }
-            if (token) yield* revokeSessionToken(token, lifetimes);
+            if (token) yield* revokeSessionToken(token);
             yield* clearSessionCookie(policy);
           }),
         ),
@@ -443,7 +443,8 @@ const authHandlers = (options: AppOptions) => {
                   .pipe(
                     Effect.catchTag("OidcError", (e) =>
                       Effect.as(
-                        Effect.logWarning(`OIDC sign-in refused (${e.reason}): ${e.message}`, e.cause),
+                        // Not the cause: it can quote the provider's response.
+                        Effect.logWarning(`OIDC sign-in refused (${e.reason}): ${e.message}`),
                         undefined,
                       ),
                     ),
@@ -452,7 +453,7 @@ const authHandlers = (options: AppOptions) => {
                 const account = yield* clinicianByOidcIdentity(identity.issuer, identity.subject);
                 if (!account) return yield* fail("unknown_account");
                 // The session the browser held when this sign-in began ends with it.
-                if (login.previousSessionHash) yield* revokeSessionHash(login.previousSessionHash, lifetimes);
+                if (login.previousSessionHash) yield* revokeSessionHash(login.previousSessionHash);
                 yield* startSession(account, "oidc");
                 return noStore(HttpServerResponse.redirect(oidc.postLoginRedirect, { status: 302 }));
               }),

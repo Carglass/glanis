@@ -200,7 +200,7 @@ psql "$ADMIN_URL" -c "CREATE DATABASE glanis OWNER glanis_owner"
 scripts/db/restore.sh /backups/glanis-20261207T0300.dump "postgres://postgres:<pw>@db:5432/glanis?sslmode=verify-full"
 ```
 
-The client tools must be at least as new as the server. When the host's `pg_dump` is older than PostgreSQL 19, set `GLANIS_PG_CLIENT_IMAGE=postgres:19` (and `CONTAINER_RUNTIME=podman` if needed) to run them from the server's image on the host network.
+The client tools must be at least as new as the server. When the host's `pg_dump` is older than PostgreSQL 19, set `GLANIS_PG_CLIENT_IMAGE=postgres:19` (and `CONTAINER_RUNTIME=podman` if needed) to run them from the server's image on the host network. In that mode the tools see the `PG*` environment variables that are set (`PGPASSWORD`, `PGSSLMODE`, ...) but no host file: give the password in the URL or `PGPASSWORD`, since `~/.pgpass`, `pg_service.conf` and client certificates on the host are not visible to the container.
 
 After a restore, start the node with the **same organization keyfile** (§4): its start-up check refuses a database whose active organization keys the custody layer does not hold. Link codes in the archive keep their own expiry. The archive holds no web session or in-flight OIDC login, so clinicians sign in again.
 
@@ -216,6 +216,12 @@ Run it locally against a disposable cluster: `ADMIN_DATABASE_URL=postgres://post
 ### Continuous archiving (point-in-time recovery)
 
 For recovery to a point in time, also take physical base backups with WAL archiving (pgBackRest, or `pg_basebackup` plus `archive_command`). They are cluster-level and restore whole clusters, roles included; the logical archive above is the portable, per-database copy that CI restore-tests.
+
+Unlike the logical archive, a physical backup holds sign-in state as it was at that moment: sessions that were signed out or expired since come back live. After any physical or point-in-time recovery, and **before** the node accepts traffic, clear it so every clinician signs in again:
+
+```sh
+psql "postgres://postgres:<pw>@db:5432/glanis?sslmode=verify-full" -c 'TRUNCATE clinician_sessions, oidc_login_states'
+```
 
 ```sh
 pg_basebackup -h db -U glanis_replication -D /backups/base-$(date +%Y%m%d) -Ft -z -X stream -P

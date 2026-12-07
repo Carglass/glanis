@@ -1,7 +1,7 @@
 import type { Chart } from "@glanis/api-contract";
 import { CATEGORY_IDS, type CategoryId, CLINICIAN_LABELS, type ClinicianLabel, type Subject } from "@glanis/domain";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
 import type { DraftAutosaver, DraftState } from "../drafts/autosaver";
 import { useI18n } from "../i18n/context";
@@ -81,15 +81,40 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
    * left and reopened), notes cannot change or be swapped: the server deletes a draft it signs.
    */
   const signing = useIsMutating({ mutationKey: signOffKey }) > 0;
-  const switchTo = async (action: (d: DraftAutosaver) => void, targetId?: string) => {
+  const [openError, setOpenError] = useState<unknown>(null);
+  const switchTo = async (action: (d: DraftAutosaver) => void) => {
+    setOpenError(null);
     if (!(await draft.flush())) return;
     // A sign-off that started while saving may be deleting the draft about to be opened, or did.
     if (qc.isMutating({ mutationKey: signOffKey }) > 0) return;
-    const chart = qc.getQueryData<Chart>(chartKey(subject));
-    if (targetId !== undefined && !chart?.drafts.some((x) => x.id === targetId)) return;
     action(draft);
     // The note just left was saved after the chart loaded: the saved-drafts list shows it as saved.
     refresh();
+  };
+  /**
+   * Opens a saved draft as the server holds it now: the listed copy may predate edits made since
+   * (another tab, or this one before a sign-in), and loading it as saved would overwrite them.
+   */
+  const edit = async (draftId: string) => {
+    setOpenError(null);
+    if (!(await draft.flush())) return;
+    try {
+      await qc.refetchQueries({ queryKey: chartKey(subject), exact: true }, { throwOnError: true });
+    } catch (error) {
+      setOpenError(error);
+      return;
+    }
+    await switchTo((a) => {
+      // Read last: a sign-off finished meanwhile has dropped it from the chart.
+      const fresh = qc.getQueryData<Chart>(chartKey(subject))?.drafts.find((x) => x.id === draftId);
+      if (fresh === undefined) return;
+      a.load(fresh.id, {
+        category: fresh.category,
+        labels: fresh.labels,
+        title: fresh.content.title,
+        text: fresh.content.text ?? "",
+      });
+    });
   };
   const others = drafts.filter((d) => d.id !== state.draftId);
   const f = state.fields;
@@ -165,23 +190,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                   <span className="cat">{category(d.category)}</span> {d.content.title}
                 </div>
                 <div className="row-actions">
-                  <button
-                    type="button"
-                    className="small"
-                    disabled={signing}
-                    onClick={() =>
-                      void switchTo(
-                        (a) =>
-                          a.load(d.id, {
-                            category: d.category,
-                            labels: d.labels,
-                            title: d.content.title,
-                            text: d.content.text ?? "",
-                          }),
-                        d.id,
-                      )
-                    }
-                  >
+                  <button type="button" className="small" disabled={signing} onClick={() => void edit(d.id)}>
                     {t("compose.edit")}
                   </button>
                   <button
@@ -196,6 +205,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
               </li>
             ))}
           </ul>
+          {openError !== null && <p className="error">{classify(openError).message}</p>}
         </section>
       )}
     </div>

@@ -179,15 +179,33 @@ const minutes = (name: string) => {
   return n * 60 * 1000;
 };
 
-const webOrigins = list(process.env.GLANIS_WEB_ORIGINS);
+/** Each configured web origin in its canonical form (`https://clinic.example:443` -> `https://clinic.example`), as browsers send it. */
+const webOrigins = list(process.env.GLANIS_WEB_ORIGINS).map((entry) => {
+  let url: URL | undefined;
+  try {
+    url = new URL(entry);
+  } catch {
+    url = undefined;
+  }
+  const isOrigin =
+    url !== undefined &&
+    (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username &&
+    !url.password &&
+    url.pathname === "/" &&
+    !url.search &&
+    !url.hash &&
+    !entry.endsWith("/");
+  if (!isOrigin || url === undefined) {
+    console.error(`GLANIS_WEB_ORIGINS lists exact origins (scheme://host[:port]), never * or a path: ${entry}`);
+    process.exit(1);
+  }
+  return url.origin;
+});
 const oidc = buildOidcOptions();
 // A production node trusts only configured origins for cookie sessions (no same-host fallback).
 if (!dev && oidc && webOrigins.length === 0) {
   console.error("Set GLANIS_WEB_ORIGINS to the clinician web app's origin(s) (e.g. https://clinic.example)");
-  process.exit(1);
-}
-if (webOrigins.some((o) => o === "*" || !/^https?:\/\/[^/]+$/.test(o))) {
-  console.error("GLANIS_WEB_ORIGINS lists exact origins (scheme://host[:port]), never *");
   process.exit(1);
 }
 const ttlMs = minutes("GLANIS_SESSION_TTL_MINUTES");

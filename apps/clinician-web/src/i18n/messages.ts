@@ -44,6 +44,15 @@ const en = {
     one: "{count} unsaved draft is kept and saved after you unlock.",
     other: "{count} unsaved drafts are kept and saved after you unlock.",
   },
+  "lock.unsavedOidc": {
+    one: "{count} draft is not saved yet. Unlocking through your identity provider reloads the workspace, so it will be lost.",
+    other:
+      "{count} drafts are not saved yet. Unlocking through your identity provider reloads the workspace, so they will be lost.",
+  },
+  "lock.unlockUnsaved": {
+    one: "{count} draft is not saved yet and will be lost when the workspace reloads. Unlock anyway?",
+    other: "{count} drafts are not saved yet and will be lost when the workspace reloads. Unlock anyway?",
+  },
 
   "shell.lock": "Lock",
   "shell.signOut": "Sign out",

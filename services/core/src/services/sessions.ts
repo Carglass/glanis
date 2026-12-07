@@ -131,7 +131,8 @@ export const authenticateSession = (
     if (boundSessionId !== undefined && boundSessionId !== row.sessionId) {
       return yield* unauthorized("The browser's session changed");
     }
-    if (Date.parse(row.lastSeenAt) + TOUCH_INTERVAL_MS <= now) {
+    // Writes are throttled, but always well within the idle window, so activity keeps it open.
+    if (Date.parse(row.lastSeenAt) + Math.min(TOUCH_INTERVAL_MS, policy.idleMs / 2) <= now) {
       yield* inOrg(row.organizationId, touchSession(row.sessionId, iso(now)));
     }
     return {
@@ -152,29 +153,30 @@ export const authenticateSession = (
   });
 
 /**
- * Revokes the session a cookie names, if it is still live. Unknown tokens are ignored. With
- * `onlySessionId`, a live session with another id is left alone.
+ * Revokes the session a cookie names, unless it is already revoked or past its absolute lifetime.
+ * Unknown tokens are ignored. With `onlySessionId`, a session with another id is left alone.
  */
 export const revokeSessionToken = (
   token: string,
-  policy: SessionPolicy,
   onlySessionId?: string,
 ): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
   token
-    ? Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, policy, onlySessionId))
+    ? Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, onlySessionId))
     : Effect.succeed(false);
 
-/** Revokes the session with this token hash, if it is still live. */
+/** Revokes the session with this token hash, as `revokeSessionToken` does. */
 export const revokeSessionHash = (
   tokenHash: string,
-  policy: SessionPolicy,
   onlySessionId?: string,
 ): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
-    const live = yield* liveSessionByHash(tokenHash, policy);
-    if (!live) return false;
-    if (onlySessionId !== undefined && live.row.sessionId !== onlySessionId) return false;
-    yield* inOrg(live.row.organizationId, revokeSession(live.row.sessionId, iso(live.now)));
+    // No idle check here: a session that just went idle is still marked revoked, so an activity
+    // write already under way for it cannot bring it back.
+    const now = yield* nowMillis;
+    const row = yield* sessionByTokenHash(tokenHash, iso(now));
+    if (!row) return false;
+    if (onlySessionId !== undefined && row.sessionId !== onlySessionId) return false;
+    yield* inOrg(row.organizationId, revokeSession(row.sessionId, iso(now)));
     return true;
   });
 

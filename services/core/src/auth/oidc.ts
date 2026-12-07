@@ -147,10 +147,15 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
     return ok ? Effect.succeed(parsed) : Effect.fail(fail("discovery", `${what} must use HTTPS`));
   };
 
-  const httpLayer =
+  // Redirects are refused: the HTTPS check covers the configured URL only, and a redirect could
+  // carry the code and PKCE verifier (form fields) to another, possibly plain-HTTP, endpoint.
+  // The client reads `RequestInit` from the requesting fiber, so it is provided alongside the client.
+  const httpLayer = Layer.mergeAll(
     options.fetch === undefined
       ? FetchHttpClient.layer
-      : FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
+      : FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch))),
+    Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+  );
   const cryptoLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
 
   /** Sends a request and reads a bounded JSON body; any non-200 answer is a failure. */

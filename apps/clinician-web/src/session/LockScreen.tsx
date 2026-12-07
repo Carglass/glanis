@@ -27,7 +27,10 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
       : state.reason === "manual"
         ? t("lock.reason.manual")
         : t("lock.reason.expired");
+  // Unlocking through the identity provider leaves this page, and with it the drafts held in memory.
+  const unlockReloads = state.method === "oidc";
   const unlock = () => {
+    if (unlockReloads && unsaved > 0 && !window.confirm(t("lock.unlockUnsaved", { count: unsaved }))) return;
     setBusy(true);
     setError(null);
     (state.method === "oidc" ? oidcSignIn() : devSignIn(state.clinician.id))
@@ -37,7 +40,9 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
   return (
     <AuthCard title={t("lock.heading")}>
       <p className="muted">{reason}</p>
-      {unsaved > 0 && <p className="notice">{t("lock.unsaved", { count: unsaved })}</p>}
+      {unsaved > 0 && (
+        <p className="notice">{t(unlockReloads ? "lock.unsavedOidc" : "lock.unsaved", { count: unsaved })}</p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -46,7 +51,14 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
       <button ref={unlockButton} type="button" className="primary" onClick={unlock} disabled={busy}>
         {t("lock.unlockAs", { name: state.clinician.displayName })}
       </button>
-      <button type="button" className="link" onClick={() => void signOut()}>
+      <button
+        type="button"
+        className="link"
+        onClick={() => {
+          if (unsaved > 0 && !window.confirm(t("shell.signOutUnsaved", { count: unsaved }))) return;
+          void signOut();
+        }}
+      >
         {t("lock.switchUser")}
       </button>
     </AuthCard>

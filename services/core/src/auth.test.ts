@@ -1,8 +1,11 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createClient, SESSION_COOKIE } from "@glanis/api-contract";
 import { ClinicianId, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { makeOidcClient } from "./auth/oidc";
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
 import { createClinician } from "./repos/organizations";
 import { setClinicianOidcIdentity } from "./repos/sessions";
@@ -200,13 +203,23 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(revoked[0]?.revoked_at).not.toBeNull();
 
     // Idle: 10 minutes without a request ends the session; activity keeps it alive.
-    const idle = `glanis_session=${setCookie(await devLogin("clin-brandt"), "glanis_session")?.value}`;
+    const idleLogin = await devLogin("clin-brandt");
+    const idleId = ((await idleLogin.json()) as { sessionId: string }).sessionId;
+    const idle = `glanis_session=${setCookie(idleLogin, "glanis_session")?.value}`;
     t.clock.advance(9 * 60_000);
     expect((await call(t, "/v1/auth/session", { cookie: idle })).status).toBe(200);
     t.clock.advance(9 * 60_000);
     expect((await call(t, "/v1/auth/session", { cookie: idle })).status).toBe(200);
     t.clock.advance(10 * 60_000 + 1);
     expect((await call(t, "/v1/auth/session", { cookie: idle })).status).toBe(401);
+    // A logout after the idle timeout still marks the session revoked, so nothing can revive it.
+    expect((await call(t, "/v1/auth/logout", { method: "POST", cookie: idle })).status).toBe(204);
+    const idleRow = await tableRows(
+      t,
+      "org-northside",
+      `SELECT revoked_at FROM clinician_sessions WHERE id = '${idleId}'`,
+    );
+    expect(idleRow[0]?.revoked_at).not.toBeNull();
 
     // Absolute: an active session still ends 12 hours after sign-in.
     const busy = `glanis_session=${setCookie(await devLogin("clin-brandt"), "glanis_session")?.value}`;
@@ -219,6 +232,24 @@ describe("clinician BFF sessions (development sign-in)", () => {
     }
     expect(elapsedMinutes).toBeGreaterThanOrEqual(12 * 60);
     expect(elapsedMinutes).toBeLessThanOrEqual(12 * 60 + 9);
+  });
+
+  it("records activity often enough to keep a session open under a short idle timeout", async () => {
+    const short = await startTestNode(undefined, { app: { webOrigins: [WEB], session: { idleMs: 90_000 } } });
+    try {
+      const login = await call(short, "/v1/auth/dev-login", {
+        method: "POST",
+        body: JSON.stringify({ clinicianId: "clin-okafor" }),
+      });
+      const cookie = `glanis_session=${setCookie(login, "glanis_session")?.value}`;
+      // A request every 50 s, under the 90 s idle timeout (and the usual 60 s write throttle).
+      for (let i = 0; i < 4; i++) {
+        short.clock.advance(50_000);
+        expect((await call(short, "/v1/auth/session", { cookie })).status).toBe(200);
+      }
+    } finally {
+      await short.close();
+    }
   });
 
   it("binds requests and logout to the session the page holds (x-glanis-session)", async () => {
@@ -519,5 +550,43 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
     expect((await call(t, "/v1/auth/session", { cookie: old, origin: null })).status).toBe(401);
     const current = await call(t, "/v1/auth/session", { cookie: `${SESSION_COOKIE}=${fresh?.value}`, origin: null });
     expect(current.status).toBe(200);
+  });
+});
+
+describe("OIDC provider requests", () => {
+  it("refuses to follow a redirect from the provider", async () => {
+    // The discovery document is only reachable through a redirect.
+    const server = createServer((req, res) => {
+      if (req.url === "/.well-known/openid-configuration") {
+        res.writeHead(302, { location: "/moved" }).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          issuer,
+          authorization_endpoint: `${issuer}/authorize`,
+          token_endpoint: `${issuer}/token`,
+          jwks_uri: `${issuer}/jwks`,
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const client = makeOidcClient({
+        issuer,
+        clientId: "glanis-web",
+        clientSecret: "secret",
+        redirectUri: `${WEB}/v1/auth/oidc/callback`,
+        allowInsecureHttp: true,
+      });
+      const result = await Effect.runPromise(
+        Effect.result(client.authorizationUrl({ state: "s", nonce: "n", codeVerifier: "v".repeat(43) })),
+      );
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") expect(result.failure).toMatchObject({ reason: "discovery" });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
