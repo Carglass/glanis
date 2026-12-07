@@ -150,6 +150,14 @@ export interface SetupRecoveryOptions {
   readonly discardEnvelope?: () => Promise<void>;
 }
 
+export interface CommitRecoveryOptions
+  extends Pick<SetupRecoveryOptions, "stageEnvelope" | "commitEnvelope" | "discardEnvelope"> {
+  /** True once the session locked: the commit stops before writing the vault or promoting the envelope. */
+  readonly isCancelled?: () => boolean;
+  /** Hands the decrypted previous recovery secret to the session lock, which wipes it immediately. */
+  readonly registerSecret?: (buf: Uint8Array) => () => void;
+}
+
 export interface PreparedRecovery {
   /** Shown once to the patient as 13 groups of 4 base32 chars; never stored by the app. */
   readonly recoveryCode: string;
@@ -207,14 +215,25 @@ export async function prepareRecoveryCode(
 export async function commitPreparedRecovery(
   vault: KeyVaultShape,
   prepared: PreparedRecovery,
-  options: Pick<SetupRecoveryOptions, "stageEnvelope" | "commitEnvelope" | "discardEnvelope"> = {},
+  options: CommitRecoveryOptions = {},
 ): Promise<SetupRecoveryResult> {
+  const assertLive = () => {
+    if (options.isCancelled?.()) {
+      throw new BackupError({ reason: "locked", message: "The wallet locked before recovery setup was confirmed" });
+    }
+  };
   return withVaultRecoveryLock(vault, async () => {
     let previous: RecoveryMaterial | null = null;
+    let unregisterPrevious: (() => void) | undefined;
     let vaultCommitted = false;
     try {
       previous = await run(vault.recovery);
+      if (previous) unregisterPrevious = options.registerSecret?.(previous.psk);
+      assertLive();
       if (options.stageEnvelope) await options.stageEnvelope(prepared.envelope);
+      // Checked synchronously right before the vault seals the PSK: a lock wipes the prepared PSK and
+      // the vault together, so nothing zeroed can be sealed into the recovery record.
+      assertLive();
       await run(vault.setRecovery(prepared.material));
       vaultCommitted = true;
       if (options.commitEnvelope) {
@@ -244,6 +263,7 @@ export async function commitPreparedRecovery(
       throw e;
     } finally {
       prepared.wipe();
+      unregisterPrevious?.();
       previous?.psk.fill(0);
     }
   });
@@ -330,8 +350,8 @@ function sanitizeConnectionForBackup(conn: Connection): Connection {
 }
 
 function sanitizeMetaForBackup(meta: WalletMeta): WalletMeta {
-  // Transient in-flight re-link proofs belong only to this device session, never to backups.
-  const { pendingRelinks: _p, ...rest } = meta;
+  // In-flight re-link proofs and this vault's activation record belong to this device, never to backups.
+  const { pendingRelinks: _p, activatedRelinks: _a, ...rest } = meta;
   return rest;
 }
 

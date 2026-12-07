@@ -1153,6 +1153,62 @@ describe("re-link adoption guards (ADR-0010 §4)", () => {
     await w.sync();
     await w.close();
   });
+  it("adopts a newer re-link whose pending key an older delayed activation retired", async () => {
+    const { wallet, b } = await sharedPatient();
+    const backend = await cloneIntoBackend(wallet);
+    const held: { reached: Promise<void>; release: () => void }[] = [];
+    const nextHold = () => {
+      let release!: () => void;
+      let reached!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const reachedP = new Promise<void>((r) => {
+        reached = r;
+      });
+      held.push({ reached: reachedP, release });
+      return { gate, reached };
+    };
+    const holdingFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (req.method === "POST" && new URL(req.url).pathname.endsWith("/relinks")) {
+        const { gate, reached } = nextHold();
+        const res = await t.fetch(input, init);
+        reached();
+        await gate;
+        return res;
+      }
+      return t.fetch(input, init);
+    };
+    const w = await PatientWallet.open(backend, {
+      crypto: t.node.crypto,
+      now: () => t.clock.now(),
+      fetch: holdingFetch,
+    });
+    // Core commits generation 2 (K2) and then generation 3 (K3) while both responses wait.
+    const heldAt = (i: number) =>
+      new Promise<void>((r) => {
+        const poll = () => (held[i] ? void held[i].reached.then(r) : void setTimeout(poll, 5));
+        poll();
+      });
+    const gen2 = w.relink(t.url, await relinkCode(b.subject));
+    await heldAt(0);
+    const gen3 = w.relink(t.url, await relinkCode(b.subject));
+    await heldAt(1);
+    // Generation 2 lands first: activating K2 retires the still-pending K3.
+    held[0]?.release();
+    expect((await gen2).linkGeneration).toBe(2);
+    // Generation 3 is newer, so it is still adopted.
+    held[1]?.release();
+    const adopted = await gen3;
+    expect(adopted.linkGeneration).toBe(3);
+    expect(conn(w, "org-northside").keyId).toBe(adopted.keyId);
+    const active = (await Effect.runPromise(backend.vault.keys)).filter(
+      (k) => k.organizationId === northsideId && k.status === "active",
+    );
+    expect(active.map((k) => k.keyId)).toEqual([adopted.keyId]);
+    await w.close();
+  });
 });
 
 describe("remote kill (ADR-0010 §4)", () => {

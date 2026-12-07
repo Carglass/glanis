@@ -837,14 +837,19 @@ async function openSessionWithDmk(
               let stagedEnvelopeBytes: Uint8Array | null = null;
               let touchedNextEnv = false;
               await commitPreparedRecovery(vault, prepared, {
+                isCancelled: () => locked,
+                registerSecret,
                 stageEnvelope: async (envelope) => {
                   stagedEnvelopeBytes = envelope;
                   await tmpEnv.write(envelope);
                 },
                 commitEnvelope: async () => {
                   if (!stagedEnvelopeBytes) throw new Error("Envelope was not staged");
+                  if (locked) throw new Error("The wallet locked before recovery setup was confirmed");
                   touchedNextEnv = true;
                   await moveChecked(tmpEnv, nextEnv, stagedEnvelopeBytes);
+                  // The integrity tag needs the live DMK: a lock during the move wiped it.
+                  if (locked) throw new Error("The wallet locked before recovery setup was confirmed");
                   await writeEnvelopeMac(
                     genDir,
                     nextSeq,
@@ -868,7 +873,9 @@ async function openSessionWithDmk(
               if (hadPrevious) {
                 await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
               }
-              // Only after vault + new envelope are durable, prune older envelope files.
+              // Only after vault + new envelope are durable (and the session is still unlocked, so the
+              // replacement tag was computed with the live DMK), prune older envelope files.
+              if (locked) return;
               for (const old of existingEnvelopes) {
                 deleteEnvelopeAndMac(genDir, old.seq);
               }

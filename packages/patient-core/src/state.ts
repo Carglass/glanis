@@ -131,6 +131,13 @@ export interface WalletMeta {
   restoredAt: string | null;
   /** Transient in-flight re-link proofs keyed by `(nodeUrl, codeHash)` (cleared on adoption/expiry; never backed up). */
   pendingRelinks?: PendingRelinkRecord[];
+  /**
+   * Per organization, the newest re-link generation whose key this device activated in its vault,
+   * recorded durably BEFORE activation. A delayed response for an older generation is rejected even
+   * if that newer adoption's commit failed; a newer response whose pending key an older activation
+   * retired is still adopted.
+   */
+  activatedRelinks?: Record<string, { readonly linkGeneration: number; readonly keyId: string }>;
 }
 
 /** The wallet's read model, loaded from the `WalletRepo` at unlock and written back incrementally. */

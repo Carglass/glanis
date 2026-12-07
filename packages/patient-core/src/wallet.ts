@@ -723,14 +723,21 @@ export class PatientWallet {
           ) {
             throw new Error(`A newer re-link already replaced this one at ${org.name}`);
           }
-          // The vault remembers activations across reopen even when an adoption commit failed: a
-          // fresh key that is no longer pending or active was retired by a newer activation.
+          // The newest activation is recorded durably before each `vault.activate`, so it survives a
+          // failed adoption commit and a reopen. Reject only responses superseded by a NEWER activation:
+          // an older activation retiring this pending key does not make this transfer stale.
+          const newestActivated = this.state.meta.activatedRelinks?.[org.id];
+          if (
+            newestActivated &&
+            (newestActivated.linkGeneration > res.linkGeneration ||
+              (newestActivated.linkGeneration === res.linkGeneration && newestActivated.keyId !== freshKeyId))
+          ) {
+            throw new Error(`A newer re-link already replaced this one at ${org.name}`);
+          }
           const freshVaultKey = (await run(vault.keys)).find(
             (k) => k.organizationId === org.id && k.keyId === freshKeyId,
           );
-          if (!freshVaultKey || freshVaultKey.status === "retired") {
-            throw new Error(`A newer re-link already replaced this one at ${org.name}`);
-          }
+          if (!freshVaultKey) throw new Error(`The key for this re-link at ${org.name} is missing`);
           // Already durably adopted (e.g. a duplicate response for the same rotation): never reapply
           // this response's older consent snapshot over state recorded since.
           if (
@@ -743,6 +750,13 @@ export class PatientWallet {
             await this.flush();
             return current;
           }
+          this.state.meta.activatedRelinks = {
+            ...this.state.meta.activatedRelinks,
+            [org.id]: { linkGeneration: res.linkGeneration, keyId: freshKeyId },
+          };
+          this.touch("meta", "wallet");
+          // Durable before activation; if this commit fails, the vault is left untouched.
+          await this.flush();
           await run(vault.activate(org.id, freshKeyId));
           activated = true;
 
