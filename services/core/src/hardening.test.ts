@@ -6,6 +6,7 @@ import {
   type AuditEvent,
   auditEventPreimage,
   bytesEqual,
+  ClinicianId,
   Crypto,
   type CryptoShape,
   canonicalBytes,
@@ -33,6 +34,7 @@ import { listAttachments, listReceived } from "./repos/received";
 import { orgRead, orgTransaction, setOrgContext } from "./services/context";
 import { ingestDelivery } from "./services/delivery";
 import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "./services/org-keys";
+import { authenticateSession, createSession, DEFAULT_SESSION_POLICY } from "./services/sessions";
 import {
   createRoleSchema,
   ensureTestRoles,
@@ -834,6 +836,21 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         params: { versionId: version.header.body.versionId as VersionId },
       });
       expect(opened.version.content.title).toBe("Penicillin");
+      // A web session, written and resolved under the app role (its lookup runs as glanis_lookup).
+      const session = await node.runEffect(
+        createSession(
+          {
+            id: ClinicianId.make("clin-okafor"),
+            organizationId: OrganizationId.make("org-harbor"),
+            displayName: "Dr. Amara Okafor",
+            role: "physician",
+          },
+          "dev",
+          DEFAULT_SESSION_POLICY,
+        ),
+      );
+      const resolved = await node.runEffect(authenticateSession(session.token, DEFAULT_SESSION_POLICY));
+      expect(resolved.principal.organizationId).toBe("org-harbor");
 
       const query = <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) => node.runEffect(effect);
       const asRole = <A>(url: string, effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
@@ -890,6 +907,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         "received_versions",
         "disclosures",
         "received_attachments",
+        "clinician_sessions",
       ];
       for (const table of tenantTables) {
         const count = (url?: string) => {

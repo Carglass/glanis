@@ -1,0 +1,159 @@
+import type { Unauthorized } from "@glanis/api-contract";
+import { Crypto, newId } from "@glanis/domain";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { unauthorized } from "../errors";
+import { listOrganizations } from "../repos/organizations";
+import {
+  type ClinicianAccount,
+  deleteEndedSessions,
+  deleteExpiredLoginStates,
+  insertSession,
+  revokeSession,
+  type SessionMethod,
+  type SessionRow,
+  sessionByTokenHash,
+  touchSession,
+} from "../repos/sessions";
+import { hashSecret, randomToken } from "../tokens";
+import { type ClinicianPrincipal, nowMillis, setOrgContext } from "./context";
+
+/** Session lifetimes (ADR-0008 §5). The web app's idle lock is shorter than the idle timeout. */
+export interface SessionPolicy {
+  /** Absolute lifetime of a session. */
+  readonly ttlMs: number;
+  /** A session with no request for this long has ended. */
+  readonly idleMs: number;
+}
+
+export const DEFAULT_SESSION_POLICY: SessionPolicy = { ttlMs: 12 * 60 * 60 * 1000, idleMs: 30 * 60 * 1000 };
+
+/** Activity is recorded at most this often, so a busy session is not a write per request. */
+const TOUCH_INTERVAL_MS = 60 * 1000;
+
+/** The cookie session behind the current request, if the clinician signed in with one. */
+export interface SessionInfo {
+  readonly sessionId: string;
+  readonly method: SessionMethod;
+  readonly expiresAt: string;
+  readonly idleTimeoutSeconds: number;
+}
+
+export const CurrentClinicianSession = Context.Reference<SessionInfo | undefined>("glanis/CurrentClinicianSession", {
+  defaultValue: () => undefined,
+});
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Runs `effect` in a short write transaction under the organization's RLS context. */
+const inOrg = <A, E, R>(organizationId: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql.withTransaction(Effect.flatMap(setOrgContext(organizationId), () => effect)),
+  );
+
+/**
+ * Opens a session for a clinician and returns its token, which only ever travels in the
+ * `HttpOnly` cookie. The database keeps its SHA-384 hash (ADR-0009 §1).
+ */
+export const createSession = (
+  account: ClinicianAccount,
+  method: SessionMethod,
+  policy: SessionPolicy,
+): Effect.Effect<{ readonly token: string; readonly info: SessionInfo }, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const token = randomToken(crypto);
+    const now = yield* nowMillis;
+    const id = newId();
+    const expiresAt = iso(now + policy.ttlMs);
+    yield* inOrg(
+      account.organizationId,
+      insertSession({
+        id,
+        tokenHash: hashSecret(crypto, token),
+        organizationId: account.organizationId,
+        clinicianId: account.id,
+        method,
+        createdAt: iso(now),
+        expiresAt,
+      }),
+    );
+    return {
+      token,
+      info: { sessionId: id, method, expiresAt, idleTimeoutSeconds: Math.round(policy.idleMs / 1000) },
+    };
+  });
+
+const liveSession = (
+  token: string,
+  policy: SessionPolicy,
+): Effect.Effect<{ row: SessionRow; now: number } | undefined, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.gen(function* () {
+    if (!token) return undefined;
+    const crypto = yield* Crypto;
+    const now = yield* nowMillis;
+    const row = yield* sessionByTokenHash(hashSecret(crypto, token), iso(now));
+    if (!row) return undefined;
+    if (Date.parse(row.lastSeenAt) + policy.idleMs <= now) return undefined;
+    return { row, now };
+  });
+
+/** Resolves a session cookie to its clinician and records the activity. */
+export const authenticateSession = (
+  token: string,
+  policy: SessionPolicy,
+): Effect.Effect<
+  { readonly principal: ClinicianPrincipal; readonly info: SessionInfo },
+  Unauthorized | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  Effect.gen(function* () {
+    const live = yield* liveSession(token, policy);
+    if (!live) return yield* unauthorized("Session expired or signed out");
+    const { row, now } = live;
+    if (Date.parse(row.lastSeenAt) + TOUCH_INTERVAL_MS <= now) {
+      yield* inOrg(row.organizationId, touchSession(row.sessionId, iso(now)));
+    }
+    return {
+      principal: {
+        kind: "clinician",
+        clinicianId: row.clinicianId,
+        organizationId: row.organizationId,
+        displayName: row.displayName,
+        role: row.role,
+      },
+      info: {
+        sessionId: row.sessionId,
+        method: row.method,
+        expiresAt: row.expiresAt,
+        idleTimeoutSeconds: Math.round(policy.idleMs / 1000),
+      },
+    };
+  });
+
+/** Revokes the session a cookie names, if it is still live. Unknown tokens are ignored. */
+export const revokeSessionToken = (
+  token: string,
+  policy: SessionPolicy,
+): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.gen(function* () {
+    const live = yield* liveSession(token, policy);
+    if (!live) return false;
+    yield* inOrg(live.row.organizationId, revokeSession(live.row.sessionId, iso(live.now)));
+    return true;
+  });
+
+/**
+ * Deletes OIDC login states that expired unused, and sessions that ended more than a day ago, one
+ * organization at a time under its RLS context (ADR-0008 §8).
+ */
+export const sweepAuthState: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
+  const now = yield* nowMillis;
+  yield* deleteExpiredLoginStates(iso(now));
+  const before = iso(now - 24 * 60 * 60 * 1000);
+  for (const org of (yield* listOrganizations).filter((o) => o.hosted)) {
+    yield* inOrg(org.id, deleteEndedSessions(org.id, before));
+  }
+});

@@ -12,12 +12,14 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { OidcOptions } from "./auth/oidc";
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
 import { type KekSource, OrgSignerSealedFileLive } from "./crypto/org-signer-sealed-file";
 import { driverOf, isPostgresUrl } from "./db/database";
-import { createAppRoutes } from "./http/app";
+import { type AppOptions, createAppRoutes } from "./http/app";
 import { makeCoreLayer } from "./node";
 import { sweepExpiredGrants } from "./services/consent";
+import { sweepAuthState } from "./services/sessions";
 
 const port = Number(process.env.PORT ?? 4000);
 // Development mode (seeded tokens, token listing, open CORS, embedded database, dev keyfile) is strictly opt-in.
@@ -127,6 +129,80 @@ function buildServerLayer() {
   return { scheme: "https", layer: NodeHttpServer.layer(() => createHttpsServer(tlsOptions), { port }) };
 }
 
+const list = (value: string | undefined) =>
+  (value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/** OpenID Connect sign-in for the clinician web app (ADR-0008 §5), configured all-or-nothing. */
+function buildOidcOptions(): OidcOptions | undefined {
+  const issuer = process.env.GLANIS_OIDC_ISSUER;
+  const clientId = process.env.GLANIS_OIDC_CLIENT_ID;
+  const secretFile = process.env.GLANIS_OIDC_CLIENT_SECRET_FILE;
+  const clientSecret = secretFile ? readFileSync(secretFile, "utf8").trim() : process.env.GLANIS_OIDC_CLIENT_SECRET;
+  const redirectUri = process.env.GLANIS_OIDC_REDIRECT_URI;
+  const configured = [issuer, clientId, clientSecret, redirectUri];
+  if (configured.every((v) => !v)) return undefined;
+  if (!issuer || !clientId || !clientSecret || !redirectUri) {
+    console.error(
+      "OIDC sign-in needs GLANIS_OIDC_ISSUER, GLANIS_OIDC_CLIENT_ID, GLANIS_OIDC_CLIENT_SECRET (or _FILE) and GLANIS_OIDC_REDIRECT_URI",
+    );
+    process.exit(1);
+  }
+  if (!dev && !redirectUri.startsWith("https://")) {
+    console.error("GLANIS_OIDC_REDIRECT_URI must be an https:// URL");
+    process.exit(1);
+  }
+  return {
+    issuer,
+    clientId,
+    clientSecret,
+    redirectUri,
+    ...(process.env.GLANIS_OIDC_POST_LOGIN_URL ? { postLoginRedirect: process.env.GLANIS_OIDC_POST_LOGIN_URL } : {}),
+    ...(process.env.GLANIS_OIDC_SCOPES ? { scopes: process.env.GLANIS_OIDC_SCOPES } : {}),
+    // Plain-HTTP providers only for a local development IdP.
+    allowInsecureHttp: dev,
+  };
+}
+
+const server = buildServerLayer();
+
+const minutes = (name: string) => {
+  const value = process.env[name];
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    console.error(`${name} must be a positive number of minutes`);
+    process.exit(1);
+  }
+  return n * 60 * 1000;
+};
+
+const webOrigins = list(process.env.GLANIS_WEB_ORIGINS);
+const oidc = buildOidcOptions();
+// A production node trusts only configured origins for cookie sessions (no same-host fallback).
+if (!dev && oidc && webOrigins.length === 0) {
+  console.error("Set GLANIS_WEB_ORIGINS to the clinician web app's origin(s) (e.g. https://clinic.example)");
+  process.exit(1);
+}
+if (webOrigins.some((o) => o === "*" || !/^https?:\/\/[^/]+$/.test(o))) {
+  console.error("GLANIS_WEB_ORIGINS lists exact origins (scheme://host[:port]), never *");
+  process.exit(1);
+}
+const ttlMs = minutes("GLANIS_SESSION_TTL_MINUTES");
+const idleMs = minutes("GLANIS_SESSION_IDLE_MINUTES");
+
+const appOptions: AppOptions = {
+  dev,
+  corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []),
+  webOrigins,
+  // Cookies are Secure everywhere except a development node on plain HTTP.
+  secureCookies: !(dev && server.scheme === "http"),
+  session: { ...(ttlMs ? { ttlMs } : {}), ...(idleMs ? { idleMs } : {}) },
+  ...(oidc ? { oidc } : {}),
+};
+
 const coreLayer = makeCoreLayer({
   nodeId: NodeId.make(nodeId),
   databaseUrl,
@@ -135,15 +211,10 @@ const coreLayer = makeCoreLayer({
   requireIsolatedRuntimeRole: !dev,
   orgSignerLayer: buildOrgSignerLayer(),
   seed: dev,
-  app: { dev, corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []) },
+  app: appOptions,
 });
 
-const routesLayer = createAppRoutes({
-  dev,
-  corsOrigin: process.env.GLANIS_CORS_ORIGIN?.split(",") ?? (dev ? "*" : []),
-});
-
-const server = buildServerLayer();
+const routesLayer = createAppRoutes(appOptions);
 
 const SweeperLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -151,6 +222,7 @@ const SweeperLive = Layer.effectDiscard(
     yield* Effect.forkScoped(
       sweepExpiredGrants.pipe(
         Effect.tap((expired) => (expired.length ? Effect.log(`expired grants: ${expired.join(", ")}`) : Effect.void)),
+        Effect.andThen(sweepAuthState),
         Effect.catchCause((cause) => Effect.logError("expiry sweep failed", cause)),
         Effect.repeat(Schedule.spaced(Duration.millis(sweepMs))),
       ),

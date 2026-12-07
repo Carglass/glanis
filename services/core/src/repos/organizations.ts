@@ -417,13 +417,18 @@ export const careTeam = (organizationId: string): Effect.Effect<ClinicianId[], S
   });
 
 export const devClinicians: Effect.Effect<
-  { token: string; displayName: string; organizationName: string }[],
+  { id: ClinicianId; displayName: string; role: string; organizationName: string }[],
   SqlError,
   SqlClient.SqlClient
 > = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ token: string; display_name: string; organization_name: string }>`
-    SELECT token, display_name, organization_name FROM glanis_list_dev_clinicians()
+  const rows = yield* sql<{ id: ClinicianId; display_name: string; role: string; organization_name: string }>`
+    SELECT id, display_name, role, organization_name FROM glanis_list_dev_clinician_accounts()
   `;
-  return rows.map((r) => ({ token: r.token, displayName: r.display_name, organizationName: r.organization_name }));
+  return rows.map((r) => ({
+    id: r.id,
+    displayName: r.display_name,
+    role: r.role,
+    organizationName: r.organization_name,
+  }));
 });

@@ -18,6 +18,11 @@ export interface ClientOptions {
   /** A clinician or device bearer token. */
   token?: string;
   fetch?: typeof fetch;
+  /**
+   * The fetch `credentials` mode. The clinician web app uses `"include"`, so the browser sends its
+   * `HttpOnly` session cookie and the app never holds a token (ADR-0008 §5).
+   */
+  credentials?: "include" | "same-origin" | "omit";
 }
 
 /** The generated client: one Effect-returning method per endpoint, grouped as in the API. */
@@ -56,10 +61,15 @@ const strictJson = (response: HttpClientResponse.HttpClientResponse) =>
     }
   });
 
-const httpLayer = (options: ClientOptions) =>
-  options.fetch === undefined
-    ? FetchHttpClient.layer
-    : FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
+const httpLayer = (options: ClientOptions) => {
+  let layer = FetchHttpClient.layer;
+  if (options.fetch !== undefined)
+    layer = layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
+  if (options.credentials !== undefined) {
+    layer = layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { credentials: options.credentials })));
+  }
+  return layer;
+};
 
 /** Builds the generated client for one node and credential. */
 export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> =>

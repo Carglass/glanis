@@ -65,6 +65,42 @@ export const Clinician = Schema.Struct({
 });
 export type Clinician = typeof Clinician.Type;
 
+/** How a clinician session was established: a browser session cookie (OIDC or development) or a bearer token. */
+export const SessionMethod = Schema.Literals(["oidc", "dev", "bearer"]);
+export type SessionMethod = typeof SessionMethod.Type;
+
+/** The caller's identity and, for a cookie session, when it ends (ADR-0008 §5). */
+export const ClinicianSession = Schema.Struct({
+  clinician: Clinician,
+  method: SessionMethod,
+  /** Absolute end of a cookie session; `null` for a bearer token. */
+  expiresAt: Schema.NullOr(IsoDateTime),
+  /** A cookie session ends after this many seconds without a request; `null` for a bearer token. */
+  idleTimeoutSeconds: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
+});
+export type ClinicianSession = typeof ClinicianSession.Type;
+
+/** The sign-in methods a node offers its web app. */
+export const AuthProviders = Schema.Struct({
+  /** Development sign-in by seeded account (`GLANIS_DEV=1` only). */
+  devLogin: Schema.Boolean,
+  /** OpenID Connect sign-in through the node (authorization code with PKCE). */
+  oidc: Schema.Boolean,
+});
+export type AuthProviders = typeof AuthProviders.Type;
+
+/** A seeded development account. No credential: the web app signs in by account id. */
+export const DevClinicianAccount = Schema.Struct({
+  id: ClinicianId,
+  displayName: Schema.String,
+  role: Schema.String,
+  organizationName: Schema.String,
+});
+export type DevClinicianAccount = typeof DevClinicianAccount.Type;
+
+export const DevLoginInput = Schema.Struct({ clinicianId: ClinicianId });
+export type DevLoginInput = typeof DevLoginInput.Type;
+
 const LinkGeneration = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 export const Patient = Schema.Struct({
