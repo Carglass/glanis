@@ -1,4 +1,4 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { I18nProvider, useI18n } from "./i18n/context";
@@ -35,9 +35,21 @@ function Root() {
     case "locked":
       return <LockScreen state={state} />;
     case "signed-in":
-      return <SignedIn />;
+      // A new query client remounts every view: an observer never outlives the cache it reads.
+      return <SignedIn key={mountKey(state.queries)} />;
   }
 }
+
+const mountKeys = new WeakMap<QueryClient, number>();
+let nextMountKey = 0;
+const mountKey = (client: QueryClient): number => {
+  let key = mountKeys.get(client);
+  if (key === undefined) {
+    key = nextMountKey++;
+    mountKeys.set(client, key);
+  }
+  return key;
+};
 
 /** Mounted only while signed in: locking or signing out unmounts every view, router included. */
 function SignedIn() {

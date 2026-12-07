@@ -127,7 +127,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pendingLogout.clear();
       channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       workspace.bind(session.clinician.id);
-      setState({ status: "signed-in", session, queries: newQueryClient() });
+      // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
+      const queries =
+        previous.status === "signed-in" && previous.session.clinician.id === session.clinician.id
+          ? previous.queries
+          : newQueryClient();
+      setState({ status: "signed-in", session, queries });
       // Unlocked by the same clinician: drafts kept through the lock are saved now.
       if (previous.status === "locked") workspace.retryAll();
     },
