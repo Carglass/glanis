@@ -40,12 +40,15 @@ CREATE POLICY clinician_sessions_lookup ON clinician_sessions FOR SELECT TO glan
 -- 3. OIDC authorization requests in flight. They precede authentication, so they belong to no
 --    organization. The browser's login-state cookie carries only a random reference whose hash keys
 --    the row; the callback consumes the row once (DELETE ... RETURNING), so a replayed callback fails.
+--    previous_session_hash is the token hash of the session the browser held when the sign-in began:
+--    the provider's cross-site redirect back carries no SameSite=Strict cookie, so the callback
+--    revokes that session from here.
 CREATE TABLE oidc_login_states (
   ref_hash      text PRIMARY KEY,
   state         text NOT NULL,
   nonce         text NOT NULL,
   code_verifier text NOT NULL,
-  reauth        boolean NOT NULL,
+  previous_session_hash text,
   created_at    timestamptz NOT NULL,
   expires_at    timestamptz NOT NULL
 );

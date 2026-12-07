@@ -199,9 +199,9 @@ export class AuthApi extends HttpApiGroup.make("auth")
   )
   .add(
     // Redirects the browser to the identity provider (authorization code with PKCE) and sets the
-    // login-state cookie. `reauth=1` asks the provider to authenticate again (unlocking a locked workspace).
+    // login-state cookie. The provider must authenticate the user afresh: an existing provider
+    // session never signs anyone in (or unlocks a locked workspace) on its own.
     HttpApiEndpoint.get("oidcStart", "/auth/oidc/start", {
-      query: { reauth: Schema.optionalKey(Schema.Literal("1")) },
       success: HttpApiSchema.Empty(302),
       error: DomainErrors,
     }),

@@ -137,4 +137,21 @@ describe("DraftAutosaver", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(calls).toHaveLength(1);
   });
+
+  it("sends nothing while paused (locked), and saves the kept edit on resume", async () => {
+    const { autosaver, calls, settle } = setup();
+    autosaver.update({ title: "Note" });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle(new Offline("node unreachable"));
+    autosaver.pause();
+    // Neither the backoff timer, the online event's retry nor a new debounce sends anything.
+    await vi.advanceTimersByTimeAsync(60_000);
+    autosaver.retryNow();
+    expect(calls).toHaveLength(1);
+    expect(autosaver.hasUnsavedChanges).toBe(true);
+    autosaver.resume();
+    expect(calls).toHaveLength(2);
+    await settle({ id: "d1" });
+    expect(autosaver.isClean).toBe(true);
+  });
 });

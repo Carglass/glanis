@@ -2563,19 +2563,7 @@
           "auth"
         ],
         "operationId": "auth.oidcStart",
-        "parameters": [
-          {
-            "name": "reauth",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "1"
-              ]
-            },
-            "required": false
-          }
-        ],
+        "parameters": [],
         "security": [],
         "responses": {
           "302": {

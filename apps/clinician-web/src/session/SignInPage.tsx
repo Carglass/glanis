@@ -72,7 +72,7 @@ export function SignInPage({ error }: { error: SignInError | null }) {
           className="primary"
           onClick={() => {
             setDevError(null);
-            oidcSignIn(false).catch((e: unknown) => setDevError(classify(e).message));
+            oidcSignIn().catch((e: unknown) => setDevError(classify(e).message));
           }}
         >
           {t("signin.oidc")}

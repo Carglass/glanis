@@ -71,6 +71,8 @@ export class DraftAutosaver {
   /** Bumped by `load` and `reset`: a save that started for another draft must not touch this one. */
   private generation = 0;
   private disposed = false;
+  /** While locked: nothing is sent, since the browser's cookie may by then belong to someone else. */
+  private paused = false;
   private readonly listeners = new Set<() => void>();
   private readonly debounceMs: number;
   private readonly now: () => number;
@@ -144,6 +146,22 @@ export class DraftAutosaver {
     void this.saveRound();
   }
 
+  /** Stops saving (the workspace locked). Edits stay in memory; `resume` saves them. */
+  pause(): void {
+    this.paused = true;
+    this.cancelTimers();
+  }
+
+  /** Saves again (the same clinician unlocked): at once if anything is waiting. */
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.hasUnsavedChanges) {
+      this.clearRetry();
+      void this.saveRound();
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
     this.cancelTimers();
@@ -160,7 +178,7 @@ export class DraftAutosaver {
 
   private saveRound(): Promise<void> {
     if (this.inFlight) return this.inFlight;
-    if (this.disposed || (this.revision === this.savedRevision && this.state.status === "saved"))
+    if (this.disposed || this.paused || (this.revision === this.savedRevision && this.state.status === "saved"))
       return Promise.resolve();
     if (!this.state.fields.title.trim()) {
       // The server requires a title; keep the edit in memory until there is one.

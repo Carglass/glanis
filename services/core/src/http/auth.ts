@@ -66,6 +66,16 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 export const isStateChanging = (method: string) => !SAFE_METHODS.has(method.toUpperCase());
 
 /**
+ * Whether the browser says the request comes from another origin (`Sec-Fetch-Site: same-site` or
+ * `cross-site`). Same-origin requests, user navigations (`none`) and non-browser callers (no header)
+ * are not.
+ */
+export const isFromAnotherOrigin = (request: HttpServerRequest.HttpServerRequest): boolean => {
+  const site = request.headers["sec-fetch-site"];
+  return site === "same-site" || site === "cross-site";
+};
+
+/**
  * Whether the request's `Origin` is one the node trusts: an exact match with a configured web
  * origin, or, on a development node only, the request's own `Host` (the web app's dev server
  * proxying `/v1` to the node keeps the browser's `Host`). A missing `Origin` is never trusted.

@@ -86,15 +86,25 @@ export const createSession = (
     };
   });
 
+/** The SHA-384 hash a session token is stored and looked up by. */
+export const sessionTokenHash = (token: string): Effect.Effect<string, never, Crypto> =>
+  Effect.map(Crypto, (crypto) => hashSecret(crypto, token));
+
 const liveSession = (
   token: string,
   policy: SessionPolicy,
 ): Effect.Effect<{ row: SessionRow; now: number } | undefined, SqlError, SqlClient.SqlClient | Crypto> =>
+  token
+    ? Effect.flatMap(sessionTokenHash(token), (hash) => liveSessionByHash(hash, policy))
+    : Effect.succeed(undefined);
+
+const liveSessionByHash = (
+  tokenHash: string,
+  policy: SessionPolicy,
+): Effect.Effect<{ row: SessionRow; now: number } | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
-    if (!token) return undefined;
-    const crypto = yield* Crypto;
     const now = yield* nowMillis;
-    const row = yield* sessionByTokenHash(hashSecret(crypto, token), iso(now));
+    const row = yield* sessionByTokenHash(tokenHash, iso(now));
     if (!row) return undefined;
     if (Date.parse(row.lastSeenAt) + policy.idleMs <= now) return undefined;
     return { row, now };
@@ -138,8 +148,15 @@ export const revokeSessionToken = (
   token: string,
   policy: SessionPolicy,
 ): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
+  token ? Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, policy)) : Effect.succeed(false);
+
+/** Revokes the session with this token hash, if it is still live. */
+export const revokeSessionHash = (
+  tokenHash: string,
+  policy: SessionPolicy,
+): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
-    const live = yield* liveSession(token, policy);
+    const live = yield* liveSessionByHash(tokenHash, policy);
     if (!live) return false;
     yield* inOrg(live.row.organizationId, revokeSession(live.row.sessionId, iso(live.now)));
     return true;

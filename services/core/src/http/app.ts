@@ -59,6 +59,7 @@ import {
   CurrentClinicianSession,
   createSession,
   DEFAULT_SESSION_POLICY,
+  revokeSessionHash,
   revokeSessionToken,
   type SessionInfo,
   type SessionPolicy,
@@ -69,6 +70,7 @@ import {
   checkOrigin,
   clearSessionCookie,
   corsMiddleware,
+  isFromAnotherOrigin,
   isStateChanging,
   loginStateCookieName,
   loginStateCookieOptions,
@@ -248,7 +250,10 @@ const authLayers = (
                   : unauthorized();
               }
               // CSRF defense: a cookie is an ambient credential, so a state change needs a trusted Origin.
-              if (isStateChanging(request.method) && !(yield* checkOrigin(policy))) {
+              // So does any request the browser marks as coming from another origin: reads are audited
+              // writes too (chart views, received-record disclosures), and a sibling origin on the same
+              // site still sends a SameSite=Strict cookie.
+              if ((isStateChanging(request.method) || isFromAnotherOrigin(request)) && !(yield* checkOrigin(policy))) {
                 return yield* forbidden("Cross-origin request refused: untrusted Origin");
               }
               const { principal, info } = yield* toAuth(authenticateSession(token, lifetimes)).pipe(
@@ -360,7 +365,7 @@ const authHandlers = (options: AppOptions) => {
             yield* clearSessionCookie(policy);
           }),
         ),
-      oidcStart: ({ query }) =>
+      oidcStart: () =>
         oidc === undefined
           ? noOidc()
           : toHandler(
@@ -372,9 +377,8 @@ const authHandlers = (options: AppOptions) => {
                   yield* randomValue,
                   yield* randomValue,
                 ];
-                const reauth = query.reauth === "1";
                 const location = yield* oidc
-                  .authorizationUrl({ state, nonce, codeVerifier, reauth })
+                  .authorizationUrl({ state, nonce, codeVerifier })
                   .pipe(
                     Effect.catchTag("OidcError", (e) =>
                       Effect.as(Effect.logError("OIDC discovery failed", e), undefined),
@@ -386,12 +390,15 @@ const authHandlers = (options: AppOptions) => {
                   );
                 }
                 const now = yield* nowMillis;
+                // The start is a same-origin navigation, so it still carries the session cookie; the
+                // provider's cross-site redirect back will not.
+                const previous = yield* sessionCookie(policy);
                 yield* insertLoginState({
                   refHash: hashSecret(crypto, ref),
                   state,
                   nonce,
                   codeVerifier,
-                  reauth,
+                  previousSessionHash: previous ? hashSecret(crypto, previous) : null,
                   createdAt: new Date(now).toISOString(),
                   expiresAt: new Date(now + LOGIN_STATE_TTL_SECONDS * 1000).toISOString(),
                 });
@@ -422,12 +429,7 @@ const authHandlers = (options: AppOptions) => {
                 if (!query.state || !sameSecret(query.state, login.state)) return yield* fail("invalid_state");
                 if (query.error !== undefined || !query.code) return yield* fail("provider_error");
                 const identity = yield* oidc
-                  .signIn(
-                    query.code,
-                    login.codeVerifier,
-                    login.nonce,
-                    login.reauth ? { authenticatedSince: Date.parse(login.createdAt) } : {},
-                  )
+                  .signIn(query.code, login.codeVerifier, login.nonce, Date.parse(login.createdAt))
                   .pipe(
                     Effect.catchTag("OidcError", (e) =>
                       Effect.as(
@@ -439,6 +441,8 @@ const authHandlers = (options: AppOptions) => {
                 if (!identity) return yield* fail("invalid_token");
                 const account = yield* clinicianByOidcIdentity(identity.issuer, identity.subject);
                 if (!account) return yield* fail("unknown_account");
+                // The session the browser held when this sign-in began ends with it.
+                if (login.previousSessionHash) yield* revokeSessionHash(login.previousSessionHash, lifetimes);
                 yield* startSession(account, "oidc");
                 return noStore(HttpServerResponse.redirect(oidc.postLoginRedirect, { status: 302 }));
               }),
@@ -550,8 +554,8 @@ const NotFoundFallback = HttpRouter.middleware<{ handles: HttpServerError.HttpSe
 );
 
 /**
- * Every response may carry PHI or session state: no browser or intermediary keeps a copy
- * (`no-store`), so nothing is left in a disk cache or back/forward cache after sign-out.
+ * Every response may carry PHI or session state: no browser or intermediary HTTP cache keeps a
+ * copy (`no-store`).
  */
 const NoStore = HttpRouter.middleware(
   (httpEffect) =>

@@ -30,7 +30,7 @@ export interface LoginState {
   readonly state: string;
   readonly nonce: string;
   readonly codeVerifier: string;
-  readonly reauth: boolean;
+  readonly previousSessionHash: string | null;
   readonly createdAt: string;
   readonly expiresAt: string;
 }
@@ -156,14 +156,14 @@ export const insertLoginState = (s: {
   readonly state: string;
   readonly nonce: string;
   readonly codeVerifier: string;
-  readonly reauth: boolean;
+  readonly previousSessionHash: string | null;
   readonly createdAt: string;
   readonly expiresAt: string;
 }): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      INSERT INTO oidc_login_states (ref_hash, state, nonce, code_verifier, reauth, created_at, expires_at)
-      VALUES (${s.refHash}, ${s.state}, ${s.nonce}, ${s.codeVerifier}, ${s.reauth},
+      INSERT INTO oidc_login_states (ref_hash, state, nonce, code_verifier, previous_session_hash, created_at, expires_at)
+      VALUES (${s.refHash}, ${s.state}, ${s.nonce}, ${s.codeVerifier}, ${s.previousSessionHash},
               ${s.createdAt}::timestamptz, ${s.expiresAt}::timestamptz)
     `),
   );
@@ -178,10 +178,10 @@ export const consumeLoginState = (
         state: string;
         nonce: string;
         code_verifier: string;
-        reauth: boolean;
+        previous_session_hash: string | null;
         created_at: Date | string;
         expires_at: Date | string;
-      }>`DELETE FROM oidc_login_states WHERE ref_hash = ${refHash} RETURNING state, nonce, code_verifier, reauth, created_at, expires_at`,
+      }>`DELETE FROM oidc_login_states WHERE ref_hash = ${refHash} RETURNING state, nonce, code_verifier, previous_session_hash, created_at, expires_at`,
       (rows) => {
         const r = rows[0];
         return r
@@ -189,7 +189,7 @@ export const consumeLoginState = (
               state: r.state,
               nonce: r.nonce,
               codeVerifier: r.code_verifier,
-              reauth: r.reauth,
+              previousSessionHash: r.previous_session_hash,
               createdAt: iso(r.created_at),
               expiresAt: iso(r.expires_at),
             }

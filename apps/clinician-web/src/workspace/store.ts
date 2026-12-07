@@ -97,6 +97,11 @@ export class WorkspaceStore {
     for (const { autosaver } of this.drafts.values()) autosaver.retryNow();
   }
 
+  /** After the same clinician unlocks: drafts kept through the lock save again. */
+  resume(): void {
+    for (const { autosaver } of this.drafts.values()) autosaver.resume();
+  }
+
   /**
    * Captured before opening received content: the returned check is false once that patient's
    * opened content was forgotten, or the workspace locked or signed out, since. A response that
@@ -122,12 +127,14 @@ export class WorkspaceStore {
 
   /**
    * Locking: opened content goes, and so do saved drafts (the server has them). Tabs, and drafts
-   * the server does not hold yet, stay in memory, unrendered, for the same clinician's unlock.
+   * the server does not hold yet, stay in memory, unrendered and paused (the cookie may soon be
+   * another clinician's), for the same clinician's unlock.
    */
   lock(): void {
     this.clearOpened();
     for (const [subject, { autosaver }] of [...this.drafts]) {
-      if (!autosaver.hasUnsavedChanges) this.dropDraft(subject);
+      if (autosaver.hasUnsavedChanges) autosaver.pause();
+      else this.dropDraft(subject);
     }
     this.changed();
   }

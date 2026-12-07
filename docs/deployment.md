@@ -202,13 +202,13 @@ scripts/db/restore.sh /backups/glanis-20261207T0300.dump "postgres://postgres:<p
 
 The client tools must be at least as new as the server. When the host's `pg_dump` is older than PostgreSQL 19, set `GLANIS_PG_CLIENT_IMAGE=postgres:19` (and `CONTAINER_RUNTIME=podman` if needed) to run them from the server's image on the host network.
 
-After a restore, start the node with the **same organization keyfile** (§4): its start-up check refuses a database whose active organization keys the custody layer does not hold. Sessions, link codes and in-flight OIDC logins in the archive keep their own expiry.
+After a restore, start the node with the **same organization keyfile** (§4): its start-up check refuses a database whose active organization keys the custody layer does not hold. Link codes in the archive keep their own expiry. The archive holds no web session or in-flight OIDC login, so clinicians sign in again.
 
 CI runs `pnpm db:backup-restore-check` (the *PostgreSQL backup & restore* job). Against a PostgreSQL 19 service, it:
 
 1. provisions the roles of §3 and this section, and populates a database through a node served as `glanis_app` (patients, a linked wallet, signed records, a draft, a cross-organization grant and delivery, a web session);
 2. backs it up with `scripts/db/backup.sh` as `glanis_backup` and restores it with `scripts/db/restore.sh` into a fresh database;
-3. boots a node on the restore as the isolated application role with the same keyfile, checks that no migration is pending, that every organization table matches the source row for row, that every stored signature and audit chain verifies, that charts and a delivered record read back identically, and that a web session created before the backup does not resolve after it;
+3. boots a node on the restore as the isolated application role with the same keyfile, checks that no migration is pending, that every organization table except the left-out `clinician_sessions` matches the source row for row (and that one is empty), that every stored signature and audit chain verifies, that charts and a delivered record read back identically, and that a web session created before the backup does not resolve after it;
 4. checks row-level security (enabled and forced on every organization-keyed table; `glanis_app` reads nothing without an organization context and only its own rows with one), that the `SECURITY DEFINER` lookups belong to `glanis_lookup` with a pinned `search_path` and no `PUBLIC` execute, and that no column in the restored database can hold key material.
 
 Run it locally against a disposable cluster: `ADMIN_DATABASE_URL=postgres://postgres:glanis@localhost:55432/postgres pnpm db:backup-restore-check`.
@@ -242,7 +242,11 @@ The node is the clinician web app's OpenID Connect **confidential client** (auth
 Cookies:
 
 - **Session:** `__Host-glanis_session`, `HttpOnly; Secure; SameSite=Strict; Path=/`. The database stores only its SHA-384 hash, in `clinician_sessions` (row-level security; resolved through the `glanis_lookup_clinician_session` lookup). Logout and the web app's screen lock revoke it server-side.
-- **Login state:** `__Host-glanis_oidc_login`, `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`. It holds only a random reference; the `state`, `nonce` and PKCE verifier stay in `oidc_login_states`, which the callback consumes once and deletes, whatever the outcome.
+- **Login state:** `__Host-glanis_oidc_login`, `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`. It holds only a random reference; the `state`, `nonce` and PKCE verifier stay in `oidc_login_states`, which the callback consumes once and deletes, whatever the outcome. The row also records the session the browser held when the sign-in began, which a successful callback revokes (the provider's cross-site redirect back carries no `SameSite=Strict` cookie).
+
+Every sign-in authenticates afresh: the node sends `prompt=login` and `max_age=0`, and refuses an ID token whose `auth_time` is more than 10 seconds before the sign-in started, so an open provider session neither signs the next person in on a shared workstation nor unlocks a locked workspace. Keep the node's and the provider's clocks synchronized (NTP).
+
+Cookie-authenticated requests that change state, and any cookie-authenticated request the browser marks as coming from another origin (`Sec-Fetch-Site: same-site` or `cross-site`, e.g. a sibling subdomain, which still sends a `SameSite=Strict` cookie), need an `Origin` the node trusts. Every response is `Cache-Control: no-store`.
 
 Map each provider identity to a clinician account by setting `clinicians.oidc_issuer` and `clinicians.oidc_subject` (the ID token's `iss` and `sub`). An identity mapped to no active account is refused (`/?signin_error=unknown_account`).
 

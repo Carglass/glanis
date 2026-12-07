@@ -126,6 +126,17 @@ describe("clinician BFF sessions (development sign-in)", () => {
       body: JSON.stringify({ displayName: "Bearer Caller", birthDate: "1980-01-01" }),
     });
     expect(bearer.status).toBe(200);
+
+    // Reads are audited too: a request the browser marks as from another origin (a sibling origin on
+    // the same site still sends the Strict cookie) needs the trusted Origin as well.
+    const read = (site: string, origin: string | null) =>
+      call(t, "/v1/patients", { cookie, origin, headers: { "sec-fetch-site": site } });
+    expect((await read("same-site", null)).status).toBe(403);
+    expect((await read("same-site", "https://records.clinic.example")).status).toBe(403);
+    expect((await read("cross-site", null)).status).toBe(403);
+    expect((await read("same-site", WEB)).status).toBe(200);
+    expect((await read("same-origin", null)).status).toBe(200);
+    expect((await read("none", null)).status).toBe(200);
     // The bearer client keeps working alongside cookie sessions.
     expect((await t.clinician("dev-okafor").clinician.listPatients()).patients).toHaveLength(2);
   });
@@ -315,8 +326,11 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
   });
 
   /** `/v1/auth/oidc/start`: the provider URL and the login-state cookie. */
-  async function start(query = "") {
-    const res = await call(t, `/v1/auth/oidc/start${query}`, { origin: null });
+  async function start(sessionCookie?: string) {
+    const res = await call(t, "/v1/auth/oidc/start", {
+      origin: null,
+      ...(sessionCookie ? { cookie: `${SESSION_COOKIE}=${sessionCookie}` } : {}),
+    });
     expect(res.status).toBe(302);
     const cookie = setCookie(res, "__Host-glanis_oidc_login");
     expect(cookie).toBeDefined();
@@ -445,24 +459,36 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
     expectFailure(await callback(back, b.cookie.value), "invalid_state");
   });
 
-  it("asks the provider to authenticate again when unlocking, and checks that it did", async () => {
-    const { location, cookie } = await start("?reauth=1");
+  it("has the provider authenticate afresh on every sign-in, and checks that it did", async () => {
+    const { location, cookie } = await start();
     expect(location.searchParams.get("prompt")).toBe("login");
     expect(location.searchParams.get("max_age")).toBe("0");
     const res = await callback(await authorize(location), cookie.value);
     expect(res.headers.get("location")).toBe("/");
     expect(setCookie(res, SESSION_COOKIE)).toBeDefined();
 
-    // A provider that ignored prompt=login and reused an older session, or that says nothing of when
-    // the user authenticated, does not unlock.
-    for (const mode of [{ reuseSessionAgeSeconds: 15 * 60 }, { omitAuthTime: true }]) {
-      const again = await start("?reauth=1");
+    // A provider that ignored prompt=login and reused its session, even one only 30 seconds old, or
+    // that says nothing of when the user authenticated, signs no one in (nor unlocks a workspace).
+    for (const mode of [{ reuseSessionAgeSeconds: 30 }, { reuseSessionAgeSeconds: 15 * 60 }, { omitAuthTime: true }]) {
+      const again = await start();
       idp.authenticateNext(mode);
       expectFailure(await callback(await authorize(again.location), again.cookie.value), "invalid_token");
     }
-    // An ordinary sign-in accepts a reused provider session.
-    const plain = await start();
-    idp.authenticateNext({ reuseSessionAgeSeconds: 15 * 60 });
-    expect((await callback(await authorize(plain.location), plain.cookie.value)).headers.get("location")).toBe("/");
+  });
+
+  it("ends the browser's previous session, whose cookie the cross-site callback does not carry", async () => {
+    const first = await start();
+    const firstSession = setCookie(await callback(await authorize(first.location), first.cookie.value), SESSION_COOKIE);
+    const old = `${SESSION_COOKIE}=${firstSession?.value}`;
+    expect((await call(t, "/v1/auth/session", { cookie: old, origin: null })).status).toBe(200);
+
+    // The start (a same-origin navigation) carries the session cookie; the callback does not.
+    const second = await start(firstSession?.value);
+    const res = await callback(await authorize(second.location), second.cookie.value);
+    expect(res.headers.get("location")).toBe("/");
+    const fresh = setCookie(res, SESSION_COOKIE);
+    expect((await call(t, "/v1/auth/session", { cookie: old, origin: null })).status).toBe(401);
+    const current = await call(t, "/v1/auth/session", { cookie: `${SESSION_COOKIE}=${fresh?.value}`, origin: null });
+    expect(current.status).toBe(200);
   });
 });

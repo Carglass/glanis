@@ -1,6 +1,6 @@
 import type { Chart } from "@glanis/api-contract";
 import { CATEGORY_IDS, type CategoryId, CLINICIAN_LABELS, type ClinicianLabel, type Subject } from "@glanis/domain";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
 import type { DraftAutosaver, DraftState } from "../drafts/autosaver";
@@ -49,7 +49,9 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
     void qc.invalidateQueries({ queryKey: chartKey(subject) });
     void qc.invalidateQueries({ queryKey: patientsKey });
   };
+  const signOffKey = ["sign-off", subject];
   const signOff = useMutation({
+    mutationKey: signOffKey,
     mutationFn: async (target: { draftId: string | null; current: boolean }) => {
       let draftId = target.draftId;
       if (target.current) {
@@ -65,8 +67,11 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
     },
     onSettled: refresh,
   });
-  /** While the note on screen is being signed off, it cannot change or be swapped for another. */
-  const signingCurrent = signOff.isPending && signOff.variables?.current === true;
+  /**
+   * While any of this patient's drafts is being signed off (also one started before the chart was
+   * left and reopened), notes cannot change or be swapped: the server deletes a draft it signs.
+   */
+  const signing = useIsMutating({ mutationKey: signOffKey }) > 0;
   const switchTo = async (action: (d: DraftAutosaver) => void) => {
     if (!(await draft.flush())) return;
     action(draft);
@@ -85,7 +90,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
             type="button"
             className="small"
             onClick={() => void switchTo((d) => d.reset())}
-            disabled={state.status === "empty" || signingCurrent}
+            disabled={state.status === "empty" || signing}
           >
             {t("compose.new")}
           </button>
@@ -97,7 +102,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
             signOff.mutate({ draftId: state.draftId, current: true });
           }}
         >
-          <fieldset className="bare stack" disabled={signingCurrent}>
+          <fieldset className="bare stack" disabled={signing}>
             <label>
               {t("compose.category")}
               <select value={f.category} onChange={(e) => draft.update({ category: e.target.value as CategoryId })}>
@@ -130,12 +135,8 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
           </fieldset>
           <div className="compose-foot">
             <SaveStatus state={state} onRetry={() => draft.retryNow()} />
-            <button
-              className="primary"
-              type="submit"
-              disabled={signOff.isPending || state.status === "empty" || !f.title.trim()}
-            >
-              {signOff.isPending ? t("compose.signingOff") : t("compose.signOff")}
+            <button className="primary" type="submit" disabled={signing || state.status === "empty" || !f.title.trim()}>
+              {signing ? t("compose.signingOff") : t("compose.signOff")}
             </button>
           </div>
           {signOff.error && <p className="error">{classify(signOff.error).message}</p>}
@@ -154,7 +155,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                   <button
                     type="button"
                     className="small"
-                    disabled={signingCurrent}
+                    disabled={signing}
                     onClick={() =>
                       void switchTo((a) =>
                         a.load(d.id, {
@@ -172,7 +173,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                     type="button"
                     className="small primary"
                     onClick={() => signOff.mutate({ draftId: d.id, current: false })}
-                    disabled={signOff.isPending}
+                    disabled={signing}
                   >
                     {t("compose.signOff")}
                   </button>

@@ -30,7 +30,7 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
   const unlock = () => {
     setBusy(true);
     setError(null);
-    (state.method === "oidc" ? oidcSignIn(true) : devSignIn(state.clinician.id))
+    (state.method === "oidc" ? oidcSignIn() : devSignIn(state.clinician.id))
       .catch((e: unknown) => setError(classify(e).message))
       .finally(() => setBusy(false));
   };

@@ -60,23 +60,25 @@ export interface OidcClient {
     readonly state: string;
     readonly nonce: string;
     readonly codeVerifier: string;
-    readonly reauth: boolean;
   }) => Effect.Effect<string, OidcError>;
   /**
-   * Exchanges the code (with the PKCE verifier) and verifies the ID token against `nonce`. With
-   * `authenticatedSince` (epoch milliseconds), the token's `auth_time` must show the user
-   * authenticated at or after that moment: a re-authentication the provider really performed.
+   * Exchanges the code (with the PKCE verifier) and verifies the ID token against `nonce`. Its
+   * `auth_time` must show the user authenticated at or after `authenticatedSince` (epoch
+   * milliseconds, when the sign-in started): an authentication the provider really performed.
    */
   readonly signIn: (
     code: string,
     codeVerifier: string,
     nonce: string,
-    options?: { readonly authenticatedSince?: number },
+    authenticatedSince: number,
   ) => Effect.Effect<OidcIdentity, OidcError>;
 }
 
-/** Clock skew allowed between the node and the provider when comparing `auth_time`. */
-const AUTH_TIME_SKEW_MS = 60_000;
+/**
+ * Clock skew allowed between the node and the provider when comparing `auth_time`. Small: a
+ * provider session that predates the sign-in by more than this does not count as authenticating.
+ */
+const AUTH_TIME_SKEW_MS = 10_000;
 
 const DEFAULT_ALGORITHMS: ReadonlyArray<Jwk.AsymmetricAlgorithm> = [
   "RS256",
@@ -233,7 +235,7 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
 
   return {
     postLoginRedirect: options.postLoginRedirect ?? "/",
-    authorizationUrl: ({ state, nonce, codeVerifier, reauth }) =>
+    authorizationUrl: ({ state, nonce, codeVerifier }) =>
       Effect.map(discover, (doc) => {
         const url = new URL(doc.authorization_endpoint);
         url.searchParams.set("response_type", "code");
@@ -244,13 +246,13 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
         url.searchParams.set("nonce", nonce);
         url.searchParams.set("code_challenge", pkceChallenge(codeVerifier));
         url.searchParams.set("code_challenge_method", "S256");
-        if (reauth) {
-          url.searchParams.set("prompt", "login");
-          url.searchParams.set("max_age", "0");
-        }
+        // Every sign-in authenticates afresh: on a shared workstation an open provider session must
+        // not sign the next person in, nor unlock a locked workspace.
+        url.searchParams.set("prompt", "login");
+        url.searchParams.set("max_age", "0");
         return url.toString();
       }),
-    signIn: (code, codeVerifier, nonce, signInOptions = {}) =>
+    signIn: (code, codeVerifier, nonce, authenticatedSince) =>
       Effect.gen(function* () {
         const doc = yield* discover;
         const raw = yield* fetchJson(
@@ -292,13 +294,10 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
         }
         if (!sameSecret(claims.nonce, nonce)) return yield* fail("id_token", "ID token nonce does not match");
         // `prompt=login`/`max_age=0` are requests a provider may ignore (an existing SSO session);
-        // `auth_time` is what proves it authenticated the user again (OIDC Core §3.1.2.1).
-        const since = signInOptions.authenticatedSince;
-        if (since !== undefined) {
-          if (claims.auth_time === undefined) return yield* fail("id_token", "ID token has no auth_time");
-          if (claims.auth_time * 1000 < since - AUTH_TIME_SKEW_MS) {
-            return yield* fail("id_token", "The provider did not authenticate the user again");
-          }
+        // `auth_time` is what proves it authenticated the user (OIDC Core §3.1.2.1).
+        if (claims.auth_time === undefined) return yield* fail("id_token", "ID token has no auth_time");
+        if (claims.auth_time * 1000 < authenticatedSince - AUTH_TIME_SKEW_MS) {
+          return yield* fail("id_token", "The provider did not authenticate the user afresh");
         }
         return { issuer: claims.iss, subject: claims.sub };
       }),
