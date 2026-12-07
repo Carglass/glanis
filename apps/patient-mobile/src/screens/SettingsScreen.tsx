@@ -1,4 +1,5 @@
 import type { RelinkTicket } from "@glanis/api-contract";
+import { recoveryBackupRequired } from "@glanis/patient-core";
 import { useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { pickBackupFile, shareExportedBackup } from "../backupFileIo";
@@ -105,17 +106,14 @@ export function SettingsScreen() {
             {!hasRecoveryCode ? "Not set up" : recoveryEnvelopeNeedsRepair ? "Needs repair" : "Configured"}
           </Badge>
         </View>
-        {hasRecoveryCode &&
-          wallet.meta.recoveryCodeChangedAt !== null &&
-          (wallet.meta.lastBackupAt === null ||
-            Date.parse(wallet.meta.lastBackupAt) < Date.parse(wallet.meta.recoveryCodeChangedAt)) && (
-            <View style={s.notice}>
-              <Text style={s.noticeText}>
-                A new recovery code is active and no backup protected by it exists yet. Export a fresh encrypted backup
-                below; older backups still open only with your previous code.
-              </Text>
-            </View>
-          )}
+        {hasRecoveryCode && recoveryBackupRequired(wallet.meta) && (
+          <View style={s.notice}>
+            <Text style={s.noticeText}>
+              No backup is protected by your current recovery code yet. Export a fresh encrypted backup below.
+              {wallet.meta.lastBackupAt !== null ? " Older backups still open only with your previous code." : ""}
+            </Text>
+          </View>
+        )}
         {recoveryEnvelopeNeedsRepair && (
           <View style={s.notice}>
             <Text style={s.noticeText}>

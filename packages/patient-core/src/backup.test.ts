@@ -26,7 +26,9 @@ import { describe, expect, it } from "vitest";
 import {
   exportBackup,
   exportBackupToBytes,
+  noteCommittedRecoveryCode,
   openDmkEnvelope,
+  recoveryBackupRequired,
   restoreBackup,
   rotateRecoveryCode,
   type StagedWalletArea,
@@ -120,6 +122,40 @@ async function seedRichWallet() {
 }
 
 describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => {
+  it("records a rotation that committed during a lock before the first backup, and asks for a backup", async () => {
+    const { dmk, backend, wallet } = await seedRichWallet();
+    const opts = (at: string) => ({ crypto, argon2: fastArgon2, now: () => new Date(at) });
+    // First setup, confirmed: the app records every confirmed code.
+    const setup = await setupRecoveryCode(backend.vault, dmk, opts("2026-12-06T11:00:00.000Z"));
+    await wallet.updateMeta({ recoveryCodeChangedAt: setup.createdAt });
+    expect(await noteCommittedRecoveryCode(wallet)).toBe(false);
+    expect(wallet.meta.lastBackupAt).toBeNull();
+
+    // A rotation commits its vault row, then a lock interrupts confirmation: nothing records it.
+    await setupRecoveryCode(backend.vault, dmk, opts("2026-12-06T12:00:00.000Z"));
+    expect(wallet.meta.recoveryCodeChangedAt).toBe("2026-12-06T11:00:00.000Z");
+
+    // Next unlock: the newer committed code is recorded and a fresh backup is required.
+    expect(await noteCommittedRecoveryCode(wallet)).toBe(true);
+    expect(wallet.meta.recoveryCodeChangedAt).toBe("2026-12-06T12:00:00.000Z");
+    expect(recoveryBackupRequired(wallet.meta)).toBe(true);
+    expect(await noteCommittedRecoveryCode(wallet)).toBe(false);
+
+    await exportBackupToBytes(wallet, { crypto, now: () => new Date("2026-12-06T12:05:00.000Z") });
+    expect(recoveryBackupRequired(wallet.meta)).toBe(false);
+  });
+
+  it("records an initial setup that committed during a lock", async () => {
+    const { dmk, backend, wallet } = await seedRichWallet();
+    await setupRecoveryCode(backend.vault, dmk, {
+      crypto,
+      argon2: fastArgon2,
+      now: () => new Date("2026-12-06T11:00:00.000Z"),
+    });
+    expect(await noteCommittedRecoveryCode(wallet)).toBe(true);
+    expect(recoveryBackupRequired(wallet.meta)).toBe(true);
+  });
+
   it("sets up recovery with real Argon2id, seals DMK envelope, never stores R, and rotates R -> R'", async () => {
     const { dmk, backend, wallet } = await seedRichWallet();
 

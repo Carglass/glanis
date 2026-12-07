@@ -285,6 +285,32 @@ export async function setupRecoveryCode(
 }
 
 /**
+ * Records an active recovery code that confirmation never recorded: a lock (or the process dying)
+ * after `vault_recovery` committed but before confirmation finished. Every confirmed code, first
+ * setup included, records `recoveryCodeChangedAt`, so a committed row newer than it (or with nothing
+ * recorded at all) is exactly such a code. Returns `true` when it recorded one. The decrypted PSK
+ * copy is wiped immediately: only presence and `createdAt` are read.
+ */
+export async function noteCommittedRecoveryCode(wallet: PatientWallet): Promise<boolean> {
+  const rec = await run(wallet.internals.services.vault.recovery);
+  if (!rec) return false;
+  const createdAt = rec.createdAt;
+  rec.psk.fill(0);
+  const recorded = wallet.meta.recoveryCodeChangedAt;
+  if (recorded !== null && Date.parse(createdAt) <= Date.parse(recorded)) return false;
+  await wallet.updateMeta({ recoveryCodeChangedAt: createdAt });
+  return true;
+}
+
+/** True when the active recovery code protects no backup yet (no export since it became active). */
+export function recoveryBackupRequired(meta: WalletMeta): boolean {
+  return (
+    meta.recoveryCodeChangedAt !== null &&
+    (meta.lastBackupAt === null || Date.parse(meta.lastBackupAt) < Date.parse(meta.recoveryCodeChangedAt))
+  );
+}
+
+/**
  * Rotates the recovery code (`R` -> `R'`): replaces vault recovery material and local DMK envelope
  * atomically, and records `recoveryCodeChangedAt` in wallet metadata. Older backups still open
  * only with the older recovery code (ADR-0010 §3).
@@ -845,7 +871,13 @@ export async function restoreBackup(
       throw corrupt("Backup contents do not match manifest counts");
     }
 
-    // Ensure meta.restoredAt is always stamped even if the backup had no meta row.
+    // Ensure meta.restoredAt is always stamped even if the backup had no meta row. The restored
+    // recovery code is the one this backup was opened with, and this backup is protected by it.
+    restoredMeta = {
+      ...restoredMeta,
+      recoveryCodeChangedAt: recoveryMaterial.createdAt,
+      lastBackupAt: recoveryMaterial.createdAt,
+    };
     pendingRows.push({ table: "meta", key: "wallet", value: restoredMeta });
     await flushRows();
     await run(area.services.vault.setRecovery(recoveryMaterial));

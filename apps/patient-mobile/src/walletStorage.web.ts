@@ -254,7 +254,6 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
           if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
           settled = true;
           pendingRecoveries.delete(prepared);
-          const hadPrevious = (await Effect.runPromise(backend.vault.recovery)) !== null;
           // Commit vault recovery and envelope together in one atomic localStorage write;
           // if localStorage fails (e.g. quota), commitPreparedRecovery rolls the vault back and throws.
           const encodedEnvelope = base64urlEncode(prepared.envelope);
@@ -263,9 +262,7 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
               persist(encodedEnvelope);
             },
           });
-          if (hadPrevious) {
-            await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
-          }
+          await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
         },
       };
     },
