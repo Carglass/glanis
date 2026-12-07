@@ -246,7 +246,7 @@ Cookies:
 
 Every sign-in authenticates afresh: the node sends `prompt=login` and `max_age=0`, and refuses an ID token whose `auth_time` is more than 10 seconds before the sign-in started, so an open provider session neither signs the next person in on a shared workstation nor unlocks a locked workspace. Keep the node's and the provider's clocks synchronized (NTP).
 
-Cookie-authenticated requests that change state, and any cookie-authenticated request the browser marks as coming from another origin (`Sec-Fetch-Site: same-site` or `cross-site`, e.g. a sibling subdomain, which still sends a `SameSite=Strict` cookie), need an `Origin` the node trusts. Every response is `Cache-Control: no-store`.
+Cookie-authenticated requests that change state, and any cookie-authenticated request the browser marks as coming from another origin (`Sec-Fetch-Site: same-site` or `cross-site`, e.g. a sibling subdomain, which still sends a `SameSite=Strict` cookie), need an `Origin` the node trusts. Every response is `Cache-Control: no-store`. The web app also sends the id of the session it holds (`x-glanis-session`, from `GET /v1/auth/session`) on every request: when the cookie names another session (another tab signed in since), the node answers `401` without recording activity on it, and a logout ends only the named session and leaves the cookie alone. Allow the header through any proxy in front of the node.
 
 Map each provider identity to a clinician account by setting `clinicians.oidc_issuer` and `clinicians.oidc_subject` (the ID token's `iss` and `sub`). An identity mapped to no active account is refused (`/?signin_error=unknown_account`).
 

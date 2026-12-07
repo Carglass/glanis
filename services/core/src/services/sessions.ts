@@ -110,17 +110,15 @@ const liveSessionByHash = (
     return { row, now };
   });
 
-/** Whether a session cookie names a live session (no activity is recorded). */
-export const sessionIsLive = (
-  token: string,
-  policy: SessionPolicy,
-): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
-  Effect.map(liveSession(token, policy), (live) => live !== undefined);
-
-/** Resolves a session cookie to its clinician and records the activity. */
+/**
+ * Resolves a session cookie to its clinician and records the activity. With `boundSessionId` (the
+ * session the calling page holds), a cookie naming another session is refused before any activity
+ * is recorded on it.
+ */
 export const authenticateSession = (
   token: string,
   policy: SessionPolicy,
+  boundSessionId?: string,
 ): Effect.Effect<
   { readonly principal: ClinicianPrincipal; readonly info: SessionInfo },
   Unauthorized | SqlError,
@@ -130,6 +128,9 @@ export const authenticateSession = (
     const live = yield* liveSession(token, policy);
     if (!live) return yield* unauthorized("Session expired or signed out");
     const { row, now } = live;
+    if (boundSessionId !== undefined && boundSessionId !== row.sessionId) {
+      return yield* unauthorized("The browser's session changed");
+    }
     if (Date.parse(row.lastSeenAt) + TOUCH_INTERVAL_MS <= now) {
       yield* inOrg(row.organizationId, touchSession(row.sessionId, iso(now)));
     }

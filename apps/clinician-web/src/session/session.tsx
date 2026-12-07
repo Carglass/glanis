@@ -2,7 +2,16 @@ import type { Clinician, ClinicianSession, SessionMethod } from "@glanis/api-con
 import type { ClinicianId, Subject } from "@glanis/domain";
 import { QueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { bindSession, call, classify, isTransient, nodeBaseUrl, onUnauthenticated, probe } from "../api/runtime";
+import {
+  bindSession,
+  call,
+  classify,
+  isTransient,
+  logoutSession,
+  nodeBaseUrl,
+  onUnauthenticated,
+  probe,
+} from "../api/runtime";
 import { DraftAutosaver, type DraftFields } from "../drafts/autosaver";
 import { WorkspaceStore } from "../workspace/store";
 import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordination";
@@ -73,13 +82,16 @@ const saveDraft = (subject: Subject) => (draftId: string | null, fields: DraftFi
 };
 
 /**
- * Revokes the browser's server session and clears the pending-logout flag. Resolves to the failure
- * when the node could not be reached, in which case the flag stays for the next attempt.
+ * Revokes the session the pending logout is for, bound to its id so a session begun since (in any
+ * tab, or by an OIDC callback) is left alone, and clears the flag. Resolves to the failure when the
+ * node could not be reached, in which case the flag stays for the next attempt.
  */
 async function revokeServerSession(): Promise<{ readonly failure: unknown } | null> {
+  const owed = pendingLogout.sessionId;
+  if (owed === null) return null;
   try {
-    await probe((api) => api.auth.logout());
-    pendingLogout.clear();
+    await logoutSession(owed || null);
+    if (pendingLogout.sessionId === owed) pendingLogout.clear();
     return null;
   } catch (failure) {
     return { failure };
@@ -125,7 +137,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (session: ClinicianSession) => {
       const previous = stateRef.current;
       bindSession(session.sessionId);
-      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       workspace.bind(session.clinician.id);
       // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
       const queries =
@@ -140,25 +151,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const refresh = useCallback(async () => {
-    // A lock or sign-out whose logout never reached the node: revoke first, never resume that session.
-    if (pendingLogout.pending) {
-      const failed = await revokeServerSession();
-      setState({ status: "signed-out", error: failed ? "unreachable" : null });
-      return;
-    }
-    try {
-      const session = await probe((api) => api.clinician.session());
-      // Another tab locked or signed out while the probe was in flight: that logout comes first.
-      if (pendingLogout.pending) {
-        const failed = await revokeServerSession();
-        setState({ status: "signed-out", error: failed ? "unreachable" : null });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // A lock or sign-out whose logout never reached the node: that session is ended first and
+      // never resumed. A session begun since (another tab, an OIDC callback) is then found below.
+      if (pendingLogout.pending && (await revokeServerSession())) {
+        setState({ status: "signed-out", error: "unreachable" });
         return;
       }
-      enter(session);
-    } catch (error) {
-      const kind = classify(error).kind;
-      setState({ status: "signed-out", error: kind === "offline" ? "unreachable" : null });
+      try {
+        const session = await probe((api) => api.clinician.session());
+        // Another tab locked or signed out while the probe was in flight: settle that, then ask again.
+        if (pendingLogout.pending) continue;
+        enter(session);
+        return;
+      } catch (error) {
+        const kind = classify(error).kind;
+        setState({ status: "signed-out", error: kind === "offline" ? "unreachable" : null });
+        return;
+      }
     }
+    setState({ status: "signed-out", error: null });
   }, [enter]);
 
   useEffect(() => {
@@ -176,7 +188,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setState(next);
       if (opts.revoke) {
         // Owed until the node confirms it: a reload, or another tab, revokes it before resuming.
-        pendingLogout.mark();
+        pendingLogout.mark(current.status === "signed-in" ? current.session.sessionId : null);
         channel.current.post({ type: "ended" });
       }
       const previous = ending.current;
@@ -225,6 +237,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const session = await call((api) => api.auth.devLogin({ payload: { clinicianId } }));
       // The node replaced the browser's previous session with this one: no logout is owed any more.
       pendingLogout.clear();
+      // Other tabs showing another clinician lock at once (their requests would be refused anyway).
+      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
       enter(session);
     },
     [enter, workspace],

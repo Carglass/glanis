@@ -62,6 +62,8 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
       if (draftId === null) throw new Error(t("compose.signOffNeedsServer"));
       const signed = draftId;
       await call((api) => api.clinician.signOffDraft({ params: { draftId: signed } }));
+      // The server deleted the draft: drop it from the chart now, whether or not the refetch succeeds.
+      qc.setQueryData<Chart>(chartKey(subject), (c) => c && { ...c, drafts: c.drafts.filter((x) => x.id !== signed) });
       // The composer was read-only meanwhile; still, only clear it if it holds the note just signed.
       if (target.current && draft.getState().draftId === signed) draft.reset();
     },
@@ -77,10 +79,12 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
    * left and reopened), notes cannot change or be swapped: the server deletes a draft it signs.
    */
   const signing = useIsMutating({ mutationKey: signOffKey }) > 0;
-  const switchTo = async (action: (d: DraftAutosaver) => void) => {
+  const switchTo = async (action: (d: DraftAutosaver) => void, targetId?: string) => {
     if (!(await draft.flush())) return;
-    // A sign-off that started while saving may be deleting the draft about to be opened.
+    // A sign-off that started while saving may be deleting the draft about to be opened, or did.
     if (qc.isMutating({ mutationKey: signOffKey }) > 0) return;
+    const chart = qc.getQueryData<Chart>(chartKey(subject));
+    if (targetId !== undefined && !chart?.drafts.some((x) => x.id === targetId)) return;
     action(draft);
     // The note just left was saved after the chart loaded: the saved-drafts list shows it as saved.
     refresh();
@@ -164,13 +168,15 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                     className="small"
                     disabled={signing}
                     onClick={() =>
-                      void switchTo((a) =>
-                        a.load(d.id, {
-                          category: d.category,
-                          labels: d.labels,
-                          title: d.content.title,
-                          text: d.content.text ?? "",
-                        }),
+                      void switchTo(
+                        (a) =>
+                          a.load(d.id, {
+                            category: d.category,
+                            labels: d.labels,
+                            title: d.content.title,
+                            text: d.content.text ?? "",
+                          }),
+                        d.id,
                       )
                     }
                   >

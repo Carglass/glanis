@@ -67,3 +67,17 @@ export const call = <A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>):
 
 /** Like `call`, but a 401 is an expected answer (the session probe), so it does not notify. */
 export const probe = <A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>): Promise<A> => run(request, false);
+
+/**
+ * Ends one session: a logout bound to `sessionId` (when known), on a client of its own so the
+ * page's current binding is untouched. A newer session in the cookie is left alone by the node.
+ */
+export async function logoutSession(sessionId: string | null): Promise<void> {
+  const exit = await Effect.runPromiseExit(
+    Effect.flatMap(
+      makeClient({ baseUrl: nodeBaseUrl, credentials: "include", sessionBinding: () => sessionId }),
+      (api) => api.auth.logout(),
+    ),
+  );
+  if (Exit.isFailure(exit)) throw toApiError(exit.cause);
+}

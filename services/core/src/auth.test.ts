@@ -242,6 +242,8 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect((await call(t, "/v1/auth/session", { cookie, origin: null })).status).toBe(200);
     const own = await call(t, "/v1/auth/logout", { ...as(second.sessionId), method: "POST", origin: WEB });
     expect(own.status).toBe(204);
+    // Even its own bound logout leaves the cookie name alone (a late deletion could wipe a newer one).
+    expect(setCookie(own, "glanis_session")).toBeUndefined();
     expect((await call(t, "/v1/auth/session", { cookie, origin: null })).status).toBe(401);
     // A bearer caller has no session id.
     const bearer = await call(t, "/v1/auth/session", { origin: null, headers: { authorization: "Bearer dev-okafor" } });

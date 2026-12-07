@@ -8,13 +8,14 @@ import type { ClinicianId } from "@glanis/domain";
 const PENDING_LOGOUT_KEY = "glanis.pendingLogout";
 
 /**
- * A lock or sign-out whose server-side logout has not gone through yet (the node was unreachable).
- * While set, the session cookie may still be live: a reload must revoke it before showing anything.
+ * A lock or sign-out whose server-side logout has not gone through yet (the node was unreachable),
+ * with the id (not a credential) of the session it ends. While set, that session may still be live:
+ * a reload must revoke it before showing anything, and only it, never a session begun since.
  */
 export const pendingLogout = {
-  mark(): void {
+  mark(sessionId: string | null): void {
     try {
-      localStorage.setItem(PENDING_LOGOUT_KEY, "1");
+      localStorage.setItem(PENDING_LOGOUT_KEY, sessionId ?? "");
     } catch {
       // Storage disabled: the logout is still retried while this page stays open.
     }
@@ -27,10 +28,14 @@ export const pendingLogout = {
     }
   },
   get pending(): boolean {
+    return this.sessionId !== null;
+  },
+  /** The session the owed logout is for (`""` if unknown), or `null` when none is owed. */
+  get sessionId(): string | null {
     try {
-      return localStorage.getItem(PENDING_LOGOUT_KEY) !== null;
+      return localStorage.getItem(PENDING_LOGOUT_KEY);
     } catch {
-      return false;
+      return null;
     }
   },
 };
