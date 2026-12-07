@@ -132,9 +132,18 @@ export async function openDmkEnvelope(
 
 // ── Recovery code setup and rotation (ADR-0010 §3) ───────────────────────
 
+/**
+ * A recovery code's public identity: the hash of its ML-KEM-1024 recovery public key `rpk`. Compared
+ * by equality, never by time, so clock changes cannot confuse which code is active or protects a backup.
+ */
+export function recoveryCodeId(crypto: CryptoShape, recoveryPublicKey: Uint8Array): string {
+  return base64urlEncode(crypto.hash(recoveryPublicKey));
+}
+
 export interface SetupRecoveryResult {
   /** Shown once to the patient as 13 groups of 4 base32 chars; never stored by the app. */
   readonly recoveryCode: string;
+  readonly recoveryCodeId: string;
   /** Fresh `glanis-dmk-envelope/v1` wrapping the current device master key. */
   readonly envelope: Uint8Array;
   readonly createdAt: string;
@@ -161,6 +170,7 @@ export interface CommitRecoveryOptions
 export interface PreparedRecovery {
   /** Shown once to the patient as 13 groups of 4 base32 chars; never stored by the app. */
   readonly recoveryCode: string;
+  readonly recoveryCodeId: string;
   readonly createdAt: string;
   readonly material: RecoveryMaterial;
   /** Fresh `glanis-dmk-envelope/v1` wrapping the current device master key. */
@@ -195,6 +205,7 @@ export async function prepareRecoveryCode(
     const envelope = sealDmkEnvelope(crypto, dmk, material, createdAt);
     return {
       recoveryCode,
+      recoveryCodeId: recoveryCodeId(crypto, material.publicKey),
       createdAt,
       material,
       envelope,
@@ -257,7 +268,12 @@ export async function commitPreparedRecovery(
           throw e;
         }
       }
-      return { recoveryCode: prepared.recoveryCode, envelope: prepared.envelope, createdAt: prepared.createdAt };
+      return {
+        recoveryCode: prepared.recoveryCode,
+        recoveryCodeId: prepared.recoveryCodeId,
+        envelope: prepared.envelope,
+        createdAt: prepared.createdAt,
+      };
     } catch (e) {
       if (!vaultCommitted) {
         await options.discardEnvelope?.().catch(() => undefined);
@@ -284,30 +300,35 @@ export async function setupRecoveryCode(
   return commitPreparedRecovery(vault, prepared, options);
 }
 
+/** What a confirmed recovery code records in wallet metadata. */
+export const confirmedRecoveryMeta = (result: {
+  readonly recoveryCodeId: string;
+  readonly createdAt: string;
+}): Partial<WalletMeta> => ({ recoveryCodeId: result.recoveryCodeId, recoveryCodeChangedAt: result.createdAt });
+
 /**
  * Records an active recovery code that confirmation never recorded: a lock (or the process dying)
  * after `vault_recovery` committed but before confirmation finished. Every confirmed code, first
- * setup included, records `recoveryCodeChangedAt`, so a committed row newer than it (or with nothing
- * recorded at all) is exactly such a code. Returns `true` when it recorded one. The decrypted PSK
- * copy is wiped immediately: only presence and `createdAt` are read.
+ * setup included, records its identity, so a committed code with a different identity (whatever its
+ * timestamp) is exactly such a code. Returns `true` when it recorded one. The decrypted PSK copy is
+ * wiped immediately: only the public key and `createdAt` are read.
  */
-export async function noteCommittedRecoveryCode(wallet: PatientWallet): Promise<boolean> {
+export async function noteCommittedRecoveryCode(
+  wallet: PatientWallet,
+  options: { readonly crypto?: CryptoShape } = {},
+): Promise<boolean> {
   const rec = await run(wallet.internals.services.vault.recovery);
   if (!rec) return false;
-  const createdAt = rec.createdAt;
   rec.psk.fill(0);
-  const recorded = wallet.meta.recoveryCodeChangedAt;
-  if (recorded !== null && Date.parse(createdAt) <= Date.parse(recorded)) return false;
-  await wallet.updateMeta({ recoveryCodeChangedAt: createdAt });
+  const id = recoveryCodeId(options.crypto ?? makeCryptoNoble(), rec.publicKey);
+  if (wallet.meta.recoveryCodeId === id) return false;
+  await wallet.updateMeta(confirmedRecoveryMeta({ recoveryCodeId: id, createdAt: rec.createdAt }));
   return true;
 }
 
-/** True when the active recovery code protects no backup yet (no export since it became active). */
+/** True when no successful backup is protected by the active recovery code. */
 export function recoveryBackupRequired(meta: WalletMeta): boolean {
-  return (
-    meta.recoveryCodeChangedAt !== null &&
-    (meta.lastBackupAt === null || Date.parse(meta.lastBackupAt) < Date.parse(meta.recoveryCodeChangedAt))
-  );
+  return meta.recoveryCodeId !== undefined && meta.lastBackupRecoveryCodeId !== meta.recoveryCodeId;
 }
 
 /**
@@ -323,7 +344,7 @@ export async function rotateRecoveryCode(
   const result = await setupRecoveryCode(wallet.internals.services.vault, dmk, options);
   // The new recovery code and envelope are already committed; a metadata timestamp failure
   // must never suppress returning the code to the caller.
-  await wallet.updateMeta({ recoveryCodeChangedAt: result.createdAt }).catch(() => undefined);
+  await wallet.updateMeta(confirmedRecoveryMeta(result)).catch(() => undefined);
   return result;
 }
 
@@ -392,6 +413,8 @@ export interface ExportBackupOptions {
 
 export interface BackupSummary {
   readonly createdAt: string;
+  /** Identity of the recovery code that protects this backup. */
+  readonly recoveryCodeId: string;
   readonly seedCount: number;
   readonly rowCount: number;
   readonly attachmentCount: number;
@@ -506,11 +529,13 @@ export async function exportBackup(
 
     await sink(writer.finish());
 
+    const protectedBy = recoveryCodeId(crypto, recovery.publicKey);
     if (options.recordBackupMeta !== false) {
-      await wallet.updateMeta({ lastBackupAt: createdAt });
+      await wallet.updateMeta({ lastBackupAt: createdAt, lastBackupRecoveryCodeId: protectedBy });
     }
     return {
       createdAt,
+      recoveryCodeId: protectedBy,
       seedCount: seeds.length,
       rowCount: logicalRows.length,
       attachmentCount: attachments.length,
@@ -873,10 +898,13 @@ export async function restoreBackup(
 
     // Ensure meta.restoredAt is always stamped even if the backup had no meta row. The restored
     // recovery code is the one this backup was opened with, and this backup is protected by it.
+    const restoredCodeId = recoveryCodeId(crypto, recoveryMaterial.publicKey);
     restoredMeta = {
       ...restoredMeta,
       recoveryCodeChangedAt: recoveryMaterial.createdAt,
+      recoveryCodeId: restoredCodeId,
       lastBackupAt: recoveryMaterial.createdAt,
+      lastBackupRecoveryCodeId: restoredCodeId,
     };
     pendingRows.push({ table: "meta", key: "wallet", value: restoredMeta });
     await flushRows();
@@ -887,6 +915,7 @@ export async function restoreBackup(
 
     return {
       createdAt: manifest.createdAt,
+      recoveryCodeId: restoredCodeId,
       seedCount,
       rowCount,
       attachmentCount,

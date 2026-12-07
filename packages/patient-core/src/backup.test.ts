@@ -24,10 +24,13 @@ import {
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import {
+  commitPreparedRecovery,
+  confirmedRecoveryMeta,
   exportBackup,
   exportBackupToBytes,
   noteCommittedRecoveryCode,
   openDmkEnvelope,
+  prepareRecoveryCode,
   recoveryBackupRequired,
   restoreBackup,
   rotateRecoveryCode,
@@ -122,27 +125,43 @@ async function seedRichWallet() {
 }
 
 describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => {
-  it("records a rotation that committed during a lock before the first backup, and asks for a backup", async () => {
+  it("tracks recovery codes by identity: a lock-interrupted rotation before the first backup asks for a backup", async () => {
     const { dmk, backend, wallet } = await seedRichWallet();
     const opts = (at: string) => ({ crypto, argon2: fastArgon2, now: () => new Date(at) });
     // First setup, confirmed: the app records every confirmed code.
     const setup = await setupRecoveryCode(backend.vault, dmk, opts("2026-12-06T11:00:00.000Z"));
-    await wallet.updateMeta({ recoveryCodeChangedAt: setup.createdAt });
-    expect(await noteCommittedRecoveryCode(wallet)).toBe(false);
-    expect(wallet.meta.lastBackupAt).toBeNull();
-
-    // A rotation commits its vault row, then a lock interrupts confirmation: nothing records it.
-    await setupRecoveryCode(backend.vault, dmk, opts("2026-12-06T12:00:00.000Z"));
-    expect(wallet.meta.recoveryCodeChangedAt).toBe("2026-12-06T11:00:00.000Z");
-
-    // Next unlock: the newer committed code is recorded and a fresh backup is required.
-    expect(await noteCommittedRecoveryCode(wallet)).toBe(true);
-    expect(wallet.meta.recoveryCodeChangedAt).toBe("2026-12-06T12:00:00.000Z");
+    await wallet.updateMeta(confirmedRecoveryMeta(setup));
+    expect(await noteCommittedRecoveryCode(wallet, { crypto })).toBe(false);
     expect(recoveryBackupRequired(wallet.meta)).toBe(true);
-    expect(await noteCommittedRecoveryCode(wallet)).toBe(false);
 
-    await exportBackupToBytes(wallet, { crypto, now: () => new Date("2026-12-06T12:05:00.000Z") });
+    // A rotation commits its vault row, then a lock interrupts confirmation. Its clock even ran
+    // backwards: identity, not time, still tells the codes apart.
+    const rotated = await setupRecoveryCode(backend.vault, dmk, opts("2026-12-06T10:00:00.000Z"));
+    expect(wallet.meta.recoveryCodeId).toBe(setup.recoveryCodeId);
+
+    // Next unlock: the committed code is recorded and a fresh backup is required.
+    expect(await noteCommittedRecoveryCode(wallet, { crypto })).toBe(true);
+    expect(wallet.meta.recoveryCodeId).toBe(rotated.recoveryCodeId);
+    expect(recoveryBackupRequired(wallet.meta)).toBe(true);
+    expect(await noteCommittedRecoveryCode(wallet, { crypto })).toBe(false);
+
+    const summary = await exportBackupToBytes(wallet, { crypto, now: () => new Date("2026-12-06T12:05:00.000Z") });
+    expect(summary.summary.recoveryCodeId).toBe(rotated.recoveryCodeId);
     expect(recoveryBackupRequired(wallet.meta)).toBe(false);
+  });
+
+  it("does not count a backup made with the previous code as covering a code confirmed later", async () => {
+    const { dmk, backend, wallet } = await seedRichWallet();
+    const opts = (at: string) => ({ crypto, argon2: fastArgon2, now: () => new Date(at) });
+    const a = await setupRecoveryCode(backend.vault, dmk, opts("2026-12-06T09:00:00.000Z"));
+    await wallet.updateMeta(confirmedRecoveryMeta(a));
+    // Code B is prepared at 11:00, a backup with A is exported at 12:00, then B is confirmed.
+    const b = await prepareRecoveryCode(dmk, opts("2026-12-06T11:00:00.000Z"));
+    await exportBackupToBytes(wallet, { crypto, now: () => new Date("2026-12-06T12:00:00.000Z") });
+    expect(recoveryBackupRequired(wallet.meta)).toBe(false);
+    await commitPreparedRecovery(backend.vault, b);
+    await wallet.updateMeta(confirmedRecoveryMeta(b));
+    expect(recoveryBackupRequired(wallet.meta)).toBe(true);
   });
 
   it("records an initial setup that committed during a lock", async () => {
@@ -152,7 +171,7 @@ describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => 
       argon2: fastArgon2,
       now: () => new Date("2026-12-06T11:00:00.000Z"),
     });
-    expect(await noteCommittedRecoveryCode(wallet)).toBe(true);
+    expect(await noteCommittedRecoveryCode(wallet, { crypto })).toBe(true);
     expect(recoveryBackupRequired(wallet.meta)).toBe(true);
   });
 

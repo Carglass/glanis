@@ -18,6 +18,7 @@ import {
 import {
   type BlobStore,
   commitPreparedRecovery,
+  confirmedRecoveryMeta,
   exportBackup,
   type KeyVaultShape,
   makeAttachmentStore,
@@ -738,7 +739,7 @@ async function openSessionWithDmk(
     // but before the new envelope moved into place): vault_recovery is ACID-committed inside
     // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
     recoveryEnvelopeNeedsRepair = !(await reconcileRecoveryEnvelope(genDir, dmk, vault));
-    await noteCommittedRecoveryCode(wallet).catch(() => undefined);
+    await noteCommittedRecoveryCode(wallet, { crypto }).catch(() => undefined);
   } catch (e) {
     dmk.fill(0);
     vault.wipe();
@@ -878,7 +879,7 @@ async function openSessionWithDmk(
               });
               // Every confirmed code (first setup included) is recorded, so an unrecorded committed
               // code can be detected on the next unlock (`noteCommittedRecoveryCode`).
-              await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
+              await wallet.updateMeta(confirmedRecoveryMeta(prepared)).catch(() => undefined);
               // Only after vault + new envelope are durable (and the session is still unlocked, so the
               // replacement tag was computed with the live DMK), prune older envelope files.
               if (locked) return;
@@ -914,7 +915,9 @@ async function openSessionWithDmk(
         );
         handle.close();
         await tmp.move(target, { overwrite: true });
-        await wallet.updateMeta({ lastBackupAt: summary.createdAt }).catch(() => undefined);
+        await wallet
+          .updateMeta({ lastBackupAt: summary.createdAt, lastBackupRecoveryCodeId: summary.recoveryCodeId })
+          .catch(() => undefined);
         return { uri: target.uri, fileName, createdAt: summary.createdAt };
       } catch (e) {
         try {

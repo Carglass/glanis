@@ -9,6 +9,7 @@ import {
 } from "@glanis/domain";
 import {
   commitPreparedRecovery,
+  confirmedRecoveryMeta,
   exportBackupToBytes,
   makeMemoryWalletBackend,
   openDmkEnvelope,
@@ -262,7 +263,7 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
               persist(encodedEnvelope);
             },
           });
-          await wallet.updateMeta({ recoveryCodeChangedAt: prepared.createdAt }).catch(() => undefined);
+          await wallet.updateMeta(confirmedRecoveryMeta(prepared)).catch(() => undefined);
         },
       };
     },

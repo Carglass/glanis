@@ -129,6 +129,10 @@ export interface WalletMeta {
   recoveryCodeChangedAt: string | null;
   lastBackupAt: string | null;
   restoredAt: string | null;
+  /** Identity (`recoveryCodeId`) of the recovery code this wallet last recorded as active. */
+  recoveryCodeId?: string;
+  /** Identity of the recovery code that protects the last successful backup. */
+  lastBackupRecoveryCodeId?: string;
   /** Transient in-flight re-link proofs keyed by `(nodeUrl, codeHash)` (cleared on adoption/expiry; never backed up). */
   pendingRelinks?: PendingRelinkRecord[];
   /**
