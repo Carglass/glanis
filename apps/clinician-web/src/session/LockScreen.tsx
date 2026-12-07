@@ -21,7 +21,9 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
   useEffect(() => unlockButton.current?.focus(), []);
   const reason =
     state.reason === "idle"
-      ? t("lock.reason.idle", { minutes: Math.round(idleLockMs(null) / 60_000) })
+      ? idleLockMs(null) < 60_000
+        ? t("lock.reason.idleSeconds", { count: Math.round(idleLockMs(null) / 1000) })
+        : t("lock.reason.idle", { count: Math.round(idleLockMs(null) / 60_000) })
       : state.reason === "manual"
         ? t("lock.reason.manual")
         : t("lock.reason.expired");

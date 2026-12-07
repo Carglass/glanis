@@ -31,7 +31,11 @@ const en = {
   "signin.error.generic": "Sign-in failed. Please try again.",
 
   "lock.heading": "Workspace locked",
-  "lock.reason.idle": "Locked after {minutes} minutes without activity.",
+  "lock.reason.idle": {
+    one: "Locked after {count} minute without activity.",
+    other: "Locked after {count} minutes without activity.",
+  },
+  "lock.reason.idleSeconds": "Locked after {count} seconds without activity.",
   "lock.reason.manual": "You locked the workspace.",
   "lock.reason.expired": "Your session ended. Sign in again to continue.",
   "lock.unlockAs": "Unlock as {name}",
