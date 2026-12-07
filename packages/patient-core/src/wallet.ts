@@ -151,6 +151,12 @@ export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BA
 
 /** Feed entries applied between yields to the event loop during a sync. */
 const VERIFY_CHUNK = 8;
+/**
+ * How long a saved re-link recovery proof outlives its code's expiry by the phone's clock. The phone
+ * and Core clocks can disagree, so a proof for a code Core may still have consumed is kept well past
+ * the expiry this device observes.
+ */
+const RELINK_PROOF_RETENTION_MS = 24 * 60 * 60 * 1000;
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
@@ -204,6 +210,8 @@ export class PatientWallet {
   private readonly requestLocks = new Map<string, Promise<void>>();
   /** Deduplicates concurrent `relink()` calls for the same `(nodeUrl, code)` so only one POST runs. */
   private readonly inflightRelinks = new Map<string, Promise<Connection>>();
+  /** `(nodeUrl, codeHash)` of recovery proofs whose `POST /relinks` is being prepared or is in flight: never pruned. */
+  private readonly inflightProofs = new Set<string>();
   /** Serializes same-clinic consent signing/queueing with re-link adoption (`vault.activate` + commit). */
   private readonly orgMutationLocks = new Map<string, Promise<void>>();
   /** Organizations whose `vault.activate` succeeded but whose local adoption commit failed (must retry re-link). */
@@ -415,19 +423,27 @@ export class PatientWallet {
     return conn;
   }
 
+  /** A saved proof is kept while its POST may be in flight and for a retention window past expiry. */
+  private keepPendingRelink(p: PendingRelinkRecord, nowMs: number): boolean {
+    return (
+      this.inflightProofs.has(`${p.nodeUrl}\u0000${p.codeHash}`) ||
+      Date.parse(p.expiresAt) + RELINK_PROOF_RETENTION_MS > nowMs
+    );
+  }
+
   private findSavedPendingRelink(nodeUrl: string, normalizedCode: string): PendingRelinkRecord | null {
     const codeHash = base64urlEncode(this.crypto.hash(utf8Encode(normalizedCode)));
     const nowMs = Date.parse(this.now());
     const saved = this.state.meta.pendingRelinks ?? [];
     return (
-      saved.find((p) => p.nodeUrl === nodeUrl && p.codeHash === codeHash && Date.parse(p.expiresAt) > nowMs) ?? null
+      saved.find((p) => p.nodeUrl === nodeUrl && p.codeHash === codeHash && this.keepPendingRelink(p, nowMs)) ?? null
     );
   }
 
   private upsertPendingRelink(record: PendingRelinkRecord): void {
     const nowMs = Date.parse(this.now());
     const kept = (this.state.meta.pendingRelinks ?? []).filter(
-      (p) => Date.parse(p.expiresAt) > nowMs && !(p.nodeUrl === record.nodeUrl && p.codeHash === record.codeHash),
+      (p) => this.keepPendingRelink(p, nowMs) && !(p.nodeUrl === record.nodeUrl && p.codeHash === record.codeHash),
     );
     this.state.meta.pendingRelinks = [...kept, record];
     this.touch("meta", "wallet");
@@ -443,7 +459,7 @@ export class PatientWallet {
     if (!before?.length) return;
     const nowMs = Date.parse(this.now());
     const after = before.filter(
-      (p) => Date.parse(p.expiresAt) > nowMs && !(p.nodeUrl === nodeUrl && p.codeHash === codeHash),
+      (p) => this.keepPendingRelink(p, nowMs) && !(p.nodeUrl === nodeUrl && p.codeHash === codeHash),
     );
     if (after.length !== before.length) {
       state.meta.pendingRelinks = after;
@@ -539,6 +555,17 @@ export class PatientWallet {
 
   private async relinkOnce(nodeUrl: string, normalized: string): Promise<Connection> {
     const codeHash = base64urlEncode(this.crypto.hash(utf8Encode(normalized)));
+    // While this attempt runs, its proof is protected from pruning by any concurrent proof update.
+    const proofKey = `${nodeUrl}\u0000${codeHash}`;
+    this.inflightProofs.add(proofKey);
+    try {
+      return await this.relinkAttempt(nodeUrl, normalized, codeHash);
+    } finally {
+      this.inflightProofs.delete(proofKey);
+    }
+  }
+
+  private async relinkAttempt(nodeUrl: string, normalized: string, codeHash: string): Promise<Connection> {
     const vault = this.services.vault;
     const keys = await run(vault.keys);
 
@@ -649,11 +676,26 @@ export class PatientWallet {
     if (existing && nodeUrl !== existing.nodeUrl && !candidateOrgKeys) {
       candidateOrgKeys = await this.buildCandidateOrgChain(existing, nodeUrl, org.publicKey);
     }
+    // The proof committed above must still be the one in storage: never send a rotation whose
+    // recovery proof is not durable.
+    const durable = (this.state.meta.pendingRelinks ?? []).some(
+      (p) => p.nodeUrl === nodeUrl && p.codeHash === codeHash && p.freshKeyId === freshKeyId,
+    );
+    if (!durable || [...this.dirty.values()].some((d) => d.table === "meta")) await this.flush();
+    if (!(this.state.meta.pendingRelinks ?? []).some((p) => p.nodeUrl === nodeUrl && p.codeHash === codeHash)) {
+      throw new Error("The re-link recovery proof could not be saved; nothing was sent");
+    }
     const res = await this.client(nodeUrl).public.relink({
       payload: { code: normalized, rotation },
     });
     if (res.organization.id !== org.id || res.subject !== ticket.subject) {
       throw new Error("The organization answered for another link");
+    }
+    // The link statement does not carry a generation, so bind it through this device's own signed
+    // rotation: Core installs exactly the next generation after the one the rotation names, and the
+    // link statement binds the clinic to K'_O. A relay cannot inflate the generation stored here.
+    if (res.linkGeneration !== rotation.body.linkGeneration + 1) {
+      throw new Error("The organization answered with an unexpected link generation");
     }
     const verifyOrgKeys = existing
       ? candidateOrgKeys
@@ -680,6 +722,26 @@ export class PatientWallet {
               (current.linkGeneration === res.linkGeneration && current.keyId !== freshKeyId))
           ) {
             throw new Error(`A newer re-link already replaced this one at ${org.name}`);
+          }
+          // The vault remembers activations across reopen even when an adoption commit failed: a
+          // fresh key that is no longer pending or active was retired by a newer activation.
+          const freshVaultKey = (await run(vault.keys)).find(
+            (k) => k.organizationId === org.id && k.keyId === freshKeyId,
+          );
+          if (!freshVaultKey || freshVaultKey.status === "retired") {
+            throw new Error(`A newer re-link already replaced this one at ${org.name}`);
+          }
+          // Already durably adopted (e.g. a duplicate response for the same rotation): never reapply
+          // this response's older consent snapshot over state recorded since.
+          if (
+            current &&
+            current.linkGeneration === res.linkGeneration &&
+            current.keyId === freshKeyId &&
+            !this.failedAdoptionOrgs.has(org.id)
+          ) {
+            this.removePendingRelinkIn(this.state, nodeUrl, codeHash, (t, k) => this.touch(t, k));
+            await this.flush();
+            return current;
           }
           await run(vault.activate(org.id, freshKeyId));
           activated = true;
@@ -838,7 +900,7 @@ export class PatientWallet {
               const currentPending = this.state.meta.pendingRelinks ?? [];
               const nowMs = Date.parse(this.now());
               this.state.meta.pendingRelinks = currentPending.filter(
-                (r) => Date.parse(r.expiresAt) > nowMs && !(r.nodeUrl === nodeUrl && r.codeHash === codeHash),
+                (r) => this.keepPendingRelink(r, nowMs) && !(r.nodeUrl === nodeUrl && r.codeHash === codeHash),
               );
             };
           });

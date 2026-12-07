@@ -823,9 +823,11 @@ async function openSessionWithDmk(
               throw new Error("The wallet locked before recovery setup was confirmed");
             }
             settled = true;
-            pendingRecoveries.delete(prepared);
+            // Stays registered with the lock until the confirmation finishes, so backgrounding during
+            // the database and envelope writes still wipes it immediately.
             try {
               const hadPrevious = (await Effect.runPromise(vault.recovery)) !== null;
+              if (locked) throw new Error("The wallet locked before recovery setup was confirmed");
               // Non-destructive monotonic envelope naming (`envelope-<seq>.glns`): serialized through
               // `runSerialized` so two confirmations in one generation never share a sequence slot.
               const existingEnvelopes = listEnvelopes(genDir);
@@ -871,6 +873,7 @@ async function openSessionWithDmk(
                 deleteEnvelopeAndMac(genDir, old.seq);
               }
             } finally {
+              pendingRecoveries.delete(prepared);
               prepared.wipe();
             }
           }),

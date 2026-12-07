@@ -1054,7 +1054,14 @@ async function cloneIntoBackend(wallet: PatientWallet) {
 
 describe("re-link adoption guards (ADR-0010 §4)", () => {
   it("keeps same-clinic signing blocked after reopening a wallet whose adoption commit failed, until re-link succeeds", async () => {
-    const { wallet, b, grantId } = await sharedPatient();
+    const { wallet, a, b, grantId } = await sharedPatient();
+    // A Northside record Harbor can later ask for (discovery lists categories held elsewhere).
+    const nd = await northside().clinician.createDraft({
+      params: { subject: b.subject },
+      payload: { category: "immunizations", labels: [], content: { title: "Tetanus booster" } },
+    });
+    await northside().clinician.signOffDraft({ params: { draftId: nd.id } });
+    await wallet.sync();
     const backend = await cloneIntoBackend(wallet);
     let failAdoption = true;
     const origCommit = backend.repo.commit;
@@ -1077,8 +1084,20 @@ describe("re-link adoption guards (ADR-0010 §4)", () => {
     // Unlock again: the vault already activated K'_O, the stored connection still names the old key.
     const reopened = await PatientWallet.open(backend, opts);
     await expect(reopened.revoke(grantId)).rejects.toThrow("Re-link recovery did not finish");
-    // A connection whose stored key is still active is not blocked.
-    expect(conn(reopened, "org-harbor").status).toBe("active");
+    // Only Northside is blocked: Harbor's stored key is still active, so Harbor consent still signs.
+    const hr = await harbor().clinician.createAccessRequest({
+      params: { subject: a.subject },
+      payload: {
+        categories: ["immunizations"],
+        sensitivityScopes: [],
+        purpose: { code: "other", text: "Harbor still signs" },
+        requestedDurationDays: 7,
+      },
+    });
+    await reopened.sync().catch(() => undefined);
+    await reopened.decline(hr.id);
+    const harborChart = await harbor().clinician.chart({ params: { subject: a.subject } });
+    expect(harborChart.requests.find((x) => x.id === hr.id)?.status).toBe("declined");
 
     const adopted = await reopened.relink(t.url, code);
     expect(adopted.linkGeneration).toBe(2);
