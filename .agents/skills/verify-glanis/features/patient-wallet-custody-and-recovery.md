@@ -33,10 +33,11 @@ Preconditions:
   - `preview_wait_for` `text: "Wallet locked"`. The screen offers `Unlock wallet`, `Unlock with recovery code` and `Restore from encrypted backup`, and no record text.
   - `click` button `"Unlock wallet"`. On web there is no biometric prompt. The tab bar returns.
 - **Re-link a clinic.**
-  - On `clinicianTabId`, `click` the tab whose name starts with `Access & link`, then button `"Issue re-link code"`. `preview_wait_for` `text: "Re-link code — valid until"` and read the code under it.
+  - On `patientTabId` `Settings`, note the `Northside Hospital` card's current `Link generation N` (1 after a first link).
+  - On `clinicianTabId`, `click` the tab whose name starts with `Access & link`, then the button whose name is `Issue re-link code` or, if a code was already issued, `Issue new re-link code` (`role=button[name=/^Issue (new )?re-link code$/]`). `preview_wait_for` `text: "Re-link code — valid until"` and read the code under it.
   - On `patientTabId`, choose tab `"Settings"`. `type` `clear: true` the code into textbox `"Re-link code"` and `click` button `"Verify re-link code"`.
-  - `preview_wait_for` `text: "Confirm re-link to"`, then `click` button `role=button[name=/^Confirm re-link to/]`. `preview_wait_for` `text: "Link generation 2"`: the `Northside Hospital` card stays `Active`.
-  - Check the side effect with `curl -fsS -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients"`. Maya has `"linked":true,"linkGeneration":2`.
+  - `preview_wait_for` `text: "Confirm re-link to"`, then `click` button `role=button[name=/^Confirm re-link to/]`. `preview_wait_for` `text: "Link generation <N+1>"`: the `Northside Hospital` card stays `Active`. Save `relinked.png` now, before the restore step changes every card to `Re-link required`.
+  - Check the side effect with `curl -fsS -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients"`. Maya has `"linked":true,"linkGeneration":<N+1>`.
 - **Export a backup.** `click` button `"Export encrypted backup"`.
   - The page shows `Encrypted backup written (glanis-backup-<timestamp>.glnsbk).` and `Last backup <time>`.
   - `preview_status` lists the file under `downloads` with its local `path`.
@@ -50,7 +51,7 @@ Preconditions:
   - `preview_act` `upload` with `paths: ["<absolute path to the .glnsbk copy>"]`.
   - `type` the rotated code into textbox `"Restore recovery code"` and `click` button `"Verify & restore backup"`.
   - The page shows `Wallet restored. Re-link each clinic below with a clinician re-link code.` and `Last restored <time>`. Every clinic card reads `Re-link required` with `Restored from backup. Use a re-link code above to activate a fresh key, or remote-kill the lost device below.`
-- **Proof.** Save `relinked.png` (Settings with `Link generation 2`) and `restored.png` (Settings after restore), plus the `curl` output, under `.verify-artifacts/patient-wallet-custody-and-recovery/<run-id>/`. Do not save any recovery code. The `.verify-artifacts/` directory is gitignored, but the backup file still holds a real wallet.
+- **Proof.** `relinked.png` was saved right after re-link; save `restored.png` (Settings after restore) plus the `curl` output, under `.verify-artifacts/patient-wallet-custody-and-recovery/<run-id>/`. Do not save any recovery code. The `.verify-artifacts/` directory is gitignored, but the backup file still holds a real wallet.
 
 ## Gotchas
 
