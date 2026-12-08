@@ -24,15 +24,15 @@ Preconditions:
 
 - **Revoke the grant in the Patient App.** On `patientTabId`, take a fresh `preview_snapshot`, `click` tab `"Sharing"`, and `preview_wait_for` `text: "Stop sharing"`. Confirm the `Northside Hospital` card shows badge `Sharing`, `2 records delivered`, and button `Stop sharing`. Take a fresh snapshot and `click` button `"Stop sharing"`. `preview_wait_for` `text: "Revoked"`.
 - **Verify sealed vs. deleted retention counts.** On `patientTabId`, `preview_wait_for` `text: "1 sealed"`. Take a fresh snapshot and confirm the `Northside Hospital` card shows badge `Revoked` and `2 records delivered · 1 sealed · 1 deleted`, and the `Stop sharing` button is gone.
-- **Verify clinic UI and API refusal.** On `clinicianTabId` (signed in as `Dr. Lucas Brandt`, `Northside Hospital`), take a fresh snapshot and `click` button `"Refresh"`. `preview_wait_for` `text: "Grant revoked"`. Confirm the `Shared with us` section's `Received records` table is empty (`No records delivered yet.`). Verify API refusal against the `$ALLERGY_VERSION_ID` captured in Feature 4:
+- **Verify clinic UI and API refusal.** On `clinicianTabId` (signed in as `Dr. Lucas Brandt`, `Northside Hospital`), make sure the tab whose name starts with `Shared with us` is selected (`Grant revoked` renders only there), then `click` button `"Refresh"`. `preview_wait_for` `text: "Grant revoked"`. Confirm the `Shared with us` section's `Received records` table is empty (`No records delivered yet.`). Verify API refusal against the `$ALLERGY_VERSION_ID` captured in Feature 4:
   ```bash
   source .verify-artifacts/<run-id>/instance.env
   curl -sS -w '\nHTTP %{http_code}\n' \
     -H "Authorization: Bearer dev-brandt" \
     "http://127.0.0.1:$CORE_PORT/v1/received/$ALLERGY_VERSION_ID"
   ```
-  Assert HTTP `404` (`not_found`).
-- **Verify patient audit activity feed.** On `patientTabId`, take a fresh snapshot, `click` button `"Sync now"`, then `click` tab `"Activity"`, and `preview_wait_for` `text: "Your revocation took effect"`. Verify the feed shows `Northside Hospital: signed audit checkpoint #<N> kept on this device` and events including `A clinician opened a record you shared`, `Your revocation took effect`, `A record was sealed (kept only for legal retention)`, and `A record was deleted`.
+  Assert HTTP `404` with body `{"_tag":"NotFound","code":"not_found","message":"Received record not found"}`.
+- **Verify patient audit activity feed.** On `patientTabId`, take a fresh snapshot, `click` button `"Sync now"`, then `click` tab `"Activity"`, and `preview_wait_for` `text: "Your revocation took effect"`. Verify the feed shows `Northside Hospital: signed audit checkpoint #<N> kept on this device` (plus a `Harbor Family Clinic` checkpoint line) and events including `A clinician viewed your record at this clinic` (one per chart view), `A clinician opened a record you shared`, `Your revocation took effect`, `A record was sealed (kept only for legal retention)`, and `A record was deleted`.
 - **Proof.** Save `sharing-revoked.png` + `sharing-revoked.aria.txt`, `activity-audit.png` + `activity-audit.aria.txt` (from `patientTabId`), `clinician-revoked.png` + `clinician-revoked.aria.txt` (from `clinicianTabId`), and `api-404.txt` under `.verify-artifacts/grant-revocation-and-audit-trail/<run-id>/`.
 
 ## Gotchas
