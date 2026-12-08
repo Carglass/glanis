@@ -52,7 +52,7 @@ Preconditions:
   - `preview_act` `upload` with `paths: ["<absolute path to the .glnsbk copy>"]`.
   - `type` the rotated code into textbox `"Restore recovery code"` and `click` button `"Verify & restore backup"`.
   - The page shows `Wallet restored. Re-link each clinic below with a clinician re-link code.` and `Last restored <time>`. Every clinic card reads `Re-link required` with `Restored from backup. Use a re-link code above to activate a fresh key, or remote-kill the lost device below.`
-- **Proof.** `relinked.png` was saved right after re-link; save `restored.png` (Settings after restore) plus the `curl` output, under `.verify-artifacts/patient-wallet-custody-and-recovery/<run-id>/`. Do not save any recovery code. The `.verify-artifacts/` directory is gitignored, but the backup file still holds a real wallet.
+- **Proof.** `relinked.png` was saved right after re-link; save `restored.png` (Settings after restore) plus `api.txt` with the re-link `curl` command, its response body and HTTP status (add `-w '\nHTTP %{http_code}\n'`; expect `200`), under `.verify-artifacts/patient-wallet-custody-and-recovery/<run-id>/`. Do not save any recovery code. The `.verify-artifacts/` directory is gitignored, but the backup file still holds a real wallet.
 
 ## Gotchas
 
