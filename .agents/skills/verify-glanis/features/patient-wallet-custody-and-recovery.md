@@ -36,8 +36,9 @@ Preconditions:
   - Read the current generation from the server: `curl -fsS -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients"` gives Maya's `linkGeneration` N (1 after a first link). The server value counts, not the card: a restored wallet can show an older generation.
   - On `clinicianTabId`, `click` the tab whose name starts with `Access & link`, then the button whose name is `Issue re-link code` or, if a code was already issued, `Issue new re-link code` (`role=button[name=/^Issue (new )?re-link code$/]`). `preview_wait_for` `text: "Re-link code — valid until"` and read the code under it.
   - On `patientTabId`, choose tab `"Settings"`. `type` `clear: true` the code into textbox `"Re-link code"` and `click` button `"Verify re-link code"`.
-  - `preview_wait_for` `text: "Confirm re-link to"`, then `click` button `role=button[name=/^Confirm re-link to/]`. `preview_wait_for` `text: "Link generation <N+1>"`: the `Northside Hospital` card stays `Active`. If another clinic's card already shows that generation, the wait can match it early, so rely on the `curl` check below. Save `relinked.png` now, before the restore step changes every card to `Re-link required`.
+  - `preview_wait_for` `text: "Confirm re-link to"`, then `click` button `role=button[name=/^Confirm re-link to/]`. `preview_wait_for` `text: "Link generation <N+1>"`: the `Northside Hospital` card stays `Active`. If another clinic's card already shows that generation, the wait can match it early, so rely on the `curl` check below.
   - Check the side effect with the same `curl` (retry until it changes). Maya has `"linked":true,"linkGeneration":<N+1>`.
+  - Then confirm the `Northside Hospital` card itself reads `Link generation <N+1>` (`preview_evaluate` the text of the card that contains `Northside Hospital`) and save `relinked.png` now, before the restore step changes every card to `Re-link required`.
 - **Export a backup.** `click` button `"Export encrypted backup"`.
   - The page shows `Encrypted backup written (glanis-backup-<timestamp>.glnsbk).` and `Last backup <time>`.
   - `preview_status` lists the file under `downloads` with its local `path`.
