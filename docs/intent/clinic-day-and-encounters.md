@@ -32,7 +32,9 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 
 ### 2. Scheduling & Check-In
 - **Provider schedules:** Practice admins define recurring provider schedule templates, slot durations, and appointment types (e.g., new patient, follow-up, acute visit, physical).
-- **Appointment management:** Front desk can book, reschedule, cancel, and mark no-shows across day and provider calendar views. Every status change is recorded.
+- **Appointment booking & management (Patient App + front desk):**
+  - **Via the Patient App:** A linked patient can browse available slots for clinic-permitted appointment types and book, reschedule, or cancel their own appointments directly from their app.
+  - **Via the front desk:** Front desk can book, reschedule, cancel, and mark no-shows for any patient across day and provider calendar views. Every status change is recorded.
 - **Patient self-check-in & front-desk check-in:**
   - **Via the Patient App:** A linked patient can check themselves in for a scheduled appointment directly from their app (e.g., on arrival or via a clinic check-in code), advancing the visit to an active `Encounter` (`arrived`) without waiting at the desk. Self-check-in can also let the patient confirm basic contact details, share their reason for visit, and review/approve any requested consent for outside records (such as allergies, medications, or recent labs) before rooming.
   - **Via the front desk:** Front desk can always check in any patient (including walk-ins or patients who have not linked the Patient App), creating the `Encounter` (`arrived`) linked to the appointment and clinician, and initiating app linking or consent requests when appropriate.
@@ -69,6 +71,6 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 ## Out of Scope Here
 
 - Inpatient admissions, emergency department tracking boards, and surgical/specialty-specific charting templates.
-- Patient self-scheduling portals (handled later via Patient App capabilities rather than a separate web portal).
+- Separate patient web portals (patient-facing scheduling, check-in, record access, and consent live in the Patient App rather than a separate clinic portal).
 - Ambient AI drafting and other assistive agents (captured separately as optional, local, human-in-the-loop capabilities; see [ai-agents-and-assistance.md](./ai-agents-and-assistance.md)).
 - Billing codes, insurance eligibility checks, and claim lifecycle states (handled separately on top of signed encounters; see [billing-and-rcm.md](./billing-and-rcm.md)).
