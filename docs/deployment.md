@@ -140,7 +140,7 @@ Migrations run over a dedicated owner connection that is closed before the node 
 
 Development nodes (`GLANIS_DEV=1`) with a persistent database keep their organization keys in `dev-org-keys.sealed.json` next to the data directory, sealed under a fixed development-only KEK, so a restart keeps signing with the same keys. Deleting the data directory resets both.
 
-**Key rotation** (`rotateOrganizationKey`) is implemented as a core service with dual-signed rotation statements, but has no HTTP or operator entry point yet: patient apps still pin one organization key and only follow rotation chains from Phase 4.
+**Key rotation** (`rotateOrganizationKey`) is implemented as a core service with dual-signed rotation statements, but has no HTTP or operator entry point yet. Patient wallets verify dual-signed rotation chains from the organization key they pinned at linking.
 
 ### Small-Clinic Tier (`OrgSignerSealedFile`)
 
