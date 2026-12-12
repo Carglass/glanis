@@ -134,7 +134,7 @@ export const editDraft = (
 
 /**
  * Sign-off turns a draft into an immutable, signed record version, puts it in
- * the patient's feed and audits it, in one transaction (ADR-0002 §2–3).
+ * the patient's feed and audits it, in one transaction.
  */
 export const signOff = (
   c: ClinicianPrincipal,
@@ -192,8 +192,8 @@ export const signOff = (
 
 /**
  * The clinician's view of one patient. Viewing the organization's own records
- * is an institutional read and is audited (ADR-0003 §1). Received records are
- * listed as metadata only (§7), and only those the clinician `canRead`.
+ * is an institutional read and is audited. Received records are
+ * listed as metadata only, and only those the clinician `canRead`.
  */
 export const chart = (c: ClinicianPrincipal, subject: string) => {
   const org = c.organizationId;
@@ -285,7 +285,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
 /**
  * Opening a received record's content is an access: it is checked with
  * `canReadVerified`, audited, and recorded in the same transaction, so the seal-or-delete
- * decision later sees it (ADR-0003 §7). A refused read is audited too.
+ * decision later sees it. A refused read is audited too.
  */
 export const openReceived = (
   c: ClinicianPrincipal,

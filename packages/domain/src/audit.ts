@@ -36,7 +36,7 @@ export const AUDIT_EVENT_TYPES = [
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;
 
-/** Events the patient sees in their app (ADR-0003 §8). Sync pulls and org admin events stay on the node. */
+/** Events the patient sees in their app. Sync pulls and org admin events stay on the node. */
 export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
   AUDIT_EVENT_TYPES.filter(
     (t) =>
@@ -64,7 +64,7 @@ export const AuditEventInput = Schema.Struct({
 });
 export type AuditEventInput = typeof AuditEventInput.Type;
 
-/** One entry of an organization's append-only, hash-chained audit log (ADR-0002 §5). */
+/** One entry of an organization's append-only, hash-chained audit log. */
 export const AuditEvent = Schema.Struct({
   ...AuditEventInput.fields,
   organizationId: OrganizationId,
@@ -74,10 +74,10 @@ export const AuditEvent = Schema.Struct({
 });
 export type AuditEvent = typeof AuditEvent.Type;
 
-/** The `prevHash` of an organization's first event: 48 zero bytes, 64 `A`s in base64url (ADR-0009 §8). */
+/** The `prevHash` of an organization's first event: 48 zero bytes, 64 `A`s in base64url. */
 export const GENESIS_HASH = "A".repeat(64) as Digest;
 
-/** The canonical preimage of an event's hash: `JCS(event without hash)` (ADR-0009 §8). */
+/** The canonical preimage of an event's hash: `JCS(event without hash)`. */
 export function auditEventPreimage(e: Omit<AuditEvent, "hash">): Uint8Array {
   return canonicalBytes(e);
 }
@@ -131,7 +131,7 @@ export interface StoredAuditRow {
 
 /**
  * Verifies an organization's audit chain directly against stored canonical `preimageBytes`
- * and 48-byte `hashBytes` without re-serializing `jsonb` (ADR-0009 §8).
+ * and 48-byte `hashBytes` without re-serializing `jsonb`.
  * Returns index of first break, or -1 when valid.
  */
 export function findStoredAuditChainBreak(crypto: CryptoShape, rows: readonly StoredAuditRow[]): number {
@@ -150,7 +150,7 @@ export function findStoredAuditChainBreak(crypto: CryptoShape, rows: readonly St
   return -1;
 }
 
-/** Signed by the organization and kept by the patient's device as evidence (ADR-0002 §5). */
+/** Signed by the organization and kept by the patient's device as evidence. */
 export const AuditCheckpoint = Schema.Struct({
   type: Schema.Literal("audit-checkpoint"),
   organizationId: OrganizationId,

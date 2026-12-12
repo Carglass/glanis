@@ -86,7 +86,7 @@ type ReceivedRow = {
 
 /**
  * Rebuilds a held delivery bundle from its stored signed and canonical bytes, never from the `bundle`
- * jsonb projection (ADR-0009 §8). Its labels and restrictions are the accepted attachments about the
+ * jsonb projection. Its labels and restrictions are the accepted attachments about the
  * same record, each rebuilt from its own stored bytes.
  */
 const toReceived = (
@@ -294,8 +294,8 @@ export const disclosureStats = (
   });
 
 /**
- * Stores pre-verified attachments (zero hashing or signature verification inside the transaction,
- * ADR-0009 §8–9); returns how many were newly inserted.
+ * Stores pre-verified attachments (zero hashing or signature verification inside the transaction);
+ * returns how many were newly inserted.
  */
 export const insertVerifiedAttachments = (
   organizationId: string,

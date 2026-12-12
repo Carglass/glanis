@@ -24,7 +24,7 @@ export const ClinicianId = Identifier.pipe(Schema.brand("ClinicianId"));
 export type ClinicianId = typeof ClinicianId.Type;
 export const NodeId = Identifier.pipe(Schema.brand("NodeId"));
 export type NodeId = typeof NodeId.Type;
-/** An organization's pseudonymous identifier for a patient (ADR-0002 §6). */
+/** An organization's pseudonymous identifier for a patient. */
 export const Subject = Identifier.pipe(Schema.brand("Subject"));
 export type Subject = typeof Subject.Type;
 export const RecordId = Identifier.pipe(Schema.brand("RecordId"));
@@ -111,10 +111,10 @@ export const IsoDate = Schema.String.check(
   }),
 );
 
-/** Raw FIPS 204 ML-DSA-87 public key (2592 bytes), base64url (ADR-0009 §2). */
+/** Raw FIPS 204 ML-DSA-87 public key (2592 bytes), base64url. */
 export const PublicKey = base64url(3456).pipe(Schema.brand("PublicKey"));
 export type PublicKey = typeof PublicKey.Type;
-/** `base64url(SHA-384("glanis/keyid/v1" ‖ 0 ‖ alg ‖ 0 ‖ publicKey))` (ADR-0009 §3). */
+/** `base64url(SHA-384("glanis/keyid/v1" ‖ 0 ‖ alg ‖ 0 ‖ publicKey))`. */
 export const KeyId = base64url(64).pipe(Schema.brand("KeyId"));
 export type KeyId = typeof KeyId.Type;
 /** A SHA-384 digest (48 bytes), base64url: content hashes and audit-chain hashes. */

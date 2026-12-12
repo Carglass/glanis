@@ -3,7 +3,7 @@
 #
 # Writes a pg_dump custom-format archive (compressed, restorable with scripts/db/restore.sh), then
 # checks the archive's schema for key material: organization signing keys are never in a database
-# backup (ADR-0010 §1). Connect as a backup role with BYPASSRLS (docs/deployment.md §5): every
+# backup. Connect as a backup role with BYPASSRLS (docs/deployment.md §5): every
 # tenant table forces row-level security, so any other role would dump no rows, and pg_dump refuses.
 #
 # Sign-in state is left out (schema only): clinician web sessions and pending OIDC logins. A restore

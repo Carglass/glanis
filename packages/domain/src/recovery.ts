@@ -6,7 +6,7 @@ import type { CryptoShape } from "./crypto";
 import { utf8Encode } from "./encoding";
 
 /**
- * Patient recovery secrets and the keys derived from them (ADR-0010 §3).
+ * Patient recovery secrets and the keys derived from them.
  *
  * - `R` is 256 random bits, shown once as a grouped base32 recovery code and never stored.
  * - `Argon2id(R, salt, t = 3, m = 64 MiB, p = 4, 64 bytes)` gives `master`; the parameters are fixed by v1.
@@ -33,7 +33,7 @@ export class RecoveryError extends Data.TaggedError("RecoveryError")<{
   readonly message: string;
 }> {}
 
-// ── Argon2id: pluggable (ADR-0010 §3) ────────────────────────────────────
+// ── Argon2id: pluggable ────────────────────────────────────
 
 /**
  * One Argon2id implementation. `m` is in KiB. Native implementations (`node:crypto` `argon2Sync`,
@@ -168,7 +168,7 @@ export async function deriveRecoveryKeys(
   return recoveryKeysFromMaster(crypto, master);
 }
 
-/** The working keys derived from the device master key (ADR-0010 §2). */
+/** The working keys derived from the device master key. */
 export interface DeviceKeys {
   /** Raw SQLCipher key: `PRAGMA key = "x'<hex>'"`. */
   readonly sqlcipher: Uint8Array;

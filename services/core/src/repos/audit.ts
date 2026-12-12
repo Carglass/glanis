@@ -27,7 +27,7 @@ export const initAuditHead = (organizationId: string): Effect.Effect<void, SqlEr
 
 /**
  * Appends to the organization's hash-chained log. Stores exact canonical `preimage_bytes`
- * and 48-byte `hash_bytes` alongside `event` jsonb (ADR-0009 §8).
+ * and 48-byte `hash_bytes` alongside `event` jsonb.
  * Events about a patient that the patient may see are pushed to their feed in the same transaction.
  */
 export const appendAudit = (
@@ -76,11 +76,11 @@ export const auditHead = (
     return { seq: Number(row.seq), head: row.head };
   });
 
-/** Returns audit events reconstructed from exact stored `preimage_bytes` and `hash_bytes` (ADR-0009 §8). */
+/** Returns audit events reconstructed from exact stored `preimage_bytes` and `hash_bytes`. */
 export const listAudit = (organizationId: string): Effect.Effect<AuditEvent[], SqlError, SqlClient.SqlClient> =>
   Effect.map(listStoredAuditRows(organizationId), (rows) => rows.map((r) => r.event));
 
-/** Returns audit rows reconstructed strictly from exact stored `preimage_bytes` and 48-byte `hash_bytes` (ADR-0009 §8). */
+/** Returns audit rows reconstructed strictly from exact stored `preimage_bytes` and 48-byte `hash_bytes`. */
 export const listStoredAuditRows = (
   organizationId: string,
 ): Effect.Effect<StoredAuditRow[], SqlError, SqlClient.SqlClient> =>

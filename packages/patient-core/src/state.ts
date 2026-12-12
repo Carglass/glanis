@@ -23,17 +23,17 @@ import type {
  * Where a connection stands:
  * - `active`: the device holds a working credential and the current key K_O;
  * - `relink-required`: restored from a backup; the restored key is never used for new signatures and
- *   the device token was never backed up, so the clinic must re-link it (ADR-0010 §4);
+ *   the device token was never backed up, so the clinic must re-link it;
  * - `device-revoked`: the clinic revoked this device's credential (a remote kill, or a re-link
  *   from another device).
  */
 export type ConnectionStatus = "active" | "relink-required" | "device-revoked";
 
-/** One organization the patient has linked to (ADR-0002 §6). Its signing key lives in the `KeyVault`. */
+/** One organization the patient has linked to. Its signing key lives in the `KeyVault`. */
 export interface Connection {
   organizationId: OrganizationId;
   organizationName: string;
-  /** Pinned at link time (ADR-0007 §5). Later keys are trusted only through the rotation chain. */
+  /** Pinned at link time. Later keys are trusted only through the rotation chain. */
   organizationKey: PublicKey;
   nodeUrl: string;
   nodeId: string;
@@ -54,7 +54,7 @@ export interface Connection {
   revokedOrgKeys?: KeyId[];
 }
 
-/** Feed position per organization (ADR-0002 §3). */
+/** Feed position per organization. */
 export interface SyncCursor {
   cursor: number;
   /** Audit sequence of the last checkpoint that came with feed entries (that one is always kept). */
@@ -81,7 +81,7 @@ export interface StoredRequest {
 
 /**
  * Local view of a grant. A revocation counts from the moment it is signed here
- * and shows as pending until the node acknowledges it (ADR-0002 §3).
+ * and shows as pending until the node acknowledges it.
  */
 export interface StoredGrant {
   grant: Signed<Grant>;
@@ -147,10 +147,10 @@ export interface WalletMeta {
 /** The wallet's read model, loaded from the `WalletRepo` at unlock and written back incrementally. */
 export interface WalletState {
   connections: Record<string, Connection>;
-  /** Each organization's key chain, followed from the pinned key (ADR-0010 §1). */
+  /** Each organization's key chain, followed from the pinned key. */
   orgKeys: Record<string, ChainedOrgKey[]>;
   cursors: Record<string, SyncCursor>;
-  /** Signed checkpoints kept as evidence (ADR-0002 §5), oldest first. */
+  /** Signed checkpoints kept as evidence, oldest first. */
   checkpoints: Record<string, Signed<AuditCheckpoint>[]>;
   records: Record<string, StoredRecord>;
   requests: Record<string, StoredRequest>;

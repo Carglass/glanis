@@ -72,7 +72,7 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
 }
 
 /**
- * One received record's content. Listing is not access (ADR-0003 §7): the content is fetched only
+ * One received record's content. Listing is not access: the content is fetched only
  * when opened, each opening is an audited read re-authorised against the current grants, and the
  * result is held in the workspace's expiring store, never in the query or mutation cache. It is
  * wiped when it expires (checked against the wall clock, also on focus and visibility), when the

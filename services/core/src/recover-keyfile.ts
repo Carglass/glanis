@@ -1,5 +1,5 @@
 /**
- * Organization keyfile recovery (ADR-0010 §1, docs/deployment.md §4):
+ * Organization keyfile recovery (docs/deployment.md §4):
  *
  *   node dist/recover-keyfile.mjs --check <keyfile> <recovery-secret-file>
  *     Checks a backup without changing it: R_op opens its envelope and the KEK opens every unrevoked key.

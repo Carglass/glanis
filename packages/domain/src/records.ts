@@ -26,7 +26,7 @@ export const RecordContent = Schema.Struct({
   /** Free-text body. */
   text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(50_000))),
   code: Schema.optionalKey(Coding),
-  /** For `conditions` (ADR-0004 §3). */
+  /** For `conditions`. */
   clinicalStatus: Schema.optionalKey(Schema.Literals(["active", "resolved", "inactive"])),
   /** Effective date of the clinical fact (ISO date or date-time). */
   effectiveAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(40))),
@@ -39,7 +39,7 @@ export const ClinicianRef = Schema.Struct({
 });
 export type ClinicianRef = typeof ClinicianRef.Type;
 
-/** Provenance of one signed-off record version (ADR-0002 §2). */
+/** Provenance of one signed-off record version. */
 export const RecordVersionHeader = Schema.Struct({
   type: Schema.Literal("record-version"),
   recordId: RecordId,
@@ -54,7 +54,7 @@ export const RecordVersionHeader = Schema.Struct({
   category: CategoryId,
   labels: Schema.Array(ClinicianLabel),
   taxonomyVersion: TaxonomyVersion,
-  /** SHA-384 of the canonical content (ADR-0009 §1). */
+  /** SHA-384 of the canonical content. */
   contentHash: Digest,
 });
 export type RecordVersionHeader = typeof RecordVersionHeader.Type;
@@ -112,7 +112,7 @@ export const StatusAssertion = Schema.Union([
 ]);
 export type StatusAssertion = typeof StatusAssertion.Type;
 
-/** A clinician label added after sign-off, without amending the content (ADR-0002 §2). */
+/** A clinician label added after sign-off, without amending the content. */
 export const LabelAssertion = Schema.Struct({
   type: Schema.Literal("label-assertion"),
   organizationId: OrganizationId,

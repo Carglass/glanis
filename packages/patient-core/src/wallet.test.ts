@@ -39,7 +39,7 @@ describe("delivery batches", () => {
   });
 });
 
-describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0010 §2)", () => {
+describe("granular WalletRepo, KeyVault and AttachmentStore", () => {
   it("writes zero rows on empty sync polls and writes only changed rows on updates", async () => {
     const backend = makeMemoryWalletBackend({ crypto });
     const orgId = OrganizationId.make("org-harbor");
@@ -510,7 +510,7 @@ describe("granular WalletRepo, KeyVault and AttachmentStore (ADR-0008 §3, ADR-0
   });
 });
 
-describe("Effect sync fiber (ADR-0008 §6, ADR-0010 §2)", () => {
+describe("Effect sync fiber", () => {
   it("backs off exponentially on failure, wakes immediately on manual trigger, and stops immediately on lock", async () => {
     let attempts = 0;
     const errors: unknown[] = [];

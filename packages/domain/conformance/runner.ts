@@ -1,5 +1,5 @@
 /**
- * Runs the golden conformance vectors (ADR-0009 §7) against one `Crypto`
+ * Runs the golden conformance vectors against one `Crypto`
  * implementation. Pure ECMAScript: the same runner executes under Vitest on
  * Node (both layers) and on the Hermes VM.
  */
@@ -239,7 +239,7 @@ export function runConformance(
     });
   }
 
-  // ── Backups, recovery and organization key chains (ADR-0010) ──
+  // ── Backups, recovery and organization key chains ──
   runBackupVectors(crypto, v.backup, check, options.argon2id ?? argon2idNobleSync);
 
   const failed = results.filter((r) => !r.ok);

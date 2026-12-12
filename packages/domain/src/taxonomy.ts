@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 /**
- * Health data category taxonomy and sensitivity labels (ADR-0004).
+ * Health data category taxonomy and sensitivity labels.
  * IDs are stable; display names are localized separately.
  */
 export const TAXONOMY_VERSION = "1.0.0";
@@ -34,11 +34,11 @@ export interface CategoryDefinition {
   displayName: string;
   /** IPS section the category projects into, or null when Glanis-native. */
   ipsSection: string | null;
-  /** Default discovery setting only; never consulted by grant evaluation (ADR-0004 §1). */
+  /** Default discovery setting only; never consulted by grant evaluation. */
   discoverableByDefault: boolean;
-  /** Labels applied automatically at sign-off (ADR-0004 §4). */
+  /** Labels applied automatically at sign-off. */
   automaticLabels: readonly SensitivityLabel[];
-  /** A missing record here is a patient-safety risk (ADR-0003 §5). */
+  /** A missing record here is a patient-safety risk. */
   safetyCritical: boolean;
 }
 

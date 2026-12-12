@@ -20,7 +20,7 @@ import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 export interface Organization {
   readonly id: OrganizationId;
   readonly name: string;
-  /** Active ML-DSA-87 public key (ADR-0009 §2). */
+  /** Active ML-DSA-87 public key. */
   readonly publicKey: PublicKey;
   readonly hosted: boolean;
 }
@@ -57,7 +57,7 @@ export interface Clinician {
 
 /**
  * Inserts a newly hosted organization and its initial public key metadata (NO private key
- * material is ever stored in PostgreSQL, ADR-0010 §1). Must run inside a transaction.
+ * material is ever stored in PostgreSQL). Must run inside a transaction.
  */
 export const createHostedOrganization = (org: {
   readonly id: OrganizationId;
@@ -72,7 +72,7 @@ export const createHostedOrganization = (org: {
     yield* initAuditHead(org.id);
   });
 
-/** Adds an organization hosted elsewhere to the key directory (ADR-0007 §5). */
+/** Adds an organization hosted elsewhere to the key directory. */
 export const addKnownOrganization = (org: {
   readonly id: OrganizationId;
   readonly name: string;
@@ -274,7 +274,7 @@ const toOrgKeyRow = (r: {
   backendHandle: r.backend_handle,
 });
 
-/** Lists all organizations via the narrow SECURITY DEFINER directory lookup (ADR-0008 §8). */
+/** Lists all organizations via the narrow SECURITY DEFINER directory lookup. */
 export const listOrganizations: Effect.Effect<Organization[], SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ id: OrganizationId; name: string; public_key: PublicKey; hosted: boolean }>`
@@ -306,7 +306,7 @@ export const getHostedOrganization = (id: string): Effect.Effect<Organization, S
     return org;
   });
 
-/** Lists all public organization keys via the SECURITY DEFINER directory lookup (ADR-0008 §8, ADR-0010 §1). */
+/** Lists all public organization keys via the SECURITY DEFINER directory lookup. */
 export const listOrganizationKeys: Effect.Effect<OrganizationKeyRow[], SqlError, SqlClient.SqlClient> = Effect.gen(
   function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -328,7 +328,7 @@ export const listOrganizationKeys: Effect.Effect<OrganizationKeyRow[], SqlError,
 
 /**
  * Locks relied-on public organization keys `FOR SHARE` in deterministic `key_id` order
- * inside a delivery commit transaction (ADR-0009 §9).
+ * inside a delivery commit transaction.
  */
 export const lockOrganizationKeysForShare = (
   keyIds: readonly KeyId[],
@@ -345,7 +345,7 @@ export const lockOrganizationKeysForShare = (
 
 /**
  * Returns non-revoked (active + retired) public keys per organization for signature verification
- * (ADR-0010 §1: retired keys remain valid for verification; revoked keys are rejected).
+ * (retired keys remain valid for verification; revoked keys are rejected).
  */
 export const verifiableOrganizationKeys: Effect.Effect<
   ReadonlyMap<OrganizationId, readonly PublicKey[]>,
@@ -363,9 +363,9 @@ export const verifiableOrganizationKeys: Effect.Effect<
 });
 
 /**
- * Refuses to start on a database written before ADR-0009: its organization
+ * Refuses to start on a database written before ML-DSA-87: its organization
  * keys are Ed25519 and everything they signed no longer verifies. Foundation
- * data is not migrated; development nodes are reset (ADR-0009 §8).
+ * data is not migrated; development nodes are reset.
  */
 export const assertPostQuantumKeys: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
   const orgs = yield* listOrganizations;
@@ -373,7 +373,7 @@ export const assertPostQuantumKeys: Effect.Effect<void, SqlError, SqlClient.SqlC
   if (stale.length > 0) {
     return yield* Effect.die(
       new Error(
-        `Organizations ${stale.join(", ")} have pre-ML-DSA-87 keys (ADR-0009 §8): reset this development database ` +
+        `Organizations ${stale.join(", ")} have pre-ML-DSA-87 keys: reset this development database ` +
           "(for the default dev node, delete services/core/.data) and start again.",
       ),
     );
@@ -390,7 +390,7 @@ export const createClinician = (
     `),
   );
 
-/** Pre-organization clinician credential lookup via SECURITY DEFINER (ADR-0008 §8). */
+/** Pre-organization clinician credential lookup via SECURITY DEFINER. */
 export const clinicianByTokenHash = (
   tokenHash: string,
 ): Effect.Effect<Clinician | undefined, SqlError, SqlClient.SqlClient> =>
@@ -406,7 +406,7 @@ export const clinicianByTokenHash = (
     return r ? { id: r.id, organizationId: r.organization_id, displayName: r.display_name, role: r.role } : undefined;
   });
 
-/** The organization's care team: its active clinician accounts (ADR-0003 §1). Requires org RLS context. */
+/** The organization's care team: its active clinician accounts. Requires org RLS context. */
 export const careTeam = (organizationId: string): Effect.Effect<ClinicianId[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

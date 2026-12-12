@@ -2,7 +2,7 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import { CONTRACT_VERSION, FEED_AFTER_MAX, GlanisApi, SESSION_BINDING_HEADER } from "./api";
 
 /**
- * Builds the OpenAPI 3.1.0 document for the Glanis v1 HTTP API (ADR-0008 §4).
+ * Builds the OpenAPI 3.1.0 document for the Glanis v1 HTTP API.
  * Kept out of the package entrypoint (`src/index.ts`) so Metro never bundles `effect/http-api/OpenApi`.
  */
 export function buildOpenApiSpec() {
@@ -10,7 +10,7 @@ export function buildOpenApiSpec() {
     OpenApi.annotations({
       title: "Glanis Provider Node API",
       version: CONTRACT_VERSION,
-      description: "Glanis v1 Provider Node HTTP API (ADR-0008 §4).",
+      description: "Glanis v1 Provider Node HTTP API.",
       license: { name: "Apache-2.0" },
     }),
   );

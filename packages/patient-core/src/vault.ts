@@ -85,7 +85,7 @@ const fail = (reason: KeyVaultError["reason"], message: string) => new KeyVaultE
 
 /**
  * The `KeyVault` over a `VaultStore` and the vault key derived from the device master key
- * (ADR-0010 §2). Seeds are decrypted only for the operation that needs them; zeroization in
+ *. Seeds are decrypted only for the operation that needs them; zeroization in
  * JavaScript is best effort.
  */
 export function makeKeyVault(
@@ -227,7 +227,7 @@ export function makeKeyVault(
         const k = yield* find(organizationId, keyId);
         yield* checkActive();
         if (k.status === "retired" && !RETIRED_KEY_TYPES.includes(body.type)) {
-          return yield* fail("not-allowed", `A retired key never signs a ${body.type} (ADR-0010 §4)`);
+          return yield* fail("not-allowed", `A retired key never signs a ${body.type}`);
         }
         const seed = yield* Effect.try({ try: () => open(k), catch: (e) => e as KeyVaultError });
         try {

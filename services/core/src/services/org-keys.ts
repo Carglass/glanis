@@ -45,7 +45,7 @@ import { fromCanonicalBytes, toUint8Array } from "../repos/rows";
 import { nowIso, orgReadSnapshot, orgTransaction } from "./context";
 
 /**
- * Signs as an organization (ADR-0010 §1). Runs inside the organization's `orgTransaction`: under its lock,
+ * Signs as an organization. Runs inside the organization's `orgTransaction`: under its lock,
  * custody first follows the active key the database has committed, so a rotation that failed, or whose
  * commit outcome was never acknowledged, never leaves the node signing with a key the database does not name.
  */
@@ -82,7 +82,7 @@ const followCommittedKey = (
   });
 
 /**
- * Atomically rotates an organization's active signing key (ADR-0010 §1):
+ * Atomically rotates an organization's active signing key:
  * 1. Stages a successor key in `OrgSigner` and dual-signs the `org-key-rotation` statement.
  * 2. Inside `orgTransaction`, locks the active key row `FOR UPDATE`, verifies it still matches
  *    `expectedActiveKeyId`, retires the old key, activates the successor, updates `organizations.public_key`,
@@ -156,7 +156,7 @@ export const rotateOrganizationKey = (
   });
 
 /**
- * Revokes an organization signing key (compromise, ADR-0010 §1):
+ * Revokes an organization signing key (compromise):
  * records `revoked_at`, transitions status to `'revoked'`, disables signing in `OrgSigner`,
  * and appends an `org-key-revoked` audit event. From this moment on, signatures from this key
  * are rejected during verification.
@@ -224,7 +224,7 @@ const headerOf = (bytes: Uint8Array) => parseSignedBytesBody<RecordVersionHeader
 /**
  * Verifies stored audit chain and signed objects for an organization (and optional patient)
  * strictly against the exact stored `BYTEA` columns (`preimage_bytes`, `hash_bytes`, `*_signed_bytes`,
- * `content_canonical_bytes`) — never re-serializing `jsonb` (ADR-0009 §8, ADR-0010 §1).
+ * `content_canonical_bytes`) — never re-serializing `jsonb`.
  *
  * Reads raw rows: a row whose bytes do not decode is reported as invalid instead of aborting the report.
  * Uses active and retired organization keys; rejects revoked organization keys.

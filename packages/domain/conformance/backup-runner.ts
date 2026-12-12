@@ -1,5 +1,5 @@
 /**
- * Backup, recovery and key-chain vectors (ADR-0010 §1, §3). Pure ECMAScript, like the main runner:
+ * Backup, recovery and key-chain vectors. Pure ECMAScript, like the main runner:
  * the same checks run under Vitest on Node and on the Hermes VM.
  */
 import { BACKUP_FORMAT, BackupError, type ContainerFormat, ContainerWriter, openContainerSync } from "../src/backup";

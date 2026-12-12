@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import { Crypto, type CryptoBackend, type CryptoOptions, type CryptoShape, makeCrypto } from "./crypto";
 
 /**
- * Pure-JavaScript backend on `@noble/*` (ADR-0009 §6): runs on Node, browsers
+ * Pure-JavaScript backend on `@noble/*`: runs on Node, browsers
  * and Hermes. Randomness comes from `crypto.getRandomValues`.
  */
 export const nobleBackend: CryptoBackend = {

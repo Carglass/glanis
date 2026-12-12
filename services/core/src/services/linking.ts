@@ -71,7 +71,7 @@ const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 const clinicianActor = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 
-/** Registers a patient and gives them a pseudonymous subject at this organization (ADR-0002 §6). */
+/** Registers a patient and gives them a pseudonymous subject at this organization. */
 export const registerPatient = (
   clinician: ClinicianPrincipal,
   input: { readonly displayName: string; readonly birthDate: string },
@@ -94,7 +94,7 @@ export const registerPatient = (
   );
 };
 
-/** A one-time link code, shown to the patient in person (ADR-0007 §2). */
+/** A one-time link code, shown to the patient in person. */
 export const issueLinkCode = (
   clinician: ClinicianPrincipal,
   subject: string,
@@ -110,7 +110,7 @@ export const issueLinkCode = (
       const nowMs = yield* nowMillis;
       const at = new Date(nowMs).toISOString();
       const expiresAt = new Date(nowMs + LINK_CODE_TTL_MS).toISOString();
-      // The code is the only identity proof (ADR-0007 §2), so who issued it is audited.
+      // The code is the only identity proof, so who issued it is audited.
       yield* insertLinkCode({
         codeHash: hashSecret(crypto, code),
         organizationId: clinician.organizationId,
@@ -130,7 +130,7 @@ export const issueLinkCode = (
     }),
   );
 
-/** The patient app links with a code and a fresh per-organization key (ADR-0002 §6, ADR-0003 §2). */
+/** The patient app links with a code and a fresh per-organization key. */
 export const linkDevice = (input: {
   readonly code: string;
   readonly patientKey: string;
@@ -142,7 +142,7 @@ export const linkDevice = (input: {
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const { nodeId } = yield* NodeIdentity;
-    // A well-formed ML-DSA-87 key: 2592 bytes, as canonical base64url (ADR-0009 §2).
+    // A well-formed ML-DSA-87 key: 2592 bytes, as canonical base64url.
     if (!isValidPublicKey(input.patientKey)) {
       return yield* invalid("Patient key is not a valid ML-DSA-87 public key");
     }
@@ -150,11 +150,11 @@ export const linkDevice = (input: {
     const patientKeyId = crypto.keyIdOf(patientKey);
     const codeHash = hashSecret(crypto, input.code.trim().toUpperCase());
 
-    // Pre-organization lookup through narrow SECURITY DEFINER function (ADR-0008 §8).
+    // Pre-organization lookup through narrow SECURITY DEFINER function.
     const codeRef = yield* lookupLinkCodeOrg(codeHash);
     if (!codeRef) return yield* invalidLinkCode();
 
-    // Acquire audit head lock FIRST via orgTransaction (strict ADR-0006 §5 lock order).
+    // Acquire audit head lock FIRST via orgTransaction (strict lock order).
     return yield* orgTransaction(
       codeRef.organizationId,
       Effect.gen(function* () {
@@ -210,10 +210,10 @@ export const linkDevice = (input: {
     );
   });
 
-// ── Device loss: re-link, key rotation and remote kill (ADR-0010 §4) ────
+// ── Device loss: re-link, key rotation and remote kill ────
 
 /**
- * A re-link code, issued after in-person proofing for a patient who is already linked (ADR-0010 §4).
+ * A re-link code, issued after in-person proofing for a patient who is already linked.
  * Bound to the subject's current link generation, single-use, stored hashed, valid for 15 minutes.
  */
 export const issueRelinkCode = (
@@ -276,7 +276,7 @@ const usableRelinkCode = (
   });
 
 /**
- * Tells the device what a re-link code is bound to, so it can sign its key rotation (ADR-0010 §4).
+ * Tells the device what a re-link code is bound to, so it can sign its key rotation.
  * Does not consume the code: the rotation does, after checking these values again.
  */
 export const redeemRelinkCode = (
@@ -308,7 +308,7 @@ export const redeemRelinkCode = (
   });
 
 /**
- * Applies a patient key rotation in one transaction with its audit event (ADR-0010 §4). Holding the
+ * Applies a patient key rotation in one transaction with its audit event. Holding the
  * audit head, then the subject's link row `FOR UPDATE`, it consumes the re-link code, checks that
  * `linkGeneration` and `oldKeyId` still name the current link, retires K_O (nothing it signs is
  * accepted from then on), revokes every device credential, signs a new link statement for K'_O at
@@ -327,7 +327,7 @@ export const relinkDevice = (input: {
     const { nodeId } = yield* NodeIdentity;
     const r = input.rotation.body;
     if (!isValidPublicKey(r.newPublicKey)) return yield* invalid("The new key is not a valid ML-DSA-87 public key");
-    // Proof of possession of K'_O, verified before any lock is taken (ADR-0009 §9).
+    // Proof of possession of K'_O, verified before any lock is taken.
     if (!verifyPatientKeyRotation(crypto, input.rotation)) {
       return yield* invalid("The key rotation is not signed by its new key");
     }
@@ -519,7 +519,7 @@ const revokeLinkDevice = (
     }),
   );
 
-/** Remote kill by a clinician, bound to the link generation selected in the chart (ADR-0010 §4). */
+/** Remote kill by a clinician, bound to the link generation selected in the chart. */
 export const revokeDeviceForPatient = (
   clinician: ClinicianPrincipal,
   subject: string,
@@ -536,7 +536,7 @@ export const revokeDeviceForPatient = (
   );
 
 /**
- * Remote kill by the patient (ADR-0010 §4), signed with the link's current key, typically restored
+ * Remote kill by the patient, signed with the link's current key, typically restored
  * from a backup on a new device. It only removes authority, and it names its link generation, so a
  * replayed one never reaches a later device.
  */
@@ -555,7 +555,7 @@ export const revokeDeviceBySignature = (
     const unverified = () => invalid("The device revocation is not signed by the link's current key");
     const org = yield* getOrganizationPublic(r.organizationId);
     if (!org?.hosted) return yield* unverified();
-    // Verified against a snapshot before the lock (ADR-0009 §9); the lock re-checks the key.
+    // Verified against a snapshot before the lock; the lock re-checks the key.
     const snapshot = yield* orgRead(r.organizationId, getLink(r.organizationId, r.subject));
     if (!snapshot || !isSignedBy(crypto, revocation, snapshot.patientKey)) {
       return yield* unverified();
@@ -570,7 +570,7 @@ export const revokeDeviceBySignature = (
     );
   });
 
-/** An organization's public keys and rotation statements from one consistent snapshot (ADR-0010 §1). */
+/** An organization's public keys and rotation statements from one consistent snapshot. */
 export const organizationKeys = (
   organizationId: string,
 ): Effect.Effect<import("@glanis/api-contract").OrganizationKeys, NotFound | SqlError, SqlClient.SqlClient> =>

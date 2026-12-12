@@ -32,7 +32,7 @@ if (!dev && !isPostgresUrl(databaseUrl)) {
   console.error("DATABASE_URL must be a postgres:// URL (set GLANIS_DEV=1 for a development node on PGlite)");
   process.exit(1);
 }
-// Production migrates as the owner role over its own connection, never as the serving role (ADR-0008 §8).
+// Production migrates as the owner role over its own connection, never as the serving role.
 if (!dev && !process.env.MIGRATION_DATABASE_URL && process.env.GLANIS_SKIP_MIGRATIONS !== "1") {
   console.error(
     "Set MIGRATION_DATABASE_URL (owner role), or GLANIS_SKIP_MIGRATIONS=1 when migrations run as a release step",
@@ -69,7 +69,7 @@ function buildOrgSignerLayer() {
     });
   }
   if (!dev) {
-    console.error("Production requires GLANIS_KEYFILE_PATH (or a configured KMS/HSM OrgSigner, ADR-0010 §1)");
+    console.error("Production requires GLANIS_KEYFILE_PATH (or a configured KMS/HSM OrgSigner)");
     process.exit(1);
   }
   // When dev uses a persistent database (e.g. default pglite://.data/node), persist dev signing keys
@@ -88,7 +88,7 @@ function buildOrgSignerLayer() {
 }
 
 /**
- * Optional native Node 26 TLS 1.3 PQC server (ADR-0009 §5).
+ * Optional native Node 26 TLS 1.3 PQC server.
  * When `GLANIS_TLS_CERT` and `GLANIS_TLS_KEY` are set, enforces TLS 1.3 only,
  * `TLS_AES_256_GCM_SHA384`, and hybrid PQC key exchange groups with zero classical-only fallback.
  */
@@ -137,7 +137,7 @@ const list = (value: string | undefined) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-/** OpenID Connect sign-in for the clinician web app (ADR-0008 §5), configured all-or-nothing. */
+/** OpenID Connect sign-in for the clinician web app, configured all-or-nothing. */
 function buildOidcOptions(): OidcOptions | undefined {
   const issuer = process.env.GLANIS_OIDC_ISSUER;
   const clientId = process.env.GLANIS_OIDC_CLIENT_ID;

@@ -18,14 +18,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 /**
- * The node as an OpenID Connect confidential client for the clinician web app (ADR-0008 §5):
+ * The node as an OpenID Connect confidential client for the clinician web app:
  * authorization code flow with PKCE (`S256`), `state` and `nonce`, client authentication with
  * `client_secret_basic`, and ID-token verification against the provider's JWKS. No token the
  * provider issues ever leaves the node: the browser gets only the node's own session cookie.
  *
  * PKCE `S256` and the provider's JWS algorithms are fixed by RFC 7636 and the identity provider,
  * not by Glanis: they protect sign-in at the provider boundary, not Glanis objects, which stay on
- * the CNSA 2.0 suite of ADR-0009.
+ * the CNSA 2.0 suite.
  */
 export interface OidcOptions {
   /** The provider's issuer identifier, exactly as its discovery document states it. */

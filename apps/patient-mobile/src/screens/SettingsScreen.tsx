@@ -44,7 +44,7 @@ export function SettingsScreen() {
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [restoreCode, setRestoreCode] = useState("");
 
-  // Re-link after device loss / restore (ADR-0010 §4): bind displayed ticket to the exact inputs verified.
+  // Re-link after device loss / restore: bind displayed ticket to the exact inputs verified.
   const [relinkNodeUrl, setRelinkNodeUrl] = useState(DEFAULT_NODE);
   const [relinkCode, setRelinkCode] = useState("");
   const [verifiedRelink, setVerifiedRelink] = useState<{
@@ -167,7 +167,7 @@ export function SettingsScreen() {
                     setPendingRotation(null);
                     setShareError(null);
                     setBackupNotice(null);
-                    // ADR-0010 §3: rotation activates R', updates envelope, and makes a fresh backup.
+                    // Rotation activates R', updates envelope, and makes a fresh backup.
                     const exported = await exportBackup();
                     if (exported) {
                       setFreshBackup(exported);
@@ -246,7 +246,7 @@ export function SettingsScreen() {
           onPress={() =>
             void exportBackup().then(async (exported) => {
               if (!exported) return;
-              // File is completely written and encrypted BEFORE opening the share sheet (ADR-0010 §2).
+              // File is completely written and encrypted BEFORE opening the share sheet.
               setBackupNotice(`Encrypted backup prepared for sharing (${exported.fileName}).`);
               await shareFile(exported);
             })

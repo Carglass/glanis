@@ -1,4 +1,4 @@
-# Multi-stage Node 26 OCI image for the Glanis Provider Node (`@glanis/core`, ADR-0008 §8).
+# Multi-stage Node 26 OCI image for the Glanis Provider Node (`@glanis/core`).
 # Build from the monorepo root:
 #   docker build -f services/core/Dockerfile -t glanis-core .
 

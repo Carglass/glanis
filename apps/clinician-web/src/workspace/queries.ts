@@ -33,7 +33,7 @@ export function useChart(subject: Subject) {
       });
       return chart;
     },
-    // Every chart view is an audited access (ADR-0003 §1): refresh on demand, not on a timer.
+    // Every chart view is an audited access: refresh on demand, not on a timer.
     refetchOnWindowFocus: false,
   });
 }

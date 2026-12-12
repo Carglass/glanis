@@ -37,7 +37,7 @@ import * as Schema from "effect/Schema";
 
 /**
  * Wire schemas of the v1 API. Domain objects reuse the domain's Effect Schemas, so shapes,
- * limits and branded identifiers have one source of truth (ADR-0008 §4).
+ * limits and branded identifiers have one source of truth.
  */
 
 export const SignedLinkStatement = Signed(LinkStatement);
@@ -70,7 +70,7 @@ export type Clinician = typeof Clinician.Type;
 export const SessionMethod = Schema.Literals(["oidc", "dev", "bearer"]);
 export type SessionMethod = typeof SessionMethod.Type;
 
-/** The caller's identity and, for a cookie session, when it ends (ADR-0008 §5). */
+/** The caller's identity and, for a cookie session, when it ends. */
 export const ClinicianSession = Schema.Struct({
   clinician: Clinician,
   method: SessionMethod,
@@ -140,7 +140,7 @@ export const DraftInput = Schema.Struct({
 });
 export type DraftInput = typeof DraftInput.Type;
 
-/** Received records are listed with metadata only: listing is not access (ADR-0003 §7). */
+/** Received records are listed with metadata only: listing is not access. */
 export const ReceivedSummary = Schema.Struct({
   versionId: VersionId,
   recordId: RecordId,
@@ -240,7 +240,7 @@ export const ReconciledRequest = Schema.Struct({
 });
 export type ReconciledRequest = typeof ReconciledRequest.Type;
 
-/** Returned by `POST /relinks`: new link binding plus authoritative consent state and signed key history (ADR-0010 §4). */
+/** Returned by `POST /relinks`: new link binding plus authoritative consent state and signed key history. */
 export const RelinkResult = Schema.Struct({
   ...LinkResult.fields,
   grants: Schema.Array(ReconciledGrant),
@@ -249,7 +249,7 @@ export const RelinkResult = Schema.Struct({
 });
 export type RelinkResult = typeof RelinkResult.Type;
 
-/** One organization signing key in the public directory (ADR-0010 §1). */
+/** One organization signing key in the public directory. */
 export const OrganizationKey = Schema.Struct({
   keyId: KeyId,
   publicKey: PublicKey,
@@ -259,7 +259,7 @@ export const OrganizationKey = Schema.Struct({
   revokedAt: Schema.NullOr(IsoDateTime),
 });
 
-/** An organization's keys and the dual-signed rotation statements that chain them (ADR-0010 §1). */
+/** An organization's keys and the dual-signed rotation statements that chain them. */
 export const OrganizationKeys = Schema.Struct({
   organizationId: OrganizationId,
   keys: Schema.Array(OrganizationKey),
@@ -272,7 +272,7 @@ const OneTimeCode = Schema.String.check(Schema.isMinLength(4), Schema.isMaxLengt
 export const RelinkRedeemInput = Schema.Struct({ code: OneTimeCode });
 
 /**
- * What a re-link code is bound to (ADR-0010 §4): the device needs `linkGeneration` and `oldKeyId` to
+ * What a re-link code is bound to: the device needs `linkGeneration` and `oldKeyId` to
  * sign its key rotation. Redeeming does not consume the code; the rotation does.
  */
 export const RelinkTicket = Schema.Struct({
@@ -292,7 +292,7 @@ export const DeviceRevocationInput = Schema.Struct({ revocation: SignedDeviceRev
 /** Clinician-initiated remote kill bound to the link generation currently shown on the chart. */
 export const ClinicianDeviceRevocationInput = Schema.Struct({ linkGeneration: LinkGeneration });
 
-/** A remote kill: every device credential of this link generation is revoked (ADR-0010 §4). */
+/** A remote kill: every device credential of this link generation is revoked. */
 export const DeviceRevoked = Schema.Struct({ revokedAt: IsoDateTime, linkGeneration: LinkGeneration });
 
 export const ConsentAck = Schema.Struct({
@@ -304,7 +304,7 @@ export type ConsentAck = typeof ConsentAck.Type;
 
 const Seq = Schema.Int.check(Schema.isGreaterThan(0));
 
-/** One entry of a patient's change feed (ADR-0002 §3). */
+/** One entry of a patient's change feed. */
 export const FeedEntry = Schema.Union([
   Schema.Struct({ seq: Seq, kind: Schema.Literal("record-version"), payload: RecordVersion }),
   Schema.Struct({ seq: Seq, kind: Schema.Literal("access-request"), payload: SignedAccessRequest }),

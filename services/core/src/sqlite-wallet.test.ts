@@ -61,7 +61,7 @@ function makeNodeSqliteDriver(path: string, log: string[] = []): { driver: SqlDr
   return { driver, raw };
 }
 
-describe("SQLCipher / SQLite wallet adapter (ADR-0008 §6, ADR-0009 §2, ADR-0010 §2)", () => {
+describe("SQLCipher / SQLite wallet adapter", () => {
   const tempDirs: string[] = [];
   afterEach(() => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });

@@ -6,7 +6,7 @@ import { iso } from "./rows";
 
 export type SessionMethod = "oidc" | "dev";
 
-/** A clinician account resolved before its organization is known (ADR-0008 §8). */
+/** A clinician account resolved before its organization is known. */
 export interface ClinicianAccount {
   readonly id: ClinicianId;
   readonly organizationId: OrganizationId;

@@ -37,7 +37,7 @@ const requireValidId = (id: string): Effect.Effect<void, AttachmentError> =>
     : Effect.fail(new AttachmentError({ reason: "io", message: `Invalid attachment id: ${id}` }));
 
 /**
- * Encrypted attachments (ADR-0010 §2): each file gets a fresh random AES-256-GCM key and nonce;
+ * Encrypted attachments: each file gets a fresh random AES-256-GCM key and nonce;
  * the file is `nonce ‖ ciphertext ‖ tag`, authenticated with its own ID. The key goes back to the
  * caller, which keeps it only in the (SQLCipher) wallet row that refers to the file.
  */

@@ -14,7 +14,7 @@ export interface HoldingChanges {
 
 /**
  * Re-evaluates every received version held for a patient against the active
- * grants (ADR-0003 §7) with ZERO signature verification inside the org lock (ADR-0009 §9).
+ * grants with ZERO signature verification inside the org lock.
  *
  * - not covered and never accessed -> deleted;
  * - not covered and accessed -> sealed (hidden from clinical views, kept for retention);
@@ -43,7 +43,7 @@ export const reconcileHoldings = (
       const covering = active.filter((g) => verifiedGrantCovers(g.grant, verifiedBundle, ctx, "held"));
       const covered = covering.length > 0;
       // The disclosure record names every grant a held version is available under, including
-      // versions carried over to a replacement or unsealed by a new grant (ADR-0003 §7).
+      // versions carried over to a replacement or unsealed by a new grant.
       for (const g of covering) yield* insertDisclosure(organizationId, g.grant.body.id, h.versionId, now);
       const details = { versionId: h.versionId, recordId: h.recordId, category: h.category, ...cause };
       if (covered && h.state === "sealed") {

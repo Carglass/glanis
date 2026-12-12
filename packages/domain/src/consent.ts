@@ -32,7 +32,7 @@ export const Purpose = Schema.Struct({
 });
 export type Purpose = typeof Purpose.Type;
 
-/** Created by the requesting organization, signed by it, delivered through the patient's feed (ADR-0003 §4). */
+/** Created by the requesting organization, signed by it, delivered through the patient's feed. */
 export const AccessRequest = Schema.Struct({
   type: Schema.Literal("access-request"),
   id: RequestId,
@@ -53,7 +53,7 @@ export const AccessRequest = Schema.Struct({
 });
 export type AccessRequest = typeof AccessRequest.Type;
 
-/** A patient-signed grant (ADR-0003 §5). Immutable once signed; signed with K_B. */
+/** A patient-signed grant. Immutable once signed; signed with K_B. */
 export const Grant = Schema.Struct({
   type: Schema.Literal("grant"),
   id: GrantId,
@@ -79,7 +79,7 @@ export const Revocation = Schema.Struct({
 });
 export type Revocation = typeof Revocation.Type;
 
-/** A decline carries no reason (ADR-0003 §5). */
+/** A decline carries no reason. */
 export const RequestDecline = Schema.Struct({
   type: Schema.Literal("request-decline"),
   requestId: RequestId,
@@ -89,7 +89,7 @@ export const RequestDecline = Schema.Struct({
 });
 export type RequestDecline = typeof RequestDecline.Type;
 
-/** Categories held elsewhere, no content, counts or dates (ADR-0003 §3). An empty list withdraws discovery. */
+/** Categories held elsewhere, no content, counts or dates. An empty list withdraws discovery. */
 export const DiscoveryManifest = Schema.Struct({
   type: Schema.Literal("discovery-manifest"),
   organizationId: OrganizationId,
@@ -102,7 +102,7 @@ export type DiscoveryManifest = typeof DiscoveryManifest.Type;
 
 /**
  * A patient restriction on a record, signed with the patient key for the
- * organization that receives it (ADR-0002 §1). Applies to every version of the record.
+ * organization that receives it. Applies to every version of the record.
  */
 export const PatientRestriction = Schema.Struct({
   type: Schema.Literal("patient-restriction"),
@@ -124,7 +124,7 @@ export const RestrictionLift = Schema.Struct({
 });
 export type RestrictionLift = typeof RestrictionLift.Type;
 
-/** A record as delivered from the patient app to a grantee organization (ADR-0003 §6). */
+/** A record as delivered from the patient app to a grantee organization. */
 export const DeliveryBundle = Schema.Struct({
   version: RecordVersion,
   /** The authoring organization's link statement binding the record's subject to K_source. */
@@ -135,9 +135,9 @@ export const DeliveryBundle = Schema.Struct({
 });
 export type DeliveryBundle = typeof DeliveryBundle.Type;
 
-/** Everything grant evaluation needs, gathered by the evaluator (ADR-0003 §5). */
+/** Everything grant evaluation needs, gathered by the evaluator. */
 export interface EvaluationContext {
-  /** The cryptography backend that verifies every signature (ADR-0009 §6). */
+  /** The cryptography backend that verifies every signature. */
   crypto: CryptoShape;
   now: string;
   /** Public keys of organizations, from the key directory. */
@@ -152,7 +152,7 @@ export interface EvaluationContext {
   restrictionLifts: readonly Signed<RestrictionLift>[];
   supersessions: readonly Signed<SupersessionAssertion>[];
   statusAssertions: readonly Signed<StatusAssertion>[];
-  /** Record IDs with a retraction marker (ADR-0002 §2). */
+  /** Record IDs with a retraction marker. */
   retractedRecordIds: ReadonlySet<RecordId>;
   /** Headers of other versions the evaluator holds; a newer version pointing back supersedes. */
   knownVersions: readonly RecordVersion[];

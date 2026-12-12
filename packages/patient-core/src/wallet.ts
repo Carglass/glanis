@@ -105,7 +105,7 @@ export interface WalletOptions {
   crypto?: CryptoShape;
 }
 
-/** The services a wallet runs on (ADR-0008 §3). */
+/** The services a wallet runs on. */
 export interface WalletServices {
   readonly repo: WalletRepoShape;
   readonly vault: KeyVaultShape;
@@ -193,7 +193,7 @@ export class WalletLockedError extends Error {
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
 
 /**
- * The patient's side of Glanis (ADR-0002, ADR-0003): a local replica of every linked organization's
+ * The patient's side of Glanis: a local replica of every linked organization's
  * records, the patient's keys (in the `KeyVault`), and every consent decision. Storage is incremental:
  * each change writes only its own rows, in one `WalletRepo` transaction, and a sync that learns
  * nothing writes nothing.
@@ -264,7 +264,7 @@ export class PatientWallet {
   }
 
   /**
-   * Locks the wallet (ADR-0010 §2): aborts requests in flight, waits for the commit in progress, and
+   * Locks the wallet: aborts requests in flight, waits for the commit in progress, and
    * refuses every later write. The caller then closes the database and drops the keys.
    */
   async close(): Promise<void> {
@@ -303,7 +303,7 @@ export class PatientWallet {
     return latest && latest.body.seq !== stored.at(-1)?.body.seq ? [...stored, latest] : [...stored];
   }
 
-  /** The organization's key chain as the wallet trusts it (ADR-0010 §1). */
+  /** The organization's key chain as the wallet trusts it. */
   organizationKeys(organizationId: string): readonly ChainedOrgKey[] {
     return this.state.orgKeys[organizationId] ?? [];
   }
@@ -358,7 +358,7 @@ export class PatientWallet {
     };
   }
 
-  /** Warnings for the approval screen (ADR-0003 §5). */
+  /** Warnings for the approval screen. */
   approvalWarnings(
     organizationId: string,
     choices: Pick<ApprovalChoices, "categories" | "includeSensitive">,
@@ -382,7 +382,7 @@ export class PatientWallet {
 
   // ── Linking ───────────────────────────────────────────────────────────
 
-  /** Links to an organization with a one-time code (ADR-0007), creating a fresh key K_O in the vault. */
+  /** Links to an organization with a one-time code, creating a fresh key K_O in the vault. */
   async link(nodeUrl: string, code: string): Promise<Connection> {
     this.assertOpen();
     // The organization is unknown until the code is redeemed: the key is bound to it afterwards.
@@ -468,7 +468,7 @@ export class PatientWallet {
   }
 
   /**
-   * Shows what a re-link code is for before anything is signed (ADR-0010 §4): the organization,
+   * Shows what a re-link code is for before anything is signed: the organization,
    * the subject, the current link generation and the key being replaced.
    * Falls back to a persisted unexpired recovery attempt for `(nodeUrl, code)` when Core already
    * committed and consumed the code before the device received its reply.
@@ -497,7 +497,7 @@ export class PatientWallet {
   }
 
   /**
-   * Transfers authority at an organization to a fresh key K'_O after device loss (ADR-0010 §4):
+   * Transfers authority at an organization to a fresh key K'_O after device loss:
    * redeems the clinician's re-link code, signs a `patient-key-rotation` with K'_O (and, as evidence
    * only, with the old key if a backup restored it), and adopts the new link and device token.
    */
@@ -526,7 +526,7 @@ export class PatientWallet {
       params: { organizationId: existing.organizationId },
     });
     // Only trust revocations already persisted from the previously pinned origin; never accept
-    // unauthenticated `status: "revoked"` flags from an untrusted candidate directory (ADR-0010 §1).
+    // unauthenticated `status: "revoked"` flags from an untrusted candidate directory.
     const priorRevoked = new Set<string>(existing.revokedOrgKeys ?? []);
     const forward = followOrgKeyChain(
       this.crypto,
@@ -1024,7 +1024,7 @@ export class PatientWallet {
   /**
    * Reconciles grants and access requests returned atomically by `POST /relinks` so a new device
    * without a backup (or with a stale backup) sees every accepted grant and can revoke or replace
-   * it under `K'_O` (ADR-0010 §4). Every grant and revocation is signature-checked against verified
+   * it under `K'_O`. Every grant and revocation is signature-checked against verified
    * patient keys (local vault history and organization-signed historical link statements) before
    * being stored or treated as verified.
    */
@@ -1191,7 +1191,7 @@ export class PatientWallet {
   }
 
   /**
-   * Remote kill (ADR-0010 §4): revokes the device credentials at an organization, signed with the
+   * Remote kill: revokes the device credentials at an organization, signed with the
    * link's current key as restored from a backup. Used before any new device is set up.
    */
   async revokeLostDevice(organizationId: string, targetGeneration: number): Promise<{ revokedAt: string }> {
@@ -1232,7 +1232,7 @@ export class PatientWallet {
     if (!ok) throw new Error("The organization's link statement does not verify");
   }
 
-  // ── Organization keys (ADR-0010 §1) ───────────────────────────────────
+  // ── Organization keys ───────────────────────────────────
 
   private trustedKeysIn(state: WalletState, organizationId: string): PublicKey[] {
     const revoked = new Set<string>(state.connections[organizationId]?.revokedOrgKeys ?? []);
@@ -1447,7 +1447,7 @@ export class PatientWallet {
       const now = this.now();
       this.polledAt.set(conn.organizationId, now);
       if (res.entries.length > 0) {
-        // Keep every distinct checkpoint that brought news (ADR-0002 §5), deduplicating identical witnesses.
+        // Keep every distinct checkpoint that brought news, deduplicating identical witnesses.
         const existing = this.state.checkpoints[conn.organizationId] ?? [];
         const cpKey = checkpointKey(conn.organizationId, res.checkpoint);
         const already = existing.some((c) => checkpointKey(conn.organizationId, c) === cpKey);
@@ -1564,7 +1564,7 @@ export class PatientWallet {
     await this.refreshManifest(organizationId, true);
   }
 
-  /** Publishes the manifest if its categories changed (ADR-0003 §3). */
+  /** Publishes the manifest if its categories changed. */
   private async refreshManifest(organizationId: string, force = false): Promise<void> {
     const conn = this.connection(organizationId);
     if (conn.status !== "active") return;
@@ -1624,7 +1624,7 @@ export class PatientWallet {
     }
   }
 
-  /** Approves (fully or partially) a request: signs a grant with K_B and submits it (ADR-0003 §5). */
+  /** Approves (fully or partially) a request: signs a grant with K_B and submits it. */
   async approve(requestId: string, choices: ApprovalChoices): Promise<GrantId> {
     return this.withRequestLock(requestId, async () => {
       this.assertOpen();
@@ -1633,7 +1633,7 @@ export class PatientWallet {
         const stored = this.request(requestId);
         if (stored.state !== "pending") throw new Error(`Request is already ${stored.state}`);
         const r = stored.request.body;
-        // An approval can narrow a request, never widen it (§5 "partially approve").
+        // An approval can narrow a request, never widen it.
         if (choices.durationDays > r.requestedDurationDays) {
           throw new Error(`The clinic asked for ${r.requestedDurationDays} days at most`);
         }
@@ -1661,7 +1661,7 @@ export class PatientWallet {
     return this.deliverQueuedGrant(storedGrant.grant.body.id);
   }
 
-  /** Changes a grant by replacing it (ADR-0003 §5 `replaces`). */
+  /** Changes a grant by replacing it (via `replaces`). */
   async replace(grantId: string, choices: ApprovalChoices): Promise<GrantId> {
     this.assertOpen();
     const orgId = this.grant(grantId).grant.body.grantee.organizationId;
@@ -1724,7 +1724,7 @@ export class PatientWallet {
       request.grantId = grant.body.id;
       this.touch("requests", extra.sourceRequestId);
     }
-    // A replacement counts locally from the moment it is signed (ADR-0003 §5 rule 2).
+    // A replacement counts locally from the moment it is signed.
     if (extra.replaces) {
       this.grant(extra.replaces).replacedBy = grant.body.id;
       this.touchGrant(extra.replaces);
@@ -1865,9 +1865,9 @@ export class PatientWallet {
 
   /**
    * Revokes a grant. Sharing stops the moment the revocation is signed here;
-   * the node enforces it once it has durably applied it (ADR-0002 §3). If the
+   * the node enforces it once it has durably applied it. If the
    * node can't be reached, the revocation stays pending and is retried on sync.
-   * After a re-link, K'_O revokes grants that K_O signed (ADR-0010 §4).
+   * After a re-link, K'_O revokes grants that K_O signed.
    */
   async revoke(grantId: string): Promise<{ applied: boolean; sealed: string[]; deleted: string[] }> {
     this.assertOpen();
@@ -1924,7 +1924,7 @@ export class PatientWallet {
   // ── Delivery ──────────────────────────────────────────────────────────
 
   /**
-   * The evaluation context as the app sees it (ADR-0003 §5). Every fact in it was verified when the
+   * The evaluation context as the app sees it. Every fact in it was verified when the
    * wallet stored it: records against the organization's key chain, grants and revocations because
    * this wallet signed them, under whichever of its keys was current then.
    */
@@ -1979,7 +1979,7 @@ export class PatientWallet {
 
   /**
    * Pushes every record the grant covers that the organization doesn't hold
-   * yet (ADR-0003 §6). The app filters with `grantCovers`; the node checks again.
+   * yet. The app filters with `grantCovers`; the node checks again.
    */
   async deliver(
     grantId: string,
@@ -2034,7 +2034,7 @@ export class PatientWallet {
 
   // ── Attachments ───────────────────────────────────────────────────────
 
-  /** Stores a file encrypted under its own key (ADR-0010 §2); the key is kept in the wallet row. */
+  /** Stores a file encrypted under its own key; the key is kept in the wallet row. */
   async addAttachment(bytes: Uint8Array, mediaType: string): Promise<StoredAttachment> {
     this.assertOpen();
     const { id, key } = await run(this.services.attachments.put(bytes));

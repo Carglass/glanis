@@ -21,7 +21,7 @@ import {
 import { hashSecret, randomToken } from "../tokens";
 import { type ClinicianPrincipal, nowMillis, orgTransaction, setOrgContext } from "./context";
 
-/** Session lifetimes (ADR-0008 §5). The web app's idle lock is shorter than the idle timeout. */
+/** Session lifetimes. The web app's idle lock is shorter than the idle timeout. */
 export interface SessionPolicy {
   /** Absolute lifetime of a session. */
   readonly ttlMs: number;
@@ -56,7 +56,7 @@ const inOrg = <A, E, R>(organizationId: string, effect: Effect.Effect<A, E, R>) 
 
 /**
  * Opens a session for a clinician and returns its token, which only ever travels in the
- * `HttpOnly` cookie. The database keeps its SHA-384 hash (ADR-0009 §1).
+ * `HttpOnly` cookie. The database keeps its SHA-384 hash.
  */
 export const createSession = (
   account: ClinicianAccount,
@@ -205,7 +205,7 @@ export const revokeSessionHash = (
 
 /**
  * Deletes OIDC login states that expired unused, and sessions that ended more than a day ago, one
- * organization at a time under its RLS context (ADR-0008 §8).
+ * organization at a time under its RLS context.
  */
 export const sweepAuthState: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
   const now = yield* nowMillis;

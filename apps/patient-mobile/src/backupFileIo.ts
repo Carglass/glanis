@@ -12,7 +12,7 @@ export interface PickedBackupFile {
 /**
  * Shares an already-written, encrypted `glanis-backup/v1` file via `expo-sharing`, which uses
  * Android `FileProvider` (`FLAG_GRANT_READ_URI_PERMISSION`) and iOS `UIActivityViewController`.
- * All cryptographic work completed before this call (ADR-0010 §2).
+ * All cryptographic work completed before this call.
  */
 export async function shareExportedBackup(exported: ExportedBackupFile): Promise<void> {
   if (!(await Sharing.isAvailableAsync())) {

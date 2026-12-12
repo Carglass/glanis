@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 /**
- * The node's error responses (ADR-0008 §4). Each is a tagged error at one HTTP status, so the
+ * The node's error responses. Each is a tagged error at one HTTP status, so the
  * OpenAPI document, the server and the generated client agree on every refusal the node makes:
  *
  * ```json
@@ -17,7 +17,7 @@ const fields = <const Code extends string>(...codes: readonly [Code, ...Code[]])
   details: Schema.optionalKey(Schema.Json),
 });
 
-/** The request is not I-JSON or does not match the contract (ADR-0009 §4). */
+/** The request is not I-JSON or does not match the contract. */
 export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", fields("bad_request"), {
   httpApiStatus: 400,
 }) {}

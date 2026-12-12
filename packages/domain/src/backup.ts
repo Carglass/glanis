@@ -6,7 +6,7 @@ import { isIsoDateTime } from "./primitives";
 import { RECOVERY_PSK_LENGTH, RECOVERY_SALT_LENGTH } from "./recovery";
 
 /**
- * The patient backup container (ADR-0010 §3), used by `glanis-backup/v1` and the local
+ * The patient backup container, used by `glanis-backup/v1` and the local
  * `glanis-dmk-envelope/v1`:
  *
  * ```
@@ -295,7 +295,7 @@ export type ReaderEvent =
  *   nothing follows it.
  *
  * Plaintext returned before `end()` succeeds is not yet a complete container: callers stage it
- * and only promote it after `end()` (ADR-0010 §3 "Restoring").
+ * and only promote it after `end()`.
  */
 export class ContainerReader {
   private buffer: Uint8Array[] = [];

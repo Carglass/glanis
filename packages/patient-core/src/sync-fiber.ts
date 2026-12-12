@@ -31,7 +31,7 @@ export interface SyncFiberHandle {
 /**
  * Starts a long-lived Effect sync fiber with exponential backoff on failure (`Schedule.exponential`
  * capped at `backoffMaxMs`), steady-state spacing on success, immediate wake on manual trigger,
- * and immediate interruption on lock/background (ADR-0008 §6, ADR-0010 §2).
+ * and immediate interruption on lock/background.
  *
  * Uses deep Effect imports only so Metro bundles stay under the 6 MiB budget.
  */

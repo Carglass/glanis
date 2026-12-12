@@ -11,7 +11,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 /**
- * Browser-facing cookie and origin policy for the clinician BFF (ADR-0008 §5).
+ * Browser-facing cookie and origin policy for the clinician BFF.
  *
  * `secure` is true everywhere except a development node served over plain HTTP: there the cookies
  * drop `Secure` (and with it the `__Host-` / `__Secure-` name prefixes) so a local browser keeps them.
@@ -115,7 +115,7 @@ const ALLOWED_METHODS = "GET, POST, PUT, PATCH, OPTIONS";
 const ALLOWED_HEADERS = `authorization,content-type,${SESSION_BINDING_HEADER}`;
 
 /**
- * CORS for two kinds of caller (ADR-0008 §5):
+ * CORS for two kinds of caller:
  * - a trusted web origin gets credentialed CORS (its exact origin and `Allow-Credentials: true`), so a
  *   clinician web app on another origin can send its session cookie;
  * - other allowed origins (`corsOrigin`, possibly `*` on a development node, for the patient app's

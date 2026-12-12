@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "2.0.0",
-    "description": "Glanis v1 Provider Node HTTP API (ADR-0008 §4).",
+    "version": "2.0.1",
+    "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
     }

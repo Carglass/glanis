@@ -38,7 +38,7 @@ import type { SealedRecovery, SealedVaultKey, VaultStore } from "./vault";
 /**
  * Minimal async SQLite connection interface implemented by `expo-sqlite` on devices and by
  * `node:sqlite` in tests. Every operation runs on one keyed connection; `withExclusiveTransactionAsync`
- * is never used (ADR-0008 §6).
+ * is never used.
  */
 export type SqlParam = string | number | Uint8Array | null;
 
@@ -53,7 +53,7 @@ const SCHEMA_VERSION = 1;
 
 /**
  * Keys an SQLCipher database with a raw 256-bit key (`PRAGMA key = "x'<64 hex chars>'"`),
- * skipping SQLCipher's PBKDF2 (ADR-0008 §6, ADR-0010 §2). MUST be called immediately after open
+ * skipping SQLCipher's PBKDF2. MUST be called immediately after open
  * and before any schema read or migration.
  */
 export async function keySqlCipherDatabase(driver: SqlDriver, sqlcipherKey: Uint8Array): Promise<void> {
@@ -216,7 +216,7 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   }
 }
 
-// ── Binary BLOB encoding for PQC signatures (ADR-0009 §2) ────────────────
+// ── Binary BLOB encoding for PQC signatures ────────────────
 
 /**
  * Packs a list of ML-DSA-87 `Signature` objects into raw binary bytes so SQLite stores signatures
@@ -300,14 +300,14 @@ export interface SqliteWalletDatabase {
 export interface OpenSqliteWalletOptions {
   /**
    * Fail closed if `PRAGMA cipher_version` is empty (plain SQLite ignores `PRAGMA key`).
-   * Native mobile builds ALWAYS set this to `true` before migrating or writing (ADR-0008 §6).
+   * Native mobile builds ALWAYS set this to `true` before migrating or writing.
    */
   readonly requireSqlCipher?: boolean;
 }
 
 /**
  * Opens and keys a SQLCipher/SQLite database and exposes both `WalletRepo` and `VaultStore` over
- * one serialized connection (no second unkeyed connections, ADR-0008 §6).
+ * one serialized connection (no second unkeyed connections).
  */
 export async function openSqliteWalletDatabase(
   driver: SqlDriver,

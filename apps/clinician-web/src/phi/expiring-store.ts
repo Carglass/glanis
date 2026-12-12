@@ -1,5 +1,5 @@
 /**
- * Opened PHI held in memory only, each entry with a wall-clock expiry (ADR-0003 §7, ADR-0008 §5).
+ * Opened PHI held in memory only, each entry with a wall-clock expiry.
  *
  * A timer alone is not enough: browsers throttle or suspend timers in background tabs, so a
  * 5-minute timeout may fire much later. Every read therefore re-checks `expiresAt` against the

@@ -85,7 +85,7 @@ export interface AppOptions {
   /** Origins allowed plain (credential-less) CORS, for bearer callers. In development, `"*"` only allows loopback origins. */
   readonly corsOrigin: string | string[];
   /**
-   * Browser origins the clinician web app is served from (ADR-0008 §5). They get credentialed CORS,
+   * Browser origins the clinician web app is served from. They get credentialed CORS,
    * and a cookie-authenticated request that changes state must carry one of them as its `Origin`.
    */
   readonly webOrigins?: ReadonlyArray<string>;
@@ -128,7 +128,7 @@ const toHandler = <A, E extends DomainError | SqlError | OrgSignerError, R>(
 
 /**
  * Same as `toHandler`, also allowing `Unauthorized` (e.g. a device credential revoked
- * concurrently between auth middleware and Phase 2 commit, ADR-0009 §9).
+ * concurrently between auth middleware and Phase 2 commit).
  */
 const toDeviceHandler = <A, E extends DomainError | Unauthorized | SqlError | OrgSignerError, R>(
   effect: Effect.Effect<A, E, R>,
@@ -157,7 +157,7 @@ const bodyLimit = (endpoint: HttpApiEndpoint.Top) =>
   endpoint.path.endsWith("/deliveries") ? DELIVERY_BODY_LIMIT : DEFAULT_BODY_LIMIT;
 
 /**
- * The request gate (ADR-0009 §4): bounds the body, reads it as bytes and parses it as strict I-JSON
+ * The request gate: bounds the body, reads it as bytes and parses it as strict I-JSON
  * before the contract decodes it. Decoding failures become structured 400s.
  */
 const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>

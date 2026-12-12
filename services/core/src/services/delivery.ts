@@ -173,7 +173,7 @@ function verifyDeliveryPhase1(
     if (headerKeyId) reliedOrgKeyIds.add(headerKeyId);
     const contentHashValid = digest(crypto, contentCanonicalBytes) === h.contentHash;
 
-    // Source organization's link is treated strictly as cryptographic evidence, NEVER a locked DB row (ADR-0009 §9).
+    // Source organization's link is treated strictly as cryptographic evidence, NEVER a locked DB row.
     const sourceLinkBodyMatches =
       bundle.sourceLink.body.organizationId === h.organizationId && bundle.sourceLink.body.subject === h.subject;
     const sourceLinkKeyId = sourceLinkBodyMatches
@@ -233,7 +233,7 @@ function verifyDeliveryPhase1(
 }
 
 /**
- * Two-phase delivery ingest (ADR-0003 §6, ADR-0009 §9):
+ * Two-phase delivery ingest:
  *
  * - **Phase 1 (no transaction, no org lock):** reads a snapshot of the public key directory and this
  *   organization's patient link, builds exact canonical bytes, and verifies EVERY ML-DSA-87 signature
@@ -296,14 +296,14 @@ export const ingestDelivery = (
 
         // Lock order #3: Relied-on key-directory rows FOR SHARE in deterministic key_id order.
         const keyStatuses = yield* lockOrganizationKeysForShare(phase1.reliedOrgKeyIds);
-        // Retired keys stay valid for verification; only revoked (or missing) keys are rejected (ADR-0009 §9, ADR-0010 §1).
+        // Retired keys stay valid for verification; only revoked (or missing) keys are rejected.
         const isOrgKeyValid = (keyId: KeyId | undefined): boolean => {
           if (!keyId) return false;
           const status = keyStatuses.get(keyId);
           return status === "active" || status === "retired";
         };
 
-        // Clock read under the organization lock, and overdue expiries processed first (ADR-0003 §7).
+        // Clock read under the organization lock, and overdue expiries processed first.
         const at = yield* nowIso;
         yield* expireDue(device.organizationId, device.subject, at);
 
@@ -344,7 +344,7 @@ export const ingestDelivery = (
         }
 
         // Verified labels and restrictions are stored first, whatever happens to the records they are
-        // about: they only ever narrow access, and must outlive any copy (ADR-0003 §6).
+        // about: they only ever narrow access, and must outlive any copy.
         let reconcile =
           (yield* insertVerifiedAttachments(device.organizationId, device.subject, survivingAttachments, at)) > 0;
 

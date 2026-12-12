@@ -61,7 +61,7 @@ export class OrgSignerError extends Data.TaggedError("OrgSignerError")<{
 }> {}
 
 /**
- * Tiered organization signing-key custody service (ADR-0008 §3, ADR-0010 §1).
+ * Tiered organization signing-key custody service.
  *
  * `OrgSigner` is the only way `services/core` signs as an organization.
  * It NEVER returns private key material (seeds or expanded secret keys).
@@ -81,7 +81,7 @@ export interface OrgSignerShape {
   readonly keys: (organizationId: OrganizationId) => Effect.Effect<readonly OrgKeyInfo[], OrgSignerError>;
   /**
    * Stages a successor key and dual-signs the `org-key-rotation` statement with both
-   * `expectedActiveKeyId` and the successor key (ADR-0010 §1).
+   * `expectedActiveKeyId` and the successor key.
    */
   readonly rotate: (
     organizationId: OrganizationId,

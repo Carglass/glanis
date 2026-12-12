@@ -69,7 +69,7 @@ function checkPatientSigned(
 
 /**
  * Re-checks inside `orgTransaction` (with `FOR SHARE`) that the device credential has not been
- * revoked and the subject's current key still matches what was verified outside the lock (ADR-0009 §9).
+ * revoked and the subject's current key still matches what was verified outside the lock.
  */
 const assertCurrentDeviceLink = (
   device: DevicePrincipal,
@@ -92,7 +92,7 @@ const assertCurrentDeviceLink = (
 const ack = (d: DevicePrincipal, objectType: string, id: string, at: string) =>
   appendFeed(d.organizationId, d.subject, "consent-ack", { objectType, id, appliedAt: at }, at);
 
-/** The patient's discovery manifest for this organization (ADR-0003 §3). */
+/** The patient's discovery manifest for this organization. */
 export const putManifest = (
   device: DevicePrincipal,
   manifest: Signed<DiscoveryManifest>,
@@ -103,7 +103,7 @@ export const putManifest = (
 > =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
-    // Verify signature outside orgTransaction (ADR-0009 §9).
+    // Verify signature outside orgTransaction.
     yield* checkPatientSigned(crypto, device, manifest, manifest.body.organizationId);
     if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) return yield* invalid("Unknown taxonomy version");
     const manifestHash = hashCanonical(crypto, manifest.body);
@@ -154,10 +154,10 @@ export const createAccessRequest = (
     Effect.gen(function* () {
       const patient = yield* getPatient(c.organizationId, subject);
       if (!patient) return yield* notFound("Patient");
-      // A care relationship (link) is a prerequisite for discovery and requests (ADR-0003 §2).
+      // A care relationship (link) is a prerequisite for discovery and requests.
       if (!patient.linked) return yield* conflict("The patient has not linked their app to this organization yet");
       const at = yield* nowIso;
-      // Named categories must come from the patient's current manifest; an empty list is an open request (§4).
+      // Named categories must come from the patient's current manifest; an empty list is an open request.
       if (input.categories.length > 0) {
         const manifest = yield* getManifest(c.organizationId, subject);
         const offered = new Set(manifest?.body.categories ?? []);
@@ -242,9 +242,9 @@ export const declineRequest = (
   });
 
 /**
- * Applies a patient-signed grant (ADR-0003 §5). Signature verification runs BEFORE `orgTransaction`;
+ * Applies a patient-signed grant. Signature verification runs BEFORE `orgTransaction`;
  * inside the transaction we lock `patient_links FOR SHARE` to verify the device & current patient key,
- * and record the accepted signer & link generation on the grant row (ADR-0009 §9).
+ * and record the accepted signer & link generation on the grant row.
  */
 export const applyGrant = (
   device: DevicePrincipal,
@@ -257,7 +257,7 @@ export const applyGrant = (
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const g = grant.body;
-    // Verify signature outside orgTransaction (ADR-0009 §9).
+    // Verify signature outside orgTransaction.
     yield* checkPatientSigned(crypto, device, grant, g.grantee.organizationId);
     if (g.taxonomyVersion !== TAXONOMY_VERSION) return yield* invalid("Unknown taxonomy version");
     if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt))
@@ -281,7 +281,7 @@ export const applyGrant = (
         }
         if (Date.parse(g.expiresAt) <= Date.parse(at)) return yield* invalid("Grant has already expired");
         // Grants that expired before now are processed first, so a new grant can't rescue copies
-        // that expiry should already have deleted (ADR-0003 §7).
+        // that expiry should already have deleted.
         yield* expireDue(device.organizationId, device.subject, at);
         if (g.grantee.clinicianId && !(yield* careTeam(device.organizationId)).includes(g.grantee.clinicianId)) {
           return yield* invalid("The named clinician is not on this organization's care team");
@@ -305,7 +305,7 @@ export const applyGrant = (
           const r = yield* getRequest(device.organizationId, g.sourceRequestId, { lock: true });
           if (!r || r.request.body.patientRef !== device.subject) return yield* notFound("Request");
           if (r.status !== "pending") return yield* conflict(`Request is already ${r.status}`);
-          // An approval may narrow a request, never widen it (§5 "partially approve").
+          // An approval may narrow a request, never widen it.
           const req = r.request.body;
           const widened =
             Date.parse(g.expiresAt) - Date.parse(g.issuedAt) > req.requestedDurationDays * DAY_MS ||
@@ -345,8 +345,8 @@ export const applyGrant = (
 
 /**
  * Applies a revocation. It counts once this transaction commits: only then is
- * the acknowledgement sent (ADR-0002 §3), together with the seal and delete
- * outcome (ADR-0003 §7).
+ * the acknowledgement sent, together with the seal and delete
+ * outcome.
  */
 export const revokeGrant = (
   device: DevicePrincipal,
@@ -441,11 +441,11 @@ export const expireDue = (
 
 /**
  * Ends every grant whose expiry has passed and seals or deletes what it
- * covered, at expiry time rather than on the next read (ADR-0003 §7).
+ * covered, at expiry time rather than on the next read.
  *
  * Lists hosted organizations through the narrow SECURITY DEFINER lookup function,
  * then inspects and expires each organization's due grants inside its own RLS-scoped
- * read/transaction (ADR-0008 §8).
+ * read/transaction.
  */
 export const sweepExpiredGrants: Effect.Effect<string[], SqlError, SqlClient.SqlClient | Crypto> = Effect.gen(
   function* () {

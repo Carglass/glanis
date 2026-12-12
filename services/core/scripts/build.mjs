@@ -12,7 +12,7 @@ mkdirSync(DIST_DIR, { recursive: true });
 
 // Bundle services/core + workspace TypeScript packages (@glanis/domain, @glanis/api-contract)
 // into a single ESM artifact for Node 26 while keeping third-party runtime npm packages external
-// (ADR-0008 §8: production builds drop tsx).
+// (production builds drop tsx).
 await build({
   entryPoints: [resolve(CORE_DIR, "src/main.ts")],
   outfile: resolve(DIST_DIR, "main.mjs"),

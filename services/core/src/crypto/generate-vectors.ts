@@ -1,5 +1,5 @@
 /**
- * Generates the golden conformance vectors (ADR-0009 §7) into
+ * Generates the golden conformance vectors into
  * `packages/domain/conformance/vectors/`. Run with `pnpm --filter @glanis/core vectors`.
  *
  * Every value is produced with `node:crypto` (OpenSSL) and cross-checked with
@@ -224,14 +224,14 @@ const hkdf = [
   },
   { name: "empty salt and info", ikm: "0b".repeat(22), salt: "", info: "", length: 48 },
   {
-    name: "device SQLCipher key label (ADR-0010 §2)",
+    name: "device SQLCipher key label",
     ikm: "11".repeat(32),
     salt: "",
     info: label("glanis/device/v1/sqlcipher"),
     length: 32,
   },
   {
-    name: "device key-vault key label (ADR-0010 §2)",
+    name: "device key-vault key label",
     ikm: "11".repeat(32),
     salt: "",
     info: label("glanis/device/v1/keyvault"),
@@ -363,7 +363,7 @@ for (const c of verifyCases) {
   assert(nob === c.valid, `ml-dsa verify ${c.name} (noble)`);
 }
 
-// Signed objects: the full rules of ADR-0009 §3.
+// Signed objects: the full verification rules.
 const seed0 = base64urlEncode(Buffer.from(k0.seed, "hex")) as never;
 const obj = { type: "grant", id: "g-1", note: "conformance" };
 const good = sign(node, obj, seed0);

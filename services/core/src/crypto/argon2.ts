@@ -11,7 +11,7 @@ const options = (password: Uint8Array, salt: Uint8Array, params: Argon2idParams)
   passes: params.t,
 });
 
-/** Argon2id on OpenSSL through `node:crypto` (ADR-0010 §3): byte-identical to `@noble/hashes`. */
+/** Argon2id on OpenSSL through `node:crypto`: byte-identical to `@noble/hashes`. */
 export function argon2idNodeSync(password: Uint8Array, salt: Uint8Array, params: Argon2idParams): Uint8Array {
   return new Uint8Array(argon2Sync("argon2id", options(password, salt, params)));
 }
