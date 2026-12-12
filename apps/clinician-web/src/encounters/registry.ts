@@ -74,9 +74,13 @@ export class EncounterDocs {
 
   /** Feeds a node response to the open parts of that encounter, then to `onObserve` listeners. */
   observe(encounter: Encounter): void {
-    for (const kind of ["rooming", "documentation"] as const) {
-      const entry = this.docs.get(`${encounter.id}/${kind}`);
-      if (entry) (entry.saver as DocAutosaver<DocFor<typeof kind>>).hydrate(snapshotOf(encounter, kind));
+    // Neither redacted placeholder represents the clinician's edits.
+    if (encounter.requiresNoteReset) this.blockDocumentation(encounter.id, encounter.revision);
+    else {
+      for (const kind of ["rooming", "documentation"] as const) {
+        const entry = this.docs.get(`${encounter.id}/${kind}`);
+        if (entry) (entry.saver as DocAutosaver<DocFor<typeof kind>>).hydrate(snapshotOf(encounter, kind));
+      }
     }
     for (const observer of [...this.observers]) observer(encounter);
   }
@@ -92,6 +96,14 @@ export class EncounterDocs {
     for (const [key, { saver }] of [...this.docs]) {
       if (key.startsWith(`${encounterId}/`) && !saver.hasUnsavedChanges) this.drop(key);
     }
+  }
+
+  blockDocumentation(encounterId: string, revision: number): void {
+    const key = `${encounterId}/documentation`;
+    const entry = this.docs.get(key);
+    if (!entry || (entry.saver.getState().revision ?? 0) > revision) return;
+    this.drop(key);
+    this.changed();
   }
 
   /** Signed or cancelled by this user: the parts can never be saved again. */

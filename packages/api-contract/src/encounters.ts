@@ -327,6 +327,7 @@ export const Encounter = Schema.Struct({
   revision: Revision,
   clinician: Schema.NullOr(StaffRef),
   requiresNoteReset: Schema.optionalKey(Schema.Boolean),
+  canRemoveWithdrawnPlan: Schema.optionalKey(Schema.Boolean),
   rooming: RoomingView,
   documentation: DocumentationView,
   arrivedAt: IsoDateTime,
@@ -591,7 +592,7 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
   .add(
     HttpApiEndpoint.post("resetDocumentation", "/encounters/:encounterId/documentation/reset", {
       params: encounterParam,
-      payload: RevisionInput,
+      payload: Schema.Struct({ expectedRevision: Revision, planOnly: Schema.optionalKey(Schema.Boolean) }),
       success: Encounter,
       error: DomainErrors,
     }),

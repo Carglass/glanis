@@ -4,6 +4,7 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 
 ## Sub-features
 
+- `blocked-note` retains unfinished rooming work and lets a physician remove a withdrawn plan independently.
 - `tracker` lists open encounters oldest first (`Unsigned encounters`), with status filter, and `Only mine` for physicians.
 - `rooming-autosave` autosaves rooming (`Saved <time>`).
 - `bmi` computes BMI from height and weight.
@@ -41,6 +42,8 @@ Preconditions:
 - **Patient wallet receives the records.** On `patientTabId`, `click` button `"Sync now"`, then tab `role=tab[name=/^Records/]`, and `preview_wait_for` `text: "Tension-type headache"`. Expect `No known allergies`, `Tension-type headache`, `Vital signs`, `Basic metabolic panel`, `Care plan` and `Visit note — Follow-up visit`, all from `Northside Hospital`.
 - **Verify the chart over the API.** `curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients/<subject>/chart"` returns `200` with 6 `records` (categories `encounters`, `vitals`, `conditions`, `allergies` and 2× `care-plan`).
 - **Proof.** Save `rooming.png` + `.aria.txt`, `review.png` + `.aria.txt`, `signed.png` + `.aria.txt`, `wallet-records.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/encounter-rooming-documentation-and-signing/<run-id>/`.
+
+- **Blocked draft.** Use a separate unsigned visit. Save a note with a diagnosis, order and plan. Through the documentation API, submit the same saved documentation with `carePlanSourceVersionIds` naming a current chart version and the current `expectedRevision`. Leave a height of `12.` in the rooming editor. Withdraw that source in a second tab and reopen the encounter in the first. Verify the text is hidden. Decline `Start a clean note`, then confirm `Remove withdrawn care plan`. Expect the unfinished height, note sections, diagnosis and order to remain. A fresh API read should show a blank plan. The partial action must be unavailable for a blocked note-level citation.
 
 ## Gotchas
 

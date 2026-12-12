@@ -111,12 +111,15 @@ function BlockedNote({
   const { id, revision } = encounter;
   const closed = encounter.status === "cancelled";
   useLayoutEffect(() => {
-    docs.close(id);
-  }, [docs, id]);
+    docs.blockDocumentation(id, revision);
+  }, [docs, id, revision]);
   const reset = useMutation({
-    mutationFn: () =>
+    mutationFn: (planOnly: boolean) =>
       call((api) =>
-        api.encounters.resetDocumentation({ params: { encounterId: id }, payload: { expectedRevision: revision } }),
+        api.encounters.resetDocumentation({
+          params: { encounterId: id },
+          payload: { expectedRevision: revision, planOnly },
+        }),
       ),
     onSuccess: (fresh) => {
       qc.setQueryData(encounterKey(id), fresh);
@@ -142,17 +145,30 @@ function BlockedNote({
         {!closed &&
           (canReset ? (
             <>
+              {encounter.canRemoveWithdrawnPlan && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={reset.isPending}
+                  onClick={() => {
+                    if (window.confirm("Remove the withdrawn care plan and keep the rest of the saved documentation?"))
+                      reset.mutate(true);
+                  }}
+                >
+                  Remove withdrawn care plan
+                </button>
+              )}
               <p>
                 Starting a clean note discards all unsigned documentation, including diagnoses and orders. The
                 appointment and valid rooming data stay linked to this visit.
               </p>
               <button
                 type="button"
-                className="primary"
+                className={encounter.canRemoveWithdrawnPlan ? "secondary" : "primary"}
                 disabled={reset.isPending}
                 onClick={() => {
                   if (window.confirm("Discard the blocked documentation and start a blank note for this appointment?"))
-                    reset.mutate();
+                    reset.mutate(false);
                 }}
               >
                 Start a clean note

@@ -29,7 +29,7 @@ import {
 import { getPatient } from "../../repos/patients";
 import { type ClinicianPrincipal, nowIso, nowMillis, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
-import { actorOf, CLINICAL, requireRole, type Services, TRACKER } from "./context";
+import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "./context";
 import { checkDraftSources, withoutWrongPatientItems, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
@@ -72,6 +72,7 @@ export const encounterView = (row: EncounterRow) =>
         ? emptyDocumentation((yield* resolveTemplate(row)) ?? BUILTIN_SOAP_TEMPLATE)
         : documentation,
       ...(blocked ? { requiresNoteReset: true } : {}),
+      ...(blocked && sources.planOnly && isOpen(row) ? { canRemoveWithdrawnPlan: true } : {}),
       arrivedAt: row.arrivedAt,
       roomedAt: row.roomedAt,
       startedAt: row.startedAt,

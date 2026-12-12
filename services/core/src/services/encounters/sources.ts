@@ -37,7 +37,8 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
     required.delete(h.versionId);
     for (const label of h.labels) labels.add(label);
   }
-  return { wrong, blocked: required.size > 0, labels };
+  const planOnly = required.size > 0 && !row.documentation.sourceVersionIds?.some((id) => required.has(id));
+  return { wrong, blocked: required.size > 0, planOnly, labels };
 };
 
 // A blank plan publishes nothing, so its stored citations wait for restored text.
@@ -47,7 +48,7 @@ const planCitations = (row: EncounterRow) =>
 export const checkDraftSources = (row: EncounterRow) =>
   Effect.gen(function* () {
     if (!row.documentation.sourceVersionIds?.length && !planCitations(row).length && !chartReferences(row).length)
-      return { wrong: new Set<RecordId>(), blocked: false };
+      return { wrong: new Set<RecordId>(), blocked: false, planOnly: false };
     return inspectSources(row, yield* recordState(row.organizationId, row.subject));
   });
 

@@ -64,6 +64,19 @@ describe("EncounterDocs", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it("stops blocked documentation without replacing rooming or losing incomplete vitals", async () => {
+    const { docs, rooming, documentation, saves } = setup();
+    docs.keepIncompleteVitals("e1", { heightCm: "12." });
+    rooming.update((d) => ({ ...d, chiefComplaint: "Headache" }));
+    documentation.update((d) => ({ ...d, carePlan: "Blocked" }));
+    docs.observe(encounter(1, { requiresNoteReset: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(saves).toEqual([{ kind: "rooming", expected: 1 }]);
+    expect(docs.get("e1", "rooming")).toBe(rooming);
+    expect(docs.incompleteVitals("e1")).toEqual({ heightCm: "12." });
+    expect(docs.get("e1", "documentation").getState().doc).toBeNull();
+  });
+
   it("drops the server-computed BMI from the editable rooming part", () => {
     const { rooming } = setup();
     expect(rooming.getState().doc?.vitals).toEqual({ heightCm: 170, weightKg: 70 });

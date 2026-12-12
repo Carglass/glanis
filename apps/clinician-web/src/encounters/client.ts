@@ -37,11 +37,16 @@ export function createEncounterDocs(): EncounterDocs {
                 }),
           );
           docs.observe(encounter);
+          // A blocked response acknowledges the rooming write but hides the saved values.
+          if (kind === "rooming" && encounter.requiresNoteReset)
+            return { doc, revision: encounter.revision, closed: false };
           return snapshotOf(encounter, kind);
         },
         refetch: async () => {
           const encounter = await call((api) => api.encounters.get({ params: { encounterId } }));
           docs.observe(encounter);
+          if (encounter.requiresNoteReset)
+            throw new Error("Review the withdrawn source before resolving this conflict.");
           return snapshotOf(encounter, kind);
         },
         classify: (e) => classify(e).kind,
