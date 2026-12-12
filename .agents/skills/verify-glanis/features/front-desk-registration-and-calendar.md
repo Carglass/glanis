@@ -6,7 +6,7 @@ The Northside receptionist registers patients with an MRN and contact details, f
 
 - `desk-landing` sends `Sam Patel` (receptionist) to `Schedule` (`/schedule`), with sidebar link `Calendar` only and the patient list.
 - `register-full` registers a patient with `Full name`, `Date of birth`, `MRN (optional)`, `Phone` and `Email`. A blank MRN gets a generated one.
-- `duplicate-guard` refuses a second registration matching an MRN, name with birth date, email or phone (`409 possible_duplicate`) until `Confirm separate patient`.
+- `duplicate-guard` refuses a second registration matching name with birth date, email or phone (`409 possible_duplicate`) until `Confirm separate patient`. An MRN already in the clinic is always refused (`409 conflict`, `MRN already assigned in this clinic.`).
 - `search-identifiers` filters the sidebar by name, birth date, MRN, email or phone digits.
 - `registration-view` opens a patient as `Registration` + `Patient app` cards, not the chart, with `Edit details` and `Issue link code`.
 - `book` books an open slot for a patient, type and provider (or `Any provider`).
