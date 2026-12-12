@@ -112,7 +112,7 @@ const localOrigin = (origin: string) =>
   /^https?:\/\//i.test(origin) && localHost.test(origin.slice(origin.indexOf("//") + 2));
 
 const ALLOWED_METHODS = "GET, POST, PUT, PATCH, OPTIONS";
-const ALLOWED_HEADERS = `authorization,content-type,${SESSION_BINDING_HEADER}`;
+const ALLOWED_HEADERS = `authorization,content-type,content-encoding,if-none-match,${SESSION_BINDING_HEADER}`;
 
 /**
  * CORS for two kinds of caller:
@@ -159,6 +159,15 @@ export const corsMiddleware =
           }),
         );
       }
-      return Effect.map(app, (response) => HttpServerResponse.setHeaders(response, allow));
+      return Effect.map(app, (response) => {
+        const headers: Record<string, string> =
+          "access-control-allow-origin" in allow ? { ...allow, "access-control-expose-headers": "ETag" } : allow;
+        if (!("vary" in headers) || !response.headers.vary) return HttpServerResponse.setHeaders(response, headers);
+        const existing = response.headers.vary;
+        const merged = existing.split(",").some((p) => p.trim().toLowerCase() === "origin" || p.trim() === "*")
+          ? existing
+          : `${existing}, Origin`;
+        return HttpServerResponse.setHeaders(response, { ...headers, vary: merged });
+      });
     });
   };

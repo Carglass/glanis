@@ -212,6 +212,21 @@ export const getReceivedState = (
     return rows[0];
   });
 
+/** Batch lookup of received states for a delivery batch (avoids N+1 queries inside orgTransaction). */
+export const getReceivedStates = (
+  organizationId: string,
+  versionIds: readonly string[],
+): Effect.Effect<Map<string, { subject: string; state: string }>, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (versionIds.length === 0) return new Map();
+    const sql = yield* SqlClient.SqlClient;
+    const unique = [...new Set(versionIds)];
+    const rows = yield* sql<{ version_id: string; subject: string; state: string }>`
+      SELECT version_id, subject, state FROM received_versions
+       WHERE organization_id = ${organizationId} AND version_id = ANY(${unique}::text[])`;
+    return new Map(rows.map((r) => [r.version_id, { subject: r.subject, state: r.state }]));
+  });
+
 export const listReceived = (
   organizationId: string,
   subject: string,

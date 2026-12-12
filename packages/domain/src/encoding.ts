@@ -117,9 +117,21 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
  * replaced with U+FFFD as `TextEncoder` does.
  */
 export function utf8Encode(text: string): Uint8Array {
-  const out: number[] = [];
-  for (let i = 0; i < text.length; i++) {
+  const len = text.length;
+  let out = new Uint8Array(len);
+  let o = 0;
+  for (let i = 0; i < len; i++) {
     let cp = text.charCodeAt(i);
+    if (cp < 0x80) {
+      out[o++] = cp;
+      continue;
+    }
+    // Grow on first non-ASCII code unit so worst-case 3 bytes per remaining UTF-16 code unit fits.
+    if (out.length < o + (len - i) * 3) {
+      const grown = new Uint8Array(o + (len - i) * 3);
+      grown.set(out.subarray(0, o));
+      out = grown;
+    }
     if (cp >= 0xd800 && cp <= 0xdfff) {
       const next = text.charCodeAt(i + 1);
       if (cp > 0xdbff || !(next >= 0xdc00 && next <= 0xdfff)) {
@@ -128,12 +140,21 @@ export function utf8Encode(text: string): Uint8Array {
       cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
       i++;
     }
-    if (cp < 0x80) out.push(cp);
-    else if (cp < 0x800) out.push(0xc0 | (cp >> 6), 0x80 | (cp & 63));
-    else if (cp < 0x10000) out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
-    else out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+    if (cp < 0x800) {
+      out[o++] = 0xc0 | (cp >> 6);
+      out[o++] = 0x80 | (cp & 63);
+    } else if (cp < 0x10000) {
+      out[o++] = 0xe0 | (cp >> 12);
+      out[o++] = 0x80 | ((cp >> 6) & 63);
+      out[o++] = 0x80 | (cp & 63);
+    } else {
+      out[o++] = 0xf0 | (cp >> 18);
+      out[o++] = 0x80 | ((cp >> 12) & 63);
+      out[o++] = 0x80 | ((cp >> 6) & 63);
+      out[o++] = 0x80 | (cp & 63);
+    }
   }
-  return Uint8Array.from(out);
+  return o === out.length ? out : out.slice(0, o);
 }
 
 /**
@@ -141,23 +162,32 @@ export function utf8Encode(text: string): Uint8Array {
  * points above U+10FFFF and truncated sequences are rejected.
  */
 export function utf8Decode(bytes: Uint8Array): string {
+  const len = bytes.length;
   const units: number[] = [];
   let out = "";
   const flush = () => {
+    if (units.length === 0) return;
     out += String.fromCharCode(...units);
     units.length = 0;
   };
   const fail = (i: number): never => {
     throw new EncodingError("invalid-utf8", `utf8: invalid byte sequence at ${i}`);
   };
-  for (let i = 0; i < bytes.length; ) {
+  for (let i = 0; i < len; ) {
     const b0 = bytes[i] as number;
+    if (b0 < 0x80) {
+      // Fast path for contiguous ASCII runs (JSON syntax, keys, base64url signatures/keys).
+      const start = i;
+      const limit = Math.min(len, start + 4096);
+      i++;
+      while (i < limit && (bytes[i] as number) < 0x80) i++;
+      if (units.length > 0) flush();
+      out += String.fromCharCode.apply(null, bytes.subarray(start, i) as unknown as number[]);
+      continue;
+    }
     let cp: number;
     let n: number;
-    if (b0 < 0x80) {
-      cp = b0;
-      n = 1;
-    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+    if (b0 >= 0xc2 && b0 <= 0xdf) {
       cp = b0 & 0x1f;
       n = 2;
     } else if (b0 >= 0xe0 && b0 <= 0xef) {
@@ -169,7 +199,7 @@ export function utf8Decode(bytes: Uint8Array): string {
     } else {
       return fail(i);
     }
-    if (i + n > bytes.length) fail(i);
+    if (i + n > len) fail(i);
     for (let k = 1; k < n; k++) {
       const b = bytes[i + k] as number;
       if ((b & 0xc0) !== 0x80) fail(i);

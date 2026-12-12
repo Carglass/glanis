@@ -182,6 +182,7 @@ const ConnectionSchema = Schema.Struct({
     }),
   ),
   revokedOrgKeys: Schema.optionalKey(Schema.Array(KeyId)),
+  orgKeysEtag: Schema.optionalKey(Schema.String),
 });
 
 const OrgKeyRowSchema = Schema.Struct({

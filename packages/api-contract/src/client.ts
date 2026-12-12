@@ -3,15 +3,62 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { GlanisApi, SESSION_BINDING_HEADER } from "./api";
 import { type ContractError, isContractError, statusOf } from "./errors";
+
+/** One validated response cached in memory for conditional `If-None-Match` / `304` GETs. */
+export interface ConditionalGetEntry {
+  readonly etag: string;
+  readonly body: Uint8Array;
+  readonly contentType: string;
+}
+
+const MAX_CACHED_BODY_BYTES = 256 * 1024;
+
+/**
+ * Bounded in-memory LRU cache for conditional `GET` responses (`ETag` / `If-None-Match` -> `304`).
+ * Scoped by auth identity + full URL so multiple clinics on one node never collide, and cleared
+ * immediately when a wallet locks.
+ */
+export class ConditionalGetCache {
+  private readonly entries = new Map<string, ConditionalGetEntry>();
+  constructor(private readonly maxEntries = 64) {}
+
+  get(key: string): ConditionalGetEntry | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  set(key: string, entry: ConditionalGetEntry): void {
+    if (entry.body.byteLength > MAX_CACHED_BODY_BYTES) return;
+    if (this.entries.has(key)) this.entries.delete(key);
+    else if (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next();
+      if (!oldest.done) this.entries.delete(oldest.value);
+    }
+    this.entries.set(key, entry);
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
 
 export interface ClientOptions {
   baseUrl: string;
@@ -25,6 +72,10 @@ export interface ClientOptions {
   credentials?: "include" | "same-origin" | "omit";
   /** The cookie session id to bind each request to (`SESSION_BINDING_HEADER`), read per request. */
   sessionBinding?: () => string | null;
+  /** Optional in-memory `ETag` / `304` cache for safe `GET` requests (cleared on wallet lock). */
+  conditionalCache?: ConditionalGetCache;
+  /** When true for a GET URL, omits `If-None-Match` so the server returns a fresh `200` response. */
+  skipConditionalGet?: (url: string) => boolean;
 }
 
 /** The generated client: one Effect-returning method per endpoint, grouped as in the API. */
@@ -48,8 +99,12 @@ const strictJson = (response: HttpClientResponse.HttpClientResponse) =>
   Effect.flatMap(response.arrayBuffer, (buffer) => {
     if (buffer.byteLength === 0) return Effect.succeed(response);
     try {
-      parseJson(new Uint8Array(buffer));
-      return Effect.succeed(response);
+      const parsed = parseJson(new Uint8Array(buffer));
+      // Reuse the already-parsed JSON so Effect's schema decoder skips a redundant `JSON.parse`.
+      const wrapped = Object.create(response, {
+        json: { value: Effect.succeed(parsed), enumerable: true },
+      }) as HttpClientResponse.HttpClientResponse;
+      return Effect.succeed(wrapped);
     } catch (error) {
       return Effect.fail(
         new HttpClientError.HttpClientError({
@@ -78,12 +133,78 @@ const httpLayer = (options: ClientOptions) => {
   );
 };
 
+/** Minimum request payload size (bytes) before gzip compression is attempted. */
+const MIN_REQUEST_COMPRESS_BYTES = 1024;
+
+async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof CompressionStream !== "function") return null;
+  const stream = new CompressionStream("gzip");
+  const writer = stream.writable.getWriter();
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const writeDone = writer.write(copy).then(() => writer.close());
+  const chunks: Uint8Array[] = [];
+  const reader = stream.readable.getReader();
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  await writeDone;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Compresses large JSON request payloads with gzip when the runtime supports Web `CompressionStream`
+ * and the compressed form is smaller. Transparently skipped on runtimes without `CompressionStream`.
+ */
+const compressRequest = (
+  request: HttpClientRequest.HttpClientRequest,
+): Effect.Effect<HttpClientRequest.HttpClientRequest> => {
+  if (
+    request.body._tag !== "Uint8Array" ||
+    request.headers["content-encoding"] !== undefined ||
+    request.body.contentLength < MIN_REQUEST_COMPRESS_BYTES
+  ) {
+    return Effect.succeed(request);
+  }
+  const body = request.body;
+  const raw = body.body;
+  return Effect.promise(() => gzipBytes(raw).catch(() => null)).pipe(
+    Effect.map((compressed) => {
+      if (!compressed || compressed.byteLength >= raw.byteLength) return request;
+      return request.pipe(
+        HttpClientRequest.setBody(HttpBody.uint8Array(compressed, body.contentType)),
+        HttpClientRequest.setHeader("content-encoding", "gzip"),
+      );
+    }),
+  );
+};
+
+const requestFullUrl = (request: HttpClientRequest.HttpClientRequest): string =>
+  Option.match(HttpClientRequest.toUrl(request), {
+    onNone: () => request.url,
+    onSome: (u) => u.toString(),
+  });
+
 /** Builds the generated client for one node and credential. */
-export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> =>
-  HttpApiClient.make(ClientApi, {
+export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> => {
+  const cache = options.conditionalCache;
+  const cacheScope = options.token ?? "";
+  const cacheKeyFor = (url: string) => `${cacheScope}\u0000${url}`;
+
+  return HttpApiClient.make(ClientApi, {
     baseUrl: options.baseUrl.replace(/\/$/, ""),
-    transformClient: (client) =>
-      client.pipe(
+    transformClient: (client) => {
+      let c = client.pipe(
         HttpClient.mapRequest((request) =>
           options.token === undefined ? request : HttpClientRequest.bearerToken(request, options.token),
         ),
@@ -91,12 +212,64 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
           const session = options.sessionBinding?.() ?? null;
           return session === null ? request : HttpClientRequest.setHeader(request, SESSION_BINDING_HEADER, session);
         }),
-        HttpClient.transformResponse(Effect.flatMap(strictJson)),
-        // Disable W3C/B3 trace header injection so cross-origin browser requests only send
-        // headers allowed by the node's CORS preflight policy (authorization, content-type, x-glanis-session).
-        HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)),
-      ),
+        HttpClient.mapRequestEffect(compressRequest),
+      );
+      if (cache) {
+        const baseExecute = c.execute;
+        c = HttpClient.makeWith<HttpClientError.HttpClientError, never, HttpClientError.HttpClientError, never>(
+          (requestEffect) =>
+            Effect.flatMap(requestEffect, (request) => {
+              if (request.method !== "GET" || request.headers["if-none-match"] !== undefined) {
+                return baseExecute(request).pipe(Effect.flatMap(strictJson));
+              }
+              const fullUrl = requestFullUrl(request);
+              const key = cacheKeyFor(fullUrl);
+              const skip = options.skipConditionalGet?.(fullUrl) ?? false;
+              const cached = skip ? undefined : cache.get(key);
+              const outgoing = cached ? HttpClientRequest.setHeader(request, "if-none-match", cached.etag) : request;
+              return Effect.flatMap(baseExecute(outgoing), (response) => {
+                if (response.status === 304 && cached) {
+                  const bodyCopy = new Uint8Array(cached.body.byteLength);
+                  bodyCopy.set(cached.body);
+                  const replay = HttpClientResponse.fromWeb(
+                    request,
+                    new Response(bodyCopy, {
+                      status: 200,
+                      headers: {
+                        "content-type": cached.contentType,
+                        etag: response.headers.etag ?? cached.etag,
+                      },
+                    }),
+                  );
+                  return Effect.succeed(replay);
+                }
+                return Effect.flatMap(strictJson(response), (validated) => {
+                  const etag = validated.headers.etag;
+                  if (validated.status === 200 && etag) {
+                    return Effect.map(validated.arrayBuffer, (buf) => {
+                      cache.set(key, {
+                        etag,
+                        body: new Uint8Array(buf),
+                        contentType: validated.headers["content-type"] ?? "application/json",
+                      });
+                      return validated;
+                    });
+                  }
+                  return Effect.succeed(validated);
+                });
+              });
+            }),
+          (req) => Effect.succeed(req),
+        );
+      } else {
+        c = c.pipe(HttpClient.transformResponse(Effect.flatMap(strictJson)));
+      }
+      // Disable W3C/B3 trace header injection so cross-origin browser requests only send
+      // headers allowed by the node's CORS preflight policy (authorization, content-type, x-glanis-session).
+      return c.pipe(HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
+    },
   }).pipe(Effect.provide(httpLayer(options))) as Effect.Effect<GlanisClient>;
+};
 
 /**
  * A failed call, as plain data for code outside Effect. `status` is the node's own answer when the

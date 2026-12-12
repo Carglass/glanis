@@ -1,13 +1,5 @@
 import { ApiError, createClient } from "@glanis/api-contract";
-import {
-  type DeliveryBundle,
-  OrganizationId,
-  type Signed,
-  type SigningSeed,
-  sign,
-  type Typed,
-  type VersionId,
-} from "@glanis/domain";
+import { OrganizationId, type Signed, type SigningSeed, sign, type Typed, type VersionId } from "@glanis/domain";
 import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -119,14 +111,13 @@ describe("ingest re-checks everything", () => {
     const med = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin);
     const allergyBundle = wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")];
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
-    const bundle: DeliveryBundle = {
-      version: med?.version as never,
-      sourceLink: harborConn?.linkStatement as never,
-      binding: allergyBundle as never,
-      labelAssertions: [],
-      restrictions: [],
-    };
-    const res = await device.device.deliver({ payload: { grantId, bundles: [bundle] } });
+    const res = await device.device.deliver({
+      payload: {
+        grantId,
+        proofs: [{ sourceLink: harborConn?.linkStatement as never, binding: allergyBundle as never }],
+        bundles: [{ version: med?.version as never, proofIndex: 0 }],
+      },
+    });
     expect(res.accepted).toEqual([]);
     expect(res.rejected[0]?.reasons).toEqual(["category-not-granted"]);
   });
@@ -135,14 +126,18 @@ describe("ingest re-checks everything", () => {
     const { wallet, grantId, device, versions } = await sharedPatient();
     const latex = wallet.records().find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
-    const bundle = {
-      version: { ...latex?.version, content: { title: "No known allergies" } },
-      sourceLink: harborConn?.linkStatement,
-      binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
-      labelAssertions: [],
-      restrictions: [],
-    } as DeliveryBundle;
-    const res = await device.device.deliver({ payload: { grantId, bundles: [bundle] } });
+    const res = await device.device.deliver({
+      payload: {
+        grantId,
+        proofs: [
+          {
+            sourceLink: harborConn?.linkStatement as never,
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+          },
+        ],
+        bundles: [{ version: { ...latex?.version, content: { title: "No known allergies" } } as never, proofIndex: 0 }],
+      },
+    });
     expect(res.rejected[0]?.reasons).toContain("record-signature-invalid");
   });
 
@@ -503,17 +498,22 @@ describe("review fixes", () => {
       issuedAt: t.clock.now().toISOString(),
     });
     const harborConn = wallet.connections().find((c) => c.organizationId === "org-harbor");
-    const base = {
-      sourceLink: harborConn?.linkStatement,
-      binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
-      restrictions: [],
-    };
     // The assertion about the peanut record rides on the latex bundle.
-    const bundles = [
-      { ...base, version: latex?.version, labelAssertions: [label] },
-      { ...base, version: peanut?.version, labelAssertions: [] },
-    ] as DeliveryBundle[];
-    const res = await device.device.deliver({ payload: { grantId, bundles } });
+    const res = await device.device.deliver({
+      payload: {
+        grantId,
+        proofs: [
+          {
+            sourceLink: harborConn?.linkStatement as never,
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+          },
+        ],
+        bundles: [
+          { version: latex?.version as never, proofIndex: 0, labelAssertions: [label] },
+          { version: peanut?.version as never, proofIndex: 0 },
+        ],
+      },
+    });
     expect(res.rejected).toEqual([{ versionId: versions["Peanut allergy"], reasons: ["sensitivity-not-granted"] }]);
   });
 });
@@ -548,14 +548,18 @@ describe("review fixes, round 2", () => {
     const res = await device.device.deliver({
       payload: {
         grantId,
+        proofs: [
+          {
+            sourceLink: harborConn?.linkStatement as never,
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+          },
+        ],
         bundles: [
           {
-            version: peanut?.version,
-            sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
+            version: peanut?.version as never,
+            proofIndex: 0,
             labelAssertions: [disguised, covered],
-            restrictions: [],
-          } as DeliveryBundle,
+          },
         ],
       },
     });
@@ -782,14 +786,18 @@ describe("council review fixes", () => {
     const res = await device.device.deliver({
       payload: {
         grantId,
+        proofs: [
+          {
+            sourceLink: harborConn?.linkStatement as never,
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+          },
+        ],
         bundles: [
           {
-            version: latex?.version,
-            sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
+            version: latex?.version as never,
+            proofIndex: 0,
             labelAssertions: [label],
-            restrictions: [],
-          } as DeliveryBundle,
+          },
         ],
       },
     });
@@ -801,14 +809,17 @@ describe("council review fixes", () => {
     const replay = await device.device.deliver({
       payload: {
         grantId,
+        proofs: [
+          {
+            sourceLink: harborConn?.linkStatement as never,
+            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+          },
+        ],
         bundles: [
           {
-            version: latex?.version,
-            sourceLink: harborConn?.linkStatement,
-            binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")],
-            labelAssertions: [],
-            restrictions: [],
-          } as DeliveryBundle,
+            version: latex?.version as never,
+            proofIndex: 0,
+          },
         ],
       },
     });

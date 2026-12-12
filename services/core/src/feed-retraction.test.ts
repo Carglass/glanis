@@ -80,7 +80,7 @@ describe("wrong-patient retractions in the device feed", () => {
     const fed: FeedEntry[] = [];
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const res = await t.fetch(input, init);
-      if (new URL(new Request(input, init).url).pathname.endsWith("/feed")) {
+      if (res.status === 200 && new URL(new Request(input, init).url).pathname.endsWith("/feed")) {
         fed.push(...((await res.clone().json()) as { entries: FeedEntry[] }).entries);
       }
       return res;

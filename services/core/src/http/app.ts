@@ -33,7 +33,9 @@ import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import type * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
+import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { makeOidcClient, type OidcOptions, sameSecret } from "../auth/oidc";
@@ -81,7 +83,9 @@ import {
   sessionCookie,
   setSessionCookie,
 } from "./auth";
+import { compressionMiddleware, decompressRequestBody } from "./compression";
 import { encounterHandlers } from "./encounters";
+import { etagMiddleware } from "./etag";
 import { schedulingHandlers } from "./scheduling";
 
 export interface AppOptions {
@@ -179,9 +183,34 @@ const bodyLimit = (endpoint: HttpApiEndpoint.Top) =>
       ? DOCUMENTATION_BODY_LIMIT
       : DEFAULT_BODY_LIMIT;
 
+/** Wraps an `HttpServerRequest` to serve already-decompressed (and optionally pre-parsed) body bytes. */
+function withPlainBody(
+  request: HttpServerRequest.HttpServerRequest,
+  bytes: Uint8Array,
+  parsedJson?: unknown,
+): HttpServerRequest.HttpServerRequest {
+  const textEffect = Effect.sync(() => new TextDecoder().decode(bytes));
+  const jsonEffect =
+    parsedJson !== undefined
+      ? Effect.succeed(parsedJson as Schema.Json)
+      : Effect.map(textEffect, (t) => JSON.parse(t) as Schema.Json);
+  return Object.create(request, {
+    arrayBuffer: {
+      value: Effect.sync(
+        () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      ),
+      enumerable: true,
+    },
+    text: { value: textEffect, enumerable: true },
+    json: { value: jsonEffect, enumerable: true },
+    stream: { value: Stream.make(bytes), enumerable: true },
+  }) as HttpServerRequest.HttpServerRequest;
+}
+
 /**
- * The request gate: bounds the body, reads it as bytes and parses it as strict I-JSON
- * before the contract decodes it. Decoding failures become structured 400s.
+ * The request gate: bounds the body, decompresses `Content-Encoding: gzip` with a strict
+ * size ceiling, and parses it as strict I-JSON before the contract decodes it.
+ * Decoding failures become structured 400s.
  */
 const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
   Effect.gen(function* () {
@@ -198,8 +227,9 @@ const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
         });
       }
     }
+    let nextEffect = httpEffect;
     if (hasPayload || HttpMethod.hasBody(request.method)) {
-      const body = yield* request.arrayBuffer.pipe(
+      const rawBody = yield* request.arrayBuffer.pipe(
         Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
         Effect.catch((error) =>
           error.reason._tag === "RequestParseError" && error.reason.reason === "BodyTooLarge"
@@ -207,19 +237,33 @@ const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
             : Effect.die(error),
         ),
       );
+      const contentEncoding = request.headers["content-encoding"];
+      const plainBytes = yield* decompressRequestBody(new Uint8Array(rawBody), contentEncoding, limit);
       if (hasPayload) {
+        let parsed: unknown;
         try {
-          parseJson(new Uint8Array(body));
+          parsed = parseJson(plainBytes);
         } catch (error) {
           if (!(error instanceof CanonicalizationError)) throw error;
           return yield* badRequest("Request body is not I-JSON", [
             { code: error.reason, path: error.path, message: error.message },
           ]);
         }
+        nextEffect = Effect.provideService(
+          httpEffect,
+          HttpServerRequest.HttpServerRequest,
+          withPlainBody(request, plainBytes, parsed),
+        );
+      } else if (contentEncoding) {
+        nextEffect = Effect.provideService(
+          httpEffect,
+          HttpServerRequest.HttpServerRequest,
+          withPlainBody(request, plainBytes),
+        );
       }
     }
     return yield* Effect.catchIf(
-      httpEffect,
+      nextEffect,
       // Response encoding failures ("Body", "ResponseHeaders") are the node's bugs: they stay 500s.
       (e) => HttpApiSchemaError.is(e) && e.kind !== "Body" && e.kind !== "ResponseHeaders",
       (error) => {
@@ -584,12 +628,29 @@ const handlers = (options: AppOptions) =>
     ),
     HttpApiBuilder.group(GlanisApi, "device", (h) =>
       h.handleAll({
-        feed: ({ query }) => asDevice((d) => toDeviceHandler(pullFeed(d, query.after ?? 0))),
+        feed: ({ query }) =>
+          asDevice((d) =>
+            Effect.gen(function* () {
+              const ifNoneMatch = (yield* HttpServerRequest.HttpServerRequest).headers["if-none-match"];
+              const res = yield* toDeviceHandler(pullFeed(d, query.after ?? 0, ifNoneMatch));
+              if (res.notModified) {
+                return HttpServerResponse.empty({
+                  status: 304,
+                  headers: { etag: res.etag, "cache-control": "no-store" },
+                });
+              }
+              yield* HttpEffect.appendPreResponseHandler((_req, response) =>
+                Effect.succeed(HttpServerResponse.setHeader(response, "etag", res.etag)),
+              );
+              return { entries: res.entries, checkpoint: res.checkpoint };
+            }),
+          ),
         putManifest: ({ payload }) => asDevice((d) => toDeviceHandler(consent.putManifest(d, payload.manifest))),
         submitGrant: ({ payload }) => asDevice((d) => toDeviceHandler(consent.applyGrant(d, payload.grant))),
         submitRevocation: ({ payload }) => asDevice((d) => toDeviceHandler(consent.revokeGrant(d, payload.revocation))),
         submitDecline: ({ payload }) => asDevice((d) => toDeviceHandler(consent.declineRequest(d, payload.decline))),
-        deliver: ({ payload }) => asDevice((d) => toDeviceHandler(ingestDelivery(d, payload.grantId, payload.bundles))),
+        deliver: ({ payload }) =>
+          asDevice((d) => toDeviceHandler(ingestDelivery(d, payload.grantId, payload.proofs, payload.bundles))),
       }),
     ),
   );
@@ -625,12 +686,15 @@ const NoStore = HttpRouter.middleware(
   { global: true },
 );
 
+const Compression = HttpRouter.middleware(compressionMiddleware, { global: true });
+const ConditionalEtag = HttpRouter.middleware(etagMiddleware, { global: true });
+
 /** The node's routes layer: depends only on `CoreServices` (`SqlClient | Crypto | OrgSigner | NodeIdentity`). */
 export function createAppRoutes(options: AppOptions) {
   const cors = HttpRouter.middleware(corsMiddleware(browserPolicy(options), options.corsOrigin), { global: true });
   return HttpApiBuilder.layer(GlanisApi).pipe(
     Layer.provide(handlers(options)),
     Layer.provide([authLayers(options), RequestGateLive]),
-    Layer.provide([NotFoundFallback, cors, NoStore]),
+    Layer.provide([NotFoundFallback, cors, NoStore, Compression, ConditionalEtag]),
   );
 }

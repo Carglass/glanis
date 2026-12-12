@@ -1,10 +1,13 @@
 import {
   ApiError,
   type Client,
+  ConditionalGetCache,
   createClient,
+  type DeliveryItem,
+  type DeliverySourceProof,
   type FeedEntry,
   type LinkResult,
-  type OrganizationKeys,
+  OrganizationKeys,
   type RelinkResult,
   type RelinkTicket,
 } from "@glanis/api-contract";
@@ -38,6 +41,7 @@ import {
   type PatientKeyRotation,
   type PublicKey,
   type Purpose,
+  parseJson,
   preselectedCategories,
   type RequestDecline,
   type RequestId,
@@ -54,6 +58,7 @@ import {
   withheldWarnings,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import {
   bindingKey,
   bucket,
@@ -131,7 +136,66 @@ const DELIVERY_BATCH = 500;
  */
 const DELIVERY_BATCH_BYTES = 16 * 1024 * 1024;
 
-/** Splits bundles into requests bounded by count and by serialized size. A lone oversized bundle goes alone. */
+/**
+ * Packs a list of `DeliveryBundle`s into wire batches bounded by count and by deduplicated
+ * serialized size: each distinct `(sourceLink, binding)` proof is counted and sent once per batch
+ * rather than once per record. A lone oversized record still goes alone.
+ */
+export function packDeliveryBatches(
+  bundles: readonly DeliveryBundle[],
+  maxBytes = DELIVERY_BATCH_BYTES,
+): { proofs: DeliverySourceProof[]; bundles: DeliveryItem[] }[] {
+  const batches: { proofs: DeliverySourceProof[]; bundles: DeliveryItem[] }[] = [];
+  let proofs: DeliverySourceProof[] = [];
+  let items: DeliveryItem[] = [];
+  let bytes = 0;
+
+  // Cache serialized proof size per `(sourceLink, binding)` pair so we measure each proof once.
+  const proofSizeCache = new Map<DeliverySourceProof["sourceLink"], Map<DeliverySourceProof["binding"], number>>();
+  const measureProof = (sourceLink: DeliverySourceProof["sourceLink"], binding: DeliverySourceProof["binding"]) => {
+    let byBinding = proofSizeCache.get(sourceLink);
+    if (!byBinding) {
+      byBinding = new Map();
+      proofSizeCache.set(sourceLink, byBinding);
+    }
+    let cached = byBinding.get(binding);
+    if (cached === undefined) {
+      cached = utf8Encode(JSON.stringify({ sourceLink, binding })).length;
+      byBinding.set(binding, cached);
+    }
+    return cached;
+  };
+
+  for (const bundle of bundles) {
+    const itemPayload: Omit<DeliveryItem, "proofIndex"> = {
+      version: bundle.version,
+      ...(bundle.labelAssertions.length > 0 ? { labelAssertions: bundle.labelAssertions } : {}),
+      ...(bundle.restrictions.length > 0 ? { restrictions: bundle.restrictions } : {}),
+    };
+    const itemSize = utf8Encode(JSON.stringify(itemPayload)).length + 18; // + `"proofIndex":NNN,`
+    let proofIndex = proofs.findIndex((p) => p.sourceLink === bundle.sourceLink && p.binding === bundle.binding);
+    let proofSize = proofIndex === -1 ? measureProof(bundle.sourceLink, bundle.binding) : 0;
+    if (items.length > 0 && (items.length === DELIVERY_BATCH || bytes + itemSize + proofSize > maxBytes)) {
+      batches.push({ proofs, bundles: items });
+      proofs = [];
+      items = [];
+      bytes = 0;
+      proofIndex = -1;
+      proofSize = measureProof(bundle.sourceLink, bundle.binding);
+    }
+    if (proofIndex === -1) {
+      proofIndex = proofs.length;
+      proofs.push({ sourceLink: bundle.sourceLink, binding: bundle.binding });
+      bytes += proofSize;
+    }
+    items.push({ ...itemPayload, proofIndex });
+    bytes += itemSize;
+  }
+  if (items.length > 0) batches.push({ proofs, bundles: items });
+  return batches;
+}
+
+/** Splits items into requests bounded by count and by serialized size. A lone oversized item goes alone. */
 export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BATCH_BYTES): T[][] {
   const batches: T[][] = [];
   let current: T[] = [];
@@ -221,6 +285,11 @@ export class PatientWallet {
   private readonly pullLocks = new Map<string, Promise<unknown>>();
   /** Organizations whose `vault.activate` succeeded but whose local adoption commit failed (must retry re-link). */
   private readonly failedAdoptionOrgs = new Set<string>();
+  /** In-memory conditional-GET cache (`ETag` / `304`); wiped immediately when the wallet locks. */
+  private readonly conditionalCache = new ConditionalGetCache();
+  /** Cached HTTP API clients reused across requests (wiped on lock). */
+  private readonly publicClients = new Map<string, Client>();
+  private readonly deviceClients = new Map<string, Client>();
   private readonly aborter = new AbortController();
   private closed = false;
 
@@ -275,6 +344,9 @@ export class PatientWallet {
   async close(): Promise<void> {
     this.closed = true;
     this.aborter.abort();
+    this.conditionalCache.clear();
+    this.publicClients.clear();
+    this.deviceClients.clear();
     await this.saving;
   }
 
@@ -817,6 +889,7 @@ export class PatientWallet {
             status: "active",
             // Published again under K'_O on the next sync.
             manifest: null,
+            orgKeysEtag: undefined,
           };
           let resultConn = conn;
 
@@ -1310,14 +1383,48 @@ export class PatientWallet {
     this.setOrgChainIn(this.state, organizationId, chain, (t, k) => this.touch(t, k));
   }
 
+  private async fetchOrganizationKeysConditional(
+    nodeUrl: string,
+    organizationId: string,
+    ifNoneMatch?: string,
+  ): Promise<{ notModified: true } | { notModified: false; directory: OrganizationKeys; etag: string | undefined }> {
+    assertSafeNodeUrl(nodeUrl);
+    const url = `${nodeUrl.replace(/\/$/, "")}/v1/organizations/${encodeURIComponent(organizationId)}/keys`;
+    const headers: Record<string, string> = {};
+    if (ifNoneMatch) headers["if-none-match"] = ifNoneMatch;
+    const res = await this.fetchWithTimeout(url, { method: "GET", headers });
+    if (res.status === 304) return { notModified: true };
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (res.status !== 200) {
+      let msg = `HTTP ${res.status}`;
+      let code = res.status >= 400 && res.status < 500 ? "request_failed" : "invalid_response";
+      try {
+        const err = parseJson(buf) as { code?: string; message?: string };
+        if (typeof err?.code === "string") code = err.code;
+        if (typeof err?.message === "string") msg = err.message;
+      } catch {
+        // Keep generic message
+      }
+      throw new ApiError(res.status, code, msg);
+    }
+    const parsed = parseJson(buf);
+    const directory = decodeOrganizationKeys(parsed, { onExcessProperty: "error" });
+    return { notModified: false, directory, etag: res.headers.get("etag") ?? undefined };
+  }
+
   /** Re-reads the organization's key directory and follows its rotations from the pinned key. */
   private async refreshOrgKeys(conn: Connection, force = false, nodeUrl = conn.nodeUrl): Promise<void> {
     const last = this.orgKeysCheckedAt.get(conn.organizationId) ?? 0;
     if (!force && Date.now() - last < ORG_KEYS_REFRESH_MS) return;
-    const directory: OrganizationKeys = await this.client(nodeUrl).public.organizationKeys({
-      params: { organizationId: conn.organizationId },
-    });
+    const ifNoneMatch = !force && nodeUrl === conn.nodeUrl ? conn.orgKeysEtag : undefined;
+    const fetched = await this.fetchOrganizationKeysConditional(nodeUrl, conn.organizationId, ifNoneMatch);
     this.orgKeysCheckedAt.set(conn.organizationId, Date.now());
+    if (fetched.notModified) return;
+    const directory: OrganizationKeys = fetched.directory;
+    if (nodeUrl === conn.nodeUrl && fetched.etag && fetched.etag !== conn.orgKeysEtag) {
+      conn.orgKeysEtag = fetched.etag;
+      this.touch("connections", conn.organizationId);
+    }
     // Revocations are monotonic and persisted independently of the current chain on `conn.revokedOrgKeys`,
     // so neither an omitted rotation nor a stale/replayed directory response can restore trust in a revoked key.
     const priorRevoked = [
@@ -1403,60 +1510,82 @@ export class PatientWallet {
     };
     const active = (organizationId: string) => this.state.connections[organizationId]?.status === "active";
     // Revocations first: they stop sharing and don't depend on a fresh feed.
-    for (const g of Object.values(this.state.grants)) {
-      if (g.revocation && !g.revocationAppliedAt && active(g.grant.body.grantee.organizationId)) {
-        await attempt(() => this.submitRevocation(g));
-      }
-    }
+    await Promise.all(
+      Object.values(this.state.grants)
+        .filter((g) => g.revocation && !g.revocationAppliedAt && active(g.grant.body.grantee.organizationId))
+        .map((g) => attempt(() => this.submitRevocation(g))),
+    );
     // Per organization: the node's signed time at which its whole feed was read.
+    // Independent clinics pull concurrently so multi-clinic sync latency stays bounded by max(RTT).
     const readAt = new Map<string, string>();
     const refreshed = new Set<Connection>();
-    for (const conn of this.connections()) {
-      if (conn.status !== "active") continue;
-      await attempt(async () => {
-        readAt.set(conn.organizationId, await this.pull(conn));
-        refreshed.add(conn);
-      });
-    }
-    for (const g of Object.values(this.state.grants)) {
-      if (!active(g.grant.body.grantee.organizationId)) continue;
-      if (this.grantStatus(g) === "pending") {
-        await attempt(() => this.submitGrant(g));
-        continue;
-      }
-      // Never acknowledged in a feed the node read for us at or after the grant's expiry: the node
-      // acks in the same transaction it applies a grant, refuses expired ones, and serializes both
-      // with feed reads, so this grant never took effect and never can.
-      const nodeTime = readAt.get(g.grant.body.grantee.organizationId);
-      const live = this.state.grants[g.grant.body.id];
-      const neverApplied =
-        live !== undefined &&
-        !live.appliedAt &&
-        nodeTime !== undefined &&
-        Date.parse(nodeTime) >= Date.parse(live.grant.body.expiresAt);
-      // Revoked or not, it never existed at the node: forget it, re-open its request and
-      // restore any grant it was meant to replace.
-      if (neverApplied) await attempt(() => this.undoGrant(live));
-    }
-    // A grant acknowledged in this pull may have a revocation waiting on it.
-    for (const g of Object.values(this.state.grants)) {
-      if (g.revocation && !g.revocationAppliedAt && g.appliedAt && active(g.grant.body.grantee.organizationId)) {
-        await attempt(() => this.submitRevocation(g));
-      }
-    }
-    for (const r of Object.values(this.state.requests)) {
-      if (r.decline && !r.declineAppliedAt && active(r.request.body.organizationId)) {
-        await attempt(() => this.submitDecline(r));
-      }
-    }
-    for (const conn of this.connections()) {
-      if (conn.status === "active") await attempt(() => this.refreshManifest(conn.organizationId));
-    }
+    await Promise.all(
+      this.connections()
+        .filter((conn) => conn.status === "active")
+        .map((conn) =>
+          attempt(async () => {
+            readAt.set(conn.organizationId, await this.pull(conn));
+            refreshed.add(conn);
+          }),
+        ),
+    );
+    await Promise.all(
+      Object.values(this.state.grants)
+        .filter((g) => active(g.grant.body.grantee.organizationId))
+        .map((g) =>
+          attempt(async () => {
+            if (this.grantStatus(g) === "pending") {
+              await this.submitGrant(g);
+              return;
+            }
+            // Never acknowledged in a feed the node read for us at or after the grant's expiry: the node
+            // acks in the same transaction it applies a grant, refuses expired ones, and serializes both
+            // with feed reads, so this grant never took effect and never can.
+            const nodeTime = readAt.get(g.grant.body.grantee.organizationId);
+            const live = this.state.grants[g.grant.body.id];
+            const neverApplied =
+              live !== undefined &&
+              !live.appliedAt &&
+              nodeTime !== undefined &&
+              Date.parse(nodeTime) >= Date.parse(live.grant.body.expiresAt);
+            // Revoked or not, it never existed at the node: forget it, re-open its request and
+            // restore any grant it was meant to replace.
+            if (neverApplied) await this.undoGrant(live);
+          }),
+        ),
+    );
+    // A grant acknowledged in this pull may have a revocation waiting on it; run post-pull
+    // revocations, pending declines, and discovery manifest refreshes concurrently across clinics.
+    await Promise.all([
+      ...Object.values(this.state.grants)
+        .filter(
+          (g) => g.revocation && !g.revocationAppliedAt && g.appliedAt && active(g.grant.body.grantee.organizationId),
+        )
+        .map((g) => attempt(() => this.submitRevocation(g))),
+      ...Object.values(this.state.requests)
+        .filter((r) => r.decline && !r.declineAppliedAt && active(r.request.body.organizationId))
+        .map((r) => attempt(() => this.submitDecline(r))),
+      ...this.connections()
+        .filter((conn) => conn.status === "active")
+        .map((conn) => attempt(() => this.refreshManifest(conn.organizationId))),
+    ]);
+    // Serialize deliveries per recipient organization so overlapping active grants to the same
+    // clinic do not upload the same version concurrently; keep distinct recipients parallel.
+    const grantsByRecipient = new Map<string, ReturnType<PatientWallet["grants"]>>();
     for (const g of this.grants()) {
-      if (g.status === "active" && active(g.grant.body.grantee.organizationId)) {
-        await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
-      }
+      const recipientId = g.grant.body.grantee.organizationId;
+      if (g.status !== "active" || !active(recipientId)) continue;
+      const list = grantsByRecipient.get(recipientId) ?? [];
+      list.push(g);
+      grantsByRecipient.set(recipientId, list);
     }
+    await Promise.all(
+      [...grantsByRecipient.values()].map(async (list) => {
+        for (const g of list) {
+          await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
+        }
+      }),
+    );
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }
 
@@ -1480,16 +1609,49 @@ export class PatientWallet {
     return run;
   }
 
+  /** True when the wallet has a signed grant for `organizationId` not yet acknowledged by the node. */
+  private hasUnappliedGrant(organizationId: string): boolean {
+    for (const g of Object.values(this.state.grants)) {
+      if (g.grant.body.grantee.organizationId === organizationId && !g.appliedAt) return true;
+    }
+    return false;
+  }
+
+  /** Pre-seeds the conditional-GET cache for an idle feed poll from the last verified checkpoint. */
+  private seedIdleFeedCache(conn: Connection, cursor: number, checkpoint: Signed<AuditCheckpoint>): void {
+    if (!conn.deviceToken) return;
+    const url = `${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
+    const key = `${conn.deviceToken}\u0000${url}`;
+    const etag = `W/"${checkpoint.body.seq}:${checkpoint.body.head}"`;
+    if (this.conditionalCache.get(key)?.etag === etag) return;
+    this.conditionalCache.set(key, {
+      etag,
+      body: utf8Encode(JSON.stringify({ entries: [], checkpoint })),
+      contentType: "application/json",
+    });
+  }
+
   private async pullLocked(conn: Connection): Promise<string> {
     this.assertOpen();
     const client = this.deviceClient(conn);
-    await this.refreshOrgKeys(conn).catch(() => undefined);
+    // Overlap periodic/cold org-key refresh with the first feed fetch, but await it BEFORE
+    // verifying the checkpoint or applying any entry so newly revoked org keys always take effect first.
+    let keysRefresh: Promise<void> | null = this.refreshOrgKeys(conn).catch(() => undefined);
     for (;;) {
       if (this.state.connections[conn.organizationId] !== conn)
         throw new Error(`${conn.organizationName} changed during sync`);
       const stored = this.state.cursors[conn.organizationId];
       const cursor = stored ?? { cursor: 0, lastNewsSeq: null };
+      if (!this.hasUnappliedGrant(conn.organizationId)) {
+        const lastCp =
+          this.latestCheckpoint.get(conn.organizationId) ?? this.state.checkpoints[conn.organizationId]?.at(-1);
+        if (lastCp) this.seedIdleFeedCache(conn, cursor.cursor, lastCp);
+      }
       const res = await this.asDevice(conn, () => client.device.feed({ query: { after: cursor.cursor } }));
+      if (keysRefresh) {
+        await keysRefresh;
+        keysRefresh = null;
+      }
       // A re-link may have replaced the connection or reset its cursor meanwhile: never apply this page
       // over it, nor move the cursor back.
       if (this.state.connections[conn.organizationId] !== conn)
@@ -1519,14 +1681,17 @@ export class PatientWallet {
         }
         this.state.checkpoints[conn.organizationId] = kept.slice(-MAX_CHECKPOINTS);
         this.touch("checkpoints", cpKey);
+        const nextCursor = Math.max(cursor.cursor, res.entries.at(-1)?.seq ?? cursor.cursor);
         this.state.cursors[conn.organizationId] = {
-          cursor: Math.max(cursor.cursor, res.entries.at(-1)?.seq ?? cursor.cursor),
+          cursor: nextCursor,
           lastNewsSeq: res.checkpoint.body.seq,
         };
         this.touch("cursors", conn.organizationId);
         conn.lastSyncedAt = now;
         this.touch("connections", conn.organizationId);
         this.latestCheckpoint.delete(conn.organizationId);
+        // Prime the next idle poll at the new cursor so it can answer 304 immediately.
+        this.seedIdleFeedCache(conn, nextCursor, res.checkpoint);
       } else {
         // An empty poll changes nothing stored: its checkpoint stays in memory (zero writes).
         this.latestCheckpoint.set(conn.organizationId, res.checkpoint);
@@ -2078,17 +2243,22 @@ export class PatientWallet {
       return { accepted: [], rejected: [] };
     const refreshed = new Set<Connection>();
     const issuers = new Set(this.records().map((r) => r.version.header.body.organizationId));
-    for (const source of this.connections()) {
-      if (source.status !== "active" || source.organizationId === recipient || !issuers.has(source.organizationId))
-        continue;
-      try {
-        await this.pull(source);
-        refreshed.add(source);
-      } catch (error) {
-        if (error instanceof WalletLockedError || this.closed) throw new WalletLockedError();
-        // Leave this source pending for sync. Other issuers can still deliver.
-      }
-    }
+    await Promise.all(
+      this.connections()
+        .filter(
+          (source) =>
+            source.status === "active" && source.organizationId !== recipient && issuers.has(source.organizationId),
+        )
+        .map(async (source) => {
+          try {
+            await this.pull(source);
+            refreshed.add(source);
+          } catch (error) {
+            if (error instanceof WalletLockedError || this.closed) throw new WalletLockedError();
+            // Leave this source pending for sync. Other issuers can still deliver.
+          }
+        }),
+    );
     return this.deliverFrom(grantId, refreshed);
   }
 
@@ -2131,20 +2301,32 @@ export class PatientWallet {
     const result = { accepted: [] as string[], rejected: [] as { versionId: string; reasons: string[] }[] };
     if (bundles.length === 0) return result;
     await this.flush();
-    for (const selected of deliveryBatches(bundles)) {
+    for (const selected of packDeliveryBatches(bundles)) {
       // Re-check right before sending: a revocation may have been signed, or a sync may have
       // retracted, corrected or removed a selected version meanwhile.
       if (this.grantStatus(g) !== "active" || this.state.connections[target.organizationId] !== target) break;
       if (target.status !== "active") break;
       const current = new Set(this.records().map((r) => r.version.header.body.versionId as string));
-      const batch = selected.filter((b) => {
-        const h = b.version.header.body;
+      const keptProofs: DeliverySourceProof[] = [];
+      const proofRemap = new Map<number, number>();
+      const batch: DeliveryItem[] = [];
+      for (const item of selected.bundles) {
+        const h = item.version.header.body;
         const source = this.state.connections[h.organizationId];
-        return source?.status === "active" && refreshed.has(source) && current.has(h.versionId);
-      });
+        if (!(source?.status === "active" && refreshed.has(source) && current.has(h.versionId))) continue;
+        let nextIndex = proofRemap.get(item.proofIndex);
+        if (nextIndex === undefined) {
+          nextIndex = keptProofs.length;
+          proofRemap.set(item.proofIndex, nextIndex);
+          keptProofs.push(selected.proofs[item.proofIndex] as DeliverySourceProof);
+        }
+        batch.push(nextIndex === item.proofIndex ? item : { ...item, proofIndex: nextIndex });
+      }
       if (batch.length === 0) continue;
       const res = await this.asDevice(target, () =>
-        this.deviceClient(target).device.deliver({ payload: { grantId: g.grant.body.id, bundles: batch } }),
+        this.deviceClient(target).device.deliver({
+          payload: { grantId: g.grant.body.id, proofs: keptProofs, bundles: batch },
+        }),
       );
       g.delivered = [...new Set([...g.delivered, ...res.accepted])];
       this.touchGrant(g.grant.body.id);
@@ -2280,13 +2462,38 @@ export class PatientWallet {
 
   private client(baseUrl: string): Client {
     assertSafeNodeUrl(baseUrl);
-    return createClient({ baseUrl, fetch: this.fetchWithTimeout });
+    const cached = this.publicClients.get(baseUrl);
+    if (cached) return cached;
+    const created = createClient({
+      baseUrl,
+      fetch: this.fetchWithTimeout,
+      conditionalCache: this.conditionalCache,
+    });
+    this.publicClients.set(baseUrl, created);
+    return created;
   }
 
   private deviceClient(conn: Connection): Client {
     if (!conn.deviceToken) throw new Error(`${conn.organizationName} must be re-linked first`);
     assertSafeNodeUrl(conn.nodeUrl);
-    return createClient({ baseUrl: conn.nodeUrl, token: conn.deviceToken, fetch: this.fetchWithTimeout });
+    const key = `${conn.organizationId}\u0000${conn.nodeUrl}\u0000${conn.deviceToken}`;
+    const cached = this.deviceClients.get(key);
+    if (cached) return cached;
+    const orgId = conn.organizationId;
+    const created = createClient({
+      baseUrl: conn.nodeUrl,
+      token: conn.deviceToken,
+      fetch: this.fetchWithTimeout,
+      conditionalCache: this.conditionalCache,
+      skipConditionalGet: (url) => {
+        // When an unapplied grant exists for this clinic, always ask for a fresh signed checkpoint
+        // timestamp so expiry of an unacknowledged grant can be proven.
+        if (url.includes("/v1/feed") && this.hasUnappliedGrant(orgId)) return true;
+        return false;
+      },
+    });
+    this.deviceClients.set(key, created);
+    return created;
   }
 
   /** Every request has a deadline, so one stalled clinic cannot hold up the others; locking aborts all. */
@@ -2302,8 +2509,10 @@ export class PatientWallet {
     try {
       // Disable automatic redirects so 307/308 cannot forward one-time codes or bearer tokens (CWE-319).
       const res = await base(input, { ...init, redirect: "error", signal: controller.signal });
+      // Null-body statuses (204, 205, 304) must pass `null` to `new Response(...)`.
+      const isNullBody = res.status === 204 || res.status === 205 || res.status === 304;
       // Raw bytes: decoding here would hide invalid UTF-8 from the strict parser.
-      const body = await res.arrayBuffer();
+      const body = isNullBody ? null : await res.arrayBuffer();
       return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
     } finally {
       clearTimeout(timer);
@@ -2386,6 +2595,8 @@ export class PatientWallet {
     return next;
   }
 }
+
+const decodeOrganizationKeys = Schema.decodeUnknownSync(OrganizationKeys);
 
 /** The organization a freshly generated link key belongs to until the link names one. */
 const UNBOUND = OrganizationId.make("glanis:unbound");
