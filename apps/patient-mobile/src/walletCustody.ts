@@ -42,6 +42,8 @@ export interface OpenedWalletSession {
    * recovery-code unlock may be unavailable until repaired or rotated.
    */
   readonly recoveryEnvelopeNeedsRepair: boolean;
+  /** Unlock found a committed code whose confirmation did not finish. */
+  readonly recoveryActivated: boolean;
   readonly hasRecoveryCode: () => Promise<boolean>;
   /**
    * Attempts to re-verify or re-seal the local DMK recovery envelope from the live DMK and
@@ -61,8 +63,8 @@ export interface OpenedWalletSession {
   readonly exportBackupFile: () => Promise<ExportedBackupFile>;
   /**
    * Stages and atomically promotes a `glanis-backup/v1` restore into a new wallet generation,
-   * returning a fresh unlocked session. On any failure, staging is discarded and the current
-   * session and active generation remain intact.
+   * returning a fresh unlocked session. A failed verification leaves the current wallet intact.
+   * Uncertain pointer publication preserves both generations and locks the previous session.
    */
   readonly restoreFromBackup: (source: BackupByteSource, recoveryCode: string) => Promise<OpenedWalletSession>;
   /**

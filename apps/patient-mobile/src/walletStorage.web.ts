@@ -12,6 +12,7 @@ import {
   confirmedRecoveryMeta,
   exportBackupToBytes,
   makeMemoryWalletBackend,
+  noteCommittedRecoveryCode,
   openDmkEnvelope,
   PatientWallet,
   type PreparedRecovery,
@@ -224,7 +225,12 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
     wallet,
     encrypted: false,
     recoveryEnvelopeNeedsRepair: false,
-    hasRecoveryCode: async () => (await Effect.runPromise(backend.vault.recovery)) !== null,
+    recoveryActivated: await noteCommittedRecoveryCode(wallet, { crypto }).catch(() => false),
+    hasRecoveryCode: async () => {
+      const rec = await Effect.runPromise(backend.vault.recovery);
+      rec?.psk.fill(0);
+      return rec !== null;
+    },
     repairRecoveryEnvelope: async () => !locked,
     prepareRecovery: async (): Promise<PendingRecovery> => {
       if (locked) throw new Error("The wallet is locked");

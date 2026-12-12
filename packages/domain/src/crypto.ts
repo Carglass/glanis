@@ -256,7 +256,7 @@ export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}):
     },
     generateKemKeyPair(seed) {
       // A copy: the pair must not change if the caller clears its own buffer.
-      const raw = seed ? kemSeed(seed).slice() : backend.randomBytes(ML_KEM_1024.seedLength);
+      const raw = seed ? new Uint8Array(kemSeed(seed)) : backend.randomBytes(ML_KEM_1024.seedLength);
       return { seed: raw, publicKey: backend.mlKem1024PublicKey(raw) };
     },
     encapsulate: (publicKey) =>

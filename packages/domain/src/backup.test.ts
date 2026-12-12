@@ -89,6 +89,29 @@ describe("backup container (ADR-0010 §3)", () => {
     }
   });
 
+  it("wipes a cancelled writer and refuses to resume without changing caller buffers", () => {
+    let key: Uint8Array | undefined;
+    const writer = new ContainerWriter(
+      {
+        ...crypto,
+        hkdf(...args) {
+          key = crypto.hkdf(...args);
+          return key;
+        },
+      },
+      options(),
+    );
+    writer.start();
+    const bytes = pattern(100);
+    writer.push(bytes);
+    expect(key?.some(Boolean)).toBe(true);
+    writer.destroy();
+    expect(key?.some(Boolean)).toBe(false);
+    expect(bytes).toEqual(pattern(100));
+    expect(() => writer.finish()).toThrow(BackupError);
+    expect(() => writer.push(bytes)).toThrow(BackupError);
+  });
+
   it("reads byte by byte", () => {
     const payload = pattern(70_000);
     const file = sealContainer(crypto, options(), payload);

@@ -245,19 +245,35 @@ export class ContainerWriter {
   /** Seals what is left (0 to 1 MiB) as the one final chunk. */
   finish(): Uint8Array {
     if (this.state !== "open") fail("missing-final", "The container is not open for writing");
-    const final = this.seal(true);
+    try {
+      return this.seal(true);
+    } finally {
+      this.destroy();
+    }
+  }
+
+  /** Ends an interrupted export without sealing a partial backup. Only writer-owned buffers are wiped. */
+  destroy(): void {
     this.state = "done";
-    return final;
+    this.key.fill(0);
+    for (const part of this.pending) part.fill(0);
+    this.pending = [];
+    this.pendingLength = 0;
   }
 
   private seal(final: boolean): Uint8Array {
     if (!final && this.pendingLength !== BACKUP_CHUNK_SIZE) fail("chunk-size-invalid", "Non-final chunks are 1 MiB");
     const plaintext = joinBytes(this.pending, this.pendingLength);
+    for (const part of this.pending) part.fill(0);
     this.pending = [];
     this.pendingLength = 0;
     const i = this.index++;
-    const sealed = this.crypto.aeadEncrypt(this.key, chunkNonce(i), plaintext, chunkAad(this.headerHash, i, final));
-    return concatBytes(uint32be(sealed.length), sealed);
+    try {
+      const sealed = this.crypto.aeadEncrypt(this.key, chunkNonce(i), plaintext, chunkAad(this.headerHash, i, final));
+      return concatBytes(uint32be(sealed.length), sealed);
+    } finally {
+      plaintext.fill(0);
+    }
   }
 }
 

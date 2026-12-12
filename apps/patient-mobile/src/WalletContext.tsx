@@ -1,5 +1,15 @@
 import { type PatientWallet, type SyncFiberHandle, startSyncFiber } from "@glanis/patient-core";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import type { PickedBackupFile } from "./backupFileIo";
 import {
@@ -19,6 +29,7 @@ interface WalletContextValue {
   hasRecoveryCode: boolean;
   /** True when the local DMK recovery envelope failed verification/repair on unlock. */
   recoveryEnvelopeNeedsRepair: boolean;
+  recoveryActivated: boolean;
   /** Bumps on every change so screens re-read the wallet. */
   revision: number;
   syncing: boolean;
@@ -70,6 +81,8 @@ export function WalletProvider({
   renderLocked: (gate: LockGateState) => ReactNode;
 }) {
   const custody = useMemo(() => createWalletCustody(), []);
+  // A background event must also discard recovery input when the lock screen is already mounted.
+  const [lockEpoch, setLockEpoch] = useState(0);
   const [phase, setPhase] = useState<LockPhase>("booting");
   const [session, setSession] = useState<OpenedWalletSession | null>(null);
   const [hasWallet, setHasWallet] = useState(false);
@@ -143,15 +156,14 @@ export function WalletProvider({
    * interrupts the sync fiber, closes the wallet & SQLCipher database, and wipes keys from memory.
    */
   const lock = useCallback(async () => {
-    epochRef.current++;
+    setLockEpoch(++epochRef.current);
     const active = sessionRef.current;
     sessionRef.current = null;
     setSession(null);
     setRecoveryEnvelopeNeedsRepair(false);
     setSyncing(false);
     setPhase("locked");
-    await stopSync();
-    if (active) await active.lock();
+    await Promise.all([stopSync(), active?.lock()]);
     await refreshStatus().catch(() => undefined);
   }, [refreshStatus, stopSync]);
 
@@ -261,7 +273,7 @@ export function WalletProvider({
       epochRef.current++;
       const current = sessionRef.current;
       sessionRef.current = null;
-      void stopSync().then(() => current?.lock());
+      void Promise.all([stopSync(), current?.lock()]);
     };
   }, [refreshStatus, stopSync, unlock]);
 
@@ -390,14 +402,15 @@ export function WalletProvider({
     setSyncing(true);
     try {
       const res = await current.exportBackupFile();
+      if (sessionRef.current !== current || current.wallet.isClosed) return undefined;
       setError(null);
       setRevision((r) => r + 1);
       return res;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (sessionRef.current === current) setError(e instanceof Error ? e.message : String(e));
       return undefined;
     } finally {
-      setSyncing(false);
+      if (sessionRef.current === current) setSyncing(false);
     }
   }, []);
 
@@ -415,6 +428,7 @@ export function WalletProvider({
         return adopted;
       } catch (e) {
         if (opEpoch === epochRef.current) {
+          if (current.wallet.isClosed) await lock();
           setError(e instanceof Error ? e.message : String(e));
           // Resume sync on the surviving session when restore fails (wrong code / corrupt file).
           if (sessionRef.current === current && !current.wallet.isClosed) {
@@ -426,12 +440,12 @@ export function WalletProvider({
         setSyncing(false);
       }
     },
-    [adoptSessionIfCurrent, startSyncFor, stopSync],
+    [adoptSessionIfCurrent, lock, startSyncFor, stopSync],
   );
 
   if (phase !== "unlocked" || !session) {
     return (
-      <>
+      <Fragment key={lockEpoch}>
         {renderLocked({
           phase: phase === "unlocked" ? "locked" : phase,
           encrypted: custody.encrypted,
@@ -444,7 +458,7 @@ export function WalletProvider({
           unlockWithRecoveryCode,
           restoreWhileLocked,
         })}
-      </>
+      </Fragment>
     );
   }
 
@@ -455,6 +469,7 @@ export function WalletProvider({
         encrypted: session.encrypted,
         hasRecoveryCode,
         recoveryEnvelopeNeedsRepair,
+        recoveryActivated: session.recoveryActivated,
         revision,
         syncing,
         error,

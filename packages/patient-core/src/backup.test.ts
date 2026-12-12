@@ -124,7 +124,61 @@ async function seedRichWallet() {
   return { dmk, backend, wallet, orgId, patientKey, pendingKey, smallAtt, largeAtt, smallBytes, largeBytes };
 }
 
+// Keep the mobile package independent of Node ambient types.
+declare const Buffer: { alloc(size: number, fill: number): Uint8Array };
+
 describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => {
+  it("owns the vault key independently of a caller Buffer and wipes decrypted seed bytes on export", async () => {
+    const backend = makeMemoryWalletBackend({ crypto });
+    const key = Buffer.alloc(32, 42);
+    let decrypted: Uint8Array | undefined;
+    const vault = makeKeyVault(backend.vaultStore, key, {
+      ...crypto,
+      aeadDecrypt(...args) {
+        decrypted = crypto.aeadDecrypt(...args);
+        return decrypted;
+      },
+    });
+    const created = await Effect.runPromise(vault.generate(OrganizationId.make("org"), "active"));
+    key.fill(0);
+    const seeds = await Effect.runPromise(vault.exportSeeds);
+    expect(seeds[0]?.keyId).toBe(created.keyId);
+    expect(decrypted?.some(Boolean)).toBe(false);
+  });
+
+  it.each([1, 2])(
+    "cancels a backup locked during write %i without publishing the next chunk or metadata",
+    async (stopAt) => {
+      const { dmk, backend, wallet } = await seedRichWallet();
+      await setupRecoveryCode(backend.vault, dmk, { crypto, argon2: fastArgon2 });
+      let writes = 0;
+      let key: Uint8Array | undefined;
+      await expect(
+        exportBackup(
+          wallet,
+          async () => {
+            if (++writes === stopAt) {
+              await wallet.close();
+              expect(key?.some(Boolean)).toBe(false);
+            }
+          },
+          {
+            crypto: {
+              ...crypto,
+              hkdf(...args) {
+                key = crypto.hkdf(...args);
+                return key;
+              },
+            },
+          },
+        ),
+      ).rejects.toMatchObject({ reason: "locked" });
+      expect(writes).toBe(stopAt);
+      expect(wallet.meta.lastBackupAt).toBeNull();
+      await expect(exportBackupToBytes(wallet, { crypto })).rejects.toMatchObject({ reason: "locked" });
+    },
+  );
+
   it("tracks recovery codes by identity: a lock-interrupted rotation before the first backup asks for a backup", async () => {
     const { dmk, backend, wallet } = await seedRichWallet();
     const opts = (at: string) => ({ crypto, argon2: fastArgon2, now: () => new Date(at) });

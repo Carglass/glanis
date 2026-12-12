@@ -48,6 +48,18 @@ import {
 
 const crypto = makeCryptoNoble();
 
+// Keep the mobile package independent of Node ambient types.
+declare const Buffer: { alloc(size: number, fill: number): Uint8Array };
+
+it("owns its ML-KEM seed even when the caller clears a Node Buffer", () => {
+  const seed = Buffer.alloc(64, 42);
+  const pair = crypto.generateKemKeyPair(seed);
+  seed.fill(0);
+  expect(pair.seed).toEqual(new Uint8Array(64).fill(42));
+  const { ciphertext, sharedSecret } = crypto.encapsulate(pair.publicKey);
+  expect(crypto.decapsulate(pair.seed, ciphertext)).toEqual(sharedSecret);
+});
+
 describe("canonical serialization (RFC 8785, I-JSON)", () => {
   it("sorts keys recursively and omits undefined", () => {
     expect(canonicalize({ b: 1, a: { d: [1, "x"], c: null }, z: undefined })).toBe(

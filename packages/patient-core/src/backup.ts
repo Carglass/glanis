@@ -432,13 +432,31 @@ export async function exportBackup(
 ): Promise<BackupSummary> {
   const crypto = options.crypto ?? makeCryptoNoble();
   const createdAt = (options.now?.() ?? new Date()).toISOString();
-  const { services, state } = wallet.internals;
+  const { services, state, lockSignal } = wallet.internals;
+  const checkOpen = () => {
+    if (lockSignal.aborted)
+      throw new BackupError({ reason: "locked", message: "Backup export stopped when the wallet locked" });
+  };
+  checkOpen();
   const recovery = await run(services.vault.recovery);
   if (!recovery) {
     throw new BackupError({ reason: "locked", message: "Set up a recovery code before exporting a backup" });
   }
+  let activeWriter: ContainerWriter | undefined;
+  let attachmentKey: Uint8Array | undefined;
+  let attachmentBytes: Uint8Array | undefined;
+  // Lock runs synchronously, including while a file write is suspended.
+  const wipe = () => {
+    recovery.psk.fill(0);
+    activeWriter?.destroy();
+    attachmentKey?.fill(0);
+    attachmentBytes?.fill(0);
+  };
+  lockSignal.addEventListener("abort", wipe);
   try {
+    checkOpen();
     const seeds = await run(services.vault.exportSeeds);
+    checkOpen();
     const logicalRows = rowsOf(state).filter((r) => r.table !== "attachments");
     const attachments = Object.values(state.attachments);
     for (const att of attachments) {
@@ -458,8 +476,16 @@ export async function exportBackup(
       createdAt,
     });
 
+    activeWriter = writer;
+    recovery.psk.fill(0);
+    const write = async (bytes: Uint8Array) => {
+      checkOpen();
+      await sink(bytes);
+      checkOpen();
+    };
     const emit = async (data: Uint8Array) => {
-      for (const framed of writer.push(data)) await sink(framed);
+      checkOpen();
+      for (const framed of writer.push(data)) await write(framed);
     };
     const emitFrame = async (frame: BackupFrame) => {
       const meta = utf8Encode(JSON.stringify(frame));
@@ -467,7 +493,7 @@ export async function exportBackup(
       await emit(meta);
     };
 
-    await sink(writer.start());
+    await write(writer.start());
     await emitFrame({
       kind: "manifest",
       version: 1,
@@ -501,7 +527,12 @@ export async function exportBackup(
     }
 
     for (const att of attachments) {
-      const plaintext = await run(services.attachments.get(att.id, base64urlDecode(att.key)));
+      checkOpen();
+      attachmentKey = base64urlDecode(att.key);
+      const plaintext = await run(services.attachments.get(att.id, attachmentKey));
+      attachmentKey.fill(0);
+      attachmentBytes = plaintext;
+      checkOpen();
       if (plaintext.length > MAX_ATTACHMENT_BYTES) {
         throw new BackupError({
           reason: "chunk-too-large",
@@ -518,6 +549,8 @@ export async function exportBackup(
       for (let off = 0; off < plaintext.length; off += STREAM_SLICE_BYTES) {
         await emit(plaintext.subarray(off, Math.min(off + STREAM_SLICE_BYTES, plaintext.length)));
       }
+      plaintext.fill(0);
+      attachmentBytes = undefined;
     }
 
     await emitFrame({
@@ -527,7 +560,8 @@ export async function exportBackup(
       attachmentCount: attachments.length,
     });
 
-    await sink(writer.finish());
+    checkOpen();
+    await write(writer.finish());
 
     const protectedBy = recoveryCodeId(crypto, recovery.publicKey);
     if (options.recordBackupMeta !== false) {
@@ -541,7 +575,8 @@ export async function exportBackup(
       attachmentCount: attachments.length,
     };
   } finally {
-    recovery.psk.fill(0);
+    lockSignal.removeEventListener("abort", wipe);
+    wipe();
   }
 }
 
