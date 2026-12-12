@@ -1,5 +1,5 @@
 import { expandSmartText, vitalsView } from "@glanis/api-contract";
-import type { ClinicianLabel } from "@glanis/domain";
+import type { ClinicianLabel, VersionId } from "@glanis/domain";
 import { applyTemplate } from "./model";
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, RoomingInput } from "./wire";
 
@@ -16,7 +16,7 @@ export interface SmartSource {
   /** This visit's rooming (its vitals win over the chart's latest). */
   readonly rooming: RoomingInput;
   readonly summary: ClinicalSummary | undefined;
-  readonly inherit?: (labels: readonly ClinicianLabel[]) => void;
+  readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
 }
 
 function results(summary: ClinicalSummary): string {
@@ -83,14 +83,15 @@ export function insertAt(text: string, caret: number, insertion: string): Expand
 
 export function smartTemplate(doc: DocumentationInput, template: NoteTemplate, src: SmartSource): DocumentationInput {
   const labels = new Set(doc.sourceLabels);
+  const versions = new Set(doc.sourceVersionIds);
   const next = applyTemplate(doc, template, (text) =>
     expandAll(text, template.phrases, {
       ...src,
-      inherit: (added) =>
-        added.forEach((label) => {
-          labels.add(label);
-        }),
+      inherit: (added, ids) => {
+        for (const label of added) labels.add(label);
+        for (const id of ids) versions.add(id);
+      },
     }),
   );
-  return { ...next, sourceLabels: [...labels] };
+  return { ...next, sourceVersionIds: [...versions], sourceLabels: [...labels] };
 }

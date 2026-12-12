@@ -5,7 +5,6 @@ import {
   allergyReviewConsistent,
   bmi,
   MED_STATUSES,
-  parseVital,
   reconciliationItem,
   reviewAllergy,
   setNoKnownAllergies,
@@ -13,6 +12,7 @@ import {
   VITAL_BOUNDS,
   VITAL_KEYS,
   type VitalKey,
+  vitalInput,
   vitalIssues,
 } from "./model";
 import { Field, occurrenceKeys, SaveIndicator, Segmented, StaleLine } from "./shared";
@@ -96,7 +96,7 @@ export type RawVitals = Partial<Record<VitalKey, string>>;
 export const unparsedVitals = (raw: RawVitals): VitalKey[] =>
   VITAL_KEYS.filter((key) => {
     const typed = raw[key];
-    return typed !== undefined && parseVital(typed) === "invalid";
+    return typed !== undefined && typeof vitalInput(key, typed) === "string";
   });
 
 function VitalsCard({
@@ -119,8 +119,8 @@ function VitalsCard({
       for (const key of VITAL_KEYS) {
         const typed = r[key];
         if (typed === undefined) continue;
-        const parsed = parseVital(typed);
-        if (parsed !== "invalid" && parsed !== vitals[key]) delete next[key];
+        const parsed = vitalInput(key, typed);
+        if (typeof parsed !== "string" && parsed !== vitals[key]) delete next[key];
       }
       return next;
     });
@@ -134,16 +134,17 @@ function VitalsCard({
         {VITAL_KEYS.map((key) => {
           const typed = raw[key];
           const shown = typed ?? (vitals[key] === undefined ? "" : String(vitals[key]));
-          const invalid = typed !== undefined && parseVital(typed) === "invalid";
+          const parsedInput = typed === undefined ? undefined : vitalInput(key, typed);
           const issue = issues.find((i) => i.key === key);
           const [min, max] = VITAL_BOUNDS[key];
-          const error = invalid
-            ? et("vital.invalid")
-            : issue?.problem === "range"
-              ? et("vital.range", { min, max })
-              : issue?.problem === "bp-order"
-                ? et("vital.bpOrder")
-                : null;
+          const error =
+            parsedInput === "invalid"
+              ? et("vital.invalid")
+              : parsedInput === "range" || issue?.problem === "range"
+                ? et("vital.range", { min, max })
+                : issue?.problem === "bp-order"
+                  ? et("vital.bpOrder")
+                  : null;
           return (
             <Field key={key} label={et(`vital.${key}`)} error={error}>
               <input
@@ -154,8 +155,8 @@ function VitalsCard({
                 onChange={(e) => {
                   const text = e.target.value;
                   setRaw((r) => ({ ...r, [key]: text }));
-                  const parsed = parseVital(text);
-                  if (parsed !== "invalid") onChange(setVital(vitals, key, parsed));
+                  const parsed = vitalInput(key, text);
+                  if (typeof parsed !== "string") onChange(setVital(vitals, key, parsed));
                 }}
               />
             </Field>

@@ -257,9 +257,14 @@ export const listAddenda = (
       SELECT organization_id AS "organizationId", id, encounter_id AS "encounterId", subject,
              author_id AS "authorId", author_role AS "authorRole", text, record_id AS "recordId",
              version_id AS "versionId", created_at AS "createdAt"
-        FROM encounter_addenda
+        FROM encounter_addenda a
        WHERE organization_id = ${organizationId}
          AND ${"id" in filter ? sql`id = ${filter.id}` : sql`encounter_id = ${filter.encounterId}`}
+         AND NOT EXISTS (
+           SELECT 1 FROM record_status_assertions s
+            WHERE ${"encounterId" in filter}::boolean AND s.organization_id=a.organization_id AND s.record_id=a.record_id
+              AND s.status='retracted-wrong-patient'
+         )
        ORDER BY created_at, id
     `;
     return rows.map((r) => ({ ...r, createdAt: iso(r.createdAt) }));

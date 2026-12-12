@@ -45,7 +45,9 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
     },
     onSuccess: async () => {
       close();
-      if (record.content.encounterId) qc.removeQueries({ queryKey: ["encounter", record.content.encounterId] });
+      // A misfiled chart entry may have supplied smart text to other visits.
+      if (action === "retracted-wrong-patient") qc.removeQueries({ queryKey: ["encounter"] });
+      else if (record.content.encounterId) qc.removeQueries({ queryKey: ["encounter", record.content.encounterId] });
       void qc.invalidateQueries({ queryKey: ["encounters", "patient", h.subject] });
       void qc.invalidateQueries({ queryKey: ["clinical-summary", h.subject] });
       await refresh();
@@ -72,6 +74,12 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
           <p className="notice">
             Retracting the original visit note hides every record created or updated during the visit, including earlier
             versions and addenda. Review any pre-existing records that need re-entry.
+          </p>
+        )}
+        {action === "retracted-wrong-patient" && (
+          <p className="notice">
+            This also hides notes and addenda that reference the misfiled records. Independent results from other visits
+            remain available.
           </p>
         )}
         {action === "correct" && (

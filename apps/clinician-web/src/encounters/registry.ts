@@ -1,5 +1,5 @@
 import type { DocAutosaver, Snapshot } from "./doc-autosaver";
-import { isOpen, roomingInput } from "./model";
+import { isOpen, roomingInput, type VitalKey } from "./model";
 import type { DocumentationInput, Encounter, RoomingInput } from "./wire";
 
 export type DocKind = "rooming" | "documentation";
@@ -32,6 +32,15 @@ export class EncounterDocs {
   private readonly listeners = new Set<() => void>();
   private readonly observers = new Set<(encounter: Encounter) => void>();
   private version = 0;
+  private readonly incomplete = new Map<string, Partial<Record<VitalKey, string>>>();
+  incompleteVitals(id: string) {
+    return this.incomplete.get(id) ?? {};
+  }
+  keepIncompleteVitals(id: string, values: Partial<Record<VitalKey, string>>) {
+    if (Object.keys(values).length) this.incomplete.set(id, values);
+    else this.incomplete.delete(id);
+    this.changed();
+  }
 
   constructor(private readonly make: EncounterDocFactory) {}
 
@@ -87,17 +96,21 @@ export class EncounterDocs {
 
   /** Signed or cancelled by this user: the parts can never be saved again. */
   close(encounterId: string): void {
+    this.incomplete.delete(encounterId);
     for (const key of [...this.docs.keys()]) if (key.startsWith(`${encounterId}/`)) this.drop(key);
     this.changed();
   }
 
   hasUnsaved(encounterId: string): boolean {
-    return [...this.docs].some(([key, { saver }]) => key.startsWith(`${encounterId}/`) && saver.hasUnsavedChanges);
+    return (
+      this.incomplete.has(encounterId) ||
+      [...this.docs].some(([key, { saver }]) => key.startsWith(`${encounterId}/`) && saver.hasUnsavedChanges)
+    );
   }
 
   /** Encounters with edits the node does not hold yet (lock-screen and sign-out warnings). */
   unsavedEncounters(failedOnly = false): string[] {
-    const ids = new Set<string>();
+    const ids = new Set<string>(failedOnly ? [] : this.incomplete.keys());
     for (const [key, { saver }] of this.docs) {
       const { status } = saver.getState();
       if (failedOnly && status !== "offline" && status !== "error") continue;
@@ -126,7 +139,7 @@ export class EncounterDocs {
     });
     const results = await Promise.race([flushes, timeout]);
     clearTimeout(timer);
-    return results.every(Boolean);
+    return !this.incomplete.size && results.every(Boolean);
   }
 
   cancelSignOffs(): void {
@@ -150,6 +163,7 @@ export class EncounterDocs {
   }
 
   wipe(): void {
+    this.incomplete.clear();
     for (const key of [...this.docs.keys()]) this.drop(key);
     this.user = null;
     this.changed();

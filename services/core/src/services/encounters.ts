@@ -425,6 +425,21 @@ const lockOpen = (c: ClinicianPrincipal, encounterId: string) =>
     return row;
   });
 
+const canonicalRooming = (row: EncounterRow, input: RoomingInput) =>
+  Effect.gen(function* () {
+    if (!input.medicationReconciliation.length && !input.allergyReview.items.length) return input;
+    const records = (yield* recordState(row.organizationId, row.subject)).active;
+    const named = <T extends { recordId: RecordId; versionId: VersionId; title: string }>(item: T) => {
+      const record = records.get(item.recordId);
+      return record?.header.body.versionId === item.versionId ? { ...item, title: record.content.title } : item;
+    };
+    return {
+      ...input,
+      medicationReconciliation: input.medicationReconciliation.map(named),
+      allergyReview: { ...input.allergyReview, items: input.allergyReview.items.map(named) },
+    };
+  });
+
 export const saveRooming = (
   c: ClinicianPrincipal,
   encounterId: string,
@@ -437,12 +452,14 @@ export const saveRooming = (
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
+        // Display names come from the referenced signed versions, never from the caller.
+        const rooming = yield* canonicalRooming(row, input.rooming);
         // A retried save of what is already stored is acknowledged.
-        if (sameJson(row.rooming, input.rooming)) return yield* encounterView(row);
+        if (sameJson(row.rooming, rooming)) return yield* encounterView(row);
         if (row.revision !== input.expectedRevision) return yield* stale();
         const next: EncounterRow = {
           ...row,
-          rooming: input.rooming,
+          rooming,
           revision: row.revision + 1,
           updatedAt: yield* nowIso,
         };
@@ -477,10 +494,11 @@ export const completeRooming = (
         const summary = summarize(yield* recordState(row.organizationId, row.subject), row.subject);
         const rooming = { ...row.rooming, vitals: vitalsView(row.rooming.vitals) };
         const sourceLabels = new Set(row.documentation.sourceLabels);
-        const inherit = (labels: readonly ClinicianLabel[]) =>
-          labels.forEach((label) => {
-            sourceLabels.add(label);
-          });
+        const sourceVersionIds = new Set(row.documentation.sourceVersionIds);
+        const inherit = (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => {
+          for (const label of labels) sourceLabels.add(label);
+          for (const v of versions) sourceVersionIds.add(v);
+        };
         const [first, ...rest] = row.documentation.sections.map((section) => {
           const text = template?.sections.find((s) => s.key === section.key)?.defaultText;
           return !section.text && text
@@ -502,7 +520,12 @@ export const completeRooming = (
           ...row,
           status: "roomed",
           roomedAt: at,
-          documentation: { ...row.documentation, sections, sourceLabels: [...sourceLabels] },
+          documentation: {
+            ...row.documentation,
+            sections,
+            sourceVersionIds: [...sourceVersionIds],
+            sourceLabels: [...sourceLabels],
+          },
           revision: row.revision + 1,
           updatedAt: at,
         };
@@ -534,6 +557,12 @@ export const saveDocumentation = (
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
         const documentation: DocumentationView = {
           ...input.documentation,
+          sourceVersionIds: [
+            ...new Set([
+              ...(row.documentation.sourceVersionIds ?? []),
+              ...(input.documentation.sourceVersionIds ?? []),
+            ]),
+          ],
           sourceLabels: [
             ...new Set([...(row.documentation.sourceLabels ?? []), ...(input.documentation.sourceLabels ?? [])]),
           ],
@@ -721,6 +750,13 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
   const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,
+    smartVersions: {
+      ".problems": problems.map((v) => v.header.body.versionId),
+      ".meds": medications.map((v) => v.header.body.versionId),
+      ".allergies": (allergies.length ? allergies : allergyHeads).map((v) => v.header.body.versionId),
+      ".results": results.map((v) => v.header.body.versionId),
+      ".vitals": vitals ? [vitals.header.body.versionId] : [],
+    },
     smartLabels: {
       ".problems": labels(problems),
       ".meds": labels(medications),
@@ -835,7 +871,7 @@ const newRecord = (category: CategoryId, labels: readonly ClinicianLabel[], cont
 
 // ── Sign-off ────────────────────────────────────────────────────────────
 
-const renderNote = (row: EncounterRow): string => {
+const renderNote = (row: EncounterRow, state: RecordState): string => {
   const d = row.documentation;
   const r = row.rooming;
   const parts: string[] = [];
@@ -856,7 +892,7 @@ const renderNote = (row: EncounterRow): string => {
   const medRec = r.medicationReconciliation.filter((m) => m.status !== "taking");
   if (medRec.length > 0) {
     parts.push(
-      `## Medication reconciliation\n${medRec.map((m) => `- ${m.title}: ${m.status}${m.note ? ` — ${m.note}` : ""}`).join("\n")}`,
+      `## Medication reconciliation\n${medRec.map((m) => `- ${state.active.get(m.recordId)?.content.title ?? ""}: ${m.status}${m.note ? ` — ${m.note}` : ""}`).join("\n")}`,
     );
   }
   for (const o of d.orders ?? []) parts.push(`${o.kind}: ${o.title} — ${o.instructions}`);
@@ -872,6 +908,18 @@ const resolveTemplate = (row: EncounterRow) => templateById(row.organizationId, 
  */
 const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: RecordState) => {
   const missing = signOffBlockers(row.rooming, row.documentation, template);
+  if (row.documentation.sourceVersionIds?.length) {
+    const wrong = new Set(
+      state.assertions
+        .filter((a) => a.assertion.body.status === "retracted-wrong-patient")
+        .map((a) => a.assertion.body.recordId),
+    );
+    const allowed = new Set(
+      state.versions.filter((v) => !wrong.has(v.header.body.recordId)).map((v) => v.header.body.versionId),
+    );
+    if (row.documentation.sourceVersionIds.some((id) => !allowed.has(id)))
+      missing.push("Chart text came from a missing or misfiled record. Cancel this visit and start a clean note.");
+  }
   if (!template) missing.push("template");
   if (row.status !== "in_progress") missing.push("documentation");
   if (!row.roomedAt) missing.push("rooming");
@@ -894,7 +942,7 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
   const medicationLabels = r.medicationReconciliation.flatMap((m) =>
     m.status === "taking" ? [] : (state.active.get(m.recordId)?.header.body.labels ?? []),
   );
-  const note = renderNote(row);
+  const note = renderNote(row, state);
   if (note.length > 50_000) missing.push("note-too-long");
   pubs.push(
     newRecord("encounters", [...labels, ...(d.sourceLabels ?? []), ...medicationLabels], {
@@ -1085,6 +1133,7 @@ export const validateEncounter = (
       Effect.gen(function* () {
         const row = yield* getEncounter(c.organizationId, encounterId);
         if (!row) return yield* notFound("Encounter");
+        if (yield* isMisfiled(row)) return yield* notFound("Visit retracted as wrong patient");
         const state = yield* recordState(row.organizationId, row.subject);
         const { missing } = planSignOff(row, yield* resolveTemplate(row), state);
         for (const ref of changedReferences(row, state)) missing.push(`chart:${ref.recordId}`);
@@ -1172,10 +1221,17 @@ export const addAddendum = (
         if (!row) return yield* notFound("Encounter");
         if (row.status !== "signed")
           return yield* conflict("Only a signed encounter takes addenda; edit the note instead");
+        if (yield* isMisfiled(row)) return yield* conflict("This visit was retracted as wrong patient.");
         const [existing] = yield* listAddenda(c.organizationId, { id });
         if (existing) {
           if (existing.encounterId !== row.id || existing.authorId !== c.clinicianId || existing.text !== text)
             return yield* conflict("Submission ID already used for another addendum.");
+          if (
+            (yield* listRecordStatusAssertions(c.organizationId, existing.recordId)).some(
+              (a) => a.assertion.body.status === "retracted-wrong-patient",
+            )
+          )
+            return yield* conflict("This addendum was retracted.");
           const { recordId, versionId, createdAt } = existing;
           return {
             id,
@@ -1187,7 +1243,6 @@ export const addAddendum = (
             author: { clinicianId: c.clinicianId, displayName: c.displayName, role: existing.authorRole },
           };
         }
-        if (yield* isMisfiled(row)) return yield* conflict("This visit was retracted as wrong patient.");
         const at = yield* nowIso;
         const version = yield* publish(
           c,
@@ -1340,27 +1395,7 @@ export const retractRecord = (
             issuedAt: at,
           };
         }
-        if (body.status === "retracted-wrong-patient" && h.category === "encounters" && head.content.encounterId) {
-          const visit = yield* getEncounter(c.organizationId, head.content.encounterId);
-          if (visit && visit.subject === h.subject && visit.publishedVersionIds[0] === h.versionId) {
-            // The signed manifest includes successors to existing records. Contain their
-            // entire chains too, since subsequent corrections may copy misfiled content.
-            const ids = new Set(visit.publishedVersionIds);
-            for (const a of yield* listAddenda(c.organizationId, { encounterId: visit.id })) ids.add(a.versionId);
-            const already = new Set(
-              (yield* listStatusAssertions(c.organizationId, h.subject))
-                .filter((a) => a.assertion.body.status === "retracted-wrong-patient")
-                .map((a) => a.assertion.body.recordId),
-            );
-            already.add(h.recordId);
-            for (const v of yield* listVersions(c.organizationId, h.subject)) {
-              const target = v.header.body;
-              if (!ids.has(target.versionId) || already.has(target.recordId)) continue;
-              yield* publishRetraction(c, { ...body, recordId: target.recordId }, h.subject, input.reason);
-              already.add(target.recordId);
-            }
-          }
-        }
+        if (body.status === "retracted-wrong-patient") yield* containMisfiledSources(c, body, h.subject, input.reason);
         return yield* publishRetraction(c, body, h.subject, input.reason);
       }),
     );
@@ -1394,4 +1429,53 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
       },
     });
     return retractionView({ id, assertion, signedBytes: signingInput(body), reason: reason });
+  });
+
+// Wrong-patient assertions cover whole chains. A primary note owns its visit's
+// publications. A later note that copied one of them owns only its own text and
+// addenda for this purpose, leaving independent results of that visit intact.
+const containMisfiledSources = (
+  c: ClinicianPrincipal,
+  body: Extract<StatusAssertion, { status: "retracted-wrong-patient" }>,
+  subject: Subject,
+  reason: string,
+) =>
+  Effect.gen(function* () {
+    const org = c.organizationId;
+    const byVersion = new Map(
+      (yield* listVersions(org, subject)).map((v) => [v.header.body.versionId, v.header.body.recordId]),
+    );
+    const visits = yield* listPatientEncounters(org, subject);
+    const affected = new Set([body.recordId]);
+    const already = new Set(
+      (yield* listStatusAssertions(org, subject))
+        .filter((a) => a.assertion.body.status === "retracted-wrong-patient")
+        .map((a) => a.assertion.body.recordId),
+    );
+    already.add(body.recordId);
+    const addVersion = (id: VersionId) => {
+      const record = byVersion.get(id);
+      if (record) affected.add(record);
+    };
+    for (const { encounter: e } of visits) {
+      const primary = e.publishedVersionIds[0];
+      if (primary && byVersion.get(primary) === body.recordId) for (const id of e.publishedVersionIds) addVersion(id);
+    }
+    for (const { encounter: e } of visits) {
+      const primary = e.publishedVersionIds[0];
+      if (!primary) continue;
+      const sources = [...(e.documentation.sourceVersionIds ?? []), ...chartReferences(e).map((r) => r.versionId)];
+      if (
+        sources.some((id) => {
+          const record = byVersion.get(id);
+          return record && affected.has(record);
+        })
+      )
+        addVersion(primary);
+      const note = byVersion.get(primary);
+      if (note && affected.has(note))
+        for (const a of yield* listAddenda(org, { encounterId: e.id })) affected.add(a.recordId);
+    }
+    for (const recordId of affected)
+      if (!already.has(recordId)) yield* publishRetraction(c, { ...body, recordId }, subject, reason);
   });

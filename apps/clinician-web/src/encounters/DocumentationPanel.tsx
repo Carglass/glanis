@@ -1,9 +1,17 @@
-import { RecordId } from "@glanis/domain";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
-import { addDiagnosis, MAX_SECTIONS, makePrimary, removeDiagnosis, setSectionText, templateFits } from "./model";
+import {
+  addDiagnosis,
+  isStopping,
+  MAX_SECTIONS,
+  makePrimary,
+  removeDiagnosis,
+  setSectionText,
+  templateFits,
+  toggleStop,
+} from "./model";
 import { Field, occurrenceKeys, SaveIndicator, StaleLine } from "./shared";
 import { BUILTIN_TOKENS, expandAt, expansionFor, insertAt, type SmartSource, smartTemplate } from "./smart-text";
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, ProblemUpdate, RoomingInput } from "./wire";
@@ -41,8 +49,12 @@ export function DocumentationPanel({
   const src: SmartSource = {
     rooming,
     summary,
-    inherit: (added) =>
-      saver.update((d) => ({ ...d, sourceLabels: [...new Set([...(d.sourceLabels ?? []), ...added])] })),
+    inherit: (added, versions) =>
+      saver.update((d) => ({
+        ...d,
+        sourceVersionIds: [...new Set([...(d.sourceVersionIds ?? []), ...versions])],
+        sourceLabels: [...new Set([...(d.sourceLabels ?? []), ...added])],
+      })),
   };
   const required = new Set(template?.sections.filter((s) => s.required).map((s) => s.key));
   const locked = !editable || state.status === "closed";
@@ -384,7 +396,6 @@ function MedicationChangesCard({
   const [draft, setDraft] = useState({ title: "", instructions: "" });
   const meds = summary?.medications ?? [];
   const changeKeys = occurrenceKeys(doc.medicationChanges, (c) => (c.action === "start" ? c.title : c.recordId));
-  const stopping = new Set<string>(doc.medicationChanges.flatMap((m) => (m.action === "stop" ? [m.recordId] : [])));
   const stale = summary
     ? doc.medicationChanges.flatMap((c) =>
         c.action === "stop" && !meds.some((m) => m.recordId === c.recordId && m.versionId === c.versionId)
@@ -424,23 +435,9 @@ function MedicationChangesCard({
         {meds.map((m) => (
           <li key={m.recordId}>
             <span className="enc-line-title">{m.title}</span>
-            {stopping.has(m.recordId) && <span className="badge warn">{et("doc.meds.stopped")}</span>}
-            <button
-              type="button"
-              className="small"
-              onClick={() =>
-                set((d) => ({
-                  ...d,
-                  medicationChanges: stopping.has(m.recordId)
-                    ? d.medicationChanges.filter((c) => !(c.action === "stop" && c.recordId === m.recordId))
-                    : [
-                        ...d.medicationChanges,
-                        { action: "stop" as const, recordId: RecordId.make(m.recordId), versionId: m.versionId },
-                      ],
-                }))
-              }
-            >
-              {stopping.has(m.recordId) ? et("doc.meds.undo") : et("doc.meds.stop")}
+            {isStopping(doc, m) && <span className="badge warn">{et("doc.meds.stopped")}</span>}
+            <button type="button" className="small" onClick={() => set((d) => toggleStop(d, m))}>
+              {isStopping(doc, m) ? et("doc.meds.undo") : et("doc.meds.stop")}
             </button>
           </li>
         ))}

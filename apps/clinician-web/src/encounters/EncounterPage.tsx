@@ -38,7 +38,7 @@ import {
 } from "./model";
 import { ReviewPanel } from "./ReviewPanel";
 import { type RawVitals, RoomingPanel, unparsedVitals } from "./RoomingPanel";
-import type { EncounterDocs } from "./registry";
+import { type EncounterDocs, snapshotOf } from "./registry";
 import { SignedView } from "./SignedView";
 import { Lifecycle, useEncounterEnv } from "./shared";
 import { smartTemplate } from "./smart-text";
@@ -81,7 +81,7 @@ export function EncounterPage({
   if (!caps.viewEncounter) return <div className="empty">{et("enc.notAllowed")}</div>;
   if (query.isPending) return <div className="empty">{et("enc.loading")}</div>;
   if (query.error || !encounter) return <div className="empty error">{classify(query.error).message}</div>;
-  return <Loaded encounter={encounter} docs={docs} caps={caps} onBack={onBack} />;
+  return <Loaded key={encounterId} encounter={encounter} docs={docs} caps={caps} onBack={onBack} />;
 }
 
 function Loaded({
@@ -106,7 +106,11 @@ function Loaded({
   const documentation = docs.get(id, "documentation");
   // Every read feeds the parts: the first loads them; later ones bring in someone else's saves when
   // nothing is unsaved here (and raise a conflict when something is).
-  useLayoutEffect(() => docs.observe(encounter), [docs, encounter]);
+  // A remount can recreate clean savers while React Query retains the same encounter object.
+  useLayoutEffect(() => {
+    rooming.hydrate(snapshotOf(encounter, "rooming"));
+    documentation.hydrate(snapshotOf(encounter, "documentation"));
+  }, [rooming, documentation, encounter]);
   const roomingState = useSyncExternalStore(rooming.subscribe, rooming.getState);
   const docState = useSyncExternalStore(documentation.subscribe, documentation.getState);
   const summary = useClinicalSummary(subject, caps.viewEncounter);
@@ -116,8 +120,13 @@ function Loaded({
   );
   const [signed, setSigned] = useState<SignedEncounter | null>(null);
   const [cancelling, setCancelling] = useState(false);
-  // Typed vitals live here, not in the rooming tab, so unparsed text survives switching tabs.
-  const [rawVitals, setRawVitals] = useState<RawVitals>({});
+  // Keep unfinished entries in the session across navigation and same-user unlock.
+  const [rawVitals, setRawVitals] = useState<RawVitals>(() => docs.incompleteVitals(id));
+  useLayoutEffect(() => {
+    const pending: RawVitals = {};
+    for (const k of unparsedVitals(rawVitals)) pending[k] = rawVitals[k];
+    docs.keepIncompleteVitals(id, pending);
+  }, [docs, id, rawVitals]);
   const unparsed = unparsedVitals(rawVitals).length > 0;
 
   useUnloadGuard(docs.hasUnsaved(id) || unparsed);
@@ -173,6 +182,7 @@ function Loaded({
   const complete = useMutation({
     mutationKey: actionKey,
     mutationFn: async () => {
+      if (unparsed) throw new Error(et("vital.unparsed"));
       const doc = rooming.getState().doc;
       const gaps = doc ? roomingGaps(doc, summary.data?.medications.map((m) => m.recordId) ?? []) : [];
       if (gaps.some((g) => BLOCKING_GAPS.includes(g))) throw new Error(gaps.map((g) => et(`room.gap.${g}`)).join(" "));

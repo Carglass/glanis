@@ -190,7 +190,7 @@ describe("encounters", () => {
         {
           recordId: records["Atorvastatin 20 mg"] as never,
           versionId: version("Atorvastatin 20 mg"),
-          title: "Atorvastatin 20 mg",
+          title: "Incorrect submitted title",
           status: "stopped",
           note: "muscle aches",
         },
@@ -211,6 +211,7 @@ describe("encounters", () => {
     e = await nurse().saveRooming({ params: { encounterId }, payload: { expectedRevision: 1, rooming } });
     expect(e.revision).toBe(2);
     expect(e.rooming.vitals.bmi).toBe(24.9);
+    expect(e.rooming.medicationReconciliation[1]?.title).toBe("Atorvastatin 20 mg");
     // An identical retry with the old revision is acknowledged; a different stale save is refused.
     expect(
       (await nurse().saveRooming({ params: { encounterId }, payload: { expectedRevision: 1, rooming } })).revision,
@@ -305,6 +306,8 @@ describe("encounters", () => {
     });
     const byCategory = (cat: string) => signed.published.filter((v) => v.header.body.category === cat);
     expect(byCategory("encounters")).toHaveLength(1);
+    expect(byCategory("encounters")[0]?.content.text).toContain("Atorvastatin 20 mg: stopped");
+    expect(byCategory("encounters")[0]?.content.text).not.toContain("Incorrect submitted title");
     expect(byCategory("encounters")[0]?.content.text).toContain("Viral bronchitis.");
     expect(byCategory("vitals")[0]?.content.components).toContainEqual({
       code: { system: "http://loinc.org", code: "39156-5", display: "Body mass index" },
@@ -415,6 +418,16 @@ describe("encounters", () => {
       expect(types.filter((x) => x === type)).toHaveLength(1);
     }
 
+    const wrong = { submissionId: crypto.randomUUID(), text: "Another patient's report" };
+    const removed = await physician().addAddendum({ params: { encounterId }, payload: wrong });
+    await physician().retractRecord({
+      params: { recordId: removed.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Misfiled addendum" },
+    });
+    expect((await nurse().get({ params: { encounterId } })).addenda).toEqual([addendum]);
+    await expect(physician().addAddendum({ params: { encounterId }, payload: wrong })).rejects.toMatchObject({
+      status: 409,
+    });
     const note = signed.published[0];
     if (!note) throw Error("missing note");
     await physician().retractRecord({
@@ -422,6 +435,7 @@ describe("encounters", () => {
       payload: { status: "retracted-wrong-patient", reason: "misfiled" },
     });
     await expect(physician().get({ params: { encounterId } })).rejects.toMatchObject({ status: 404 });
+    await expect(nurse().validate({ params: { encounterId } })).rejects.toMatchObject({ status: 404 });
     expect((await physician().listForPatient({ params: { subject } })).encounters[0]?.misfiled).toBe(true);
     await expect(
       physician().addAddendum({ params: { encounterId }, payload: { ...payload, submissionId: crypto.randomUUID() } }),
@@ -635,7 +649,7 @@ describe("encounters", () => {
         content: { title: "Sensitive problem" },
       },
     });
-    await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+    const source = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     const { encounterId } = await checkIn(subject, { visitType: "follow-up", reason: "BP check" });
     const e = await physician().get({ params: { encounterId } });
     expect(e.documentation).toMatchObject({ templateId: "fu", sections: [{ key: "interval" }, { key: "plan" }] });
@@ -648,17 +662,28 @@ describe("encounters", () => {
     const params = { encounterId };
     const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: e.revision } });
     expect(roomed.documentation.sections[1]?.text).toContain("Sensitive problem");
+    expect(roomed.documentation.sourceVersionIds).toEqual([source.header.body.versionId]);
     const visit = await physician().saveDocumentation({
       params,
       payload: {
         expectedRevision: roomed.revision,
-        documentation: { ...roomed.documentation, diagnoses: documentation().diagnoses, sourceLabels: [] },
+        documentation: {
+          ...roomed.documentation,
+          diagnoses: documentation().diagnoses,
+          sourceLabels: [],
+          sourceVersionIds: [],
+        },
       },
     });
     const signed = await physician().sign({ params, payload: { expectedRevision: visit.revision } });
     expect(signed.published.find((v) => v.header.body.category === "encounters")?.header.body.labels).toEqual([
       "mental-health",
     ]);
+    await physician().retractRecord({
+      params: { recordId: source.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Misfiled source" },
+    });
+    await expect(physician().get({ params })).rejects.toMatchObject({ status: 404 });
   });
   it("syncs labelled outputs and removes wrong-patient records from a linked wallet", async () => {
     const c = t.clinician("dev-brandt").clinician;

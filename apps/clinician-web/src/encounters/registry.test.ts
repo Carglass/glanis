@@ -129,3 +129,19 @@ describe("EncounterDocs", () => {
     expect(docs.unsavedEncounters(true)).toEqual([]);
   });
 });
+
+it("keeps incomplete vitals across navigation and same-user unlock without sending them", async () => {
+  const { docs, saves } = setup();
+  docs.keepIncompleteVitals("e1", { heightCm: "12." });
+  docs.release("e1");
+  expect(docs.unsavedEncounters()).toEqual(["e1"]);
+  expect(await docs.flushAll()).toBe(false);
+  expect(saves).toEqual([]);
+  docs.lock();
+  docs.bind("dr-a");
+  docs.resume();
+  expect(docs.incompleteVitals("e1")).toEqual({ heightCm: "12." });
+  docs.bind("dr-b");
+  expect(docs.incompleteVitals("e1")).toEqual({});
+  expect(docs.hasUnsaved("e1")).toBe(false);
+});

@@ -15,6 +15,26 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     });
     const { code } = await desk.clinician.issueLinkCode({ params: { subject } });
     await wallet.link(t.url, code);
+    const independent = await doctor.clinician.createDraft({
+      params: { subject },
+      payload: {
+        clientDraftId: crypto.randomUUID(),
+        category: "conditions",
+        labels: [],
+        content: { title: "Independent history" },
+      },
+    });
+    const prior = await doctor.clinician.signOffDraft({
+      params: { draftId: independent.id },
+      payload: { expectedRevision: independent.revision },
+    });
+    await wallet.sync();
+    const held = () =>
+      wallet
+        .records()
+        .map((r) => r.version.header.body.versionId)
+        .sort();
+    expect(held()).toEqual([prior.header.body.versionId]);
     const visitType = await admin.scheduling.createAppointmentType({
       payload: { name: "Same day", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
     });
@@ -78,10 +98,48 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     ]);
     expect((await admin.encounters.tracker()).encounters).toHaveLength(0);
     await wallet.sync();
-    expect(wallet.records()).toHaveLength(signed.published.length);
+    expect(wallet.records()).toHaveLength(signed.published.length + 1);
     const problem = signed.published.find((v) => v.header.body.category === "conditions");
     if (!problem) throw Error("Missing problem");
     const { recordId, versionId } = problem.header.body;
+    // A later note copied the problem, but its independent care plan must survive.
+    const later = await desk.scheduling.walkIn({
+      payload: {
+        subject,
+        appointmentTypeId: visitType.id,
+        clinicianId: ClinicianId.make("clin-brandt"),
+        reasonForVisit: "Later visit",
+      },
+    });
+    const laterParams = { encounterId: later.encounterId };
+    const ready = await nurse.completeRooming({ params: laterParams, payload: { expectedRevision: 1 } });
+    const laterDraft = await doctor.encounters.saveDocumentation({
+      params: laterParams,
+      payload: {
+        expectedRevision: ready.revision,
+        documentation: {
+          ...ready.documentation,
+          sourceVersionIds: [versionId],
+          sections: ready.documentation.sections.map((s) => ({ ...s, text: problem.content.title })),
+          diagnoses: draft.documentation.diagnoses.map((d) => ({
+            ...d,
+            title: "Separate diagnosis",
+            addToProblemList: false,
+          })),
+          carePlan: "Independent plan",
+        },
+      },
+    });
+    const laterSigned = await doctor.encounters.sign({
+      params: laterParams,
+      payload: { expectedRevision: laterDraft.revision },
+    });
+    const plan = laterSigned.published.find((v) => v.header.body.category === "care-plan");
+    if (!plan) throw Error("Missing plan");
+    await doctor.encounters.addAddendum({
+      params: laterParams,
+      payload: { submissionId: crypto.randomUUID(), text: "Later addendum" },
+    });
     const next = await doctor.encounters.correctRecord({
       params: { recordId },
       payload: {
@@ -117,7 +175,8 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
       payload: { status: "retracted-wrong-patient", reason: "Misfiled" },
     });
     await wallet.sync();
-    expect(wallet.records()).toEqual([]);
+    expect(held()).toEqual([prior.header.body.versionId, plan.header.body.versionId].sort());
+    await expect(doctor.encounters.get({ params: laterParams })).rejects.toMatchObject({ status: 404 });
   } finally {
     await t.close();
   }

@@ -14,6 +14,7 @@ import {
   documentationEditable,
   EMPTY_DOCUMENTATION,
   formatAge,
+  isStopping,
   MAX_SECTIONS,
   makePrimary,
   missingForSign,
@@ -27,7 +28,9 @@ import {
   setNoKnownAllergies,
   setVital,
   templateFits,
+  toggleStop,
   unsignedByAge,
+  vitalInput,
   vitalIssues,
 } from "./model";
 import type { NoteTemplate, RoomingInput, TrackerRow } from "./wire";
@@ -86,6 +89,15 @@ describe("roles and lifecycle", () => {
 });
 
 describe("vitals", () => {
+  it("holds each invalid prefix locally until it can be encoded", () => {
+    expect(["1", "12", "12.", "120", ""].map((text) => vitalInput("systolicMmHg", text))).toEqual([
+      "range",
+      "range",
+      "invalid",
+      120,
+      undefined,
+    ]);
+  });
   it("computes BMI to one decimal only with height and weight", () => {
     expect(bmi({ heightCm: 180, weightKg: 81 })).toBe(25);
     expect(bmi({ heightCm: 165, weightKg: 70 })).toBe(25.7);
@@ -296,4 +308,20 @@ describe("tracker", () => {
     expect(sameJson({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1, d: undefined })).toBe(true);
     expect(sameJson({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
   });
+});
+
+it("replaces a stale medication stop only after reviewing the new version", () => {
+  const med = {
+    recordId: rid("m"),
+    versionId: VersionId.make("v1"),
+    category: "medications" as const,
+    title: "Example",
+  };
+  const updated = { ...med, versionId: VersionId.make("v2") };
+  const staged = toggleStop(EMPTY_DOCUMENTATION, med);
+  expect(isStopping(staged, updated)).toBe(false);
+  const replaced = toggleStop(staged, updated);
+  expect(isStopping(replaced, updated)).toBe(true);
+  expect(replaced.medicationChanges).toHaveLength(1);
+  expect(toggleStop(replaced, updated).medicationChanges).toEqual([]);
 });

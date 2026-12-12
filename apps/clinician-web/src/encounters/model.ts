@@ -155,6 +155,13 @@ export function parseVital(raw: string): number | undefined | "invalid" {
   return Number(s);
 }
 
+/** Partial numbers and out-of-bounds prefixes cannot be encoded by the rooming API. */
+export function vitalInput(key: VitalKey, raw: string) {
+  const parsed = parseVital(raw);
+  const [min, max] = VITAL_BOUNDS[key];
+  return typeof parsed === "number" && (parsed < min || parsed > max) ? ("range" as const) : parsed;
+}
+
 /** Sets or clears one vital (an absent key, never `undefined`, so the payload stays canonical). */
 export function setVital(vitals: Vitals, key: VitalKey, value: number | undefined): Vitals {
   const { [key]: _, ...rest } = vitals;
@@ -185,6 +192,20 @@ export function reconciliationItem(
   note?: string,
 ): MedicationReconciliationItem {
   return { recordId, versionId, title, status, ...(note ? { note } : {}) };
+}
+
+export function isStopping(doc: DocumentationInput, med: Pick<ActiveRecord, "recordId" | "versionId">) {
+  return doc.medicationChanges.some(
+    (c) => c.action === "stop" && c.recordId === med.recordId && c.versionId === med.versionId,
+  );
+}
+export function toggleStop(
+  doc: DocumentationInput,
+  med: Pick<ActiveRecord, "recordId" | "versionId">,
+): DocumentationInput {
+  const changes = doc.medicationChanges.filter((c) => c.action !== "stop" || c.recordId !== med.recordId);
+  if (!isStopping(doc, med)) changes.push({ action: "stop", recordId: med.recordId, versionId: med.versionId });
+  return { ...doc, medicationChanges: changes };
 }
 
 export const MED_STATUSES = [

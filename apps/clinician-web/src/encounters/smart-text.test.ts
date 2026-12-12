@@ -70,6 +70,22 @@ describe("smart text", () => {
     expect(labels).toEqual(["mental-health"]);
   });
 
+  it("tracks versions of inserted chart text even without sensitivity labels", () => {
+    if (!src.summary) throw Error("Missing fixture");
+    const versions: string[] = [];
+    const data: SmartSource = {
+      ...src,
+      summary: {
+        ...src.summary,
+        smartVersions: { ".problems": [VersionId.make("p1")], ".vitals": [VersionId.make("v1")] },
+      },
+      inherit: (_, ids) => versions.push(...ids),
+    };
+    expandAt(".vitals", 7, [], data);
+    expandAt(".problems", 9, [], data);
+    expect(versions).toEqual(["p1"]);
+  });
+
   it("leaves Tab alone when the word is not a trigger", () => {
     expect(expandAt("version 1.2", 11, phrases, src)).toBeNull();
     expect(expandAt(".unknown", 8, phrases, src)).toBeNull();

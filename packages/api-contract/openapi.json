@@ -9060,6 +9060,14 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceVersionIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
                         "sourceLabels": {
                           "type": "array",
                           "items": {
@@ -10070,6 +10078,14 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceVersionIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
                         "sourceLabels": {
                           "type": "array",
                           "items": {
@@ -11313,6 +11329,14 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceVersionIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
                         "sourceLabels": {
                           "type": "array",
                           "items": {
@@ -12344,6 +12368,14 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceVersionIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
                         "sourceLabels": {
                           "type": "array",
                           "items": {
@@ -13001,6 +13033,14 @@
                   "documentation": {
                     "type": "object",
                     "properties": {
+                      "sourceVersionIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
                       "sourceLabels": {
                         "type": "array",
                         "items": {
@@ -13848,6 +13888,14 @@
                         "documentation": {
                           "type": "object",
                           "properties": {
+                            "sourceVersionIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
                             "sourceLabels": {
                               "type": "array",
                               "items": {
@@ -15225,6 +15273,14 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceVersionIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
                         "sourceLabels": {
                           "type": "array",
                           "items": {
@@ -16140,6 +16196,17 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "smartVersions": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      }
+                    },
                     "smartLabels": {
                       "type": "object",
                       "additionalProperties": {

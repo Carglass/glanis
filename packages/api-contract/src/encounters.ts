@@ -204,6 +204,7 @@ export const Procedure = Schema.Struct({
 export type Procedure = typeof Procedure.Type;
 
 export const DocumentationInput = Schema.Struct({
+  sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId)),
   sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),
   sections: defaultEmpty(NoteSection, 30),
@@ -219,6 +220,7 @@ export const DocumentationInput = Schema.Struct({
 export type DocumentationInput = typeof DocumentationInput.Type;
 
 export const DocumentationView = Schema.Struct({
+  sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId)),
   sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),
   sections: Schema.Array(NoteSection),
@@ -390,6 +392,7 @@ export const RecordRetraction = Schema.Struct({
 export type RecordRetraction = typeof RecordRetraction.Type;
 
 export const ClinicalSummary = Schema.Struct({
+  smartVersions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(VersionId))),
   smartLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(ClinicianLabel))),
   subject: Subject,
   /** Active problems (`conditions`). */
@@ -474,7 +477,7 @@ export function expandSmartText(
   text: string,
   data: {
     readonly summary: ClinicalSummary;
-    readonly inherit?: (labels: readonly ClinicianLabel[]) => void;
+    readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
     readonly rooming?: RoomingView;
     readonly phrases?: readonly Phrase[];
   },
@@ -502,7 +505,9 @@ export function expandSmartText(
     const expand = tokens[token];
     if (!expand) return token;
     const labels = summary.smartLabels?.[token];
-    if (labels?.length && !(token === ".vitals" && visitVitals)) data.inherit?.(labels);
+    const versions = summary.smartVersions?.[token];
+    if ((labels?.length || versions?.length) && !(token === ".vitals" && visitVitals))
+      data.inherit?.(labels ?? [], versions ?? []);
     return expand();
   });
 }
