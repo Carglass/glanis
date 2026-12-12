@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "4.0.0",
+    "version": "4.1.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -8099,6 +8099,7 @@
                           "encounter-cancelled",
                           "encounter-addendum-added",
                           "record-corrected",
+                          "record-correction-reason",
                           "record-retracted",
                           "note-template-updated"
                         ]
@@ -13046,6 +13047,15 @@
                   "documentation": {
                     "type": "object",
                     "properties": {
+                      "carePlanSourceVersionIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "maxItems": 20000
+                      },
                       "sourceVersionIds": {
                         "type": "array",
                         "items": {
@@ -26066,6 +26076,7 @@
                                       "encounter-cancelled",
                                       "encounter-addendum-added",
                                       "record-corrected",
+                                      "record-correction-reason",
                                       "record-retracted",
                                       "note-template-updated"
                                     ]

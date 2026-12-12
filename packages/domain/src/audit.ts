@@ -43,6 +43,7 @@ export const AUDIT_EVENT_TYPES = [
   "encounter-cancelled",
   "encounter-addendum-added",
   "record-corrected",
+  "record-correction-reason",
   "record-retracted",
   "note-template-updated",
 ] as const;
@@ -58,6 +59,7 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "feed-pulled" &&
       t !== "staff-updated" &&
       t !== "audit-exported" &&
+      t !== "record-correction-reason" &&
       t !== "patient-registered" &&
       t !== "org-key-rotated" &&
       t !== "org-key-revoked" &&

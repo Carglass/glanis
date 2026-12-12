@@ -6,7 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
-import { createNode, type GlanisNode, type NodeConfig } from "./node";
+import { createNode, type GlanisNode, type NodeConfig } from "../node";
 
 /**
  * Controllable Effect `Clock` for tests: implements Effect's built-in `Clock.Clock`

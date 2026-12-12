@@ -2,3 +2,20 @@
 
 - Glanis is early-stage and has no users. Make breaking changes freely. User-impact measurement and backward compatibility are unnecessary at this stage.
 - Agents own the codebase and make technical decisions independently.
+
+## Start with the task
+
+- Start with the [workspace layout](README.md#repository-layout). For cross-app behavior, read [a clinic visit](services/core/src/test/clinic-day.e2e.test.ts) or [cross-clinic sharing](services/core/src/test/foundation.e2e.test.ts).
+- Trace an operation from its test through the contract, callers and handler. For example, run `rg -n 'signOffDraft' apps packages services -g '*.ts' -g '*.tsx'`.
+- Check [product intent](docs/intent/README.md) for goals and constraints. It includes planned workflows. Confirm current behavior in source and tests before assuming a feature exists.
+- Follow the nearest implementation. Keep shared rules in the domain, wire definitions in the API contract, provider operations in Core and wallet operations in patient-core. Both apps consume these through workspace packages. Use Effect submodule imports in mobile dependencies (see [Biome rules](biome.json)).
+
+## Verify from the repository root
+
+Use [mise](mise.toml) for the pinned toolchain. In a fresh checkout run `mise install` and `mise exec -- pnpm install --frozen-lockfile`. Prefix the commands below with `mise exec --` if mise is inactive.
+
+- Iterate with a file filter such as `pnpm test services/core/src/test/clinic-day.e2e.test.ts`. Run `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace.
+- For generated OpenAPI changes, bump `CONTRACT_VERSION` in [api.ts](packages/api-contract/src/api.ts), run `pnpm openapi` and check with `pnpm openapi:check --check-version origin/main`.
+- For an app journey, use [verify-glanis](.agents/skills/verify-glanis/SKILL.md) and its [feature recipes](.agents/skills/verify-glanis/features/README.md) for isolated ports, disposable data and cleanup. See [CI](.github/workflows/ci.yml) for PostgreSQL, restore, app builds and Hermes checks.
+
+Keep implementation details beside the code. When changing a workflow, update the affected tests and verification recipe in the same change.

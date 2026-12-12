@@ -1,6 +1,6 @@
 import { OrganizationId } from "@glanis/domain";
 import { expect, it } from "vitest";
-import { updateStaff } from "./services/practice";
+import { updateStaff } from "../services/practice";
 import { startTestNode } from "./testing";
 
 it("keeps registry edits local, requires duplicate review, and limits access by role", async () => {

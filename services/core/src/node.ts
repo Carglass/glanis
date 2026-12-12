@@ -13,7 +13,8 @@ import { OrgSigner, type OrgSignerError, type OrgSignerShape } from "./crypto/or
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
 import { type DatabaseDriver, driverOf, makeSqlLayer } from "./db/database";
 import { migrate } from "./db/migrate";
-import { type AppOptions, type CoreServices, createAppRoutes } from "./http/app";
+import { type CoreServices, createAppRoutes } from "./http/app";
+import type { AppOptions } from "./http/options";
 import { activeOrganizationKeyId, assertPostQuantumKeys, listOrganizations } from "./repos/organizations";
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";

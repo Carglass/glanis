@@ -1,9 +1,9 @@
 import type { Client } from "@glanis/api-contract";
 import { checkInAvailability, slotsByDay } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { listAudit } from "./repos/audit";
-import { orgRead } from "./services/context";
-import { freeSlots, zonedParts, zonedToInstant } from "./services/scheduling-slots";
+import { listAudit } from "../repos/audit";
+import { orgRead } from "../services/context";
+import { freeSlots, zonedParts, zonedToInstant } from "../services/scheduling-slots";
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 const ORG = "org-northside";

@@ -1,20 +1,23 @@
 import type { DocumentationInput, RoomingInput } from "@glanis/api-contract";
-import { ClinicianId, OrganizationId, Subject } from "@glanis/domain";
+import { ClinicianId, findChainBreak, OrganizationId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listAudit } from "./repos/audit";
-import { readFeed } from "./repos/feed";
-import { signOff } from "./services/clinical";
-import { nowIso, orgRead, orgTransaction } from "./services/context";
-import { openEncounterAtCheckIn, retractRecord, signEncounter } from "./services/encounters";
+import { coreCrypto } from "../crypto/node";
+import { listAudit } from "../repos/audit";
+import { readFeed } from "../repos/feed";
+import { signOff } from "../services/clinical";
+import { nowIso, orgRead, orgTransaction } from "../services/context";
+import { retractRecord } from "../services/encounters/amendments";
+import { openEncounterAtCheckIn } from "../services/encounters/check-in";
+import { signEncounter } from "../services/encounters/signing";
 import {
   cancel as cancelAppointment,
   checkIn as checkInAppointment,
   markNoShow,
   reschedule,
   walkIn,
-} from "./services/scheduling";
+} from "../services/scheduling";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
@@ -385,7 +388,7 @@ describe("encounters", () => {
     expect(summary.latestVitals?.recordedAt).toBe(e.arrivedAt);
     const measurement = byCategory("vitals")[0];
     if (!measurement) throw new Error("missing vitals");
-    await expect(
+    const correctPressure = (...values: number[]) =>
       physician().correctRecord({
         params: { recordId: measurement.header.body.recordId },
         payload: {
@@ -394,11 +397,18 @@ describe("encounters", () => {
           reason: "incorrect",
           content: {
             ...measurement.content,
-            components: [{ code: { system: "http://loinc.org", code: "8480-6" }, value: 301, unit: "mm[Hg]" }],
+            components: values.map((value) => ({
+              code: { system: "http://loinc.org", code: "8480-6" },
+              value,
+              unit: "mm[Hg]",
+            })),
           },
         },
-      }),
-    ).rejects.toMatchObject({ status: 409 });
+      });
+    await expect(correctPressure(301)).rejects.toMatchObject({ status: 409 });
+    await expect(correctPressure(120, 999)).rejects.toMatchObject({ status: 409 });
+    await expect(correctPressure(120, 121)).rejects.toMatchObject({ status: 409 });
+    await expect(correctPressure(120)).resolves.toMatchObject({ content: { components: [{ value: 120 }] } });
 
     // Signed encounters are immutable and leave the tracker.
     expect((await physician().tracker()).encounters).toHaveLength(0);
@@ -571,6 +581,37 @@ describe("encounters", () => {
     ]);
     const summary = await physician().clinicalSummary({ params: { subject } });
     expect(summary).toMatchObject({ noKnownAllergies: true, allergies: [], latestVitals: null });
+
+    const nka = signed.published.find((v) => v.header.body.category === "allergies");
+    if (!nka) throw new Error("Missing NKA statement");
+    const { recordId, versionId } = nka.header.body;
+    const followUp = await checkIn(subject, { appointmentId: "review", reason: "Follow-up" });
+    const params = { encounterId: followUp.encounterId };
+    const review = await nurse().saveRooming({
+      params,
+      payload: {
+        expectedRevision: 1,
+        rooming: {
+          chiefComplaint: "Follow-up",
+          vitals: {},
+          medicationReconciliation: [],
+          allergyReview: {
+            state: "no-known-allergies",
+            items: [{ recordId, versionId, title: nka.content.title, status: "resolved" }],
+            added: [],
+          },
+        },
+      },
+    });
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: review.revision } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    await expect(
+      physician().sign({ params, payload: { expectedRevision: visit.revision, reviewedVersions: [versionId] } }),
+    ).rejects.toMatchObject({ status: 422, details: { missing: ["allergy-review"] } });
+    expect((await physician().clinicalSummary({ params: { subject } })).noKnownAllergies).toBe(true);
   });
 
   it("corrects longitudinal records with versions and retracts them with signed assertions", async () => {
@@ -595,6 +636,23 @@ describe("encounters", () => {
       },
     });
     expect(v2.header.body.previousVersionId).toBe(v1);
+    const correctionFeed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
+    const correction = correctionFeed.find(
+      (f) => f.kind === "audit-event" && (f.payload as { type: string }).type === "record-corrected",
+    );
+    expect(correction?.payload).toMatchObject({
+      details: { previousVersionId: v1, versionId: v2.header.body.versionId },
+    });
+    expect(JSON.stringify(correctionFeed)).not.toContain('"dose"');
+    const events = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
+    const index = events.findIndex((e) => e.type === "record-correction-reason");
+    const reason = events[index];
+    if (!reason) throw new Error("Missing private correction reason");
+    expect(reason.details).toMatchObject({ versionId: v2.header.body.versionId, reason: "dose" });
+    expect(findChainBreak(coreCrypto, events)).toBe(-1);
+    const altered = [...events];
+    altered[index] = { ...reason, details: { ...reason.details, reason: "changed" } };
+    expect(findChainBreak(coreCrypto, altered)).toBe(index);
     // A correction based on a superseded version is refused.
     await expect(
       physician().correctRecord({
@@ -841,6 +899,112 @@ describe("encounters", () => {
     expect(result.published[0]?.header.body.labels).toContain("mental-health");
     const carePlan = result.published.find((v) => v.header.body.category === "care-plan");
     expect(carePlan?.header.body.labels).toContain("mental-health");
+  });
+  it.each([
+    { edit: "unchanged", dependent: true },
+    // The web editor omits the hidden citations, so changed text keeps them.
+    { edit: "edited", dependent: true },
+    // An autosave can blank the plan before the physician restores the cited text.
+    { edit: "blanked", dependent: true },
+    { edit: "recited", dependent: true },
+    { edit: "cleared", dependent: false },
+  ])("withdraws only current care plan dependencies ($edit)", async ({ edit, dependent }) => {
+    const { subject } = await patientWithHistory();
+    const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
+    if (!source) throw new Error("Missing source");
+    const { encounterId } = await checkIn(subject, { reason: "Review" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: documentation({
+          carePlanSourceVersionIds: [source.versionId],
+          carePlan: "Review the cited treatment",
+          orders: [{ kind: "lab", title: "Independent lab", instructions: "Once" }],
+        }),
+      },
+    });
+    expect(visit.documentation).not.toHaveProperty("carePlanSourceVersionIds");
+    const draft =
+      edit === "blanked"
+        ? await physician().saveDocumentation({
+            params,
+            payload: { expectedRevision: visit.revision, documentation: { ...visit.documentation, carePlan: "" } },
+          })
+        : visit;
+    const edited = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: draft.revision,
+        documentation: {
+          ...visit.documentation,
+          carePlan:
+            edit === "unchanged"
+              ? visit.documentation.carePlan
+              : dependent
+                ? "Review this treatment again"
+                : "Independent plan",
+          ...(edit === "recited" ? { carePlanSourceVersionIds: [source.versionId] } : {}),
+          ...(edit === "cleared" ? { carePlanSourceVersionIds: [] } : {}),
+          sections: visit.documentation.sections.map((section) => ({ ...section, text: "Edited note" })),
+        },
+      },
+    });
+    const signed = await physician().sign({ params, payload: { expectedRevision: edited.revision } });
+    await physician().retractRecord({
+      params: { recordId: source.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+    });
+    const summary = await physician().clinicalSummary({ params: { subject } });
+    const withdrawn = new Set(summary.retractions.map((r) => r.recordId));
+    const lab = signed.published.find((v) => v.content.order?.kind === "lab");
+    if (!lab) throw new Error("Missing lab order");
+    expect(withdrawn.has(lab.header.body.recordId)).toBe(false);
+    expect(
+      signed.published
+        .filter((v) => withdrawn.has(v.header.body.recordId))
+        .map((v) => v.header.body.category)
+        .sort(),
+    ).toEqual(dependent ? ["care-plan", "encounters"] : []);
+    expect(summary.problems.map((p) => p.title)).toContain("Acute bronchitis");
+  });
+  it.each(["before", "after"])("signs a care plan blanked %s its stored citation was withdrawn", async (order) => {
+    const { subject } = await patientWithHistory();
+    const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
+    if (!source) throw new Error("Missing source");
+    const { encounterId } = await checkIn(subject, { reason: "Review" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const cited = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: documentation({ carePlanSourceVersionIds: [source.versionId], carePlan: "Cited plan" }),
+      },
+    });
+    const retract = () =>
+      physician().retractRecord({
+        params: { recordId: source.recordId },
+        payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+      });
+    if (order === "after") await retract();
+    // The incoming blank text decides, so removing the dependent plan is accepted.
+    const blanked = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: cited.revision, documentation: { ...cited.documentation, carePlan: "" } },
+    });
+    if (order === "before") await retract();
+    // Restoring the cited text revives the withdrawn citation, so the save is refused.
+    await expect(
+      physician().saveDocumentation({
+        params,
+        payload: { expectedRevision: blanked.revision, documentation: cited.documentation },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    const signed = await physician().sign({ params, payload: { expectedRevision: blanked.revision } });
+    expect(signed.published.map((v) => v.header.body.category)).not.toContain("care-plan");
   });
   it("refuses a newly copied withdrawn source unsaved and resets with the visit's template", async () => {
     await admin().putTemplate({

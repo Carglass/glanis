@@ -126,7 +126,8 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
             title: "Separate diagnosis",
             addToProblemList: false,
           })),
-          carePlan: "Independent plan",
+          // Similar wording alone does not make the standalone plan a copy.
+          carePlan: "Independent plan for Example problems",
         },
       },
     });

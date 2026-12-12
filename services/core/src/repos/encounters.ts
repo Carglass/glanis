@@ -34,7 +34,7 @@ export interface EncounterRow {
   readonly status: EncounterStatus;
   readonly revision: number;
   readonly rooming: RoomingInput;
-  readonly documentation: DocumentationView;
+  readonly documentation: DocumentationView & { readonly carePlanSourceVersionIds?: readonly VersionId[] };
   readonly arrivedAt: string;
   readonly roomedAt: string | null;
   readonly startedAt: string | null;
