@@ -57,7 +57,7 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 ### 5. Sign-Off, Immutability & Addenda
 - **Appointment vs. Encounter lifecycle:**
   - **Appointment lifecycle:** `scheduled → checked_in | cancelled | no_show` (no `Encounter` exists before check-in).
-  - **Encounter clinical lifecycle:** `arrived → roomed → in_progress → signed` (created when the patient checks in, either via the Patient App or front desk).
+  - **Encounter clinical lifecycle:** `arrived → roomed → in_progress → signed | cancelled` (created when the patient checks in, either via the Patient App or front desk). An encounter abandoned before completion (for example, a patient who leaves without being seen) can be closed as `cancelled` with an attributed, audited reason—removing it from the unsigned-encounter tracker without signing a completed clinical visit.
   Billing or claim states are deliberately excluded from the clinical encounter lifecycle so clinical care remains decoupled from country-specific reimbursement workflows.
 - **Pre-sign validation:** Signing is blocked if required clinical elements are missing (such as at least one coded diagnosis/assessment or mandatory clinic-configured fields).
 - **Atomic sign-off into structured records:** Signing an encounter locks the visit note and atomically publishes the visit’s structured clinical outputs (vitals, new or updated problems, medications, allergies, procedures, care plan, and the clinical note) into their respective longitudinal categories and the patient’s feed.
