@@ -1569,10 +1569,22 @@ export class PatientWallet {
         .filter((conn) => conn.status === "active")
         .map((conn) => attempt(() => this.refreshManifest(conn.organizationId))),
     ]);
+    // Serialize deliveries per recipient organization so overlapping active grants to the same
+    // clinic do not upload the same version concurrently; keep distinct recipients parallel.
+    const grantsByRecipient = new Map<string, ReturnType<PatientWallet["grants"]>>();
+    for (const g of this.grants()) {
+      const recipientId = g.grant.body.grantee.organizationId;
+      if (g.status !== "active" || !active(recipientId)) continue;
+      const list = grantsByRecipient.get(recipientId) ?? [];
+      list.push(g);
+      grantsByRecipient.set(recipientId, list);
+    }
     await Promise.all(
-      this.grants()
-        .filter((g) => g.status === "active" && active(g.grant.body.grantee.organizationId))
-        .map((g) => attempt(() => this.deliverFrom(g.grant.body.id, refreshed))),
+      [...grantsByRecipient.values()].map(async (list) => {
+        for (const g of list) {
+          await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
+        }
+      }),
     );
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }

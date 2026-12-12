@@ -189,14 +189,18 @@ function withPlainBody(
   bytes: Uint8Array,
   parsedJson?: unknown,
 ): HttpServerRequest.HttpServerRequest {
-  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const textEffect = Effect.sync(() => new TextDecoder().decode(bytes));
   const jsonEffect =
     parsedJson !== undefined
       ? Effect.succeed(parsedJson as Schema.Json)
       : Effect.map(textEffect, (t) => JSON.parse(t) as Schema.Json);
   return Object.create(request, {
-    arrayBuffer: { value: Effect.succeed(buf), enumerable: true },
+    arrayBuffer: {
+      value: Effect.sync(
+        () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      ),
+      enumerable: true,
+    },
     text: { value: textEffect, enumerable: true },
     json: { value: jsonEffect, enumerable: true },
     stream: { value: Stream.make(bytes), enumerable: true },

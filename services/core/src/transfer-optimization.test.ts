@@ -301,16 +301,22 @@ describe("patient <-> server data transfer optimizations", () => {
     const cB = await w2.link(t.url, code);
 
     const ov1 = await t.fetch(`${t.url}/v1/patient-scheduling/overview`, {
-      headers: { authorization: `Bearer ${cB.deviceToken}` },
+      headers: { authorization: `Bearer ${cB.deviceToken}`, origin: "http://localhost:8081" },
     });
     expect(ov1.status).toBe(200);
+    expect(ov1.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("etag");
     const ovEtag = ov1.headers.get("etag") as string;
     expect(ovEtag).toBeTruthy();
 
     const ov2 = await t.fetch(`${t.url}/v1/patient-scheduling/overview`, {
-      headers: { authorization: `Bearer ${cB.deviceToken}`, "if-none-match": ovEtag },
+      headers: {
+        authorization: `Bearer ${cB.deviceToken}`,
+        origin: "http://localhost:8081",
+        "if-none-match": ovEtag,
+      },
     });
     expect(ov2.status).toBe(304);
+    expect(ov2.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("etag");
 
     await northsideAdmin().scheduling.createAppointmentType({
       payload: {
@@ -333,5 +339,53 @@ describe("patient <-> server data transfer optimizations", () => {
     expect(chartRes.status).toBe(200);
     expect(chartRes.headers.get("etag")).toBeNull();
     await w2.close();
+  });
+
+  it("serializes deliveries to the same recipient so overlapping grants do not double-upload", async () => {
+    const pA = await harbor().clinician.registerPatient({
+      payload: { displayName: "Eli Vance", birthDate: "1982-11-03" },
+    });
+    const pB = await northside().clinician.registerPatient({
+      payload: { displayName: "Eli Vance", birthDate: "1982-11-03" },
+    });
+    let deliveryPosts = 0;
+    const wallet = await openMemoryWallet({
+      now: () => t.clock.now(),
+      fetch: async (input, init) => {
+        const req = new Request(input, init);
+        if (req.method === "POST" && new URL(req.url).pathname.endsWith("/deliveries")) deliveryPosts++;
+        return t.fetch(req);
+      },
+    });
+    await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject: pA.subject } })).code);
+    await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: pB.subject } })).code);
+
+    // Two overlapping active grants at the same recipient covering allergies.
+    await wallet.share(
+      "org-northside",
+      { categories: ["allergies"], includeSensitive: [], durationDays: 14 },
+      { code: "continuity-of-care", text: "Grant 1" },
+    );
+    await wallet.share(
+      "org-northside",
+      { categories: ["allergies"], includeSensitive: [], durationDays: 14 },
+      { code: "continuity-of-care", text: "Grant 2" },
+    );
+    deliveryPosts = 0;
+
+    // Sign off one new allergy at Harbor and sync: only one /v1/deliveries upload should occur.
+    const d = await harbor().clinician.createDraft({
+      params: { subject: pA.subject },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Aspirin sensitivity" },
+      },
+    });
+    await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+    await wallet.sync();
+    expect(deliveryPosts).toBe(1);
+    await wallet.close();
   });
 });

@@ -160,12 +160,14 @@ export const corsMiddleware =
         );
       }
       return Effect.map(app, (response) => {
-        if (!("vary" in allow) || !response.headers.vary) return HttpServerResponse.setHeaders(response, allow);
+        const headers: Record<string, string> =
+          "access-control-allow-origin" in allow ? { ...allow, "access-control-expose-headers": "ETag" } : allow;
+        if (!("vary" in headers) || !response.headers.vary) return HttpServerResponse.setHeaders(response, headers);
         const existing = response.headers.vary;
         const merged = existing.split(",").some((p) => p.trim().toLowerCase() === "origin" || p.trim() === "*")
           ? existing
           : `${existing}, Origin`;
-        return HttpServerResponse.setHeaders(response, { ...allow, vary: merged });
+        return HttpServerResponse.setHeaders(response, { ...headers, vary: merged });
       });
     });
   };
