@@ -5,12 +5,9 @@
  *     Checks a backup without changing it: R_op opens its envelope and the KEK opens every unrevoked key.
  *
  *   node dist/recover-keyfile.mjs <keyfile> <recovery-secret-file> <kek-out>
- *     On a replacement host: writes the 32-byte KEK to <kek-out> (mode 0600, never overwritten) and rewrites
- *     the keyfile for external-KEK protection. Seal <kek-out> to the new host (systemd-creds) and delete it,
- *     then start the node with GLANIS_KEK_FILE. <kek-out> appears whole or not at all (written to
- *     <kek-out>.partial, synced, then linked into place), and it is durable before the keyfile is rewritten.
- *     A re-run after an interruption is safe: an existing <kek-out> is kept if it holds this same KEK, and
- *     refused otherwise.
+ *     On a replacement host: writes the KEK to <kek-out> and rewrites the keyfile for external-KEK
+ *     protection. Seal <kek-out> to the new host (systemd-creds) and delete it, then start the node with
+ *     GLANIS_KEK_FILE. A re-run after an interruption is safe.
  */
 
 import { timingSafeEqual } from "node:crypto";

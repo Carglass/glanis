@@ -159,7 +159,7 @@ export class LruSet {
 }
 
 export interface CryptoOptions {
-  /** Successful verifications remembered (default 10 000). */
+  /** Successful verifications remembered. */
   verifyCacheSize?: number;
 }
 

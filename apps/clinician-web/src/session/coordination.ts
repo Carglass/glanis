@@ -5,14 +5,14 @@
 
 const PENDING_LOGOUT_KEY = "glanis.pendingLogout";
 
+/** This page's copy, for when storage is unavailable (the logout is still owed while it stays open). */
+let owedHere: string | null = null;
+
 /**
  * A lock or sign-out whose server-side logout has not gone through yet (the node was unreachable),
  * with the id (not a credential) of the session it ends. While set, that session may still be live:
  * a reload must revoke it before showing anything, and only it, never a session begun since.
  */
-/** This page's copy, for when storage is unavailable (the logout is still owed while it stays open). */
-let owedHere: string | null = null;
-
 export const pendingLogout = {
   mark(sessionId: string | null): void {
     owedHere = sessionId ?? "";

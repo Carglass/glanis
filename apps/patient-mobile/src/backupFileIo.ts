@@ -28,7 +28,7 @@ export async function shareExportedBackup(exported: ExportedBackupFile): Promise
 async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
   // Android SAF `content://` providers can return non-seekable pipes where FileChannel.position()
   // fails with ESPIPE. Copy `content://` inputs to a private cache file via native sequential I/O
-  // (bounded buffer, never loaded into JS RAM), stream 256 KiB slices, then delete the temp copy.
+  // (bounded buffer, never loaded into JS RAM), stream bounded slices, then delete the temp copy.
   let tempCopy: File | null = null;
   let handle: ReturnType<File["open"]> | null = null;
   try {

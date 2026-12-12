@@ -48,7 +48,7 @@ done
 REPO_ROOT="$(canonical_repo_root)"
 cd "$REPO_ROOT"
 
-# Activate mise Node 26 toolchain (check common non-interactive install locations too).
+# Activate the mise toolchain (check common non-interactive install locations too).
 MISE_BIN=""
 if command -v mise >/dev/null 2>&1; then
   MISE_BIN="$(command -v mise)"

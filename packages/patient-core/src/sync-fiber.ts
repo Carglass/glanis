@@ -7,17 +7,14 @@ import * as Schedule from "effect/Schedule";
 export interface SyncFiberOptions {
   /** Runs one sync pass. Rejecting triggers exponential backoff. */
   readonly sync: () => Promise<void>;
-  /** Called right before a sync attempt begins. */
   readonly onStart?: () => void;
-  /** Called after a sync attempt succeeds. */
   readonly onSuccess?: () => void;
-  /** Called when a sync attempt fails. */
   readonly onError?: (error: unknown) => void;
-  /** Steady-state interval after a successful sync (default 15 s). */
+  /** Steady-state interval after a successful sync. */
   readonly intervalMs?: number;
-  /** Initial exponential backoff delay after the first failure (default 2 s). */
+  /** Initial exponential backoff delay after the first failure. */
   readonly backoffInitialMs?: number;
-  /** Maximum backoff delay (default 120 s). */
+  /** Maximum backoff delay. */
   readonly backoffMaxMs?: number;
 }
 
@@ -33,7 +30,7 @@ export interface SyncFiberHandle {
  * capped at `backoffMaxMs`), steady-state spacing on success, immediate wake on manual trigger,
  * and immediate interruption on lock/background.
  *
- * Uses deep Effect imports only so Metro bundles stay under the 6 MiB budget.
+ * Uses deep Effect imports only so Metro bundles stay under their size budget.
  */
 export function startSyncFiber(options: SyncFiberOptions): SyncFiberHandle {
   const intervalMs = options.intervalMs ?? 15_000;

@@ -141,7 +141,7 @@ export function recoveryCodeId(crypto: CryptoShape, recoveryPublicKey: Uint8Arra
 }
 
 export interface SetupRecoveryResult {
-  /** Shown once to the patient as 13 groups of 4 base32 chars; never stored by the app. */
+  /** Shown once to the patient; never stored by the app. */
   readonly recoveryCode: string;
   readonly recoveryCodeId: string;
   /** Fresh `glanis-dmk-envelope/v1` wrapping the current device master key. */
@@ -168,7 +168,7 @@ export interface CommitRecoveryOptions
 }
 
 export interface PreparedRecovery {
-  /** Shown once to the patient as 13 groups of 4 base32 chars; never stored by the app. */
+  /** Shown once to the patient; never stored by the app. */
   readonly recoveryCode: string;
   readonly recoveryCodeId: string;
   readonly createdAt: string;
@@ -407,7 +407,7 @@ function sanitizeMetaForBackup(meta: WalletMeta): WalletMeta {
 export interface ExportBackupOptions {
   readonly crypto?: CryptoShape;
   readonly now?: () => Date;
-  /** Whether to stamp `wallet.meta.lastBackupAt` after export succeeds (default true). */
+  /** Whether to stamp `wallet.meta.lastBackupAt` after export succeeds. */
   readonly recordBackupMeta?: boolean;
 }
 
@@ -856,7 +856,6 @@ export async function restoreBackup(
         const att = pendingAttachment;
         pendingAttachment = null;
         if (!area) throw corrupt("Staging area not initialized");
-        // Re-encrypts into staging under a fresh random per-file AES-256-GCM key and nonce.
         const stored = await run(area.services.attachments.put(bytes, att.id));
         const row: StoredAttachment = {
           id: stored.id,

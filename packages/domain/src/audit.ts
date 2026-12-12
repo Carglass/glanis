@@ -90,10 +90,9 @@ export const AuditEvent = Schema.Struct({
 });
 export type AuditEvent = typeof AuditEvent.Type;
 
-/** The `prevHash` of an organization's first event: 48 zero bytes, 64 `A`s in base64url. */
+/** The `prevHash` of an organization's first event: 48 zero bytes. */
 export const GENESIS_HASH = "A".repeat(64) as Digest;
 
-/** The canonical preimage of an event's hash: `JCS(event without hash)`. */
 export function auditEventPreimage(e: Omit<AuditEvent, "hash">): Uint8Array {
   return canonicalBytes(e);
 }

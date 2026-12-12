@@ -53,7 +53,7 @@ jobs:
         run: |
           pnpm exec expo export --platform android --output-dir /tmp/export-android
           pnpm exec expo export --platform ios --output-dir /tmp/export-ios
-      # Effect barrels pull the whole library into Metro's bundle (~21 MB instead of ~4.4 MB).
+      # Effect barrels pull the whole library into Metro's bundle.
       # Biome's noRestrictedImports stops them at the source, this catches the rest.
       - name: Patient app bundle size
         run: node scripts/check-bundle-size.mjs /tmp/export-android /tmp/export-ios
@@ -77,9 +77,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
-      # Populates a PG19 database through a node, backs it up with scripts/db/backup.sh, restores it
-      # into a fresh database with scripts/db/restore.sh and verifies records, signatures, the audit
-      # chains, row-level security and the absence of key material (docs/deployment.md §5).
+      # What it checks: services/core/src/ops/backup-restore-check.ts.
       - name: Back up, restore and verify
         run: pnpm db:backup-restore-check
         env:

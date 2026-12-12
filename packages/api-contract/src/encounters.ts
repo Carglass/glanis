@@ -406,7 +406,7 @@ export const ClinicalSummary = Schema.Struct({
   /** The latest allergy statement is No Known Allergies and no allergy is active. */
   noKnownAllergies: Schema.Boolean,
   latestVitals: Schema.NullOr(Schema.Struct({ vitals: VitalsView, recordedAt: IsoDateTime })),
-  /** The most recent results, newest first (at most 10). */
+  /** The most recent results, newest first. */
   recentResults: Schema.Array(ActiveRecord),
   /** Every entered-in-error and wrong-patient retraction of this patient's records, oldest first. */
   retractions: Schema.Array(RecordRetraction),

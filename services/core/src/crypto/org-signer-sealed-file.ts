@@ -264,7 +264,7 @@ function openKeyfileRecovery(
   }
 }
 
-/** Writes the sealed keyfile atomically with mode 0600 (temp file + fsync + rename). */
+/** Writes the sealed keyfile atomically. */
 function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument, onReplaced?: () => void): void {
   mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;

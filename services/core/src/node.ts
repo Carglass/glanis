@@ -38,7 +38,7 @@ export interface NodeConfig {
   readonly requireIsolatedRuntimeRole?: boolean;
   /** Optional Effect `Clock` override (e.g. deterministic clock in tests). */
   readonly clock?: Clock.Clock;
-  /** Optional `Crypto` layer override (defaults to `CryptoNodeLive`). */
+  /** Optional `Crypto` layer override. */
   readonly cryptoLayer?: Layer.Layer<Crypto>;
   /**
    * Organization signing-key custody layer (`OrgSignerSealedFileLive`, KMS/HSM, or `OrgSignerMemoryLive`).
@@ -68,7 +68,7 @@ export interface GlanisNode {
 }
 
 /**
- * Builds the core Effect service layer (`SqlClient | Crypto | OrgSigner | NodeIdentity`),
+ * Builds the core Effect service layer (`CoreServices`),
  * applies migrations (optionally via a dedicated owner connection), verifies
  * post-quantum keys, and optionally seeds development data.
  */

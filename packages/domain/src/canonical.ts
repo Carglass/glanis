@@ -40,7 +40,6 @@ export type CanonicalizationFailure =
   | "too-deep"
   | "unsupported-value";
 
-/** Maximum nesting accepted by the strict parser. */
 export const MAX_JSON_DEPTH = 128;
 
 /** Checks a string against the I-JSON and Glanis rules. */
@@ -71,7 +70,6 @@ function checkNumber(value: number, path: string): void {
   }
 }
 
-/** The JCS serialization of `value`, as a string. */
 export function canonicalize(value: unknown): string {
   return serialize(value, "$");
 }

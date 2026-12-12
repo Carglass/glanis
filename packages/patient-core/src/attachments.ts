@@ -28,7 +28,7 @@ export function memoryBlobStore(): BlobStore & { readonly files: Map<string, Uin
 
 const VALID_ATTACHMENT_ID = /^[0-9a-f]{32}$/;
 
-/** Maximum attachment size accepted by admission, backup export, and backup restore (128 MiB). */
+/** Maximum attachment size accepted by admission, backup export, and backup restore. */
 export const MAX_ATTACHMENT_BYTES = 128 * 1024 * 1024;
 
 const requireValidId = (id: string): Effect.Effect<void, AttachmentError> =>

@@ -484,7 +484,6 @@ export const book = (p: ClinicianPrincipal, input: BookAppointmentInput) =>
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
-        // The desk account may have been suspended while this request waited for the lock.
         yield* requireCurrentActor(p);
         yield* requirePatient(p.organizationId, input.subject);
         yield* requireProvider(p.organizationId, input.clinicianId);
@@ -565,7 +564,6 @@ export const reschedule = (p: ClinicianPrincipal, id: string, input: RescheduleI
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
-        // The desk account may have been suspended while this request waited for the lock.
         yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
@@ -619,7 +617,6 @@ export const cancel = (p: ClinicianPrincipal, id: string, input: CancelInput) =>
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
-        // The desk account may have been suspended while this request waited for the lock.
         yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
@@ -637,7 +634,6 @@ export const markNoShow = (p: ClinicianPrincipal, id: string, input: NoShowInput
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
-        // The desk account may have been suspended while this request waited for the lock.
         yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
@@ -707,7 +703,6 @@ export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput, 
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
-        // The desk account may have been suspended while this request waited for the lock.
         yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
@@ -743,7 +738,6 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
-        // The desk account may have been suspended while this request waited for the lock.
         yield* requireCurrentActor(p);
         yield* requirePatient(p.organizationId, input.subject);
         yield* requireProvider(p.organizationId, input.clinicianId);

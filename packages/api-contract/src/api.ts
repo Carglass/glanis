@@ -96,9 +96,8 @@ export class CurrentDevice extends Context.Service<CurrentDevice, DevicePrincipa
 ) {}
 
 /**
- * The clinician web app's session cookie: `HttpOnly`, `Secure`, `SameSite=Strict`,
- * `Path=/`. The `__Host-` prefix makes browsers refuse it unless it is `Secure`, host-only and
- * scoped to `/`, so no sibling host or plain-HTTP page can plant one.
+ * The clinician web app's session cookie. The `__Host-` prefix makes browsers refuse it unless it
+ * is `Secure`, host-only and scoped to `/`, so no sibling host or plain-HTTP page can plant one.
  */
 export const SESSION_COOKIE = "__Host-glanis_session";
 /**
@@ -398,7 +397,7 @@ export class DeviceApi extends HttpApiGroup.make("device")
   )
   .middleware(DeviceAuth) {}
 
-/** Request body limits by path. Documentation can contain 30 sections and new source references. */
+/** Request body limits by path: documentation carries many sections and source references. */
 export const DELIVERY_BODY_LIMIT = 32 * 1024 * 1024;
 export const DOCUMENTATION_BODY_LIMIT = 8 * 1024 * 1024;
 export const DEFAULT_BODY_LIMIT = 256 * 1024;

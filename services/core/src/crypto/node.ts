@@ -14,9 +14,8 @@ const mlKemPrivate = (seed: Uint8Array) =>
   nodeCrypto.createPrivateKey({ key: Buffer.from(seed), format: "raw-seed", asymmetricKeyType: "ml-kem-1024" });
 
 /**
- * Native backend on Node 26's OpenSSL 3.5 (`node:crypto`), verified against
- * `@noble/*` byte for byte in the Phase 0 spike and by the conformance vectors
- *. ML-DSA-87 signing through OpenSSL is always hedged.
+ * Native backend on OpenSSL (`node:crypto`), checked against `@noble/*` byte for byte by the
+ * conformance vectors. ML-DSA-87 signing through OpenSSL is always hedged.
  */
 export const nodeBackend: CryptoBackend = {
   name: "node",

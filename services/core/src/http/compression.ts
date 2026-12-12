@@ -142,7 +142,6 @@ export const compressionMiddleware = <E, R>(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const response = yield* httpEffect;
-    // Skip HEAD, empty/redirect/not-modified, already-encoded, or cookie-authenticated requests (BREACH).
     if (
       request.method === "HEAD" ||
       request.headers.cookie !== undefined ||

@@ -21,10 +21,8 @@ export const CurrentDeviceTokenHash = Context.Reference<string | undefined>("gla
   defaultValue: () => undefined,
 });
 
-/** Current wall-clock time in milliseconds via Effect's built-in `Clock`. */
 export const nowMillis: Effect.Effect<number> = Clock.currentTimeMillis;
 
-/** Current wall-clock time as ISO-8601 UTC string via Effect's built-in `Clock`. */
 export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
 /**

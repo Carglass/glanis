@@ -40,7 +40,7 @@ export interface ConformanceReport {
 type Obj = Record<string, unknown>;
 
 export interface ConformanceOptions {
-  /** The Argon2id implementation under test (default: `@noble/hashes`). */
+  /** The Argon2id implementation under test. */
   argon2id?: Argon2idSync;
 }
 

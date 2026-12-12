@@ -180,7 +180,6 @@ export const linkDevice = (input: {
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const { nodeId } = yield* NodeIdentity;
-    // A well-formed ML-DSA-87 key: 2592 bytes, as canonical base64url.
     if (!isValidPublicKey(input.patientKey)) {
       return yield* invalid("Patient key is not a valid ML-DSA-87 public key");
     }
@@ -252,7 +251,7 @@ export const linkDevice = (input: {
 
 /**
  * A re-link code, issued after in-person proofing for a patient who is already linked.
- * Bound to the subject's current link generation, single-use, stored hashed, valid for 15 minutes.
+ * Bound to the subject's current link generation, single-use and stored hashed.
  */
 export const issueRelinkCode = (
   clinician: ClinicianPrincipal,

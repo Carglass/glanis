@@ -35,14 +35,14 @@ How to background it by T3 Code provider:
 - **Antigravity:** `run_command` with `IsDaemon: true` and `WaitMsBeforeAsync: 5000`.
 - **Codex / Pi:** run in a persistent background shell session; if your shell runner kills backgrounded jobs on exit, use a detached fallback: `test ! -L .verify-artifacts && mkdir -p .verify-artifacts && nohup .agents/skills/verify-glanis/scripts/launch.sh --detach <run-id> </dev/null >.verify-artifacts/<run-id>.launcher.log 2>&1 &` (on Linux, prefix `nohup` with `setsid`).
 
-Then wait until all services pass readiness checks and `doctor.sh` succeeds (no fixed sleep; default timeout 150s, fails fast if launch crashes; if your foreground shell tool defaults to a 120s timeout, pass `timeout >= 180000` ms):
+Then wait until all services pass readiness checks and `doctor.sh` succeeds (no fixed sleep; it fails fast if launch crashes; if your foreground shell tool defaults to a 120s timeout, pass `timeout >= 180000` ms):
 
 ```bash
 .agents/skills/verify-glanis/scripts/wait-ready.sh <run-id>
 ```
 
 - Pass `--no-patient` to `launch.sh` if you only need the Provider Node API and Clinician Workspace.
-- `launch.sh` activates Node 26 via `mise` (searching `PATH`, `~/.local/bin/mise`, and `/opt/homebrew/bin/mise`), claims `.verify-artifacts/<run-id>/` atomically, records the git revision and uncommitted source digest before spawning, starts all services with `GLANIS_DEV=1`, a unique `GLANIS_NODE_ID=verify-<run-id>`, and an absolute `DATABASE_URL=pglite://<repo-root>/.verify-artifacts/<run-id>/data/node`, unsets `VITE_GLANIS_NODE_URL` so the Vite `/v1` proxy cannot be bypassed, writes PIDs incrementally into `instance.env`, and writes `.verify-artifacts/<run-id>/ready` atomically once every service answers.
+- `launch.sh` loads the `mise` toolchain, starts Core in development mode (`GLANIS_DEV=1`) on a disposable PGlite database under `.verify-artifacts/<run-id>/`, launches the web apps against that instance, and writes `.verify-artifacts/<run-id>/ready` once every service answers.
 - Starting against an empty PGlite directory runs all SQL migrations and seeds two organizations with five development staff accounts:
   - **Harbor Family Clinic** (`org-harbor`): `Dr. Amara Okafor` (`physician`, account `clin-okafor`, bearer token `dev-okafor` for curl)
   - **Northside Hospital** (`org-northside`), which has every staff role for the clinic day: `Dr. Lucas Brandt` (`physician`, `clin-brandt` / `dev-brandt`), `Ines Moreau` (`nurse`, `clin-moreau` / `dev-moreau`), `Sam Patel` (`receptionist`, `clin-desk` / `dev-desk`), `Alex Chen` (`admin`, `clin-admin` / `dev-admin`)
@@ -62,12 +62,7 @@ Run the read-only doctor check before driving any feature, and again whenever be
 .agents/skills/verify-glanis/scripts/doctor.sh <run-id>
 ```
 
-Requires `curl`, `git`, and either `ss` (Linux) or `lsof` (macOS). `doctor.sh` verifies four things:
-
-1. **Processes are up:** `CORE_PID`, `CLINICIAN_PID`, and (when launched) `PATIENT_PID` are running.
-2. **Right build:** `GIT_REV` matches `git rev-parse HEAD` **and** `GIT_WORKTREE_DIGEST` matches the current uncommitted diff/untracked state under `apps/`, `packages/`, and `services/`. Because `services/core` runs without watch mode, relaunch after editing backend or shared package code.
-3. **Port and checkout ownership:** Each port (`CORE_PORT`, `CLINICIAN_PORT`, `PATIENT_PORT`) is bound by its exact recorded PID, and each PID's working directory (`readlink -f /proc/<pid>/cwd` on Linux, `lsof -a -p <pid> -d cwd` on macOS) is inside this canonical worktree — never another worktree's server.
-4. **Auth and proxy identity are valid:** `/v1/health` returns `{"ok":true}`, `/v1/directory` returns `nodeId=verify-<run-id>`, `/v1/dev/clinicians` exposes all five seeded staff accounts (ids only, no tokens), every seeded bearer token (`dev-okafor`, `dev-brandt`, `dev-desk`, `dev-admin`, `dev-moreau`) authenticates on `/v1/me` with the expected name and role, the clinic-day surfaces answer for the role that owns them (scheduling settings, staff and note templates for the admin, the desk calendar for the receptionist, `Unsigned encounters` for the nurse and physician, and `403` for the receptionist on staff administration), Clinician Workspace's Vite proxy forwards `/v1/directory` to this exact `nodeId` and `/v1/auth/providers` offers development sign-in, and the Patient web server serves Glanis HTML.
+Requires `curl`, `git`, and either `ss` (Linux) or `lsof` (macOS). `doctor.sh` proves the stack is up, runs this checkout's current build, owns its ports, and answers for every seeded account and role; the script lists the exact checks. Because `services/core` runs without watch mode, relaunch after editing backend or shared package code.
 
 Doctor verifies server/HTTP readiness. Confirm browser bundle mount and cross-origin Core reachability when opening the UI via `preview_wait_for`. Never drive an instance that fails `doctor.sh`.
 
@@ -151,10 +146,10 @@ Tear down after every run — including failed or interrupted startups — so no
 
 All runnable scripts live in `.agents/skills/verify-glanis/scripts/` and are executable (they share internal helpers in `_lib.sh`):
 
-- **Launch:** `.agents/skills/verify-glanis/scripts/launch.sh [--no-patient] [--detach] <run-id>` — atomically claims `.verify-artifacts/<run-id>/`, allocates checkout-isolated free ports under a lock, starts Core + Clinician Web (+ Patient Web unless `--no-patient`), writes PIDs and start-time tokens incrementally into `instance.env`, writes `ready` once healthy, and supervises children until stopped.
-- **Wait ready:** `.agents/skills/verify-glanis/scripts/wait-ready.sh <run-id> [timeout-seconds]` — polls for `ready` (default 150s, failing fast on `launch.failed` or launcher exit) and runs `doctor.sh`.
-- **Doctor:** `.agents/skills/verify-glanis/scripts/doctor.sh <run-id|path/to/instance.env>` — read-only check of process liveness, start-time identity, git HEAD + worktree/untracked content digest, PID/port/checkout ownership, seeded auth for all five staff accounts, clinic-day role probes, and Vite proxy `nodeId` match.
-- **Cleanup:** `.agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>` — verifies start-time identity and checkout ownership of recorded PIDs, confirms launcher + servers exit before writing the `stopped` sentinel and removing `.verify-artifacts/<run-id>/data/`, and preserves proof artifacts and logs.
+- **Launch:** `.agents/skills/verify-glanis/scripts/launch.sh [--no-patient] [--detach] <run-id>` — starts Core + Clinician Web (+ Patient Web unless `--no-patient`) on checkout-isolated ports and supervises them until stopped.
+- **Wait ready:** `.agents/skills/verify-glanis/scripts/wait-ready.sh <run-id> [timeout-seconds]` — waits for `ready`, then runs `doctor.sh`.
+- **Doctor:** `.agents/skills/verify-glanis/scripts/doctor.sh <run-id|path/to/instance.env>` — read-only check that the stack belongs to this checkout and build (see Doctor).
+- **Cleanup:** `.agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>` — stops this run's processes and removes its data, keeping proof artifacts and logs.
 
 ## Gotchas
 

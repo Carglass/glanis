@@ -103,7 +103,6 @@ export const putManifest = (
 > =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
-    // Verify signature outside orgTransaction.
     yield* checkPatientSigned(crypto, device, manifest, manifest.body.organizationId);
     if (manifest.body.taxonomyVersion !== TAXONOMY_VERSION) return yield* invalid("Unknown taxonomy version");
     const manifestHash = hashCanonical(crypto, manifest.body);
@@ -257,7 +256,6 @@ export const applyGrant = (
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const g = grant.body;
-    // Verify signature outside orgTransaction.
     yield* checkPatientSigned(crypto, device, grant, g.grantee.organizationId);
     if (g.taxonomyVersion !== TAXONOMY_VERSION) return yield* invalid("Unknown taxonomy version");
     if (Date.parse(g.expiresAt) <= Date.parse(g.issuedAt))
