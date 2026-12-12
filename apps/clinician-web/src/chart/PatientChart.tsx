@@ -10,6 +10,7 @@ import { useSignedIn } from "../session/session";
 import { useChart, useRefreshChart } from "../workspace/queries";
 import { AccessSection } from "./AccessSection";
 import { NotesSection } from "./NotesSection";
+import { PatientVisits } from "./PatientVisits";
 import { RecordSection } from "./RecordSection";
 import { SharedSection } from "./SharedSection";
 
@@ -17,6 +18,7 @@ const route = getRouteApi("/patients/$subject");
 
 export const SECTION_LABELS: Record<Section, MessageKey> = {
   record: "section.record",
+  visits: "section.visits",
   notes: "section.notes",
   shared: "section.shared",
   access: "section.access",
@@ -54,7 +56,10 @@ export function PatientChart({ subject }: { subject: Subject }) {
           ))}
         </Tabs.List>
         <Tabs.Content value="record" className="section">
-          <RecordSection records={c.records} />
+          <RecordSection records={c.records} statuses={c.recordStatuses} />
+        </Tabs.Content>
+        <Tabs.Content value="visits" className="section">
+          <PatientVisits subject={subject} />
         </Tabs.Content>
         <Tabs.Content value="notes" className="section">
           <NotesSection subject={subject} drafts={c.drafts} />
@@ -71,6 +76,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
 }
 
 function SectionCount({ section, chart }: { section: Section; chart: Chart }) {
+  if (section === "visits") return null;
   const count =
     section === "record"
       ? chart.records.length

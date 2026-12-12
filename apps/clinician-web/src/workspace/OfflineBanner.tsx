@@ -13,10 +13,11 @@ export function OfflineBanner() {
   const failing = workspace
     .unsavedDrafts()
     .filter((d) => d.getState().status === "offline" || d.getState().status === "error");
-  if (failing.length === 0) return null;
+  const count = failing.length + (workspace.encounters?.unsavedEncounters(true).length ?? 0);
+  if (count === 0) return null;
   return (
     <div className="offline-banner" role="alert">
-      <span>{t("offline.banner", { count: failing.length })}</span>
+      <span>{t("offline.banner", { count })}</span>
       <button type="button" className="small" onClick={() => workspace.retryAll()}>
         {t("offline.retry")}
       </button>

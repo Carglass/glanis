@@ -49,7 +49,7 @@ export interface SqlDriver {
   close(): Promise<void>;
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 /**
  * Keys an SQLCipher database with a raw 256-bit key (`PRAGMA key = "x'<64 hex chars>'"`),
@@ -207,6 +207,7 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
         created_at TEXT NOT NULL
       );
 
+      ALTER TABLE wallet_records ADD COLUMN entered_in_error INTEGER NOT NULL DEFAULT 0;
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
     await driver.exec("COMMIT");
@@ -654,19 +655,20 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
     case "records": {
       const r = value as StoredRecord;
       await driver.run(
-        `INSERT INTO wallet_records (version_id, source_organization_id, header_body_json, header_sigs, content_json)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO wallet_records (version_id, source_organization_id, header_body_json, header_sigs, content_json,entered_in_error)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(version_id) DO UPDATE SET
            source_organization_id = excluded.source_organization_id,
            header_body_json = excluded.header_body_json,
            header_sigs = excluded.header_sigs,
-           content_json = excluded.content_json`,
+           content_json = excluded.content_json,entered_in_error=excluded.entered_in_error`,
         [
           key,
           r.sourceOrganizationId,
           JSON.stringify(r.version.header.body),
           packSignatures(r.version.header.signatures),
           JSON.stringify(r.version.content),
+          r.enteredInError ? 1 : 0,
         ],
       );
       return;
@@ -868,7 +870,10 @@ async function loadAllRows(driver: SqlDriver): Promise<WalletRow[]> {
     header_body_json: string;
     header_sigs: Uint8Array;
     content_json: string;
-  }>("SELECT version_id, source_organization_id, header_body_json, header_sigs, content_json FROM wallet_records")) {
+    entered_in_error: number;
+  }>(
+    "SELECT version_id, source_organization_id, header_body_json, header_sigs, content_json,entered_in_error FROM wallet_records",
+  )) {
     const version: RecordVersion = {
       header: {
         body: JSON.parse(r.header_body_json) as RecordVersion["header"]["body"],
@@ -879,7 +884,11 @@ async function loadAllRows(driver: SqlDriver): Promise<WalletRow[]> {
     rows.push({
       table: "records",
       key: r.version_id,
-      value: { version, sourceOrganizationId: r.source_organization_id as StoredRecord["sourceOrganizationId"] },
+      value: {
+        version,
+        ...(r.entered_in_error ? { enteredInError: true } : {}),
+        sourceOrganizationId: r.source_organization_id as StoredRecord["sourceOrganizationId"],
+      },
     });
   }
 

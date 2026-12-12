@@ -1,0 +1,468 @@
+/*
+ * Encounter workspace: tracker, rooming, visit note, review & sign, signed note.
+ * Built on the workspace tokens (styles.css). Rooming is used on a tablet in the exam room, so
+ * controls there are at least 44px tall and the layout collapses to one column below ~900px.
+ */
+
+.enc-page {
+  max-width: 1080px;
+}
+
+/* Header */
+.enc-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px 20px;
+  align-items: center;
+}
+.enc-who {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.enc-who .link {
+  align-self: flex-start;
+  font-size: 13px;
+}
+.enc-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.enc-error {
+  grid-column: 1 / -1;
+}
+
+/* Lifecycle stepper */
+.enc-steps {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.enc-steps li {
+  padding: 6px 12px;
+  background: var(--off-soft);
+  color: var(--off);
+}
+.enc-steps li:first-child {
+  border-radius: 999px 0 0 999px;
+}
+.enc-steps li:last-child {
+  border-radius: 0 999px 999px 0;
+}
+.enc-steps li.done {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.enc-steps li.current {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Status badge */
+.enc-status {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: var(--off-soft);
+  color: var(--off);
+}
+.enc-status.s-arrived {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.enc-status.s-roomed,
+.enc-status.s-in_progress {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.enc-status.s-signed {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.enc-status.s-cancelled {
+  text-decoration: line-through;
+}
+
+/* Tabs */
+.enc-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.enc-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  padding: 10px 14px;
+  min-height: 44px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.enc-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* Panels */
+.enc-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.enc-panel-head h2 {
+  margin: 0;
+}
+.enc-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.enc-save.warn {
+  color: var(--warn);
+  font-weight: 500;
+}
+.enc-save.bad {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.enc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.enc-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.enc-req {
+  color: var(--warn);
+  font-weight: 400;
+}
+
+/* Rooming: touch-sized controls */
+.enc-rooming input:not([type="radio"]):not([type="checkbox"]),
+.enc-rooming select,
+.enc-rooming textarea,
+.enc-rooming button {
+  min-height: 44px;
+}
+.enc-rooming .card h3 {
+  margin-top: 0;
+}
+.enc-vitals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.enc-vitals input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.enc-bmi output {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* Lines (medications, allergies, diagnoses, problems) */
+.enc-lines {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.enc-lines li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.enc-lines li:first-child {
+  border-top: none;
+}
+.enc-line-title {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.enc-line-note {
+  flex: 1 1 100%;
+}
+.enc-lines select {
+  width: auto;
+}
+
+/* Segmented choice (taking / stopped / not as prescribed): native radios drawn as segments */
+.enc-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.enc-seg label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.enc-seg label:first-of-type {
+  border-left: none;
+}
+.enc-seg input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.enc-seg label:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.enc-seg label:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.enc-seg label.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.enc-seg label.on.stopped,
+.enc-seg label.on.resolved {
+  background: var(--off);
+  color: var(--surface);
+}
+.enc-seg label.on.not-taking-as-prescribed {
+  background: var(--warn);
+  color: var(--surface);
+}
+.enc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.enc-nka {
+  align-self: flex-start;
+  display: inline-flex;
+  flex-direction: row;
+  margin-bottom: 4px;
+}
+
+.enc-add-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+/* Visit note */
+.enc-template {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.enc-template .enc-field {
+  flex: 0 1 280px;
+}
+.enc-template p {
+  flex: 1 1 200px;
+  padding-bottom: 10px;
+}
+.enc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.enc-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.enc-section-head .enc-label {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 600;
+}
+.enc-insert {
+  width: auto;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.enc-section textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+.enc-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.enc-inline input {
+  width: auto;
+}
+.enc-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  background: var(--off-soft);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+/* Review */
+.enc-missing {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--warn);
+}
+.enc-missing li {
+  padding: 2px 0;
+}
+.enc-ok {
+  color: var(--accent);
+  font-weight: 500;
+}
+.enc-outputs {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.enc-outputs li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.enc-outputs li:first-child {
+  border-top: none;
+}
+
+/* Signed note */
+.enc-signature {
+  font-weight: 600;
+}
+.enc-note-block {
+  margin-top: 4px;
+}
+.enc-note-block ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.enc-pre {
+  white-space: pre-wrap;
+}
+.enc-addenda {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+}
+.enc-addenda li {
+  padding: 10px 0 10px 12px;
+  border-left: 3px solid var(--accent-soft);
+  margin-bottom: 8px;
+}
+.enc-addendum-form {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.enc-cancel {
+  border-color: var(--danger);
+}
+
+/* Tracker */
+.enc-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.enc-filters select {
+  width: auto;
+}
+.enc-overdue {
+  color: var(--warn);
+  font-weight: 600;
+}
+.enc-empty {
+  padding: 24px 0;
+  text-align: center;
+}
+.enc-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.enc-table th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.enc-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.enc-age {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.enc-table tr.age-overdue .enc-age {
+  color: var(--warn);
+  font-weight: 600;
+}
+.enc-table tr.age-stale .enc-age {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .enc-head {
+    grid-template-columns: 1fr;
+  }
+  .enc-vitals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .enc-add-row {
+    grid-template-columns: 1fr;
+  }
+  .enc-steps li {
+    padding: 6px 8px;
+  }
+}

@@ -62,6 +62,7 @@ export interface SyncCursor {
 }
 
 export interface StoredRecord {
+  enteredInError?: boolean;
   version: RecordVersion;
   /** The organization whose feed delivered it. */
   sourceOrganizationId: OrganizationId;

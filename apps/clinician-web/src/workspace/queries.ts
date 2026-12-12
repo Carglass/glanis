@@ -2,12 +2,15 @@ import type { Chart, Patient } from "@glanis/api-contract";
 import type { Subject } from "@glanis/domain";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "../api/runtime";
+import { useSignedIn } from "../session/session";
 
 export const patientsKey = ["patients"] as const;
 export const chartKey = (subject: Subject) => ["chart", subject] as const;
 
 export function usePatients() {
+  const { session } = useSignedIn();
   return useQuery({
+    enabled: session.clinician.role !== "admin",
     queryKey: patientsKey,
     queryFn: () => call((api) => api.clinician.listPatients()),
   });

@@ -11,9 +11,9 @@ import { type SessionState, useSession } from "./session";
  */
 export function LockScreen({ state }: { state: Extract<SessionState, { status: "locked" }> }) {
   const { t } = useI18n();
-  const { workspace, devSignIn, oidcSignIn, signOut } = useSession();
+  const { workspace, devSignIn, oidcSignIn, resumeOidc, signOut } = useSession();
   useSyncExternalStore(workspace.subscribe, workspace.snapshot);
-  const unsaved = workspace.unsavedDrafts().length;
+  const unsaved = workspace.unsavedCount();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const unlockButton = useRef<HTMLButtonElement>(null);
@@ -27,10 +27,8 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
       : state.reason === "manual"
         ? t("lock.reason.manual")
         : t("lock.reason.expired");
-  // Unlocking through the identity provider leaves this page, and with it the drafts held in memory.
-  const unlockReloads = state.method === "oidc";
+  const separateTab = state.method === "oidc" && unsaved > 0;
   const unlock = () => {
-    if (unlockReloads && unsaved > 0 && !window.confirm(t("lock.unlockUnsaved", { count: unsaved }))) return;
     setBusy(true);
     setError(null);
     (state.method === "oidc" ? oidcSignIn() : devSignIn(state.clinician.id))
@@ -41,7 +39,7 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
     <AuthCard title={t("lock.heading")}>
       <p className="muted">{reason}</p>
       {unsaved > 0 && (
-        <p className="notice">{t(unlockReloads ? "lock.unsavedOidc" : "lock.unsaved", { count: unsaved })}</p>
+        <p className="notice">{t(separateTab ? "lock.unsavedOidc" : "lock.unsaved", { count: unsaved })}</p>
       )}
       {error && (
         <p className="error" role="alert">
@@ -51,6 +49,11 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
       <button ref={unlockButton} type="button" className="primary" onClick={unlock} disabled={busy}>
         {t("lock.unlockAs", { name: state.clinician.displayName })}
       </button>
+      {separateTab && (
+        <button type="button" onClick={() => void resumeOidc().catch((e) => setError(classify(e).message))}>
+          Resume after sign-in
+        </button>
+      )}
       <button
         type="button"
         className="link"

@@ -50,6 +50,20 @@ A development database written before ML-DSA-87 is refused at startup: delete `s
 
 `pnpm dev:core` runs the node with `GLANIS_DEV=1`. Without it (in production) the node requires `DATABASE_URL=postgres://…`, never seeds development accounts and does not expose the development endpoints.
 
+### Run a clinic day
+
+On a fresh development database, Northside Hospital has all four staff roles. Use **Sign out** to switch staff. Browser tabs share one staff session.
+
+1. As Alex Chen (admin), open **Scheduling**. Add an appointment type and a weekly block for Dr. Lucas Brandt. Enable patient booking for the type if needed. **Practice** manages staff access, audit exports, and visit note templates.
+2. As Sam Patel (receptionist), register a patient. Search by name, birth date, MRN, phone, or email. Issue a link code if the patient wants to use the app. Use **Calendar** for bookings, check-in, and walk-ins.
+3. In the Patient App, link Northside in **Settings**. Use **Visits** to book, change, cancel, or check in. The clinic can require a daily code and restrict the check-in window.
+4. As Ines Moreau (nurse), open **Unsigned encounters**, room the patient, and complete rooming. The reason for visit seeds the note.
+5. As Dr. Lucas Brandt (physician), start the visit, document the assessment and plan, review the outputs, then sign. Reopen the visit from **Visits** in the chart for addenda. The patient can sync the signed records.
+
+Orders and prescriptions signed here are local records. Arrange transmission to the receiving service separately. A wrong-patient retraction removes the record from the linked wallet on sync. It cannot recall copies already shared outside the clinic.
+
+Drafts autosave to the node. Until a save succeeds, edits live in the current tab. Keep it open during an outage. If the session expires, unlock with the same account. For unsaved work with OIDC, finish sign-in in the new tab and return to the original tab to resume.
+
 ## License
 
 Glanis is licensed under the [Apache License 2.0](LICENSE).

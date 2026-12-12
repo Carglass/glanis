@@ -64,6 +64,7 @@ import {
   type WalletChange,
   type WalletTable,
 } from "./rows";
+import { makePatientScheduling, type PatientScheduling } from "./scheduling";
 import {
   AttachmentStore,
   type AttachmentStoreShape,
@@ -291,6 +292,18 @@ export class PatientWallet {
     return Object.values(this.state.connections);
   }
 
+  /**
+   * Booking and self-check-in at a linked clinic, with this device's credential. A refused
+   * credential marks the connection `device-revoked`, as for every other device call.
+   */
+  scheduling(organizationId: string): PatientScheduling {
+    // Async, so an unlinked or revoked connection rejects instead of throwing synchronously.
+    return makePatientScheduling(async (call) => {
+      const conn = this.activeConnection(organizationId);
+      return this.asDevice(conn, () => call(this.deviceClient(conn).patientScheduling));
+    });
+  }
+
   /** The last time this organization's feed was read, news or not. */
   lastSyncedAt(organizationId: string): string | null {
     return this.polledAt.get(organizationId) ?? this.state.connections[organizationId]?.lastSyncedAt ?? null;
@@ -309,9 +322,24 @@ export class PatientWallet {
   }
 
   records() {
-    return Object.values(this.state.records).sort((a, b) =>
-      b.version.header.body.signedOffAt.localeCompare(a.version.header.body.signedOffAt),
-    );
+    // Keep the signed chain for provenance. Only current, valid versions are visible,
+    // discoverable and eligible for delivery. A retraction never revives an older version.
+    const records = Object.values(this.state.records);
+    const superseded = new Set<string>();
+    for (const r of records) {
+      const h = r.version.header.body;
+      const previous = h.previousVersionId && this.state.records[h.previousVersionId]?.version.header.body;
+      if (
+        previous &&
+        previous.organizationId === h.organizationId &&
+        previous.recordId === h.recordId &&
+        previous.subject === h.subject
+      )
+        superseded.add(previous.versionId);
+    }
+    return records
+      .filter((r) => !r.enteredInError && !superseded.has(r.version.header.body.versionId))
+      .sort((a, b) => b.version.header.body.signedOffAt.localeCompare(a.version.header.body.signedOffAt));
   }
 
   pendingRequests() {
@@ -1484,9 +1512,28 @@ export class PatientWallet {
         if (!this.trustedKeys(conn.organizationId).some((k) => verifyRecordVersion(this.crypto, v, k))) return;
         // Version IDs are unique per author: another organization can never replace this one's record.
         const held = this.state.records[h.versionId];
-        if (held && held.version.header.body.organizationId !== h.organizationId) return;
+        if (held) return;
         this.state.records[h.versionId] = { version: v, sourceOrganizationId: conn.organizationId };
         this.touch("records", h.versionId);
+        return;
+      }
+      case "status-assertion": {
+        const assertion = entry.payload;
+        const status = assertion.body;
+        if (status.organizationId !== conn.organizationId || !this.signedByOrg(conn.organizationId, assertion)) return;
+        for (const r of Object.values(this.state.records)) {
+          const h = r.version.header.body;
+          if (h.organizationId !== conn.organizationId || h.subject !== conn.subject || h.recordId !== status.recordId)
+            continue;
+          if (status.status === "entered-in-error") {
+            if (h.versionId !== status.versionId) continue;
+            r.enteredInError = true;
+          } else {
+            // Wrong-patient content must leave the wallet, including earlier versions.
+            delete this.state.records[h.versionId];
+          }
+          this.touch("records", h.versionId);
+        }
         return;
       }
       case "access-request": {

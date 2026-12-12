@@ -53,8 +53,10 @@ import {
   orgRead,
 } from "../services/context";
 import { ingestDelivery } from "../services/delivery";
+import { openEncounterAtCheckIn } from "../services/encounters";
 import { pullFeed } from "../services/feed";
 import * as linking from "../services/linking";
+import * as practice from "../services/practice";
 import {
   authenticateSession,
   CurrentClinicianSession,
@@ -78,6 +80,8 @@ import {
   sessionCookie,
   setSessionCookie,
 } from "./auth";
+import { encounterHandlers } from "./encounters";
+import { schedulingHandlers } from "./scheduling";
 
 export interface AppOptions {
   /** Exposes development endpoints (the seeded account list and development sign-in). */
@@ -142,6 +146,20 @@ const toAuth = <A, E extends Unauthorized | SqlError, R>(
 
 const asClinician = <A, E, R>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(CurrentClinician, f);
+
+const allowRoles =
+  (...roles: string[]) =>
+  <A, E, R>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E, R>) =>
+    asClinician(
+      (p): Effect.Effect<A, E | Forbidden, R> =>
+        roles.includes(p.role)
+          ? f(p)
+          : Effect.fail(new Forbidden({ code: "forbidden", message: "This action is unavailable for your role" })),
+    );
+const admin = allowRoles("admin");
+const registry = allowRoles("physician", "receptionist");
+const careTeam = allowRoles("physician", "nurse");
+const physician = allowRoles("physician");
 
 const asDevice = <A, E, R>(f: (d: DevicePrincipal) => Effect.Effect<A, E, R>) => Effect.flatMap(CurrentDevice, f);
 
@@ -475,6 +493,8 @@ const failureRedirect = (base: string, code: string) => `${base}${base.includes(
 
 const handlers = (options: AppOptions) =>
   Layer.mergeAll(
+    encounterHandlers,
+    schedulingHandlers({ openEncounter: openEncounterAtCheckIn }),
     authHandlers(options),
     HttpApiBuilder.group(GlanisApi, "public", (h) =>
       h.handleAll({
@@ -501,6 +521,13 @@ const handlers = (options: AppOptions) =>
         revokeDevice: ({ payload }) => toHandler(linking.revokeDeviceBySignature(payload.revocation)),
       }),
     ),
+    HttpApiBuilder.group(GlanisApi, "practice", (h) =>
+      h.handleAll({
+        staff: () => admin((p) => toHandler(practice.staff(p))),
+        updateStaff: ({ params, payload }) => admin((p) => toHandler(practice.updateStaff(p, params.id, payload))),
+        exportAudit: () => admin((p) => toHandler(practice.exportAudit(p))),
+      }),
+    ),
     HttpApiBuilder.group(GlanisApi, "clinician", (h) =>
       h.handleAll({
         session: () =>
@@ -522,26 +549,32 @@ const handlers = (options: AppOptions) =>
             ),
           ),
         listPatients: () =>
-          asClinician((p) =>
+          allowRoles(
+            "physician",
+            "nurse",
+            "receptionist",
+          )((p) =>
             toHandler(
               Effect.map(orgRead(p.organizationId, listPatients(p.organizationId)), (patients) => ({ patients })),
             ),
           ),
-        registerPatient: ({ payload }) => asClinician((p) => toHandler(linking.registerPatient(p, payload))),
-        issueLinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueLinkCode(p, params.subject))),
-        issueRelinkCode: ({ params }) => asClinician((p) => toHandler(linking.issueRelinkCode(p, params.subject))),
+        registerPatient: ({ payload }) => registry((p) => toHandler(linking.registerPatient(p, payload))),
+        editPatient: ({ params, payload }) =>
+          registry((p) => toHandler(linking.editPatient(p, params.subject, payload))),
+        issueLinkCode: ({ params }) => registry((p) => toHandler(linking.issueLinkCode(p, params.subject))),
+        issueRelinkCode: ({ params }) => physician((p) => toHandler(linking.issueRelinkCode(p, params.subject))),
         revokeDevice: ({ params, payload }) =>
-          asClinician((p) => toHandler(linking.revokeDeviceForPatient(p, params.subject, payload.linkGeneration))),
+          physician((p) => toHandler(linking.revokeDeviceForPatient(p, params.subject, payload.linkGeneration))),
         createDraft: ({ params, payload }) =>
-          asClinician((p) => toHandler(clinical.createDraft(p, params.subject, payload))),
+          careTeam((p) => toHandler(clinical.createDraft(p, params.subject, payload))),
         updateDraft: ({ params, payload }) =>
-          asClinician((p) => toHandler(clinical.editDraft(p, params.draftId, payload))),
+          careTeam((p) => toHandler(clinical.editDraft(p, params.draftId, payload))),
         signOffDraft: ({ params, payload }) =>
-          asClinician((p) => toHandler(clinical.signOff(p, params.draftId, payload.expectedRevision))),
-        chart: ({ params }) => asClinician((p) => toHandler(clinical.chart(p, params.subject))),
+          physician((p) => toHandler(clinical.signOff(p, params.draftId, payload.expectedRevision))),
+        chart: ({ params }) => careTeam((p) => toHandler(clinical.chart(p, params.subject))),
         createAccessRequest: ({ params, payload }) =>
-          asClinician((p) => toHandler(consent.createAccessRequest(p, params.subject, payload))),
-        openReceived: ({ params }) => asClinician((p) => toHandler(clinical.openReceived(p, params.versionId))),
+          physician((p) => toHandler(consent.createAccessRequest(p, params.subject, payload))),
+        openReceived: ({ params }) => careTeam((p) => toHandler(clinical.openReceived(p, params.versionId))),
       }),
     ),
     HttpApiBuilder.group(GlanisApi, "device", (h) =>

@@ -128,6 +128,16 @@ const TENANT_TABLES = [
   "disclosures",
   "received_attachments",
   "clinician_sessions",
+  "appointments",
+  "schedule_templates",
+  "scheduling_settings",
+  "appointment_types",
+  "appointment_status_events",
+  "check_in_codes",
+  "encounters",
+  "encounter_addenda",
+  "note_templates",
+  "record_status_assertions",
 ];
 
 /** Row counts and content digests of every tenant table, per organization, read under RLS. */
@@ -210,6 +220,18 @@ async function main() {
     });
     const b = await northside.clinician.registerPatient({
       payload: { displayName: "Backup Patient", birthDate: "1970-03-04" },
+    });
+    const admin = createClient({ baseUrl: base, token: "dev-admin", fetch });
+    const type = await admin.scheduling.createAppointmentType({
+      payload: { name: "Walk-in", active: true, patientBookable: false, durationMinutes: 15, noteTemplateId: null },
+    });
+    const visit = await northside.scheduling.walkIn({
+      payload: {
+        subject: b.subject,
+        clinicianId: (await northside.clinician.me()).id,
+        appointmentTypeId: type.id,
+        reasonForVisit: "Restore test",
+      },
     });
     await wallet.link(base, (await northside.clinician.issueLinkCode({ params: { subject: b.subject } })).code);
     const request = await northside.clinician.createAccessRequest({
@@ -316,6 +338,11 @@ async function main() {
           JSON.stringify(chartB.grants) === JSON.stringify(sourceCharts.northside.grants) &&
           JSON.stringify(chartB.received) === JSON.stringify(sourceCharts.northside.received),
         "both charts (signed records, drafts, grants, received records) read back identically",
+      );
+      const restoredVisit = await northsideAfter.encounters.get({ params: { encounterId: visit.encounterId } });
+      check(
+        restoredVisit.appointmentId === visit.appointment.id && restoredVisit.rooming.chiefComplaint === "Restore test",
+        "checked-in appointment and rooming draft restored together",
       );
       const reopened = await northsideAfter.clinician.openReceived({ params: { versionId: versions[0] as VersionId } });
       check(reopened.version.content.title === "Penicillin allergy", "a delivered record opens after the restore");

@@ -41,7 +41,8 @@ export function LabelPicker(props: {
  */
 export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Chart["drafts"] }) {
   const { t, category, label } = useI18n();
-  const { workspace } = useSignedIn();
+  const { workspace, session } = useSignedIn();
+  const canSign = session.clinician.role === "physician";
   const draft = workspace.draft(subject);
   const state = useSyncExternalStore(draft.subscribe, draft.getState);
   const qc = useQueryClient();
@@ -136,7 +137,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
           className="stack"
           onSubmit={(e) => {
             e.preventDefault();
-            signOff.mutate(null);
+            if (canSign) signOff.mutate(null);
           }}
         >
           <fieldset className="bare stack" disabled={signing}>
@@ -173,7 +174,12 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
           </fieldset>
           <div className="compose-foot">
             <SaveStatus state={state} onRetry={() => draft.retryNow()} />
-            <button className="primary" type="submit" disabled={signing || state.status === "empty" || !f.title.trim()}>
+            <button
+              hidden={!canSign}
+              className="primary"
+              type="submit"
+              disabled={signing || state.status === "empty" || !f.title.trim()}
+            >
               {signing ? t("compose.signingOff") : t("compose.signOff")}
             </button>
           </div>
@@ -215,6 +221,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                   </button>
                   <button
                     type="button"
+                    hidden={!canSign}
                     className="small primary"
                     onClick={() => signOff.mutate({ id: d.id, revision: d.revision })}
                     disabled={signing}

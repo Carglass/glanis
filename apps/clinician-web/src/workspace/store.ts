@@ -1,5 +1,6 @@
 import type { ClinicianId, RecordContent, Subject } from "@glanis/domain";
 import type { DraftAutosaver } from "../drafts/autosaver";
+import type { EncounterDocs } from "../encounters/registry";
 import { ExpiringStore } from "../phi/expiring-store";
 
 /** How long opened received content stays on screen before it must be opened (and audited) again. */
@@ -24,7 +25,15 @@ export class WorkspaceStore {
   private openedEpoch = 0;
   private readonly subjectEpochs = new Map<Subject, number>();
 
-  constructor(private readonly makeDraft: DraftFactory) {}
+  constructor(
+    private readonly makeDraft: DraftFactory,
+    readonly encounters?: EncounterDocs,
+  ) {
+    encounters?.subscribe(() => this.changed());
+  }
+  unsavedCount() {
+    return this.unsavedDrafts().length + (this.encounters?.unsavedEncounters().length ?? 0);
+  }
 
   snapshot = (): number => this.version;
 
@@ -41,6 +50,7 @@ export class WorkspaceStore {
   bind(clinicianId: ClinicianId): void {
     if (this.clinician !== clinicianId) this.wipe();
     this.clinician = clinicianId;
+    this.encounters?.bind(clinicianId);
   }
 
   openTabs(): readonly Subject[] {
@@ -87,7 +97,10 @@ export class WorkspaceStore {
 
   /** Saves every draft; resolves `true` when nothing is left unsaved. Gives up after `timeoutMs`. */
   async flushAll(timeoutMs = 5_000): Promise<boolean> {
-    const flushes = Promise.all([...this.drafts.values()].map((d) => d.autosaver.flush()));
+    const flushes = Promise.all([
+      this.encounters?.flushAll(timeoutMs) ?? true,
+      ...[...this.drafts.values()].map((d) => d.autosaver.flush()),
+    ]);
     const timeout = new Promise<boolean[]>((resolve) => setTimeout(() => resolve([false]), timeoutMs));
     const results = await Promise.race([flushes, timeout]);
     return results.every(Boolean);
@@ -95,15 +108,18 @@ export class WorkspaceStore {
 
   /** The session is ending: no draft's pending sign-off may go out, while their saves continue. */
   cancelSignOffs(): void {
+    this.encounters?.cancelSignOffs();
     for (const { autosaver } of this.drafts.values()) autosaver.cancelSignOff();
   }
 
   retryAll(): void {
+    this.encounters?.retryAll();
     for (const { autosaver } of this.drafts.values()) autosaver.retryNow();
   }
 
   /** After the same clinician unlocks: drafts kept through the lock save again. */
   resume(): void {
+    this.encounters?.resume();
     for (const { autosaver } of this.drafts.values()) autosaver.resume();
   }
 
@@ -136,6 +152,7 @@ export class WorkspaceStore {
    * another clinician's), for the same clinician's unlock.
    */
   lock(): void {
+    this.encounters?.lock();
     this.clearOpened();
     for (const [subject, { autosaver }] of [...this.drafts]) {
       if (autosaver.hasUnsavedChanges) autosaver.pause();
@@ -146,6 +163,7 @@ export class WorkspaceStore {
 
   /** Signing out (or another clinician signing in): everything goes. */
   wipe(): void {
+    this.encounters?.wipe();
     this.clearOpened();
     for (const subject of [...this.drafts.keys()]) this.dropDraft(subject);
     this.tabs = [];

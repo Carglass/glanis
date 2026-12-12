@@ -1,6 +1,8 @@
 import type { Chart } from "@glanis/api-contract";
 import { useMemo, useState } from "react";
 import { useI18n } from "../i18n/context";
+import { useSignedIn } from "../session/session";
+import { AmendRecord } from "./AmendRecord";
 import { DataTable, recordColumns } from "./DataTable";
 import { sortingFor, TableToolbar, useTableView } from "./TableToolbar";
 
@@ -9,7 +11,9 @@ type OwnRecord = Chart["records"][number];
 const col = recordColumns<OwnRecord>();
 
 /** The organisation's own signed-off entries for this patient. */
-export function RecordSection({ records }: { records: Chart["records"] }) {
+export function RecordSection({ records, statuses }: { records: Chart["records"]; statuses: Chart["recordStatuses"] }) {
+  const { session } = useSignedIn();
+  const previous = useMemo(() => new Set(records.map((r) => r.header.body.previousVersionId)), [records]);
   const i18n = useI18n();
   const { t } = i18n;
   const view = useTableView();
@@ -28,10 +32,19 @@ export function RecordSection({ records }: { records: Chart["records"] }) {
         sortFn: "text",
         cell: (info) => {
           const r = info.row.original;
+          const version = r.header.body.versionId;
+          const error = statuses.some((s) => s.status === "entered-in-error" && s.versionId === version);
+          const historical = previous.has(version);
           return (
             <div className="entry">
+              {error && <span className="badge warn">Entered in error</span>}
+              {historical && <span className="badge off">Previous version</span>}
               <strong>{r.content.title}</strong>
+              {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
               {r.content.text && <p className="muted">{r.content.text}</p>}
+              {!error && !historical && session.clinician.role === "physician" && (
+                <AmendRecord key={version} record={r} />
+              )}
             </div>
           );
         },
@@ -57,7 +70,7 @@ export function RecordSection({ records }: { records: Chart["records"] }) {
         cell: (info) => <time dateTime={info.getValue()}>{i18n.dateTime(info.getValue())}</time>,
       }),
     ],
-    [i18n, t],
+    [i18n, t, previous, statuses, session.clinician.role],
   );
   const data = useMemo(
     () => (view.cat ? records.filter((r) => r.header.body.category === view.cat) : records),

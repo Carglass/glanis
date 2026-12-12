@@ -7,6 +7,7 @@ import {
   type RecordContent,
   type RecordVersionHeader,
   type Signature,
+  type StatusAssertion,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -116,6 +117,13 @@ export const readFeed = (
               header: fromSignedBytes<RecordVersionHeader>(r.signed_bytes, r.signatures, "record-version"),
               content: fromCanonicalBytes<RecordContent>(r.content_bytes),
             },
+          } as FeedEntry;
+        case "status-assertion":
+          if (!r.signed_bytes || !r.signatures) return missing();
+          return {
+            seq,
+            kind: r.kind,
+            payload: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
           } as FeedEntry;
         case "audit-event": {
           if (!r.preimage_bytes) return missing();

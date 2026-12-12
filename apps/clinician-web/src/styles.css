@@ -800,3 +800,46 @@ kbd {
     padding: 16px;
   }
 }
+
+.clinic-links,
+.staff-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.staff-row strong {
+  flex: 1;
+  min-width: 140px;
+}
+.staff-row select {
+  width: auto;
+}
+.staff-row label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.clinic-links a {
+  text-decoration: none;
+  padding: 8px 10px;
+  color: var(--accent);
+  font-weight: 600;
+  border-radius: var(--radius);
+}
+.clinic-links a.active {
+  background: var(--accent-soft);
+}
+@media (max-width: 960px) {
+  .patient-list {
+    max-height: 9rem;
+    overflow: auto;
+  }
+  .sidebar {
+    gap: 10px;
+    padding: 12px 16px;
+  }
+  .topbar {
+    flex-wrap: wrap;
+  }
+}

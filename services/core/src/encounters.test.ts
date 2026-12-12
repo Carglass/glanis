@@ -1,0 +1,524 @@
+import type { DocumentationInput, RoomingInput } from "@glanis/api-contract";
+import { ClinicianId, OrganizationId, Subject } from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { listAudit } from "./repos/audit";
+import { readFeed } from "./repos/feed";
+import { nowIso, orgRead, orgTransaction } from "./services/context";
+import { openEncounterAtCheckIn } from "./services/encounters";
+import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+
+const ORG = OrganizationId.make("org-northside");
+
+let t: TestNode;
+beforeEach(async () => {
+  t = await startTestNode();
+});
+afterEach(() => t.close());
+
+const physician = () => t.clinician("dev-brandt").encounters;
+const nurse = () => t.clinician("dev-moreau").encounters;
+const desk = () => t.clinician("dev-desk").encounters;
+const admin = () => t.clinician("dev-admin").encounters;
+
+const checkIn = (
+  subject: string,
+  opts: { appointmentId?: string | null; visitType?: string | null; reason?: string | null } = {},
+) =>
+  t.node.runEffect(
+    orgTransaction(
+      ORG,
+      Effect.flatMap(nowIso, (at) =>
+        openEncounterAtCheckIn({
+          organizationId: ORG,
+          subject: Subject.make(subject),
+          appointmentId: opts.appointmentId === undefined ? `appt-${subject}` : opts.appointmentId,
+          clinicianId: ClinicianId.make("clin-brandt"),
+          visitType: opts.visitType ?? null,
+          reasonForVisit: opts.reason ?? null,
+          source: "front-desk",
+          actor: { kind: "clinician", id: "clin-desk" },
+          at,
+        }),
+      ),
+    ),
+  );
+
+/** A Northside patient with an active medication, an allergy and a problem signed before the visit. */
+async function patientWithHistory() {
+  const c = t.clinician("dev-brandt").clinician;
+  const patient = await c.registerPatient({ payload: { displayName: "Maya Lind", birthDate: "1980-04-02" } });
+  const records: Record<string, string> = {};
+  for (const [category, title] of [
+    ["medications", "Lisinopril 10 mg"],
+    ["medications", "Atorvastatin 20 mg"],
+    ["allergies", "Penicillin"],
+    ["conditions", "Hypertension"],
+  ] as const) {
+    const d = await c.createDraft({
+      params: { subject: patient.subject },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category,
+        labels: [],
+        content: { title, clinicalStatus: "active" },
+      },
+    });
+    const v = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+    records[title] = v.header.body.recordId;
+  }
+  return { subject: patient.subject, records };
+}
+
+const auditTypes = async () =>
+  (await t.node.runEffect(orgRead(ORG, listAudit(ORG)))).map((e) => ({ type: e.type, details: e.details }));
+
+const documentation = (overrides: Partial<DocumentationInput> = {}): DocumentationInput => ({
+  templateId: "builtin-soap",
+  sections: [
+    { key: "subjective", title: "Subjective", text: "Cough for 3 days." },
+    { key: "objective", title: "Objective", text: "Lungs clear." },
+    { key: "assessment", title: "Assessment", text: "Viral bronchitis." },
+    { key: "plan", title: "Plan", text: "Supportive care." },
+  ],
+  diagnoses: [
+    {
+      code: { system: "http://hl7.org/fhir/sid/icd-10", code: "J20.9", display: "Acute bronchitis" },
+      title: "Acute bronchitis",
+      primary: true,
+      addToProblemList: true,
+    },
+  ],
+  problemUpdates: [],
+  medicationChanges: [],
+  procedures: [],
+  carePlan: "Fluids, rest, return if fever persists.",
+  labels: [],
+  ...overrides,
+});
+
+describe("encounters", () => {
+  it("runs check-in → rooming → documentation → atomic sign-off → addendum", async () => {
+    const { subject, records } = await patientWithHistory();
+    const opened = await checkIn(subject, { reason: "Cough" });
+    expect(opened.created).toBe(true);
+    // A retried check-in for the same appointment returns the same encounter.
+    expect(await checkIn(subject, { reason: "Cough" })).toEqual({ encounterId: opened.encounterId, created: false });
+    const encounterId = opened.encounterId;
+
+    // Tracker: admins and clinicians see open encounters without clinical content.
+    const tracked = await admin().tracker();
+    expect(tracked.encounters).toHaveLength(1);
+    expect(tracked.encounters[0]).toMatchObject({ id: encounterId, status: "arrived", patientName: "Maya Lind" });
+    expect(JSON.stringify(tracked)).not.toContain("Cough");
+    await expect(desk().tracker()).rejects.toMatchObject({ status: 403 });
+    await expect(desk().get({ params: { encounterId } })).rejects.toMatchObject({ status: 403 });
+    await expect(admin().get({ params: { encounterId } })).rejects.toMatchObject({ status: 403 });
+
+    let e = await nurse().get({ params: { encounterId } });
+    expect(e).toMatchObject({ status: "arrived", revision: 1, rooming: { chiefComplaint: "Cough" } });
+
+    // Rooming: structured vitals with a computed BMI, med reconciliation and allergy review.
+    const rooming: RoomingInput = {
+      chiefComplaint: "Cough for 3 days",
+      vitals: {
+        systolicMmHg: 128,
+        diastolicMmHg: 82,
+        heartRateBpm: 76,
+        temperatureC: 37.4,
+        heightCm: 170,
+        weightKg: 72,
+      },
+      medicationReconciliation: [
+        { recordId: records["Lisinopril 10 mg"] as never, title: "Lisinopril 10 mg", status: "taking" },
+        {
+          recordId: records["Atorvastatin 20 mg"] as never,
+          title: "Atorvastatin 20 mg",
+          status: "stopped",
+          note: "muscle aches",
+        },
+      ],
+      allergyReview: {
+        state: "reviewed",
+        items: [{ recordId: records.Penicillin as never, title: "Penicillin", status: "confirmed" }],
+        added: [{ title: "Latex", reaction: "Rash", severity: "mild" }],
+      },
+    };
+    e = await nurse().saveRooming({ params: { encounterId }, payload: { expectedRevision: 1, rooming } });
+    expect(e.revision).toBe(2);
+    expect(e.rooming.vitals.bmi).toBe(24.9);
+    // An identical retry with the old revision is acknowledged; a different stale save is refused.
+    expect(
+      (await nurse().saveRooming({ params: { encounterId }, payload: { expectedRevision: 1, rooming } })).revision,
+    ).toBe(2);
+    await expect(
+      nurse().saveRooming({
+        params: { encounterId },
+        payload: { expectedRevision: 1, rooming: { ...rooming, chiefComplaint: "Other" } },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    e = await nurse().completeRooming({ params: { encounterId }, payload: { expectedRevision: 2 } });
+    expect(e.status).toBe("roomed");
+    expect(e.roomedAt).not.toBeNull();
+    // The chief complaint seeds the visit note.
+    expect(e.documentation.sections[0]).toMatchObject({ key: "subjective", text: "Cough for 3 days" });
+
+    // Nurses cannot document or sign.
+    await expect(
+      nurse().saveDocumentation({
+        params: { encounterId },
+        payload: { expectedRevision: e.revision, documentation: documentation() },
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Pre-sign validation: no diagnosis yet, blank required sections.
+    expect(await physician().validate({ params: { encounterId } })).toEqual({
+      ok: false,
+      missing: ["diagnosis", "section:assessment", "section:plan", "documentation"],
+    });
+    await expect(
+      physician().sign({ params: { encounterId }, payload: { expectedRevision: e.revision } }),
+    ).rejects.toMatchObject({
+      status: 422,
+      details: { missing: ["diagnosis", "section:assessment", "section:plan", "documentation"] },
+    });
+
+    e = await physician().saveDocumentation({
+      params: { encounterId },
+      payload: {
+        expectedRevision: e.revision,
+        documentation: documentation({
+          problemUpdates: [
+            { recordId: records.Hypertension as never, clinicalStatus: "resolved", note: "Controlled off meds" },
+          ],
+        }),
+      },
+    });
+    expect(e.status).toBe("in_progress");
+    expect((await physician().validate({ params: { encounterId } })).ok).toBe(true);
+
+    const signed = await physician().sign({ params: { encounterId }, payload: { expectedRevision: e.revision } });
+    expect(signed.encounter).toMatchObject({
+      status: "signed",
+      signedBy: { clinicianId: "clin-brandt", role: "physician" },
+    });
+    const byCategory = (cat: string) => signed.published.filter((v) => v.header.body.category === cat);
+    expect(byCategory("encounters")).toHaveLength(1);
+    expect(byCategory("encounters")[0]?.content.text).toContain("Viral bronchitis.");
+    expect(byCategory("vitals")[0]?.content.components).toContainEqual({
+      code: { system: "http://loinc.org", code: "39156-5", display: "Body mass index" },
+      value: 24.9,
+      unit: "kg/m2",
+    });
+    expect(
+      byCategory("conditions")
+        .map((v) => v.content.title)
+        .sort(),
+    ).toEqual(["Acute bronchitis", "Hypertension"]);
+    const resolved = byCategory("conditions").find((v) => v.content.title === "Hypertension");
+    expect(resolved?.content.clinicalStatus).toBe("resolved");
+    expect(resolved?.header.body.previousVersionId).not.toBeNull();
+    const stopped = byCategory("medications");
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]?.content).toMatchObject({ title: "Atorvastatin 20 mg", clinicalStatus: "inactive" });
+    expect(byCategory("allergies").map((v) => v.content.title)).toEqual(["Latex"]);
+    expect(byCategory("care-plan")).toHaveLength(1);
+    expect(signed.encounter.publishedVersionIds).toHaveLength(signed.published.length);
+
+    // Every output is in the patient's feed and the longitudinal record.
+    const feed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
+    const fed = new Set(
+      feed
+        .filter((f) => f.kind === "record-version")
+        .map((f) => (f.payload as { header: { body: { versionId: string } } }).header.body.versionId),
+    );
+    for (const v of signed.published) expect(fed.has(v.header.body.versionId)).toBe(true);
+
+    const summary = await nurse().clinicalSummary({ params: { subject } });
+    expect(summary.medications.map((m) => m.title)).toEqual(["Lisinopril 10 mg"]);
+    expect(summary.problems.map((m) => m.title)).toEqual(["Acute bronchitis"]);
+    expect(summary.allergies.map((m) => m.title).sort()).toEqual(["Latex", "Penicillin"]);
+    expect(summary.latestVitals?.vitals).toMatchObject({ systolicMmHg: 128, bmi: 24.9 });
+
+    // Signed encounters are immutable and leave the tracker.
+    expect((await physician().tracker()).encounters).toHaveLength(0);
+    await expect(
+      physician().saveDocumentation({
+        params: { encounterId },
+        payload: { expectedRevision: signed.encounter.revision, documentation: documentation() },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      physician().sign({ params: { encounterId }, payload: { expectedRevision: signed.encounter.revision } }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      t.node.runEffect(
+        orgTransaction(
+          ORG,
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql`UPDATE encounters SET visit_type = 'x' WHERE id = ${encounterId}`,
+          ),
+        ),
+      ),
+    ).rejects.toThrow();
+
+    // Addenda: append-only, attributed, published as their own record version.
+    await expect(nurse().addAddendum({ params: { encounterId }, payload: { text: "x" } })).rejects.toMatchObject({
+      status: 403,
+    });
+    t.clock.advance(60_000);
+    const addendum = await physician().addAddendum({ params: { encounterId }, payload: { text: "CXR normal." } });
+    expect(addendum.author).toMatchObject({ clinicianId: "clin-brandt", role: "physician" });
+    const after = await physician().get({ params: { encounterId } });
+    expect(after.addenda).toHaveLength(1);
+    expect(after.documentation.sections[2]?.text).toBe("Viral bronchitis.");
+
+    const types = (await auditTypes()).map((a) => a.type);
+    for (const type of ["encounter-opened", "encounter-roomed", "encounter-signed", "encounter-addendum-added"]) {
+      expect(types.filter((x) => x === type)).toHaveLength(1);
+    }
+  });
+
+  it("cancels an abandoned encounter with an attributed reason, within each role's bounds", async () => {
+    const { subject } = await patientWithHistory();
+    const a = await checkIn(subject, { appointmentId: "appt-a", reason: "Rash" });
+    // Cancellation is a clinical decision: the front desk cannot cancel an encounter.
+    await expect(
+      desk().cancel({ params: { encounterId: a.encounterId }, payload: { expectedRevision: 1, reason: "Left" } }),
+    ).rejects.toMatchObject({ status: 403 });
+    const left = await nurse().cancel({
+      params: { encounterId: a.encounterId },
+      payload: { expectedRevision: 1, reason: "Left without being seen" },
+    });
+    expect(left).toMatchObject({
+      status: "cancelled",
+      cancelReason: "Left without being seen",
+      cancelledBy: { clinicianId: "clin-moreau" },
+    });
+    expect((await admin().tracker()).encounters).toHaveLength(0);
+
+    const b = await checkIn(subject, { appointmentId: "appt-b", reason: "Rash" });
+    await nurse().completeRooming({ params: { encounterId: b.encounterId }, payload: { expectedRevision: 1 } });
+    await nurse().cancel({ params: { encounterId: b.encounterId }, payload: { expectedRevision: 2, reason: "Left" } });
+    await expect(
+      physician().sign({ params: { encounterId: b.encounterId }, payload: { expectedRevision: 3 } }),
+    ).rejects.toMatchObject({ status: 409 });
+    const cancelled = (await auditTypes()).filter((x) => x.type === "encounter-cancelled");
+    expect(cancelled.map((x) => x.details.reason)).toEqual(["Left without being seen", "Left"]);
+    await expect(desk().listForPatient({ params: { subject } })).rejects.toMatchObject({ status: 403 });
+    const listed = await nurse().listForPatient({ params: { subject } });
+    expect(listed.encounters.map((x) => x.status)).toEqual(["cancelled", "cancelled"]);
+  });
+
+  it("refuses rooming completion without a chief complaint and records No Known Allergies", async () => {
+    const c = t.clinician("dev-brandt").clinician;
+    const { subject } = await c.registerPatient({ payload: { displayName: "Ola Berg", birthDate: "1990-01-01" } });
+    const { encounterId } = await checkIn(subject, { appointmentId: null });
+    await expect(
+      nurse().completeRooming({ params: { encounterId }, payload: { expectedRevision: 1 } }),
+    ).rejects.toMatchObject({ status: 422, details: { missing: ["chief-complaint"] } });
+    let e = await nurse().saveRooming({
+      params: { encounterId },
+      payload: {
+        expectedRevision: 1,
+        rooming: {
+          chiefComplaint: "Annual physical",
+          vitals: {},
+          medicationReconciliation: [],
+          allergyReview: { state: "no-known-allergies", items: [], added: [] },
+        },
+      },
+    });
+    // Documentation waits for rooming.
+    await expect(
+      physician().saveDocumentation({
+        params: { encounterId },
+        payload: { expectedRevision: e.revision, documentation: documentation() },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    e = await nurse().completeRooming({ params: { encounterId }, payload: { expectedRevision: e.revision } });
+    e = await physician().saveDocumentation({
+      params: { encounterId },
+      payload: { expectedRevision: e.revision, documentation: documentation({ carePlan: "" }) },
+    });
+    const signed = await physician().sign({ params: { encounterId }, payload: { expectedRevision: e.revision } });
+    expect(signed.published.map((v) => v.header.body.category).sort()).toEqual([
+      "allergies",
+      "conditions",
+      "encounters",
+    ]);
+    const summary = await physician().clinicalSummary({ params: { subject } });
+    expect(summary).toMatchObject({ noKnownAllergies: true, allergies: [], latestVitals: null });
+  });
+
+  it("corrects longitudinal records with versions and retracts them with signed assertions", async () => {
+    const { subject, records } = await patientWithHistory();
+    const recordId = records["Lisinopril 10 mg"] as string;
+    const chart = await t.clinician("dev-brandt").clinician.chart({ params: { subject } });
+    const v1 = chart.records.find((r) => r.header.body.recordId === recordId)?.header.body.versionId as string;
+
+    await expect(
+      nurse().correctRecord({
+        params: { recordId: recordId as never },
+        payload: { expectedVersionId: v1 as never, content: { title: "x" }, reason: "typo", labels: [] },
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const v2 = await physician().correctRecord({
+      params: { recordId: recordId as never },
+      payload: {
+        expectedVersionId: v1 as never,
+        content: { title: "Lisinopril 20 mg", clinicalStatus: "active" },
+        reason: "dose",
+        labels: [],
+      },
+    });
+    expect(v2.header.body.previousVersionId).toBe(v1);
+    // A correction based on a superseded version is refused.
+    await expect(
+      physician().correctRecord({
+        params: { recordId: recordId as never },
+        payload: { expectedVersionId: v1 as never, content: { title: "Lisinopril 5 mg" }, reason: "dose", labels: [] },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await physician().clinicalSummary({ params: { subject } })).medications.map((m) => m.title)).toContain(
+      "Lisinopril 20 mg",
+    );
+
+    // Entered in error: the current version is withdrawn from the summary.
+    const eie = await physician().retractRecord({
+      params: { recordId: recordId as never },
+      payload: { status: "entered-in-error", versionId: v2.header.body.versionId, reason: "wrong drug" },
+    });
+    expect(eie).toMatchObject({ status: "entered-in-error", versionId: v2.header.body.versionId });
+    expect((await physician().clinicalSummary({ params: { subject } })).medications.map((m) => m.title)).not.toContain(
+      "Lisinopril 20 mg",
+    );
+    // Idempotent.
+    expect(
+      (
+        await physician().retractRecord({
+          params: { recordId: recordId as never },
+          payload: { status: "entered-in-error", versionId: v2.header.body.versionId, reason: "again" },
+        })
+      ).id,
+    ).toBe(eie.id);
+
+    // Wrong patient: the whole record is retracted and can no longer be corrected.
+    const allergy = records.Penicillin as string;
+    await physician().retractRecord({
+      params: { recordId: allergy as never },
+      payload: { status: "retracted-wrong-patient", reason: "filed on wrong chart" },
+    });
+    expect((await physician().clinicalSummary({ params: { subject } })).allergies).toEqual([]);
+    const head = (await t.clinician("dev-brandt").clinician.chart({ params: { subject } })).records.find(
+      (r) => r.header.body.recordId === allergy,
+    );
+    expect(head).toBeUndefined();
+    await expect(
+      physician().correctRecord({
+        params: { recordId: allergy as never },
+        payload: {
+          expectedVersionId: chart.records.find((r) => r.header.body.recordId === allergy)?.header.body
+            .versionId as never,
+          content: { title: "x" },
+          reason: "x",
+          labels: [],
+        },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Both assertions reach the patient's feed, signed by the organization.
+    const feed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
+    const assertions = feed.filter((f) => f.kind === "status-assertion");
+    expect(assertions.map((a) => (a.payload as { body: { status: string } }).body.status)).toEqual([
+      "entered-in-error",
+      "retracted-wrong-patient",
+    ]);
+    const types = (await auditTypes()).map((a) => a.type);
+    expect(types.filter((x) => x === "record-retracted")).toHaveLength(2);
+    expect(types.filter((x) => x === "record-corrected")).toHaveLength(1);
+  });
+
+  it("lets admins configure templates by visit type, used at check-in", async () => {
+    const input = {
+      name: "Follow-up",
+      visitType: "follow-up",
+      sections: [
+        { key: "interval", title: "Interval history", required: true, defaultText: "" },
+        { key: "plan", title: "Plan", required: false, defaultText: "" },
+      ],
+      phrases: [{ trigger: ".stable", text: "Stable since last visit." }],
+    };
+    await expect(physician().putTemplate({ params: { templateId: "fu" }, payload: input })).rejects.toMatchObject({
+      status: 403,
+    });
+    const saved = await admin().putTemplate({ params: { templateId: "fu" }, payload: input });
+    expect(saved).toMatchObject({ id: "fu", builtin: false, visitType: "follow-up" });
+    await expect(
+      admin().putTemplate({ params: { templateId: "fu2" }, payload: { ...input, name: "Other" } }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await nurse().listTemplates()).templates.map((x) => x.id)).toEqual(["builtin-soap", "fu"]);
+
+    const c = t.clinician("dev-brandt").clinician;
+    const { subject } = await c.registerPatient({ payload: { displayName: "Kai Ito", birthDate: "1970-07-07" } });
+    const { encounterId } = await checkIn(subject, { visitType: "follow-up", reason: "BP check" });
+    const e = await physician().get({ params: { encounterId } });
+    expect(e.documentation).toMatchObject({ templateId: "fu", sections: [{ key: "interval" }, { key: "plan" }] });
+    expect((await physician().validate({ params: { encounterId } })).missing).toEqual([
+      "diagnosis",
+      "section:interval",
+      "documentation",
+      "rooming",
+    ]);
+  });
+  it("syncs labelled outputs and removes wrong-patient records from a linked wallet", async () => {
+    const c = t.clinician("dev-brandt").clinician;
+    const { subject } = await c.registerPatient({ payload: { displayName: "Rui Costa", birthDate: "1985-03-03" } });
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
+    await wallet.link(t.url, (await c.issueLinkCode({ params: { subject } })).code);
+    const { encounterId } = await checkIn(subject, { reason: "Low mood" });
+    let e = await nurse().saveRooming({
+      params: { encounterId },
+      payload: {
+        expectedRevision: 1,
+        rooming: {
+          chiefComplaint: "Low mood",
+          vitals: { temperatureC: 37.4, heightCm: 170, weightKg: 72 },
+          medicationReconciliation: [],
+          allergyReview: { state: "reviewed", items: [], added: [{ title: "Latex" }] },
+        },
+      },
+    });
+    e = await nurse().completeRooming({ params: { encounterId }, payload: { expectedRevision: e.revision } });
+    e = await physician().saveDocumentation({
+      params: { encounterId },
+      payload: { expectedRevision: e.revision, documentation: documentation({ labels: ["mental-health"] }) },
+    });
+    const signed = await physician().sign({ params: { encounterId }, payload: { expectedRevision: e.revision } });
+    const labelsOf = (cat: string) => signed.published.find((v) => v.header.body.category === cat)?.header.body.labels;
+    expect(labelsOf("encounters")).toEqual(["mental-health"]);
+    expect(labelsOf("allergies")).toEqual(["mental-health"]);
+    expect(labelsOf("vitals")).toEqual(["mental-health"]);
+
+    const allergy = signed.published.find((v) => v.header.body.category === "allergies");
+    await physician().retractRecord({
+      params: { recordId: allergy?.header.body.recordId as never },
+      payload: { status: "retracted-wrong-patient", reason: "belongs to another patient" },
+    });
+    const summary = await physician().clinicalSummary({ params: { subject } });
+    expect(summary.retractions).toMatchObject([
+      { status: "retracted-wrong-patient", recordId: allergy?.header.body.recordId },
+    ]);
+    // The patient-visible audit event never carries the free-text reason.
+    const retracted = (await auditTypes()).find((a) => a.type === "record-retracted");
+    expect(retracted?.details).not.toHaveProperty("reason");
+
+    // The wallet syncs past record versions with fractional vitals, the new audit types and the assertion.
+    await wallet.sync();
+    const held = new Set(wallet.records().map((r) => r.version.header.body.versionId as string));
+    for (const v of signed.published) expect(held.has(v.header.body.versionId)).toBe(v !== allergy);
+  });
+});

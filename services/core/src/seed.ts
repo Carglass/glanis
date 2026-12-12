@@ -25,6 +25,8 @@ export const DEV_ORGANIZATIONS = [
     name: "Northside Hospital",
     clinicians: [
       { id: "clin-brandt", displayName: "Dr. Lucas Brandt", role: "physician", token: "dev-brandt" },
+      { id: "clin-desk", displayName: "Sam Patel", role: "receptionist", token: "dev-desk" },
+      { id: "clin-admin", displayName: "Alex Chen", role: "admin", token: "dev-admin" },
       { id: "clin-moreau", displayName: "Ines Moreau", role: "nurse", token: "dev-moreau" },
     ],
   },

@@ -2,6 +2,7 @@ export * from "./attachments";
 export * from "./backup";
 export * from "./memory";
 export * from "./rows";
+export * from "./scheduling";
 export * from "./services";
 export * from "./sqlite";
 export * from "./state";
