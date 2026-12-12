@@ -14,7 +14,7 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 
 | Persona | Primary Jobs | Clinical Access & Authorship Boundary |
 | --- | --- | --- |
-| **Front desk / receptionist** | Schedule appointments, register patients, check patients in, initiate Patient App linking | Sees demographics, contacts, and scheduling data. No clinical record authoring and no routine access to clinical chart contents. |
+| **Front desk / receptionist** | Schedule appointments, register patients, assist with check-in (for unlinked or walk-in patients), initiate Patient App linking | Sees demographics, contacts, and scheduling data. No clinical record authoring and no routine access to clinical chart contents. |
 | **Medical assistant / nurse (MA / RN)** | Room patients: capture vitals, perform medication reconciliation, review allergies, record reason for visit, handle assigned in-basket tasks | Can view relevant chart context and stage rooming/draft clinical inputs (or sign nursing/vital observations per clinic policy). Cannot sign clinician assessments, diagnoses, or prescriptions. |
 | **Clinician (MD/DO/NP/PA)** | Review longitudinal chart, request outside history from patient, document visit, manage problems/meds/allergies, place orders & prescriptions, sign encounters, work in-basket | Full clinical chart access, authorship, electronic sign-off, consent requests, and accountable emergency (break-glass) access. |
 | **Practice admin** | Manage staff accounts and roles, provider schedules, appointment types, note templates, and audit exports | Operational administration only. Cannot author or sign clinical records; clinical chart reads are not granted by default. |
@@ -33,8 +33,9 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 ### 2. Scheduling & Check-In
 - **Provider schedules:** Practice admins define recurring provider schedule templates, slot durations, and appointment types (e.g., new patient, follow-up, acute visit, physical).
 - **Appointment management:** Front desk can book, reschedule, cancel, and mark no-shows across day and provider calendar views. Every status change is recorded.
-- **Check-in creates the Encounter:** Checking a patient in transitions the visit into an active `Encounter` (`arrived`) linked to the appointment and clinician.
-- **Consent-aware intake:** When a linked patient checks in, the clinic can see their consent/link state—and, when clinically needed, prompt an access request for relevant outside categories (such as allergies, medications, or recent labs) before the clinician enters the room.
+- **Patient self-check-in & front-desk check-in:**
+  - **Via the Patient App:** A linked patient can check themselves in for a scheduled appointment directly from their app (e.g., on arrival or via a clinic check-in code), advancing the visit to an active `Encounter` (`arrived`) without waiting at the desk. Self-check-in can also let the patient confirm basic contact details, share their reason for visit, and review/approve any requested consent for outside records (such as allergies, medications, or recent labs) before rooming.
+  - **Via the front desk:** Front desk can always check in any patient (including walk-ins or patients who have not linked the Patient App), creating the `Encounter` (`arrived`) linked to the appointment and clinician, and initiating app linking or consent requests when appropriate.
 
 ### 3. Rooming
 - **Desktop and tablet usable:** Rooming must work cleanly on a desktop workstation or a tablet carried into the exam room.
