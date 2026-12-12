@@ -50,3 +50,16 @@ describe("WorkspaceStore.openGuard", () => {
     expect(w.opened.size).toBe(0);
   });
 });
+
+describe("WorkspaceStore.cancelSignOffs", () => {
+  it("stops a sign-off waiting on a save while the final flush still saves the draft", async () => {
+    const w = store();
+    const draft = w.draft(maya);
+    draft.update({ title: "Reviewed" });
+    const preparing = draft.prepareSignOff();
+    w.cancelSignOffs();
+    expect(await w.flushAll()).toBe(true);
+    expect(await preparing).toBeNull();
+    expect(draft.isClean).toBe(true);
+  });
+});

@@ -80,7 +80,8 @@ export class DraftAutosaver {
   private disposed = false;
   /** While locked: nothing is sent, since the browser's cookie may by then belong to someone else. */
   private paused = false;
-  private lockEpoch = 0;
+  /** Bumped by `cancelSignOff` and `pause`: a sign-off prepared before then must not go out. */
+  private signOffEpoch = 0;
   private readonly listeners = new Set<() => void>();
   private readonly debounceMs: number;
   private readonly now: () => number;
@@ -155,9 +156,10 @@ export class DraftAutosaver {
    * let the old sign-off action approve a different note or cross a session boundary. */
   async prepareSignOff(): Promise<SavedDraft | null> {
     if (this.paused || this.disposed) return null;
-    const epoch = this.lockEpoch;
+    const epoch = this.signOffEpoch;
     const reviewed = this.revision;
-    if (!(await this.flush()) || epoch !== this.lockEpoch || reviewed !== this.revision || this.disposed) return null;
+    if (!(await this.flush()) || epoch !== this.signOffEpoch || reviewed !== this.revision || this.disposed)
+      return null;
     return this.isClean ? this.state.saved : null;
   }
 
@@ -181,9 +183,17 @@ export class DraftAutosaver {
     void this.saveRound();
   }
 
+  /**
+   * The session is ending (lock or sign-out begins): a sign-off still waiting on a save returns
+   * `null` instead of going out. Saving itself carries on, so the final flush can still complete.
+   */
+  cancelSignOff(): void {
+    this.signOffEpoch++;
+  }
+
   /** Stops saving (the workspace locked). Edits stay in memory; `resume` saves them. */
   pause(): void {
-    this.lockEpoch++;
+    this.signOffEpoch++;
     this.paused = true;
     this.cancelTimers();
   }

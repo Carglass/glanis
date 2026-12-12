@@ -195,6 +195,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Unmount every PHI view first; saving and revoking happen behind the lock screen.
       if (current.status === "signed-in") current.queries.clear();
       workspace.clearOpened();
+      // A sign-off waiting on a save must not go out once the lock screen shows; the saves still do.
+      workspace.cancelSignOffs();
       setState(next);
       if (opts.revoke) {
         // Owed until the node confirms it: a reload, or another tab, revokes it before resuming.

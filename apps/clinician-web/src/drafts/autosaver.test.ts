@@ -163,6 +163,20 @@ describe("DraftAutosaver", () => {
     if (action === "lock") expect(await autosaver.prepareSignOff()).toEqual({ id: "d1", revision });
   });
 
+  it("cancels a pending sign-off when the session starts ending, while the save still completes", async () => {
+    const { autosaver, calls, settle } = setup();
+    autosaver.update({ title: "Reviewed" });
+    const preparing = autosaver.prepareSignOff();
+    const flushing = autosaver.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    autosaver.cancelSignOff();
+    await settle({ id: "d1", revision });
+    expect(await preparing).toBeNull();
+    expect(await flushing).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(autosaver.isClean).toBe(true);
+  });
+
   it("saves local edits under a new create id after an ambiguous create conflicts", async () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "Original" });
