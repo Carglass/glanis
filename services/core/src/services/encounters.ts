@@ -1587,16 +1587,20 @@ const containMisfiledSources = (
       const note = primary && byVersion.get(primary);
       if (note && note !== h.recordId) edge(note, h.recordId);
     }
-    // Records the visit created and renderNote copies (a diagnosis added to the problem list,
-    // vitals, an order, the care plan): misfiling one withdraws the note too.
+    // Records the visit itself published that renderNote copies (a diagnosis added to the
+    // problem list, vitals, an order, the care plan): misfiling one withdraws the note too.
+    // Only the visit's own publications count, not records that merely name the encounter.
     const rendered = new Set<CategoryId>(["conditions", "vitals", "care-plan"]);
-    for (const v of versions) {
-      const h = v.header.body;
-      if (h.previousVersionId !== null || !v.content.encounterId) continue;
-      if (!rendered.has(h.category) && !v.content.order) continue;
-      const primary = primaryByVisit.get(v.content.encounterId);
+    const versionById = new Map(versions.map((v) => [v.header.body.versionId as string, v]));
+    for (const { encounter: e } of visits) {
+      const [primary, ...outputs] = e.publishedVersionIds;
       const note = primary && byVersion.get(primary);
-      if (note) edge(h.recordId, note);
+      if (!note) continue;
+      for (const id of outputs) {
+        const v = versionById.get(id);
+        if (!v || v.header.body.previousVersionId !== null) continue;
+        if (rendered.has(v.header.body.category) || v.content.order) edge(v.header.body.recordId, note);
+      }
     }
     // Set iteration visits newly added records and terminates even on cycles.
     for (const source of affected) for (const target of dependents.get(source) ?? []) affected.add(target);

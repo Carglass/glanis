@@ -8,6 +8,7 @@ import { readFeed } from "./repos/feed";
 import { signOff } from "./services/clinical";
 import { nowIso, orgRead, orgTransaction } from "./services/context";
 import { openEncounterAtCheckIn, retractRecord, signEncounter } from "./services/encounters";
+import { checkIn as checkInAppointment, walkIn } from "./services/scheduling";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
@@ -112,6 +113,20 @@ describe("encounters", () => {
     await expect(t.node.runEffect(signOff(stale, "missing", "rev" as never))).rejects.toThrow(
       /Staff authorization changed/,
     );
+    // A desk account suspended after admission cannot check a patient in.
+    const desk = { ...stale, clinicianId: ClinicianId.make("clin-suspended"), role: "receptionist" };
+    const walkInput = {
+      subject: "missing",
+      clinicianId: "clin-brandt",
+      appointmentTypeId: "visit",
+      reasonForVisit: null,
+    };
+    await expect(t.node.runEffect(walkIn(desk, walkInput as never, null as never))).rejects.toThrow(
+      /Staff authorization changed/,
+    );
+    await expect(
+      t.node.runEffect(checkInAppointment(desk, "missing", { expectedRevision: 1 } as never, null as never)),
+    ).rejects.toThrow(/Staff authorization changed/);
     await expect(
       t.node.runEffect(retractRecord(stale, "missing", { status: "retracted-wrong-patient", reason: "test" })),
     ).rejects.toThrow(/Staff authorization changed/);
@@ -879,6 +894,26 @@ describe("encounters", () => {
       params,
       payload: { submissionId: crypto.randomUUID(), text: "Follow-up call done" },
     });
+    // A separately signed record that only names the encounter is not part of its note.
+    const c = t.clinician("dev-brandt").clinician;
+    const draft = await c.createDraft({
+      params: { subject },
+      payload: {
+        clientDraftId: crypto.randomUUID(),
+        category: "conditions",
+        labels: [],
+        content: { title: "Unrelated", clinicalStatus: "active", encounterId },
+      },
+    });
+    const named = await c.signOffDraft({
+      params: { draftId: draft.id },
+      payload: { expectedRevision: draft.revision },
+    });
+    await physician().retractRecord({
+      params: { recordId: named.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Other patient" },
+    });
+    expect((await physician().clinicalSummary({ params: { subject } })).retractions).toHaveLength(1);
     const recordOf = (cat: string) =>
       signed.published.find((v) => v.header.body.category === cat)?.header.body.recordId;
     const condition = recordOf("conditions");
@@ -893,8 +928,8 @@ describe("encounters", () => {
     expect(retracted.has(condition)).toBe(true);
     expect(retracted.has(recordOf("encounters") as string)).toBe(true);
     expect(retracted.has(recordOf("care-plan") as string)).toBe(false);
-    // The diagnosis, the note and the addendum.
-    expect(retracted.size).toBe(3);
+    // The unrelated record, then the diagnosis, the note and the addendum.
+    expect(retracted.size).toBe(4);
   });
   it("syncs labelled outputs and removes wrong-patient records from a linked wallet", async () => {
     const c = t.clinician("dev-brandt").clinician;

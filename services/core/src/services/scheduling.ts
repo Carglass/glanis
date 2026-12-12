@@ -38,6 +38,7 @@ import * as repo from "../repos/scheduling";
 import { assertCurrentDeviceLink } from "./consent";
 import { type ClinicianPrincipal, type DevicePrincipal, nowMillis, orgRead, orgTransaction } from "./context";
 import { freeSlots, isTimeZone, overlaps, parseLocalTime, zonedParts } from "./scheduling-slots";
+import { requireCurrentActor } from "./staff-authority";
 
 // ── Roles ───────────────────────────────────────────────────────────────
 
@@ -483,6 +484,8 @@ export const book = (p: ClinicianPrincipal, input: BookAppointmentInput) =>
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        // The desk account may have been suspended while this request waited for the lock.
+        yield* requireCurrentActor(p);
         yield* requirePatient(p.organizationId, input.subject);
         yield* requireProvider(p.organizationId, input.clinicianId);
         const type = yield* requireType(p.organizationId, input.appointmentTypeId);
@@ -698,6 +701,8 @@ export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput, 
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        // The desk account may have been suspended while this request waited for the lock.
+        yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "checked in");
@@ -732,6 +737,8 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        // The desk account may have been suspended while this request waited for the lock.
+        yield* requireCurrentActor(p);
         yield* requirePatient(p.organizationId, input.subject);
         yield* requireProvider(p.organizationId, input.clinicianId);
         const type = yield* requireType(p.organizationId, input.appointmentTypeId);
