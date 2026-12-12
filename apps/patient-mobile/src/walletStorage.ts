@@ -116,10 +116,10 @@ function dmkKeyFor(generationId: string): string {
 async function readActivePointer(): Promise<{
   readonly pointer: GenerationPointer | null;
   readonly hadReadError: boolean;
-  readonly malformedSlot?: 0 | 1;
+  readonly malformedSlots: readonly (0 | 1)[];
 }> {
   let best: GenerationPointer | null = null;
-  let malformedSlot: 0 | 1 | undefined;
+  const malformedSlots: (0 | 1)[] = [];
   for (const [idx, name] of POINTER_SLOTS.entries()) {
     const f = new File(rootDir(), name);
     if (!f.exists) continue;
@@ -137,13 +137,13 @@ async function readActivePointer(): Promise<{
           best = { seq: parsed.seq, generationId: parsed.generationId, slotIndex: idx as 0 | 1 };
         }
       } else {
-        malformedSlot = idx as 0 | 1;
+        malformedSlots.push(idx as 0 | 1);
       }
     } catch {
-      malformedSlot = idx as 0 | 1;
+      malformedSlots.push(idx as 0 | 1);
     }
   }
-  return { pointer: best, hadReadError: malformedSlot !== undefined, malformedSlot };
+  return { pointer: best, hadReadError: malformedSlots.length > 0, malformedSlots };
 }
 
 function commitActiveGeneration(generationId: string, previousId?: string): Promise<void> {
@@ -157,6 +157,10 @@ function commitActiveGeneration(generationId: string, previousId?: string): Prom
         return async () => {
           await tmp.move(new File(rootDir(), slot), { overwrite: true });
         };
+      },
+      clear: async (slotIndex) => {
+        const f = new File(rootDir(), POINTER_SLOTS[slotIndex]);
+        if (f.exists) f.delete();
       },
     },
     generationId,
