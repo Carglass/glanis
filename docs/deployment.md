@@ -92,6 +92,8 @@ node dist/main.mjs
 
 The `node-to-node` profile requires `GLANIS_TLS_CA=/etc/glanis/tls/private-ca.pem` and a client certificate issued by that CA (mutual TLS). The node refuses to start with a partial TLS configuration (a certificate without its key, or a profile without a certificate) rather than fall back to plaintext. Both profiles allow TLS 1.3 with `TLS_AES_256_GCM_SHA384` only, and offer no classical-only group.
 
+> **Before releasing the Patient App:** hybrid key exchange in the iOS and Android platform TLS stacks has not been verified. The client profile never falls back to classical key exchange, so a phone without a common hybrid group cannot connect or sync. Verify that both platforms connect to the production ingress before each release.
+
 ## 3. PostgreSQL 19 Role Separation & Row-Level Security
 
 Every tenant table has `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` scoped to the transaction-local setting `glanis.organization_id`. Pre-organization lookups (clinician/device tokens, link codes, public directory) execute through narrow `SECURITY DEFINER` functions owned by the `NOLOGIN` role `glanis_lookup`.
