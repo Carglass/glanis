@@ -34,7 +34,8 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
     sign: ({ params, payload }) =>
       run((p) => encounters.signEncounter(p, params.encounterId, payload.expectedRevision)),
     cancel: ({ params, payload }) => run((p) => encounters.cancelEncounter(p, params.encounterId, payload)),
-    addAddendum: ({ params, payload }) => run((p) => encounters.addAddendum(p, params.encounterId, payload.text)),
+    addAddendum: ({ params, payload }) =>
+      run((p) => encounters.addAddendum(p, params.encounterId, payload.text, payload.submissionId)),
     clinicalSummary: ({ params }) => run((p) => encounters.clinicalSummary(p, params.subject)),
     listTemplates: () => run((p) => encounters.listNoteTemplates(p)),
     putTemplate: ({ params, payload }) => run((p) => encounters.putNoteTemplate(p, params.templateId, payload)),

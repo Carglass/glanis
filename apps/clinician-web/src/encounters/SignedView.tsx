@@ -1,12 +1,12 @@
 import type { Subject } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { call, classify } from "../api/runtime";
+import { classify } from "../api/runtime";
 import { chartKey } from "../workspace/queries";
 import { addAddendum, encounterKey } from "./client";
 import { useEncounterText } from "./messages";
 import { summarizeVitals } from "./model";
-import { useEncounterEnv } from "./shared";
+
 import type { Encounter, SignedEncounter } from "./wire";
 
 /**
@@ -115,35 +115,22 @@ export function SignedView({
 
 function Addenda({ encounter, canAdd }: { encounter: Encounter; canAdd: boolean }) {
   const { et, dateTime } = useEncounterText();
-  const { me } = useEncounterEnv();
   const qc = useQueryClient();
   const [text, setText] = useState("");
-  /** Set after a failure that may have reached the node: the retry first checks it did not. */
-  const uncertainSince = useRef<string | null>(null);
+  const pending = useRef<{ body: string; id: string } | null>(null);
   const add = useMutation({
     mutationKey: ["encounter-addendum", encounter.id],
     mutationFn: async (body: string) => {
-      if (uncertainSince.current !== null) {
-        const since = uncertainSince.current;
-        const fresh = await call((api) => api.encounters.get({ params: { encounterId: encounter.id } }));
-        const landed = fresh.addenda.some(
-          (a) => a.author.clinicianId === me.id && a.text === body && a.createdAt >= since,
-        );
-        if (landed) return fresh;
-      }
-      const attempt = new Date(Date.now() - 60_000).toISOString();
-      try {
-        await addAddendum(encounter.id, body);
-      } catch (error) {
-        if (classify(error).kind === "offline") uncertainSince.current ??= attempt;
-        throw error;
-      }
-      return call((api) => api.encounters.get({ params: { encounterId: encounter.id } }));
+      if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
+      return addAddendum(encounter.id, body, pending.current.id);
     },
-    onSuccess: (fresh) => {
-      uncertainSince.current = null;
+    onSuccess: (added) => {
+      pending.current = null;
       setText("");
-      qc.setQueryData(encounterKey(encounter.id), fresh);
+      qc.setQueryData<Encounter>(encounterKey(encounter.id), (old) =>
+        !old || old.addenda.some((a) => a.id === added.id) ? old : { ...old, addenda: [...old.addenda, added] },
+      );
+      void qc.invalidateQueries({ queryKey: encounterKey(encounter.id) });
       void qc.invalidateQueries({ queryKey: chartKey(encounter.subject as Subject) });
     },
   });

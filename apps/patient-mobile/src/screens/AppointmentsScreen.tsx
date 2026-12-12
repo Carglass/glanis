@@ -13,6 +13,8 @@ import { ActivityIndicator, Text, TextInput, View } from "react-native";
 import { Badge, Button, Card, Chip, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 
+import { Approval } from "./RequestsScreen";
+
 const STATUS: Record<PatientAppointment["status"], { label: string; tone: "ok" | "warn" | "off" | "danger" }> = {
   scheduled: { label: "Booked", tone: "ok" },
   checked_in: { label: "Checked in", tone: "ok" },
@@ -164,7 +166,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
         <CheckIn
           appointment={mode.appointment}
           overview={overview}
-          pendingConsent={pendingConsent.length}
+          pendingConsent={pendingConsent.map(({ request }) => request.body)}
           busy={busy}
           onCancel={() => setMode({ kind: "list" })}
           onConfirm={(input) =>
@@ -385,7 +387,7 @@ function Booking(props: {
 function CheckIn(props: {
   appointment: PatientAppointment;
   overview: PatientSchedulingOverview;
-  pendingConsent: number;
+  pendingConsent: readonly { id: string; purpose: { text: string } }[];
   busy: boolean;
   onCancel(): void;
   onConfirm(input: { checkInCode?: string; reasonForVisit?: string; contact: { phone: string; email: string } }): void;
@@ -395,6 +397,9 @@ function CheckIn(props: {
   const [reason, setReason] = useState(a.reasonForVisit ?? "");
   const [phone, setPhone] = useState(overview.contact.phone);
   const [email, setEmail] = useState(overview.contact.email);
+  const [review, setReview] = useState<string | null>(null);
+  if (review && props.pendingConsent.some((r) => r.id === review))
+    return <Approval key={review} requestId={review} onDone={() => setReview(null)} />;
   return (
     <Card>
       <Text style={s.title}>Check in</Text>
@@ -436,14 +441,12 @@ function CheckIn(props: {
         keyboardType="email-address"
         autoCapitalize="none"
       />
-      {props.pendingConsent > 0 && (
-        <View style={s.notice}>
-          <Text style={s.noticeText}>
-            The clinic asked to see records you hold ({props.pendingConsent} request
-            {props.pendingConsent === 1 ? "" : "s"}). Review them in Requests before your visit.
-          </Text>
+      {props.pendingConsent.map((r) => (
+        <View key={r.id} style={s.notice}>
+          <Text style={s.noticeText}>Optional records request · {r.purpose.text}</Text>
+          <Button label="Review request" disabled={props.busy} onPress={() => setReview(r.id)} />
         </View>
-      )}
+      ))}
       <View style={s.row}>
         <Button label="Back" onPress={props.onCancel} />
         <Button

@@ -62,7 +62,7 @@ async function patientWithHistory() {
         clientDraftId: globalThis.crypto.randomUUID(),
         category,
         labels: [],
-        content: { title, clinicalStatus: "active" },
+        content: { title, clinicalStatus: "active", ...(category === "medications" ? { text: "Daily" } : {}) },
       },
     });
     const v = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
@@ -222,7 +222,12 @@ describe("encounters", () => {
     expect(resolved?.header.body.previousVersionId).not.toBeNull();
     const stopped = byCategory("medications");
     expect(stopped).toHaveLength(1);
-    expect(stopped[0]?.content).toMatchObject({ title: "Atorvastatin 20 mg", clinicalStatus: "inactive" });
+    expect(stopped[0]?.content).toMatchObject({
+      title: "Atorvastatin 20 mg",
+      clinicalStatus: "inactive",
+      text: "Daily",
+      stopReason: "Patient reports stopped: muscle aches",
+    });
     expect(byCategory("allergies").map((v) => v.content.title)).toEqual(["Latex"]);
     expect(byCategory("care-plan")).toHaveLength(1);
     expect(signed.encounter.publishedVersionIds).toHaveLength(signed.published.length);
@@ -266,11 +271,18 @@ describe("encounters", () => {
     ).rejects.toThrow();
 
     // Addenda: append-only, attributed, published as their own record version.
-    await expect(nurse().addAddendum({ params: { encounterId }, payload: { text: "x" } })).rejects.toMatchObject({
+    await expect(
+      nurse().addAddendum({ params: { encounterId }, payload: { submissionId: crypto.randomUUID(), text: "x" } }),
+    ).rejects.toMatchObject({
       status: 403,
     });
     t.clock.advance(60_000);
-    const addendum = await physician().addAddendum({ params: { encounterId }, payload: { text: "CXR normal." } });
+    const payload = { submissionId: crypto.randomUUID(), text: "CXR normal." };
+    const addendum = await physician().addAddendum({ params: { encounterId }, payload });
+    expect(await physician().addAddendum({ params: { encounterId }, payload })).toEqual(addendum);
+    await expect(
+      physician().addAddendum({ params: { encounterId }, payload: { ...payload, text: "Changed." } }),
+    ).rejects.toMatchObject({ status: 409 });
     expect(addendum.author).toMatchObject({ clinicianId: "clin-brandt", role: "physician" });
     const after = await physician().get({ params: { encounterId } });
     expect(after.addenda).toHaveLength(1);
@@ -448,7 +460,7 @@ describe("encounters", () => {
       visitType: "follow-up",
       sections: [
         { key: "interval", title: "Interval history", required: true, defaultText: "" },
-        { key: "plan", title: "Plan", required: false, defaultText: "" },
+        { key: "plan", title: "Plan", required: false, defaultText: ".problems" },
       ],
       phrases: [{ trigger: ".stable", text: "Stable since last visit." }],
     };
@@ -464,6 +476,16 @@ describe("encounters", () => {
 
     const c = t.clinician("dev-brandt").clinician;
     const { subject } = await c.registerPatient({ payload: { displayName: "Kai Ito", birthDate: "1970-07-07" } });
+    const d = await c.createDraft({
+      params: { subject },
+      payload: {
+        clientDraftId: crypto.randomUUID(),
+        category: "conditions",
+        labels: ["mental-health"],
+        content: { title: "Sensitive problem" },
+      },
+    });
+    await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     const { encounterId } = await checkIn(subject, { visitType: "follow-up", reason: "BP check" });
     const e = await physician().get({ params: { encounterId } });
     expect(e.documentation).toMatchObject({ templateId: "fu", sections: [{ key: "interval" }, { key: "plan" }] });
@@ -472,6 +494,20 @@ describe("encounters", () => {
       "section:interval",
       "documentation",
       "rooming",
+    ]);
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: e.revision } });
+    expect(roomed.documentation.sections[1]?.text).toContain("Sensitive problem");
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: { ...roomed.documentation, diagnoses: documentation().diagnoses, sourceLabels: [] },
+      },
+    });
+    const signed = await physician().sign({ params, payload: { expectedRevision: visit.revision } });
+    expect(signed.published.find((v) => v.header.body.category === "encounters")?.header.body.labels).toEqual([
+      "mental-health",
     ]);
   });
   it("syncs labelled outputs and removes wrong-patient records from a linked wallet", async () => {

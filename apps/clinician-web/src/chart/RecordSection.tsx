@@ -42,6 +42,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
               <strong>{r.content.title}</strong>
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
               {r.content.text && <p className="muted">{r.content.text}</p>}
+              {r.content.stopReason && <p>{r.content.stopReason}</p>}
               {!error && !historical && session.clinician.role === "physician" && (
                 <AmendRecord key={version} record={r} />
               )}

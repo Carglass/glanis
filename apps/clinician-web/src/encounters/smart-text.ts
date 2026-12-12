@@ -1,5 +1,7 @@
 import { expandSmartText, vitalsView } from "@glanis/api-contract";
-import type { ClinicalSummary, Phrase, RoomingInput } from "./wire";
+import type { ClinicianLabel } from "@glanis/domain";
+import { applyTemplate } from "./model";
+import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, RoomingInput } from "./wire";
 
 /**
  * Smart text: live patient data and clinic phrases inserted into a note section. A clinician types a
@@ -14,6 +16,7 @@ export interface SmartSource {
   /** This visit's rooming (its vitals win over the chart's latest). */
   readonly rooming: RoomingInput;
   readonly summary: ClinicalSummary | undefined;
+  readonly inherit?: (labels: readonly ClinicianLabel[]) => void;
 }
 
 function results(summary: ClinicalSummary): string {
@@ -30,9 +33,15 @@ export function expansionFor(token: string, phrases: readonly Phrase[], src: Sma
   if (!/^\.[a-z][a-z0-9-]*$/.test(token)) return null;
   const phrase = phrases.find((p) => p.trigger === token);
   if (!src.summary) return phrase?.text ?? null;
-  if (token === ".results") return results(src.summary);
+
   const rooming = { ...src.rooming, vitals: vitalsView(src.rooming.vitals) };
-  const expanded = expandSmartText(token, { summary: src.summary, rooming, phrases });
+  const expanded = expandSmartText(token, {
+    summary: src.summary,
+    rooming,
+    phrases,
+    ...(src.inherit ? { inherit: src.inherit } : {}),
+  });
+  if (token === ".results") return results(src.summary);
   return expanded === token ? null : expanded;
 }
 
@@ -68,4 +77,18 @@ export function insertAt(text: string, caret: number, insertion: string): Expand
   const at = Math.max(0, Math.min(caret, text.length));
   const chunk = (at > 0 && text[at - 1] !== "\n" ? "\n" : "") + insertion;
   return { text: text.slice(0, at) + chunk + text.slice(at), caret: at + chunk.length };
+}
+
+export function smartTemplate(doc: DocumentationInput, template: NoteTemplate, src: SmartSource): DocumentationInput {
+  const labels = new Set(doc.sourceLabels);
+  const next = applyTemplate(doc, template, (text) =>
+    expandAll(text, template.phrases, {
+      ...src,
+      inherit: (added) =>
+        added.forEach((label) => {
+          labels.add(label);
+        }),
+    }),
+  );
+  return { ...next, sourceLabels: [...labels] };
 }

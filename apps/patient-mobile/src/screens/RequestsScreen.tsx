@@ -67,7 +67,7 @@ function toggle<T>(list: T[], item: T): T[] {
 }
 
 /** The approval screen: audience, categories, sensitive opt-in, duration, warnings, retention. */
-function Approval({ requestId, onDone }: { requestId: string; onDone: () => void }) {
+export function Approval({ requestId, onDone }: { requestId: string; onDone: () => void }) {
   const { wallet, run } = useWallet();
   const stored = wallet.snapshot.requests[requestId];
   const [choices, setChoices] = useState<ApprovalChoices>(() => wallet.defaultChoices(requestId));

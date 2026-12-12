@@ -461,10 +461,18 @@ export const completeRooming = (
         const template = yield* resolveTemplate(row);
         const summary = summarize(yield* recordState(row.organizationId, row.subject), row.subject);
         const rooming = { ...row.rooming, vitals: vitalsView(row.rooming.vitals) };
+        const sourceLabels = new Set(row.documentation.sourceLabels);
+        const inherit = (labels: readonly ClinicianLabel[]) =>
+          labels.forEach((label) => {
+            sourceLabels.add(label);
+          });
         const [first, ...rest] = row.documentation.sections.map((section) => {
           const text = template?.sections.find((s) => s.key === section.key)?.defaultText;
           return !section.text && text
-            ? { ...section, text: expandSmartText(text, { summary, rooming, phrases: template?.phrases ?? [] }) }
+            ? {
+                ...section,
+                text: expandSmartText(text, { summary, rooming, inherit, phrases: template?.phrases ?? [] }),
+              }
             : section;
         });
         const sections =
@@ -477,7 +485,7 @@ export const completeRooming = (
           ...row,
           status: "roomed",
           roomedAt: at,
-          documentation: { ...row.documentation, sections },
+          documentation: { ...row.documentation, sections, sourceLabels: [...sourceLabels] },
           revision: row.revision + 1,
           updatedAt: at,
         };
@@ -506,7 +514,12 @@ export const saveDocumentation = (
       Effect.gen(function* () {
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
-        const documentation: DocumentationView = input.documentation;
+        const documentation: DocumentationView = {
+          ...input.documentation,
+          sourceLabels: [
+            ...new Set([...(row.documentation.sourceLabels ?? []), ...(input.documentation.sourceLabels ?? [])]),
+          ],
+        };
         if (!documentation.templateId || !(yield* templateById(row.organizationId, documentation.templateId)))
           return yield* conflict("Select a clinic note template.");
         if (row.status === "in_progress" && sameJson(row.documentation, documentation))
@@ -674,10 +687,21 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
   const allergyHeads = by("allergies").filter(isActiveStatus);
   const allergies = allergyHeads.filter((v) => !isNka(v));
   const vitals = by("vitals").find((v) => (v.content.components?.length ?? 0) > 0);
+  const problems = by("conditions").filter(isActiveStatus);
+  const medications = by("medications").filter(isActiveStatus);
+  const results = by("results").slice(0, 10);
+  const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,
-    problems: by("conditions").filter(isActiveStatus).map(activeRecord),
-    medications: by("medications").filter(isActiveStatus).map(activeRecord),
+    smartLabels: {
+      ".problems": labels(problems),
+      ".meds": labels(medications),
+      ".allergies": labels(allergies.length ? allergies : allergyHeads),
+      ".results": labels(results),
+      ".vitals": vitals?.header.body.labels ?? [],
+    },
+    problems: problems.map(activeRecord),
+    medications: medications.map(activeRecord),
     allergies: allergies.map(activeRecord),
     noKnownAllergies: allergies.length === 0 && allergyHeads.some(isNka),
     latestVitals: vitals
@@ -686,7 +710,7 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
           recordedAt: vitals.header.body.signedOffAt,
         }
       : null,
-    recentResults: by("results").slice(0, 10).map(activeRecord),
+    recentResults: results.map(activeRecord),
     retractions: state.assertions.map(retractionView),
   };
 };
@@ -841,7 +865,7 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
   const note = renderNote(row);
   if (note.length > 50_000) missing.push("note-too-long");
   pubs.push(
-    newRecord("encounters", labels, {
+    newRecord("encounters", [...labels, ...(d.sourceLabels ?? [])], {
       title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
       text: note || "(empty)",
       ...base,
@@ -910,7 +934,7 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
       previous: v,
       category: "medications",
       labels,
-      content: { ...v.content, clinicalStatus: "inactive", ...(text ? { text } : {}), encounterId: row.id },
+      content: { ...v.content, clinicalStatus: "inactive", ...(text ? { stopReason: text } : {}), encounterId: row.id },
     });
   }
 
@@ -1085,6 +1109,7 @@ export const addAddendum = (
   c: ClinicianPrincipal,
   encounterId: string,
   text: string,
+  id: string,
 ): Effect.Effect<Addendum, Forbidden | NotFound | Conflict | SqlError | OrgSignerError, SigningServices> =>
   Effect.gen(function* () {
     yield* requireRole(c, PHYSICIAN);
@@ -1095,11 +1120,17 @@ export const addAddendum = (
         if (!row) return yield* notFound("Encounter");
         if (row.status !== "signed")
           return yield* conflict("Only a signed encounter takes addenda; edit the note instead");
+        const existing = (yield* encounterView(row)).addenda.find((a) => a.id === id);
+        if (existing) {
+          if (existing.author.clinicianId !== c.clinicianId || existing.text !== text)
+            return yield* conflict("Submission ID already used for another addendum.");
+          return existing;
+        }
         const at = yield* nowIso;
         const version = yield* publish(
           c,
           row.subject,
-          newRecord("encounters", row.documentation.labels, {
+          newRecord("encounters", [...row.documentation.labels, ...(row.documentation.sourceLabels ?? [])], {
             title: `Addendum — visit of ${row.arrivedAt.slice(0, 10)}`,
             text,
             encounterId: row.id,
@@ -1108,7 +1139,6 @@ export const addAddendum = (
           at,
           at,
         );
-        const id = newId();
         yield* insertAddendum({
           organizationId: c.organizationId,
           id,

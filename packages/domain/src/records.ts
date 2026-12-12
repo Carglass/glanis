@@ -40,6 +40,7 @@ export type VisitOrder = typeof VisitOrder.Type;
 export const RecordContent = Schema.Struct({
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
   order: Schema.optionalKey(VisitOrder),
+  stopReason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(5000))),
   /** Free-text body. */
   text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(50_000))),
   code: Schema.optionalKey(Coding),

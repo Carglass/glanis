@@ -3,9 +3,9 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
-import { addDiagnosis, applyTemplate, makePrimary, removeDiagnosis, setSectionText } from "./model";
+import { addDiagnosis, makePrimary, removeDiagnosis, setSectionText } from "./model";
 import { Field, occurrenceKeys, SaveIndicator } from "./shared";
-import { BUILTIN_TOKENS, expandAll, expandAt, expansionFor, insertAt, type SmartSource } from "./smart-text";
+import { BUILTIN_TOKENS, expandAt, expansionFor, insertAt, type SmartSource, smartTemplate } from "./smart-text";
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, ProblemUpdate, RoomingInput } from "./wire";
 
 const CODE_SYSTEMS = [
@@ -37,7 +37,12 @@ export function DocumentationPanel({
   if (!doc) return <p className="muted">{et("save.idle")}</p>;
   const template = templates.find((t) => t.id === doc.templateId);
   const phrases = template?.phrases ?? [];
-  const src: SmartSource = { rooming, summary };
+  const src: SmartSource = {
+    rooming,
+    summary,
+    inherit: (added) =>
+      saver.update((d) => ({ ...d, sourceLabels: [...new Set([...(d.sourceLabels ?? []), ...added])] })),
+  };
   const required = new Set(template?.sections.filter((s) => s.required).map((s) => s.key));
   const locked = !editable || state.status === "closed";
   const set = (change: (d: DocumentationInput) => DocumentationInput) => saver.update(change);
@@ -62,7 +67,7 @@ export function DocumentationPanel({
                 value={doc.templateId ?? ""}
                 onChange={(e) => {
                   const next = templates.find((t) => t.id === e.target.value);
-                  if (next) set((d) => applyTemplate(d, next, (text) => expandAll(text, next.phrases, src)));
+                  if (next) set((d) => smartTemplate(d, next, src));
                 }}
               >
                 {doc.templateId === null && <option value="" />}
@@ -92,6 +97,9 @@ export function DocumentationPanel({
         <MedicationChangesCard doc={doc} summary={summary} set={set} />
         <OrdersCard doc={doc} set={set} />
         <ProceduresCard doc={doc} set={set} />
+        {!!doc.sourceLabels?.length && (
+          <p>Note sensitivity inherited from chart data · {doc.sourceLabels.join(", ")}</p>
+        )}
         <LabelPicker
           legend="Sensitivity labels for visit records"
           value={doc.labels}

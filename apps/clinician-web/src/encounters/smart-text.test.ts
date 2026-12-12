@@ -56,6 +56,20 @@ describe("smart text", () => {
     expect(expandAll(".cc", phrases, { ...src, summary: undefined })).toBe(".cc");
   });
 
+  it("inherits labels only from data that was inserted", () => {
+    if (!src.summary) throw Error("missing fixture");
+    const labels: string[] = [];
+    const data: SmartSource = {
+      ...src,
+      summary: { ...src.summary, smartLabels: { ".results": ["mental-health"], ".vitals": ["genetic"] } },
+      inherit: (added) => labels.push(...added),
+    };
+    expandAt(".vitals", 7, [], data);
+    expect(labels).toEqual([]);
+    expandAt(".results", 8, [], data);
+    expect(labels).toEqual(["mental-health"]);
+  });
+
   it("leaves Tab alone when the word is not a trigger", () => {
     expect(expandAt("version 1.2", 11, phrases, src)).toBeNull();
     expect(expandAt(".unknown", 8, phrases, src)).toBeNull();

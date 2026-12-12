@@ -190,6 +190,7 @@ export const Procedure = Schema.Struct({
 export type Procedure = typeof Procedure.Type;
 
 export const DocumentationInput = Schema.Struct({
+  sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),
   sections: defaultEmpty(NoteSection, 30),
   diagnoses: defaultEmpty(Diagnosis, 50),
@@ -204,6 +205,7 @@ export const DocumentationInput = Schema.Struct({
 export type DocumentationInput = typeof DocumentationInput.Type;
 
 export const DocumentationView = Schema.Struct({
+  sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),
   sections: Schema.Array(NoteSection),
   diagnoses: Schema.Array(Diagnosis),
@@ -373,6 +375,7 @@ export const RecordRetraction = Schema.Struct({
 export type RecordRetraction = typeof RecordRetraction.Type;
 
 export const ClinicalSummary = Schema.Struct({
+  smartLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(ClinicianLabel))),
   subject: Subject,
   /** Active problems (`conditions`). */
   problems: Schema.Array(ActiveRecord),
@@ -400,7 +403,10 @@ export const SaveDocumentationInput = Schema.Struct({
 export const RevisionInput = Schema.Struct({ expectedRevision: Revision });
 export const CancelEncounterInput = Schema.Struct({ expectedRevision: Revision, reason: NonEmpty(1000) });
 export type CancelEncounterInput = typeof CancelEncounterInput.Type;
-export const AddendumInput = Schema.Struct({ text: NonEmpty(20_000) });
+export const AddendumInput = Schema.Struct({
+  submissionId: Schema.String.check(Schema.isUUID()),
+  text: NonEmpty(20_000),
+});
 export const RecordCorrectionInput = Schema.Struct({
   /** The record's current version; anything else is a stale correction (409). */
   expectedVersionId: VersionId,
@@ -449,6 +455,7 @@ export function expandSmartText(
   text: string,
   data: {
     readonly summary: ClinicalSummary;
+    readonly inherit?: (labels: readonly ClinicianLabel[]) => void;
     readonly rooming?: RoomingView;
     readonly phrases?: readonly Phrase[];
   },
@@ -474,7 +481,10 @@ export function expandSmartText(
     const before = offset > 0 ? whole[offset - 1] : "";
     if (before && /[A-Za-z0-9]/.test(before)) return token;
     const expand = tokens[token];
-    return expand ? expand() : token;
+    if (!expand) return token;
+    const labels = summary.smartLabels?.[token];
+    if (labels?.length && !(token === ".vitals" && visitVitals)) data.inherit?.(labels);
+    return expand();
   });
 }
 

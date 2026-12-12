@@ -109,8 +109,8 @@ export const signEncounter = (encounterId: string, expectedRevision: number) =>
 export const cancelEncounter = (encounterId: string, expectedRevision: number, reason: string): Promise<Encounter> =>
   call((api) => api.encounters.cancel({ params: { encounterId }, payload: { expectedRevision, reason } }));
 
-export const addAddendum = (encounterId: string, text: string) =>
-  call((api) => api.encounters.addAddendum({ params: { encounterId }, payload: { text } }));
+export const addAddendum = (encounterId: string, text: string, submissionId: string) =>
+  call((api) => api.encounters.addAddendum({ params: { encounterId }, payload: { text, submissionId } }));
 
 export const validateEncounter = (encounterId: string) =>
   call((api) => api.encounters.validate({ params: { encounterId } }));

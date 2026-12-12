@@ -106,6 +106,7 @@ function ReceivedContent({ subject, versionId }: { subject: Subject; versionId: 
       <div className="entry opened">
         <strong>{content.title}</strong>
         {content.text && <p className="muted">{content.text}</p>}
+        {content.stopReason && <p>{content.stopReason}</p>}
         <span className="muted small-text">
           {expiresAt !== undefined && t("received.expires", { time: time(expiresAt) })} ·{" "}
           <button type="button" className="link" onClick={() => workspace.opened.delete(key)}>

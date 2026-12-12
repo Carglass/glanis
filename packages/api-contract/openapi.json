@@ -4339,6 +4339,10 @@
                           ],
                           "additionalProperties": false
                         },
+                        "stopReason": {
+                          "type": "string",
+                          "maxLength": 5000
+                        },
                         "text": {
                           "type": "string",
                           "maxLength": 50000
@@ -4610,6 +4614,10 @@
                           "instructions"
                         ],
                         "additionalProperties": false
+                      },
+                      "stopReason": {
+                        "type": "string",
+                        "maxLength": 5000
                       },
                       "text": {
                         "type": "string",
@@ -4843,6 +4851,10 @@
                           ],
                           "additionalProperties": false
                         },
+                        "stopReason": {
+                          "type": "string",
+                          "maxLength": 5000
+                        },
                         "text": {
                           "type": "string",
                           "maxLength": 50000
@@ -5114,6 +5126,10 @@
                           "instructions"
                         ],
                         "additionalProperties": false
+                      },
+                      "stopReason": {
+                        "type": "string",
+                        "maxLength": 5000
                       },
                       "text": {
                         "type": "string",
@@ -5480,6 +5496,10 @@
                             "instructions"
                           ],
                           "additionalProperties": false
+                        },
+                        "stopReason": {
+                          "type": "string",
+                          "maxLength": 5000
                         },
                         "text": {
                           "type": "string",
@@ -6037,6 +6057,10 @@
                                 ],
                                 "additionalProperties": false
                               },
+                              "stopReason": {
+                                "type": "string",
+                                "maxLength": 5000
+                              },
                               "text": {
                                 "type": "string",
                                 "maxLength": 50000
@@ -6323,6 +6347,10 @@
                                   "instructions"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "stopReason": {
+                                "type": "string",
+                                "maxLength": 5000
                               },
                               "text": {
                                 "type": "string",
@@ -7438,6 +7466,10 @@
                                 "instructions"
                               ],
                               "additionalProperties": false
+                            },
+                            "stopReason": {
+                              "type": "string",
+                              "maxLength": 5000
                             },
                             "text": {
                               "type": "string",
@@ -9010,6 +9042,21 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
                         "templateId": {
                           "anyOf": [
                             {
@@ -9980,6 +10027,21 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
                         "templateId": {
                           "anyOf": [
                             {
@@ -11171,6 +11233,21 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
                         "templateId": {
                           "anyOf": [
                             {
@@ -12162,6 +12239,21 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
                         "templateId": {
                           "anyOf": [
                             {
@@ -12791,6 +12883,21 @@
                   "documentation": {
                     "type": "object",
                     "properties": {
+                      "sourceLabels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "mental-health",
+                            "sexual-reproductive-health",
+                            "hiv-sti",
+                            "substance-use",
+                            "genetic",
+                            "violence-abuse"
+                          ]
+                        },
+                        "maxItems": 10
+                      },
                       "templateId": {
                         "anyOf": [
                           {
@@ -13598,6 +13705,21 @@
                         "documentation": {
                           "type": "object",
                           "properties": {
+                            "sourceLabels": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "mental-health",
+                                  "sexual-reproductive-health",
+                                  "hiv-sti",
+                                  "substance-use",
+                                  "genetic",
+                                  "violence-abuse"
+                                ]
+                              },
+                              "maxItems": 10
+                            },
                             "templateId": {
                               "anyOf": [
                                 {
@@ -14355,6 +14477,10 @@
                                 ],
                                 "additionalProperties": false
                               },
+                              "stopReason": {
+                                "type": "string",
+                                "maxLength": 5000
+                              },
                               "text": {
                                 "type": "string",
                                 "maxLength": 50000
@@ -14923,6 +15049,21 @@
                     "documentation": {
                       "type": "object",
                       "properties": {
+                        "sourceLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
                         "templateId": {
                           "anyOf": [
                             {
@@ -15753,6 +15894,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "submissionId": {
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                    "format": "uuid"
+                  },
                   "text": {
                     "type": "string",
                     "minLength": 1,
@@ -15760,6 +15906,7 @@
                   }
                 },
                 "required": [
+                  "submissionId",
                   "text"
                 ],
                 "additionalProperties": false
@@ -15804,6 +15951,23 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "smartLabels": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "mental-health",
+                            "sexual-reproductive-health",
+                            "hiv-sti",
+                            "substance-use",
+                            "genetic",
+                            "violence-abuse"
+                          ]
+                        }
+                      }
+                    },
                     "subject": {
                       "type": "string",
                       "minLength": 1,
@@ -17112,6 +17276,10 @@
                           ],
                           "additionalProperties": false
                         },
+                        "stopReason": {
+                          "type": "string",
+                          "maxLength": 5000
+                        },
                         "text": {
                           "type": "string",
                           "maxLength": 50000
@@ -17344,6 +17512,10 @@
                           "instructions"
                         ],
                         "additionalProperties": false
+                      },
+                      "stopReason": {
+                        "type": "string",
+                        "maxLength": 5000
                       },
                       "text": {
                         "type": "string",
@@ -24107,6 +24279,10 @@
                                         ],
                                         "additionalProperties": false
                                       },
+                                      "stopReason": {
+                                        "type": "string",
+                                        "maxLength": 5000
+                                      },
                                       "text": {
                                         "type": "string",
                                         "maxLength": 50000
@@ -26323,6 +26499,10 @@
                                     "instructions"
                                   ],
                                   "additionalProperties": false
+                                },
+                                "stopReason": {
+                                  "type": "string",
+                                  "maxLength": 5000
                                 },
                                 "text": {
                                   "type": "string",

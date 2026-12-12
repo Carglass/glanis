@@ -39,7 +39,7 @@ import { RoomingPanel } from "./RoomingPanel";
 import type { EncounterDocs } from "./registry";
 import { SignedView } from "./SignedView";
 import { Lifecycle, useEncounterEnv } from "./shared";
-import { expandAll } from "./smart-text";
+import { smartTemplate } from "./smart-text";
 import type { DocumentationInput, Encounter, RoomingInput, SignedEncounter } from "./wire";
 
 type Tab = "rooming" | "documentation" | "review";
@@ -177,9 +177,9 @@ function Loaded({
       // Completing rooming may have seeded some sections already: laying out the template keeps
       // their text and adds whatever sections are missing, with default text expanded.
       const laidOut = template
-        ? applyTemplate(current, template, (text) =>
-            roomingDoc ? expandAll(text, template.phrases, { rooming: roomingDoc, summary: summary.data }) : text,
-          )
+        ? roomingDoc
+          ? smartTemplate(current, template, { rooming: roomingDoc, summary: summary.data })
+          : applyTemplate(current, template)
         : current;
       // The first documentation save moves the encounter to `in_progress`.
       accept(
