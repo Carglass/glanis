@@ -902,8 +902,9 @@ describe("encounters", () => {
   });
   it.each([
     { edit: "unchanged", dependent: true },
+    // The web editor omits the hidden citations, so changed text keeps them.
+    { edit: "edited", dependent: true },
     { edit: "recited", dependent: true },
-    { edit: "replaced", dependent: false },
     { edit: "cleared", dependent: false },
   ])("withdraws only current care plan dependencies ($edit)", async ({ edit, dependent }) => {
     const { subject } = await patientWithHistory();

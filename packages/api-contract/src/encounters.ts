@@ -204,8 +204,8 @@ export const Procedure = Schema.Struct({
 export type Procedure = typeof Procedure.Type;
 
 export const DocumentationInput = Schema.Struct({
-  /** Complete set of sources for this plan. Resubmit on text changes. Omission preserves sources
-   * only for unchanged trimmed text. An empty list clears them. */
+  /** Complete set of sources for this plan. Omission keeps the stored sources, even when the text
+   * changes. An empty list clears them. */
   carePlanSourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),
   /** New note citations. The node retains existing provenance across saves. */
   sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),

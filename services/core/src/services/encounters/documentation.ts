@@ -170,11 +170,14 @@ export const saveDocumentation = (
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
-        // Plan citations describe the current text. Note-only saves omit the hidden citations.
-        const plan = input.documentation.carePlan.trim();
-        const retained = plan === row.documentation.carePlan.trim() ? row.documentation.carePlanSourceVersionIds : [];
-        const carePlanSourceVersionIds = plan
-          ? [...new Set(input.documentation.carePlanSourceVersionIds ?? retained)]
+        // Reads hide plan citations, so an omitted list keeps them through edits. Over-withdrawing a
+        // plan on retraction is safer than losing provenance. An explicit list replaces them.
+        const carePlanSourceVersionIds = input.documentation.carePlan.trim()
+          ? [
+              ...new Set(
+                input.documentation.carePlanSourceVersionIds ?? row.documentation.carePlanSourceVersionIds ?? [],
+              ),
+            ]
           : [];
         const sourceVersionIds = [
           ...new Set([...(row.documentation.sourceVersionIds ?? []), ...(input.documentation.sourceVersionIds ?? [])]),
