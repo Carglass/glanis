@@ -4,7 +4,7 @@
 
 A visit rarely ends when the patient walks out of the exam room. Clinicians order labs, imaging, and referrals, prescribe medications, review inbound results, answer refill requests, and coordinate follow-up with staff. Without a structured loop for orders, prescriptions, and follow-up tasks, results get missed, medication lists drift out of sync, and clinicians fall back to paper sticky notes and external portals.
 
-Glanis’s goal is to close the clinical loop inside the workspace—**working everywhere on day one** via structured capture and portable output, while leaving clean boundaries to plug in regional electronic lab and prescribing networks.
+Glanis’s goal is to close the clinical loop inside the workspace—starting with structured capture and portable output where permitted by local law, while leaving clean boundaries to plug in required regional electronic lab and prescribing networks.
 
 ---
 
@@ -29,9 +29,10 @@ Glanis’s goal is to close the clinical loop inside the workspace—**working e
 - **Structured prescribing:** Clinicians initiate new prescriptions, renewals, dose changes, and cancellations using coded medications with clear sig/instructions, duration/quantity, and preferred pharmacy (when applicable).
 - **Automatic medication list sync:** Prescribed and discontinued medications update the patient’s active medication list automatically—no double entry—and sync to the patient’s longitudinal record upon sign-off.
 - **Medication safety checks:** At prescribe time, the system surfaces **drug–allergy** and **drug–drug** interaction warnings (evaluating both clinic-authored and patient-shared allergies/medications). Overriding a high-severity warning requires an explicit recorded reason.
-- **Universal day-one output + regional e-Rx:**
-  - On day one in any country, clinicians can generate a clean, compliant printable/portable prescription from the structured prescription record.
-  - Where a country-specific electronic prescribing network adapter is enabled, prescriptions transmit electronically with live delivery status and surfaced transmission errors, and pharmacy selection uses the local directory.
+- **Printable output + regional e-Rx:**
+  - Where applicable law permits paper or printable prescriptions (including statutory downtime/exception cases), clinicians can generate a clean printable/portable prescription from the structured prescription record on day one.
+  - Where applicable law mandates electronic prescribing for ordinary outpatient prescriptions (for example, Finland’s national Prescription service or Germany’s eRezept), ordinary prescribing requires the corresponding regional e-prescribing adapter to be enabled.
+  - When a country-specific electronic prescribing adapter is enabled, prescriptions transmit electronically with live delivery status and surfaced transmission errors, and pharmacy selection uses the local directory.
 - **Controlled substances (e.g., EPCS):** Deferred from the initial MVP due to country-specific identity-proofing and hardware-token mandates; added per jurisdiction through regional prescribing modules.
 
 ---

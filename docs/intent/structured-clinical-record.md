@@ -21,7 +21,7 @@ Every clinical fact lands in its proper longitudinal category rather than being 
 | **Procedures** | Coded clinical procedures performed during or outside the clinic, with date and performer. |
 | **Results & imaging** | Structured numeric or coded lab observations with reference ranges and abnormal flags; imaging study metadata and diagnostic reports. |
 | **Clinical notes** | Templated encounter narratives (e.g., SOAP) that remain separate from structured facts so patients can share core safety data (allergies, meds, problems) without exposing free-text notes by default. |
-| **Sensitivity tagging** | Clinicians can mark records with sensitivity labels (e.g., mental health, sexual/reproductive health, substance use, genetic) at or after sign-off, assisted by code-based suggestions so sensitive items are protected before sharing. |
+| **Sensitivity tagging** | Clinicians assess each record and apply sensitivity labels (e.g., mental health, sexual/reproductive health, substance use, genetic) at sign-off, assisted by code-based suggestions, before the record is shared. Labels added later are corrections and cannot retroactively protect records already shared. |
 
 ---
 
@@ -56,6 +56,6 @@ When a clinician opens a patient’s chart, they need clinical situational aware
 
 Because Glanis’s Patient App is a first-class longitudinal replica rather than a secondary portal:
 
-- **Automatic sync on sign-off:** Signed clinical outputs flow to the patient’s device automatically so the patient leaves the visit with an up-to-date, verifiable record of their vitals, problems, medications, allergies, and visit summary.
+- **Automatic sync on sign-off (and unlinked patients):** Sign-off always proceeds normally whether or not the patient has linked the Patient App. For linked patients, signed clinical outputs flow to the patient’s device automatically so they leave the visit with an up-to-date, verifiable record of their vitals, problems, medications, allergies, and visit summary. When an unlinked patient links the app later, their previously signed clinic records become available to sync.
 - **Result release policy:** Clinics need a clear, locally configurable policy for when inbound lab or imaging results release to the patient (for example, immediate release vs. held briefly for clinician review, subject to local law such as information-blocking rules).
-- **Correction propagation:** Amendments, entered-in-error markings, and wrong-patient retractions propagate reliably to the patient’s device and to any clinic holding a shared copy.
+- **Correction propagation:** Content-bearing amendments flow to the patient’s device and only to clinics holding an active covering grant. Content-free status notices (supersession, entered-in-error markings, and wrong-patient retractions) propagate to the patient’s device and to any clinic holding a copy of the record, even after a grant expires or is revoked.

@@ -25,10 +25,11 @@ Glanis aims to explore how **assistive AI agents** can meaningfully improve the 
    - Agents **draft, summarize, extract, triage, and explain**—they **never sign** or silently alter clinical records ([vision.md](../vision.md), Principle 4).
    - Every AI-produced note, coded entry suggestion, or extracted record enters as a clearly marked **AI-assisted draft** that a qualified human must review and sign before it becomes part of the permanent medical record.
 4. **Verifiable provenance & citations:**
-   - Summaries, chart syntheses, and extracted drafts must link back to their underlying source records with clickable citations so clinicians and patients can verify every claim in one step.
+   - Summaries, chart syntheses, and extracted drafts must link back to their underlying source records with clickable citations so clinicians and patients can verify claims directly.
+   - If a cited source later becomes unavailable due to patient revocation, sealing, or deletion, the summary or draft must clearly show that the source is unavailable and cannot be verified in one step—and citations must never reveal sealed or deleted content.
 5. **Assistive & workflow AI only:**
    - Scope is intentionally limited to **assistive and workflow capabilities** (documentation, synthesis, extraction, triage, translation, plain-language explanation).
-   - **Autonomous diagnosis and treatment recommendations are explicitly out of scope**—keeping Glanis clearly on the assistive side of US (FDA) and EU (EU AI Act / MDR) medical-device boundaries.
+   - **Autonomous diagnosis and treatment recommendations are explicitly out of scope.** Excluding them does not by itself settle regulatory status under US (FDA CDS) or EU (EU AI Act / MDR) rules; each AI feature must undergo a documented US and EU regulatory and medical-device classification based on its intended use and the role of human review before it is built or released.
 6. **Strictly optional:**
    - Every core clinic and patient workflow must work cleanly, quickly, and completely with AI disabled. AI accelerates good workflows; it never compensates for weak core UX or locks out clinics without local inference hardware.
 
@@ -37,7 +38,7 @@ Glanis aims to explore how **assistive AI agents** can meaningfully improve the 
 ## High-Value Agent Workflows by Audience
 
 ### 1. Clinicians
-- **Cited longitudinal chart synthesis:** On-demand pre-visit summary across local and patient-consented records (highlighting recent changes, trends, active problems, medications, and abnormal results) with clickable citations back to each underlying record.
+- **Cited longitudinal chart synthesis:** On-demand pre-visit summary across local and patient-consented records (highlighting recent changes, trends, active problems, medications, and abnormal results) with clickable citations back to each accessible source record (and an explicit unavailable-source marker, without leaking content, if a source is later revoked, sealed, or deleted).
 - **Visit documentation & ambient drafting:** Turning clinician shorthand, rooming inputs, or optional encounter transcripts into structured SOAP note drafts and proposed structured updates (problems, medications, allergies) ready for review and sign-off.
 - **Coding & terminology assistance:** Suggesting structured clinical codes (LOINC, SNOMED CT, ICD-10/11) and sensitivity labels from clinical text so coded entry stays fast.
 - **Result & in-basket summarization:** Drafting concise plain-language patient explanations for reviewed results or summarizing long multi-message threads.
