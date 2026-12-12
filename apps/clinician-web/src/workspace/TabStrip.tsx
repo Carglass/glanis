@@ -16,7 +16,7 @@ export function TabStrip() {
   const close = (subject: Subject) => {
     const next = workspace.closeTab(subject);
     if (subject !== params.subject) return;
-    if (next) void navigate({ to: "/patients/$subject", params: { subject: next } });
+    if (next) void navigate({ to: "/patients/$subject", params: { subject: next }, search: workspace.tabView(next) });
     else void navigate({ to: "/" });
   };
   return (
@@ -38,6 +38,7 @@ export function TabStrip() {
 
 function ChartTab(props: { subject: Subject; active: boolean; unsaved: boolean; onClose: () => void }) {
   const { t } = useI18n();
+  const { workspace } = useSignedIn();
   const patient = usePatient(props.subject);
   const name = patient?.displayName ?? t("patients.placeholder", { id: props.subject.slice(0, 8) });
   return (
@@ -45,6 +46,7 @@ function ChartTab(props: { subject: Subject; active: boolean; unsaved: boolean; 
       <Link
         to="/patients/$subject"
         params={{ subject: props.subject }}
+        search={workspace.tabView(props.subject)}
         aria-current={props.active ? "page" : undefined}
       >
         {name}
