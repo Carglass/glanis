@@ -187,7 +187,7 @@ GRANT pg_read_all_data TO glanis_backup;
 
 ### Scripted logical backup and restore (restore-tested in CI)
 
-`scripts/db/backup.sh` writes an archive readable by its owner only and refuses one whose schema could hold key material. It leaves sign-in state out, so clinicians sign in again after a restore. `scripts/db/restore.sh` restores an archive into a **fresh, empty** database. Each script's header describes what it does.
+`scripts/db/backup.sh` writes an archive readable by its owner only and refuses one whose schema has a column with a known key-material name. It leaves sign-in state out, so clinicians sign in again after a restore. `scripts/db/restore.sh` restores an archive into a **fresh, empty** database. Each script's header describes what it does.
 
 ```sh
 # Back up (as glanis_backup)
@@ -242,7 +242,7 @@ The node is the clinician web app's OpenID Connect **confidential client** (`cli
 
 Every sign-in requires the provider to authenticate the user afresh, judged by the ID token's `auth_time`: keep the node's and the provider's clocks synchronized (NTP).
 
-Allow the web app's `x-glanis-session` header through any proxy in front of the node. Keep raw request URLs out of proxy logs because paths can identify patients and the OIDC callback query contains a code.
+Any proxy in front of the node must pass the browser's `Origin` header unchanged and allow the web app's `x-glanis-session` header: cookie-authenticated writes, and requests the browser marks as cross-origin, need an `Origin` listed in `GLANIS_WEB_ORIGINS`. Keep raw request URLs out of proxy logs because paths can identify patients and the OIDC callback query contains a code.
 
 Map each provider identity to a clinician account by setting `clinicians.oidc_issuer` and `clinicians.oidc_subject` (the ID token's `iss` and `sub`). An identity mapped to no active account is refused (`/?signin_error=unknown_account`).
 

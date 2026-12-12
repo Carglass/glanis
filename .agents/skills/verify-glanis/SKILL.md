@@ -42,7 +42,7 @@ Then wait until all services pass readiness checks and `doctor.sh` succeeds (no 
 ```
 
 - Pass `--no-patient` to `launch.sh` if you only need the Provider Node API and Clinician Workspace.
-- `launch.sh` loads the `mise` toolchain, starts every service with `GLANIS_DEV=1` against a disposable PGlite database under `.verify-artifacts/<run-id>/`, and writes `.verify-artifacts/<run-id>/ready` once every service answers.
+- `launch.sh` loads the `mise` toolchain, starts Core in development mode (`GLANIS_DEV=1`) on a disposable PGlite database under `.verify-artifacts/<run-id>/`, launches the web apps against that instance, and writes `.verify-artifacts/<run-id>/ready` once every service answers.
 - Starting against an empty PGlite directory runs all SQL migrations and seeds two organizations with five development staff accounts:
   - **Harbor Family Clinic** (`org-harbor`): `Dr. Amara Okafor` (`physician`, account `clin-okafor`, bearer token `dev-okafor` for curl)
   - **Northside Hospital** (`org-northside`), which has every staff role for the clinic day: `Dr. Lucas Brandt` (`physician`, `clin-brandt` / `dev-brandt`), `Ines Moreau` (`nurse`, `clin-moreau` / `dev-moreau`), `Sam Patel` (`receptionist`, `clin-desk` / `dev-desk`), `Alex Chen` (`admin`, `clin-admin` / `dev-admin`)
