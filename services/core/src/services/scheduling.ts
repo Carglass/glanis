@@ -250,6 +250,7 @@ export const updateSettings = (p: ClinicianPrincipal, input: SchedulingSettings)
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         yield* repo.putSettings(p.organizationId, input, at);
         return yield* repo.getSettings(p.organizationId);
       }),
@@ -317,6 +318,7 @@ export const createScheduleTemplate = (p: ClinicianPrincipal, input: ScheduleTem
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         const others = yield* validateTemplate(p.organizationId, input);
         if (clashes(input, others)) return yield* conflict("This block overlaps another block of the provider.");
         yield* repo.insertTemplate(p.organizationId, id, input, at);
@@ -331,6 +333,7 @@ export const updateScheduleTemplate = (p: ClinicianPrincipal, id: string, input:
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         const others = yield* validateTemplate(p.organizationId, input);
         if (clashes(input, others, id)) return yield* conflict("This block overlaps another block of the provider.");
         if (!(yield* repo.updateTemplate(p.organizationId, id, input))) return yield* notFound("Schedule block");
@@ -346,6 +349,7 @@ export const deleteScheduleTemplate = (p: ClinicianPrincipal, id: string) =>
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         if (!(yield* repo.deleteTemplate(p.organizationId, id))) return yield* notFound("Schedule block");
       }),
     );
@@ -375,6 +379,7 @@ export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentT
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         if (
           t.noteTemplateId &&
           t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
@@ -398,6 +403,7 @@ export const updateAppointmentType = (p: ClinicianPrincipal, id: string, input: 
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         if (
           t.noteTemplateId &&
           t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
@@ -793,6 +799,7 @@ export const checkInCode = (p: ClinicianPrincipal) =>
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         const s = yield* repo.getSettings(p.organizationId);
         const date = zonedParts(now, s.timeZone).date;
         const code = yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode());

@@ -89,7 +89,7 @@ it("restricts staff changes and audit metadata to local administrators", async (
           { ...payload, previousRole: "admin" },
         ),
       ),
-    ).rejects.toThrow(/Administrator access/);
+    ).rejects.toThrow(/Staff authorization changed/);
     await expect(desk.clinician.me()).rejects.toMatchObject({ status: 401 });
     const audit = await admin.exportAudit();
     expect(audit.map((e) => e.type)).toContain("staff-updated");

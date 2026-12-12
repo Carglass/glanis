@@ -39,7 +39,7 @@ export interface SessionInfo {
   readonly sessionId: string;
   readonly method: SessionMethod;
   readonly expiresAt: string;
-  readonly idleTimeoutSeconds: number;
+  readonly idleMs: number;
 }
 
 export const CurrentClinicianSession = Context.Reference<SessionInfo | undefined>("glanis/CurrentClinicianSession", {
@@ -92,7 +92,7 @@ export const createSession = (
     );
     return {
       token,
-      info: { sessionId: id, method, expiresAt, idleTimeoutSeconds: Math.round(policy.idleMs / 1000) },
+      info: { sessionId: id, method, expiresAt, idleMs: policy.idleMs },
     };
   });
 
@@ -157,7 +157,7 @@ export const authenticateSession = (
         sessionId: row.sessionId,
         method: row.method,
         expiresAt: row.expiresAt,
-        idleTimeoutSeconds: Math.round(policy.idleMs / 1000),
+        idleMs: policy.idleMs,
       },
     };
   });

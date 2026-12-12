@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { conflict, forbidden, notFound } from "../errors";
 import { appendAudit, listAudit } from "../repos/audit";
 import { nowIso, orgRead, orgTransaction } from "./context";
+import { requireCurrentActor } from "./staff-authority";
 
 export const staff = (p: ClinicianPrincipal) =>
   orgRead(
@@ -26,11 +27,9 @@ export const updateStaff = (
     p.organizationId,
     Effect.gen(function* () {
       if (p.clinicianId === id) return yield* forbidden("Another administrator must change your access.");
+      if (p.role !== "admin") return yield* forbidden("Administrator access required.");
+      yield* requireCurrentActor(p);
       const sql = yield* SqlClient.SqlClient;
-      // Recheck after taking the organization lock. A previous writer may have suspended this actor.
-      const [admin] = yield* sql`SELECT 1 FROM clinicians WHERE organization_id=${p.organizationId}
-        AND id=${p.clinicianId} AND active AND role='admin'`;
-      if (!admin) return yield* forbidden("Administrator access is no longer active.");
       const [before] =
         yield* sql<StaffAccount>`SELECT id,display_name AS "displayName",role,active FROM clinicians WHERE organization_id=${p.organizationId} AND id=${id} FOR UPDATE`;
       if (!before) return yield* notFound("Staff account");
@@ -54,6 +53,7 @@ export const exportAudit = (p: ClinicianPrincipal) =>
   orgTransaction(
     p.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(p);
       yield* appendAudit(p.organizationId, {
         actor: actor(p),
         subject: null,

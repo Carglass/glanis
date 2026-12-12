@@ -203,6 +203,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
   return orgTransaction(
     org,
     Effect.gen(function* () {
+      yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
       const patient = yield* getPatient(org, subject);
@@ -311,6 +312,7 @@ export const openReceived = (
     const outcome = yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const at = yield* nowIso;
         const r = yield* getReceived(c.organizationId, versionId, { lock: true });
         // Sealed versions are hidden from every clinical view.

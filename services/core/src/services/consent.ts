@@ -49,6 +49,7 @@ import {
 } from "./context";
 import { signAsOrganization } from "./org-keys";
 import { type HoldingChanges, reconcileHoldings } from "./retention";
+import { requireCurrentActor } from "./staff-authority";
 
 const patientActor = (d: DevicePrincipal) => ({ kind: "patient" as const, id: d.subject });
 
@@ -145,12 +146,13 @@ export const createAccessRequest = (
     createdAt: string;
     requester: string;
   },
-  NotFound | Conflict | Invalid | SqlError | OrgSignerError,
+  Forbidden | NotFound | Conflict | Invalid | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner
 > =>
   orgTransaction(
     c.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(c);
       const patient = yield* getPatient(c.organizationId, subject);
       if (!patient) return yield* notFound("Patient");
       // A care relationship (link) is a prerequisite for discovery and requests.
