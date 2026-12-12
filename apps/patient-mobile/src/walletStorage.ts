@@ -921,6 +921,8 @@ async function openSessionWithDmk(
         await wallet
           .updateMeta({ lastBackupAt: summary.createdAt, lastBackupRecoveryCodeId: summary.recoveryCodeId })
           .catch(() => undefined);
+        // A lock during the metadata write (whose failure is swallowed) still interrupts the export.
+        if (locked) throw new Error("The wallet locked during backup export");
         return { uri: target.uri, fileName, createdAt: summary.createdAt };
       } catch (e) {
         try {
