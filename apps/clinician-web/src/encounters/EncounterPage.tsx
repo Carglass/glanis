@@ -236,6 +236,8 @@ function Loaded({
     const changed = () => rooming.changeMark !== marks[0] || documentation.changeMark !== marks[1];
     for (let round = 0; round < 2; round++) {
       const [r, d] = await Promise.all([rooming.prepareSign(), documentation.prepareSign()]);
+      // Partial vital input lives outside the autosavers and does not advance either change mark.
+      if (unparsedVitals(docs.incompleteVitals(id)).length) throw new Error(et("vital.unparsed"));
       // Rechecked once both are done: one part can change while the other is still saving.
       if (r === null || d === null || changed() || rooming.hasUnsavedChanges || documentation.hasUnsavedChanges)
         throw new Error(et("action.needsSave"));
@@ -268,7 +270,9 @@ function Loaded({
         !window.confirm(et("room.confirmGaps", { gaps: gaps.map((g) => `• ${et(`room.gap.${g}`)}`).join("\n") }))
       )
         return;
-      accept(await completeRooming(id, await settledRevision()));
+      const revision = await settledRevision();
+      if (unparsedVitals(docs.incompleteVitals(id)).length) throw new Error(et("vital.unparsed"));
+      accept(await completeRooming(id, revision));
       void refreshAround();
     },
     onError: onConflict,
@@ -531,7 +535,7 @@ function Loaded({
           <RoomingPanel
             saver={rooming as DocAutosaver<RoomingInput>}
             summary={summary.data}
-            editable={roomingEditable(encounter.status, caps) && !frozen}
+            editable={roomingEditable(encounter.status, caps) && !busy}
             rawVitals={rawVitals}
             onRawVitals={setRawVitals}
           />
