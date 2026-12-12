@@ -9,10 +9,10 @@ import { hashSecret } from "./tokens";
 
 /**
  * Development data: two organizations on one node, enough to run the
- * Foundation demonstration (ADR-0003 §9). Tokens are fixed so the apps can
+ * Foundation demonstration. Tokens are fixed so the apps can
  * offer a sign-in list; never run this against a production database.
  *
- * Signing keys are created inside `OrgSigner`; PostgreSQL stores only public keys (ADR-0010 §1).
+ * Signing keys are created inside `OrgSigner`; PostgreSQL stores only public keys.
  */
 export const DEV_ORGANIZATIONS = [
   {

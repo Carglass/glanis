@@ -29,7 +29,7 @@ function granteeKey(grant: Signed<Grant>, ctx: EvaluationContext): PublicKey | u
   return ok ? ctx.granteeLink.body.patientKey : undefined;
 }
 
-/** Rule 2: the grant is not expired, revoked or replaced (ADR-0003 §5). */
+/** Rule 2: the grant is not expired, revoked or replaced. */
 export function grantActivity(grant: Signed<Grant>, ctx: EvaluationContext): DenialReason[] {
   const reasons: DenialReason[] = [];
   const key = granteeKey(grant, ctx);
@@ -128,7 +128,7 @@ export function versionValidity(version: RecordVersion, ctx: EvaluationContext):
 }
 
 /**
- * `grantCovers(G, record, ctx, mode)` with the reasons it fails (ADR-0003 §5 rules 1–5).
+ * `grantCovers(G, record, ctx, mode)` with the reasons it fails.
  * Pure: the patient app runs it before sending, the node again on ingest and on every read.
  */
 export function evaluateGrant(
@@ -227,7 +227,7 @@ export function canRead(
   return grantCovers(grant, bundle, ctx, "held");
 }
 
-// ── Crypto-free evaluation over pre-verified facts (ADR-0009 §9) ─────────
+// ── Crypto-free evaluation over pre-verified facts ─────────
 
 /**
  * A delivery bundle whose signatures and content hash have already been verified
@@ -242,7 +242,7 @@ export interface VerifiedBundle {
 }
 
 /**
- * Pre-verified facts for consent evaluation inside `orgTransaction` (ADR-0009 §9).
+ * Pre-verified facts for consent evaluation inside `orgTransaction`.
  * Carries zero cryptography: every grant, revocation, replacement, label assertion,
  * restriction and known version has already been verified under the signer recorded
  * when accepted, or in Phase 1 before acquiring the organization lock.
@@ -263,7 +263,7 @@ export interface VerifiedEvaluationContext {
 }
 
 /**
- * Evaluates ADR-0003 §5 rules 1–5 over pre-verified facts with ZERO cryptography (ADR-0009 §9).
+ * Evaluates the grant rules over pre-verified facts with ZERO cryptography.
  * Used inside `orgTransaction` so ML-DSA-87 verification and content hashing never hold the org lock.
  */
 export function evaluateVerifiedGrant(

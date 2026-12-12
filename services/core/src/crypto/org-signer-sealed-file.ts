@@ -43,7 +43,7 @@ const KEYFILE_FORMAT = "glanis-org-keyfile/v1" as const;
 const KEK_ENVELOPE_FORMAT = "glanis-kek-envelope/v1" as const;
 const KEYFILE_AAD_PREFIX = "glanis/org-keyfile/v1";
 
-/** RFC 9106 second recommended Argon2id parameters (ADR-0010 §3). */
+/** RFC 9106 second recommended Argon2id parameters. */
 export const DEFAULT_ARGON2ID_PARAMS = { t: 3, m: 65536, p: 4 } as const;
 
 export interface Argon2idParams {
@@ -54,7 +54,7 @@ export interface Argon2idParams {
 
 /**
  * Operator recovery envelope wrapping the 32-byte KEK under an offline 256-bit
- * recovery secret `R_op` (ADR-0010 §1 & §3).
+ * recovery secret `R_op`.
  */
 export interface KekRecoveryEnvelope {
   readonly format: typeof KEK_ENVELOPE_FORMAT;
@@ -94,7 +94,7 @@ export type KekSource =
   | { readonly mode: "raw-kek"; readonly kek: Uint8Array };
 
 export interface OrgSignerSealedFileOptions {
-  /** Path to the sealed keyfile, kept outside PostgreSQL's data directory (ADR-0010 §1). */
+  /** Path to the sealed keyfile, kept outside PostgreSQL's data directory. */
   readonly path: string;
   /** Either an operator passphrase (Argon2id) or a pre-unsealed 32-byte KEK (e.g. TPM 2.0 / systemd-creds). */
   readonly kekSource: KekSource;
@@ -127,7 +127,7 @@ function keyRecordAad(organizationId: string, keyId: string): Uint8Array {
 
 /**
  * Wraps the 32-byte keyfile KEK under an offline 256-bit operator recovery secret `R_op`
- * using the ADR-0010 §3 construction with `format: "glanis-kek-envelope/v1"` (ADR-0010 §1).
+ * using the backup envelope construction with `format: "glanis-kek-envelope/v1"`.
  */
 export function sealKekForRecovery(
   crypto: CryptoShape,
@@ -169,7 +169,7 @@ export function sealKekForRecovery(
 
 /**
  * Recovers the 32-byte KEK from a `glanis-kek-envelope/v1` envelope on replacement hardware
- * using the offline operator recovery secret `R_op` (ADR-0010 §1 & §3).
+ * using the offline operator recovery secret `R_op`.
  */
 export function recoverKekFromEnvelope(
   crypto: CryptoShape,
@@ -214,7 +214,7 @@ export function recoverKekFromEnvelope(
 }
 
 /**
- * Replacement-host recovery (ADR-0010 §1). Opens the keyfile's recovery envelope with `R_op`, checks that
+ * Replacement-host recovery. Opens the keyfile's recovery envelope with `R_op`, checks that
  * the recovered KEK unseals every key that is not revoked, hands the KEK to `persistKek` (for sealing to the
  * new host), and only then rewrites the keyfile for external-KEK protection, so the node starts with
  * `GLANIS_KEK_FILE`. Passphrase-protected keyfiles recover the same way: the envelope wraps the derived KEK.
@@ -332,7 +332,7 @@ function toKeyInfo(r: SealedKeyRecord): OrgKeyInfo {
 }
 
 /**
- * Small-clinic production `OrgSigner` tier (ADR-0010 §1).
+ * Small-clinic production `OrgSigner` tier.
  *
  * Stores 32-byte ML-DSA-87 seeds AES-256-GCM-sealed under a 32-byte KEK derived via
  * Argon2id (from an operator passphrase) or supplied directly (from TPM 2.0 / `systemd-creds`).

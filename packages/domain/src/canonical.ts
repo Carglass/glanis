@@ -2,7 +2,7 @@ import { EncodingError, utf8Decode, utf8Encode } from "./encoding";
 
 /**
  * Canonical JSON for every hash and signature in Glanis: strict RFC 8785 (JCS)
- * over I-JSON (RFC 7493), encoded as UTF-8 (ADR-0009 §4).
+ * over I-JSON (RFC 7493), encoded as UTF-8.
  *
  * Serialization:
  * - object members are sorted by the UTF-16 code units of their names, recursively;

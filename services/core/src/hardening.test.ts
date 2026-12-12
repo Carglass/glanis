@@ -146,7 +146,7 @@ async function setupSharedFlow(t: TestNode) {
   return { harbor, northside, wallet, a, b, v1, req, grantId };
 }
 
-describe("Phase 3 hardening: exact canonical signed bytes & immutability triggers (ADR-0009 §8)", () => {
+describe("Phase 3 hardening: exact canonical signed bytes & immutability triggers", () => {
   let t: TestNode | undefined;
   afterEach(async () => {
     await t?.close();
@@ -185,7 +185,7 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
       invalidAttachments: 0,
     });
 
-    // 2. Every jsonb projection canonicalizes byte-for-byte to the stored BYTEA written with it (ADR-0009 §8).
+    // 2. Every jsonb projection canonicalizes byte-for-byte to the stored BYTEA written with it.
     //    Read with direct SQL: the repositories rebuild objects from the bytes and never return the projection.
     type ProjectionRow = { projection: unknown; bytes: Uint8Array };
     const projections: { org: string; kind: "signed" | "canonical" | "audit"; select: string }[] = [
@@ -343,7 +343,7 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
   });
 });
 
-describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocation, zero DB secrets (ADR-0010 §1)", () => {
+describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocation, zero DB secrets", () => {
   let t: TestNode | undefined;
   afterEach(async () => {
     await t?.close();
@@ -649,7 +649,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
   });
 });
 
-describe("Phase 3 hardening: delivery verification outside org lock & concurrency (ADR-0009 §9)", () => {
+describe("Phase 3 hardening: delivery verification outside org lock & concurrency", () => {
   let t: TestNode | undefined;
   afterEach(async () => {
     await t?.close();
@@ -814,7 +814,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     const attachments = await t.node.runEffect(orgRead("org-northside", listAttachments("org-northside", b.subject)));
     expect(attachments.restrictions).toEqual([]);
 
-    // Revoke the device token (remote kill, ADR-0010 §4) -> subsequent delivery fails 401.
+    // Revoke the device token (remote kill) -> subsequent delivery fails 401.
     await t.node.runEffect(
       orgTransaction("org-northside", revokeDeviceToken("org-northside", b.subject, t.clock.now().toISOString())),
     );
@@ -828,7 +828,7 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
 
 const pgDescribe = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 
-pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superuser roles (ADR-0008 §8)", () => {
+pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
   it("enforces FORCE ROW LEVEL SECURITY for both table owner and non-owner runtime app role", async () => {
     const base = must(process.env.TEST_DATABASE_URL, "TEST_DATABASE_URL");
     const suffix = Math.random().toString(36).slice(2, 10);
@@ -849,7 +849,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
     const clock = new ManualEffectClock("2026-06-01T09:00:00.000Z");
     const node = await createNode({
       nodeId: "node-rls-test",
-      // Separate migration-owner role vs non-owner runtime app role (ADR-0008 §8)!
+      // Separate migration-owner role vs non-owner runtime app role!
       migrationDatabaseUrl: roleUrl(base, ownerRole, schema, pw),
       databaseUrl: roleUrl(base, appRole, schema, pw),
       requireIsolatedRuntimeRole: true,

@@ -19,7 +19,7 @@ import * as Effect from "effect/Effect";
 import { type OrgKeyInfo, OrgSignerError, type OrgSignerShape, type StagedOrgKeyRotation } from "./org-signer";
 
 /**
- * Hospital-tier non-exportable KMS / PKCS#11 HSM backend interface (ADR-0010 §1).
+ * Hospital-tier non-exportable KMS / PKCS#11 HSM backend interface.
  *
  * Implementations MUST sign pure ML-DSA-87 (FIPS 204) with an empty context string
  * and pass `verifyExternalSignerOnboarding` before deployment.
@@ -39,7 +39,7 @@ export interface ExternalSignerBackend {
 }
 
 /**
- * Onboarding conformance gate for KMS and PKCS#11 backends (ADR-0010 §1).
+ * Onboarding conformance gate for KMS and PKCS#11 backends.
  *
  * Signs a fixed probe message through `backend` and verifies it with `CryptoNodeLive`
  * (pure ML-DSA-87, empty context, exact lengths, and tamper rejection). A backend that

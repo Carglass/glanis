@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { argon2idNodeSync } from "./argon2";
 import { CryptoNodeLive, makeCryptoNode } from "./node";
 
-describe("golden conformance vectors (ADR-0009 §7)", () => {
+describe("golden conformance vectors", () => {
   for (const [name, layer] of [
     ["CryptoNodeLive", CryptoNodeLive],
     ["CryptoNobleLive", CryptoNobleLive],

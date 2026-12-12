@@ -1,5 +1,5 @@
 /**
- * Byte encodings used on the wire (ADR-0009 §2). Hand-written rather than
+ * Byte encodings used on the wire. Hand-written rather than
  * built on `atob`, `TextEncoder` or `Uint8Array.fromBase64`, so every runtime
  * (Node, browsers, Hermes) accepts and rejects exactly the same inputs.
  */
@@ -114,7 +114,7 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 /**
  * UTF-8 encoding of a well-formed string. A lone surrogate is an error, never
- * replaced with U+FFFD as `TextEncoder` does (ADR-0009 §4).
+ * replaced with U+FFFD as `TextEncoder` does.
  */
 export function utf8Encode(text: string): Uint8Array {
   const out: number[] = [];

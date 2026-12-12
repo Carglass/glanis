@@ -2,7 +2,7 @@ import type { ClinicianId, RecordContent, Subject } from "@glanis/domain";
 import type { DraftAutosaver } from "../drafts/autosaver";
 import { ExpiringStore } from "../phi/expiring-store";
 
-/** How long opened received content stays on screen before it must be opened (and audited) again (ADR-0003 §7). */
+/** How long opened received content stays on screen before it must be opened (and audited) again. */
 export const OPENED_TTL_MS = 5 * 60 * 1000;
 
 export type DraftFactory = (subject: Subject) => DraftAutosaver;

@@ -16,7 +16,7 @@ const mlKemPrivate = (seed: Uint8Array) =>
 /**
  * Native backend on Node 26's OpenSSL 3.5 (`node:crypto`), verified against
  * `@noble/*` byte for byte in the Phase 0 spike and by the conformance vectors
- * (ADR-0009 §6). ML-DSA-87 signing through OpenSSL is always hedged.
+ *. ML-DSA-87 signing through OpenSSL is always hedged.
  */
 export const nodeBackend: CryptoBackend = {
   name: "node",
@@ -66,5 +66,5 @@ export const makeCryptoNode = (options?: CryptoOptions): CryptoShape => makeCryp
  */
 export const coreCrypto: CryptoShape = makeCryptoNode();
 
-/** `Crypto` on Node's OpenSSL: the core's layer (ADR-0008 §3). */
+/** `Crypto` on Node's OpenSSL: the core's layer. */
 export const CryptoNodeLive: Layer.Layer<Crypto> = Layer.succeed(Crypto, coreCrypto);

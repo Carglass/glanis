@@ -127,7 +127,7 @@ async function seedRichWallet() {
 // Keep the mobile package independent of Node ambient types.
 declare const Buffer: { alloc(size: number, fill: number): Uint8Array };
 
-describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => {
+describe("recovery code setup, DMK envelope and rotation", () => {
   it("owns the vault key independently of a caller Buffer and wipes decrypted seed bytes on export", async () => {
     const backend = makeMemoryWalletBackend({ crypto });
     const key = Buffer.alloc(32, 42);
@@ -333,7 +333,7 @@ describe("recovery code setup, DMK envelope and rotation (ADR-0010 §3)", () => 
   });
 });
 
-describe("streaming glanis-backup/v1 export and atomic staged restore (ADR-0010 §3)", () => {
+describe("streaming glanis-backup/v1 export and atomic staged restore", () => {
   it("streams multi-chunk backups and restores into a fresh DMK with fresh per-attachment keys", async () => {
     const { dmk, backend, wallet, orgId, patientKey, pendingKey, smallAtt, largeAtt, smallBytes, largeBytes } =
       await seedRichWallet();

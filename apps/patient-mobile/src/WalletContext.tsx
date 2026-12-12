@@ -103,7 +103,7 @@ export function WalletProvider({
   // until a session is adopted in the foreground. In memory only: a process kill drops it.
   const pendingActivationRef = useRef(false);
   // Monotonic custody epoch: incremented on every lock, background event, or unmount so an
-  // in-flight unlock/restore that finishes late is immediately locked and discarded (ADR-0010 §2).
+  // in-flight unlock/restore that finishes late is immediately locked and discarded.
   const epochRef = useRef(0);
   const appStateRef = useRef<string>(AppState.currentState ?? "active");
   const isBackgrounded = useCallback(() => appStateRef.current === "background", []);
@@ -157,7 +157,7 @@ export function WalletProvider({
   }, []);
 
   /**
-   * Locks immediately with zero grace timer (ADR-0010 §2): invalidates any pending unlock/restore,
+   * Locks immediately with zero grace timer: invalidates any pending unlock/restore,
    * interrupts the sync fiber, closes the wallet & SQLCipher database, and wipes keys from memory.
    */
   const lock = useCallback(async () => {
@@ -290,7 +290,7 @@ export function WalletProvider({
     };
   }, [refreshStatus, stopSync, unlock]);
 
-  // Immediate auto-lock on background transition with ZERO grace timer (ADR-0010 §2).
+  // Immediate auto-lock on background transition with ZERO grace timer.
   // Bumps epoch even if no session is open yet so in-flight unlock/restore calls close on arrival.
   useEffect(() => {
     const onAppStateChange = (next: AppStateStatus) => {

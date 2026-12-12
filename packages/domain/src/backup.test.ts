@@ -52,7 +52,7 @@ const reason = (fn: () => unknown) => {
   }
 };
 
-describe("recovery code (ADR-0010 §3)", () => {
+describe("recovery code", () => {
   it("round-trips 256 bits as 13 groups of four base32 characters", () => {
     const secret = crypto.randomBytes(32);
     const code = formatRecoveryCode(secret);
@@ -72,7 +72,7 @@ describe("recovery code (ADR-0010 §3)", () => {
   });
 });
 
-describe("backup container (ADR-0010 §3)", () => {
+describe("backup container", () => {
   it("streams multi-chunk payloads with exact 1 MiB chunks and an empty-able final chunk", () => {
     for (const size of [0, 5, BACKUP_CHUNK_SIZE, BACKUP_CHUNK_SIZE + 1, 2 * BACKUP_CHUNK_SIZE + 17]) {
       const payload = pattern(size);

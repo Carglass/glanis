@@ -58,7 +58,7 @@ const ENVELOPE_MAC_RE = /^envelope-(\d+)\.glns\.mac$/;
 const ENVELOPE_MAC_INFO = utf8Encode("glanis/dmk-envelope-mac/v1");
 
 /**
- * Hardware-backed DMK options (ADR-0010 §2): never synced to iCloud/backups, deleted if the
+ * Hardware-backed DMK options: never synced to iCloud/backups, deleted if the
  * device passcode is removed (`WHEN_PASSCODE_SET_THIS_DEVICE_ONLY`), and gated by user
  * authentication (`requireAuthentication: true`).
  *
@@ -456,7 +456,7 @@ function pruneInactiveGenerations(activeGenerationId: string): void {
 
 /**
  * Wraps `expo-sqlite`'s `SQLiteDatabase` into a single-connection `SqlDriver`.
- * NEVER uses `withExclusiveTransactionAsync()` (ADR-0008 §6: opens an unkeyed second connection).
+ * NEVER uses `withExclusiveTransactionAsync()` (opens an unkeyed second connection).
  */
 function wrapExpoSqlite(db: SQLite.SQLiteDatabase): SqlDriver {
   return {
@@ -502,9 +502,7 @@ function fileBlobStore(dir: Directory): BlobStore {
 
 function assertBiometricSupport(): void {
   if (!SecureStore.canUseBiometricAuthentication()) {
-    throw new Error(
-      "Biometric authentication must be enrolled on this device to protect your Glanis wallet (ADR-0010 §2).",
-    );
+    throw new Error("Biometric authentication must be enrolled on this device to protect your Glanis wallet.");
   }
 }
 
@@ -572,7 +570,7 @@ async function readOrCreateActiveGeneration(): Promise<{ generationId: string; d
  * fresh DMK and fresh per-attachment keys. Only after every chunk + EOF authenticate does it store
  * the new DMK under `glanis.wallet.dmk.gen.<nextId>` and write the alternate A/B pointer slot with
  * `seq + 1`. The previous generation, its DMK, and its pointer slot remain completely untouched
- * until that switch succeeds (ADR-0010 §3).
+ * until that switch succeeds.
  */
 async function restoreIntoNewGeneration(
   source: BackupByteSource,
@@ -597,7 +595,7 @@ async function restoreIntoNewGeneration(
       const stageRaw = await SQLite.openDatabaseAsync(DB_NAME, undefined, nextDir.uri);
       let stageSql: SqliteWalletDatabase;
       try {
-        // Fail closed if SQLCipher is not active (ADR-0008 §6).
+        // Fail closed if SQLCipher is not active.
         stageSql = await openSqliteWalletDatabase(wrapExpoSqlite(stageRaw), stageKeys.sqlcipher, {
           requireSqlCipher: true,
         });
@@ -707,7 +705,7 @@ async function openSessionWithDmk(
   const rawDb = await SQLite.openDatabaseAsync(DB_NAME, undefined, genDir.uri);
   let sqlDb: SqliteWalletDatabase;
   try {
-    // Fail closed if SQLCipher is not active (ADR-0008 §6).
+    // Fail closed if SQLCipher is not active.
     sqlDb = await openSqliteWalletDatabase(wrapExpoSqlite(rawDb), deviceKeys.sqlcipher, {
       requireSqlCipher: true,
     });
@@ -896,7 +894,7 @@ async function openSessionWithDmk(
     },
     exportBackupFile: async () => {
       // Stream encrypted container chunks directly to a temp file (no full-file RAM buffer),
-      // then move atomically into place BEFORE any share/document picker opens (ADR-0010 §2, §3).
+      // then move atomically into place BEFORE any share/document picker opens.
       const exportsDir = new Directory(rootDir(), "exports");
       exportsDir.create({ idempotent: true, intermediates: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -943,7 +941,7 @@ async function openSessionWithDmk(
 }
 
 /**
- * Native SQLCipher + hardware-backed DMK custody (ADR-0008 §6, ADR-0010 §2–§3).
+ * Native SQLCipher + hardware-backed DMK custody.
  * Accepts an optional native `Argon2idShape` (defaults to the pure-JS `@noble/hashes` fallback
  * until the native Argon2id module is compiled and vector-verified in the native build gate).
  */

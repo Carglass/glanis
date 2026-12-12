@@ -2,7 +2,7 @@ import type { Draft } from "@glanis/api-contract";
 import { type CategoryId, type ClinicianLabel, newId, type RecordContent } from "@glanis/domain";
 
 /**
- * Drafts-only resilience (ADR-0008 §5): an in-progress note is autosaved to the core's mutable
+ * Drafts-only resilience: an in-progress note is autosaved to the core's mutable
  * `drafts` table. During a transient network failure the edits stay in memory, the status says so,
  * and saving is retried with backoff (and at once when connectivity returns). Nothing is written to
  * browser storage. Sign-off is a separate server call that requires a clean, saved draft.

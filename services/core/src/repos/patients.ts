@@ -117,7 +117,7 @@ export const getPatient = (
     return rows[0] ? toPatient(rows[0]) : undefined;
   });
 
-/** A link code links a new patient; a re-link code transfers an existing link to a new key (ADR-0010 §4). */
+/** A link code links a new patient; a re-link code transfers an existing link to a new key. */
 export type LinkCodePurpose = "link" | "relink";
 
 export const insertLinkCode = (c: {
@@ -137,7 +137,7 @@ export const insertLinkCode = (c: {
     `),
   );
 
-/** Pre-organization link code lookup via SECURITY DEFINER (returns only org + subject, ADR-0008 §8). */
+/** Pre-organization link code lookup via SECURITY DEFINER (returns only org + subject). */
 export const lookupLinkCodeOrg = (
   codeHash: string,
 ): Effect.Effect<{ organizationId: OrganizationId; subject: Subject } | undefined, SqlError, SqlClient.SqlClient> =>
@@ -230,7 +230,7 @@ const toLink = (r: {
   patientKey: r.patientKey,
   patientKeyId: r.patientKeyId,
   linkGeneration: Number(r.linkGeneration),
-  // Rebuilt from the stored signed bytes; the jsonb column is a query projection only (ADR-0009 §8).
+  // Rebuilt from the stored signed bytes; the jsonb column is a query projection only.
   linkStatement: fromSignedBytes<LinkStatement>(
     r.linkStatementSignedBytes,
     r.linkStatementSignatures,
@@ -278,7 +278,7 @@ export const getLink = (
   });
 
 /**
- * Moves a link to a new patient key (ADR-0010 §4): keeps the retired key and its statement in
+ * Moves a link to a new patient key: keeps the retired key and its statement in
  * `patient_key_history`, then rebinds the link at the next generation with a new device credential,
  * which revokes every earlier one. Runs in the organization transaction, with the link locked.
  */
@@ -325,7 +325,7 @@ export const rotateLink = (r: {
     `;
   });
 
-/** Revokes all device credentials (primary + recovery) for a link (remote kill, ADR-0010 §4). Requires org RLS context. */
+/** Revokes all device credentials (primary + recovery) for a link (remote kill). Requires org RLS context. */
 export const revokeDeviceToken = (
   organizationId: string,
   subject: string,
@@ -409,7 +409,7 @@ export const listPatientKeyHistory = (
 
 /**
  * Transaction-scoped advisory lock keyed by patient key ID so the cross-organization key-reuse
- * check and subsequent insert/rotation are atomic even across concurrent rotations (ADR-0002 §6).
+ * check and subsequent insert/rotation are atomic even across concurrent rotations.
  */
 export const lockPatientKey = (patientKeyId: KeyId): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -421,7 +421,7 @@ export const lockPatientKey = (patientKeyId: KeyId): Effect.Effect<void, SqlErro
     `),
   );
 
-/** Pre-organization device credential lookup via SECURITY DEFINER (ADR-0008 §8). */
+/** Pre-organization device credential lookup via SECURITY DEFINER. */
 export const linkByDeviceTokenHash = (
   tokenHash: string,
 ): Effect.Effect<DeviceLookup | undefined, SqlError, SqlClient.SqlClient> =>
@@ -449,7 +449,7 @@ export const linkByDeviceTokenHash = (
       : undefined;
   });
 
-/** Cross-organization key-reuse check via SECURITY DEFINER (ADR-0002 §6, ADR-0009 §2). */
+/** Cross-organization key-reuse check via SECURITY DEFINER. */
 export const patientKeyInUse = (patientKeyId: KeyId): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

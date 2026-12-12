@@ -14,7 +14,7 @@ import { signAsOrganization } from "./org-keys";
 /**
  * A device pulls its feed from a cursor. The pull itself is audited (kept on
  * the node only) and every batch carries a checkpoint of the organization's
- * audit chain, signed by the organization via `OrgSigner` (ADR-0002 §5, ADR-0010 §1).
+ * audit chain, signed by the organization via `OrgSigner`.
  */
 export const pullFeed = (
   device: DevicePrincipal,

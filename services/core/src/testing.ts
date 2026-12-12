@@ -54,7 +54,7 @@ export async function runAdminPostgresSql(baseUrl: string, statements: readonly 
   );
 }
 
-/** Migration-owner and runtime roles every PostgreSQL test node uses (ADR-0008 §8). */
+/** Migration-owner and runtime roles every PostgreSQL test node uses. */
 export const TEST_OWNER_ROLE = "glanis_test_owner";
 export const TEST_APP_ROLE = "glanis_test_app";
 const TEST_ROLE_PASSWORD = "glanis_test";
@@ -119,7 +119,7 @@ export async function createRoleSchema(baseUrl: string, schema: string, owner: s
  * Starts a seeded node, called in process through its web handler: no socket is opened.
  * With `TEST_DATABASE_URL` set, it runs against that PostgreSQL in a fresh schema via `@effect/sql-pg`,
  * migrated by an owner role and served by a non-owner, non-superuser runtime role, so every test runs
- * under row-level security (ADR-0008 §8). Otherwise it runs on in-memory PGlite via `@effect/sql-pglite`.
+ * under row-level security. Otherwise it runs on in-memory PGlite via `@effect/sql-pglite`.
  */
 export async function startTestNode(start = "2026-06-01T09:00:00.000Z", overrides: Partial<NodeConfig> = {}) {
   const clock = new ManualEffectClock(start);

@@ -40,7 +40,7 @@ pg_tool() {
 }
 
 # Column names that would mean key material sits in the database. Organization signing keys live in
-# custody (sealed keyfile, TPM, KMS/HSM), never in PostgreSQL (ADR-0010 §1).
+# custody (sealed keyfile, TPM, KMS/HSM), never in PostgreSQL.
 KEY_MATERIAL_PATTERN='(secret_key|private_key|signing_key|secret_seed|signing_seed|private_seed|key_seed)'
 
 die() {

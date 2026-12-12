@@ -38,7 +38,7 @@ import {
 } from "./state";
 
 /**
- * The wallet's storage rows (ADR-0008 §3, §6). The read model in `WalletState` is written back one row
+ * The wallet's storage rows. The read model in `WalletState` is written back one row
  * at a time: a change to one grant writes that grant, and an empty sync poll writes nothing.
  */
 export const WALLET_TABLES = [
@@ -92,7 +92,7 @@ const parts = (key: string) => JSON.parse(key) as [string, ...(string | number)[
 
 /**
  * Row key for a signed audit checkpoint: includes `head` and `at` as well as `seq` so distinct
- * signed checkpoints at the same sequence (evidence of audit rewrites, ADR-0002 §5) survive
+ * signed checkpoints at the same sequence (evidence of audit rewrites) survive
  * persistence, reopen, and restore while identical checkpoints remain deduplicated.
  */
 export const checkpointKey = (organizationId: string, checkpoint: Signed<AuditCheckpoint>): string =>

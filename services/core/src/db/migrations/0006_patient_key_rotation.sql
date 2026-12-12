@@ -1,4 +1,4 @@
--- Phase 4: device-loss authority transfer, re-link codes and remote kill (ADR-0010 §4).
+-- Phase 4: device-loss authority transfer, re-link codes and remote kill.
 
 -- 1. Re-link codes share the link-code table, with a purpose that keeps the two kinds apart: a link
 --    code never re-links and a re-link code never links. A re-link code is bound to the link
@@ -8,7 +8,7 @@ ALTER TABLE link_codes
   ADD COLUMN link_generation integer,
   ADD CONSTRAINT link_codes_generation_matches_purpose CHECK ((purpose = 'relink') = (link_generation IS NOT NULL));
 
--- 1b. Recovery device token hashes for idempotent re-link retries (ADR-0010 §4): retries append
+-- 1b. Recovery device token hashes for idempotent re-link retries: retries append
 --     hashed credentials without overwriting `device_token_hash`, so delayed responses from earlier
 --     in-flight attempts stay valid across processes until revoked or rotated to the next generation.
 ALTER TABLE patient_links
@@ -75,7 +75,7 @@ BEGIN
 END;
 $$;
 
--- 4. Patient keys are never reused across links, including keys a rotation retired (ADR-0002 §6).
+-- 4. Patient keys are never reused across links, including keys a rotation retired.
 --    The function belongs to glanis_lookup (migration 0005), so it is replaced under that role; its
 --    owner, grants and pinned search_path stay as 0005 set them.
 --    CREATE OR REPLACE needs CREATE on the schema, granted for the statement only, as 0005 does.

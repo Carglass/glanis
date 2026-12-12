@@ -71,7 +71,7 @@ function makeMockKmsBackend(corruptSignature = false): ExternalSignerBackend {
   };
 }
 
-describe("OrgSignerMemory (ADR-0010 §1)", () => {
+describe("OrgSignerMemory", () => {
   it("refuses to start when allowInMemory is false", async () => {
     const exit = await Effect.runPromiseExit(makeOrgSignerMemory(coreCrypto, { allowInMemory: false }));
     expect(exit._tag).toBe("Failure");
@@ -108,7 +108,7 @@ describe("OrgSignerMemory (ADR-0010 §1)", () => {
   });
 });
 
-describe("OrgSignerSealedFile (ADR-0010 §1)", () => {
+describe("OrgSignerSealedFile", () => {
   it("seals seeds with AES-256-GCM + Argon2id, reloads cleanly, rejects wrong passphrase, and rotates atomically", async () => {
     const dir = makeTempDir();
     const keyfilePath = join(dir, "org-keys.sealed.json");
@@ -170,7 +170,7 @@ describe("OrgSignerSealedFile (ADR-0010 §1)", () => {
     expect(rawText).toContain("glanis-org-keyfile/v1");
   });
 
-  it("wraps and recovers the KEK via glanis-kek-envelope/v1 with operator recovery secret R_op (ADR-0010 §1, §3)", async () => {
+  it("wraps and recovers the KEK via glanis-kek-envelope/v1 with operator recovery secret R_op", async () => {
     const dir = makeTempDir();
     const keyfilePath = join(dir, "tpm-keys.sealed.json");
     const orgId = OrganizationId.make("org-tpm");
@@ -217,7 +217,7 @@ describe("OrgSignerSealedFile (ADR-0010 §1)", () => {
   });
 });
 
-describe("Replacement-host recovery (ADR-0010 §1)", () => {
+describe("Replacement-host recovery", () => {
   it("restores a passphrase-protected keyfile on a new host from its envelope and R_op, keeping the same keys", async () => {
     const dir = makeTempDir();
     const keyfilePath = join(dir, "org-keys.sealed.json");
@@ -260,7 +260,7 @@ describe("Replacement-host recovery (ADR-0010 §1)", () => {
   });
 });
 
-describe("Stale rotation callbacks (ADR-0010 §1)", () => {
+describe("Stale rotation callbacks", () => {
   it("keeps the committed successor active when abort follows commit, in every custody tier", async () => {
     const dir = makeTempDir();
     const tiers = [
@@ -323,7 +323,7 @@ describe("Stale rotation callbacks (ADR-0010 §1)", () => {
   });
 });
 
-describe("External KMS / PKCS#11 Signer seam (ADR-0010 §1)", () => {
+describe("External KMS / PKCS#11 Signer seam", () => {
   it("passes onboarding check for conformant pure ML-DSA-87 empty-context backend and signs/rotates", async () => {
     const backend = makeMockKmsBackend(false);
     const probe = await Effect.runPromise(verifyExternalSignerOnboarding(backend, coreCrypto));

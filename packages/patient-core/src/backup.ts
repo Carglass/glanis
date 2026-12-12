@@ -69,12 +69,12 @@ function corrupt(message: string): never {
   throw new BackupError({ reason: "chunk-invalid", message });
 }
 
-// ── Local DMK recovery envelope (ADR-0010 §3) ────────────────────────────
+// ── Local DMK recovery envelope ────────────────────────────
 
 /**
  * Seals the 256-bit Device Master Key into a one-chunk `glanis-dmk-envelope/v1` container using the
  * vault's recovery public key and PSK. Stored in private device files so a biometric change can
- * unlock the wallet on the same device with the recovery code (ADR-0010 §2, §3).
+ * unlock the wallet on the same device with the recovery code.
  */
 export function sealDmkEnvelope(
   crypto: CryptoShape,
@@ -130,7 +130,7 @@ export async function openDmkEnvelope(
   }
 }
 
-// ── Recovery code setup and rotation (ADR-0010 §3) ───────────────────────
+// ── Recovery code setup and rotation ───────────────────────
 
 /**
  * A recovery code's public identity: the hash of its ML-KEM-1024 recovery public key `rpk`. Compared
@@ -182,7 +182,7 @@ export interface PreparedRecovery {
 /**
  * Generates a fresh 256-bit recovery secret `R`, derives `(rpk, salt, psk)`, and seals a local
  * DMK envelope in memory WITHOUT mutating vault or disk yet. Call `commitPreparedRecovery` once
- * the patient confirms they have saved the code (ADR-0010 §3).
+ * the patient confirms they have saved the code.
  */
 export async function prepareRecoveryCode(
   dmk: Uint8Array,
@@ -334,7 +334,7 @@ export function recoveryBackupRequired(meta: WalletMeta): boolean {
 /**
  * Rotates the recovery code (`R` -> `R'`): replaces vault recovery material and local DMK envelope
  * atomically, and records `recoveryCodeChangedAt` in wallet metadata. Older backups still open
- * only with the older recovery code (ADR-0010 §3).
+ * only with the older recovery code.
  */
 export async function rotateRecoveryCode(
   wallet: PatientWallet,
@@ -348,7 +348,7 @@ export async function rotateRecoveryCode(
   return result;
 }
 
-// ── Streaming backup export (glanis-backup/v1, ADR-0010 §3) ──────────────
+// ── Streaming backup export (glanis-backup/v1) ──────────────
 
 interface ManifestFrame {
   readonly kind: "manifest";
@@ -394,7 +394,7 @@ interface EndFrame {
 type BackupFrame = ManifestFrame | SeedFrame | RowFrame | AttachmentFrame | EndFrame;
 
 function sanitizeConnectionForBackup(conn: Connection): Connection {
-  // Device tokens are never backed up; every restored connection must re-link (ADR-0010 §4).
+  // Device tokens are never backed up; every restored connection must re-link.
   return { ...conn, deviceToken: null, status: "relink-required" };
 }
 
@@ -596,7 +596,7 @@ export async function exportBackupToBytes(
   return { bytes: concatBytes(...parts), summary };
 }
 
-// ── Atomic staged restore (ADR-0010 §3) ──────────────────────────────────
+// ── Atomic staged restore ──────────────────────────────────
 
 /**
  * Isolated staging area for restore: holds a staging DB under the device's DMK, a staging vault,

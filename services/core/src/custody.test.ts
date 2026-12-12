@@ -26,8 +26,8 @@ import { rotateOrganizationKey, verifyStoredIntegrity } from "./services/org-key
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode, walletSeed } from "./testing";
 
 /**
- * Device loss and authority transfer (ADR-0010 §4): re-link codes, patient key rotation, remote kill,
- * and the organization key directory the patient app follows (ADR-0010 §1).
+ * Device loss and authority transfer: re-link codes, patient key rotation, remote kill,
+ * and the organization key directory the patient app follows.
  */
 
 let t: TestNode;
@@ -91,7 +91,7 @@ async function sharedPatient() {
 const relinkCode = async (subject: Subject) =>
   (await northside().clinician.issueRelinkCode({ params: { subject } })).code;
 
-describe("re-link after device loss (ADR-0010 §4)", () => {
+describe("re-link after device loss", () => {
   it("moves authority to a fresh key, retires the old one, and keeps accepted grants valid", async () => {
     const { wallet: lost, b, versions, grantId } = await sharedPatient();
     const before = conn(lost, "org-northside");
@@ -126,7 +126,7 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     await expect(phone.relink(t.url, code)).rejects.toMatchObject({ status: 404 });
 
     // The grant accepted under K_O still stands, AND the fresh phone (with no backup) reconciled it
-    // from POST /relinks so it can inspect and revoke or replace it under K'_O (ADR-0010 §4).
+    // from POST /relinks so it can inspect and revoke or replace it under K'_O.
     expect(phone.grants().find((g) => g.grant.body.id === grantId)?.status).toBe("active");
     const chart = await northside().clinician.chart({ params: { subject: b.subject } });
     expect(chart.grants.find((g) => g.id === grantId)?.status).toBe("active");
@@ -1063,7 +1063,7 @@ async function cloneIntoBackend(wallet: PatientWallet) {
   return backend;
 }
 
-describe("re-link adoption guards (ADR-0010 §4)", () => {
+describe("re-link adoption guards", () => {
   it("keeps same-clinic signing blocked after reopening a wallet whose adoption commit failed, until re-link succeeds", async () => {
     const { wallet, a, b, grantId } = await sharedPatient();
     // A Northside record Harbor can later ask for (discovery lists categories held elsewhere).
@@ -1230,7 +1230,7 @@ describe("re-link adoption guards (ADR-0010 §4)", () => {
   });
 });
 
-describe("remote kill (ADR-0010 §4)", () => {
+describe("remote kill", () => {
   it("lets a clinician revoke a lost device after proofing; the wallet sees it, and a re-link restores access", async () => {
     const { wallet, a, b } = await sharedPatient();
     const device = t.client(conn(wallet, "org-northside").deviceToken);
@@ -1368,7 +1368,7 @@ describe("remote kill (ADR-0010 §4)", () => {
   });
 });
 
-describe("organization key directory (ADR-0010 §1)", () => {
+describe("organization key directory", () => {
   it("publishes public keys and rotations, and the wallet follows a rotation from its pinned key", async () => {
     const { wallet, b } = await sharedPatient();
     const pinned = conn(wallet, "org-northside").organizationKey;
@@ -1404,7 +1404,7 @@ describe("organization key directory (ADR-0010 §1)", () => {
   });
 });
 
-describe("end-to-end backup -> staged restore -> remote kill -> re-link (ADR-0010 §3, §4)", () => {
+describe("end-to-end backup -> staged restore -> remote kill -> re-link", () => {
   it("restores a wallet onto a new device, kills the lost device, re-links with historical evidence, and keeps grants valid", async () => {
     const fastArgon2: Argon2idShape = {
       name: "test-fast",

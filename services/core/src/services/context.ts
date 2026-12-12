@@ -15,7 +15,7 @@ export class NodeIdentity extends Context.Service<NodeIdentity, { readonly nodeI
 /**
  * The authenticated device's SHA-384 token hash for the current request, used inside
  * `ingestDelivery`'s commit transaction to re-verify the credential was not revoked
- * between authentication and commit (ADR-0009 §9).
+ * between authentication and commit.
  */
 export const CurrentDeviceTokenHash = Context.Reference<string | undefined>("glanis/CurrentDeviceTokenHash", {
   defaultValue: () => undefined,
@@ -28,7 +28,7 @@ export const nowMillis: Effect.Effect<number> = Clock.currentTimeMillis;
 export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
 /**
- * Sets PostgreSQL's transaction-local RLS tenant context (`SET LOCAL glanis.organization_id`, ADR-0008 §8).
+ * Sets PostgreSQL's transaction-local RLS tenant context (`SET LOCAL glanis.organization_id`).
  * Must be called inside an open transaction (`sql.withTransaction`).
  */
 export const setOrgContext = (organizationId: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
@@ -77,7 +77,7 @@ export const orgReadSnapshot = <A, E, R>(
 
 /**
  * Runs `effect` inside a transaction that sets the organization's RLS context and locks
- * the organization's audit head first (`FOR UPDATE`, ADR-0006 §5, ADR-0008 §8, ADR-0009 §9).
+ * the organization's audit head first (`FOR UPDATE`).
  *
  * Every transaction that writes audit events, feed entries or holdings for an organization
  * takes this lock first, so they serialize per organization and always acquire row locks in

@@ -1,4 +1,4 @@
--- Phase 3: PostgreSQL Row-Level Security backstop (ADR-0008 §8).
+-- Phase 3: PostgreSQL Row-Level Security backstop.
 --
 -- Every tenant table keyed by organization_id (plus organizations / organization_keys /
 -- organization_key_rotations) has ENABLE and FORCE ROW LEVEL SECURITY.
@@ -159,7 +159,7 @@ CREATE POLICY received_attachments_tenant ON received_attachments
   USING (organization_id = NULLIF(current_setting('glanis.organization_id', true), ''))
   WITH CHECK (organization_id = NULLIF(current_setting('glanis.organization_id', true), ''));
 
--- 3. Narrow read-only privileges & policies for the NOLOGIN lookup role (ADR-0008 §8).
+-- 3. Narrow read-only privileges & policies for the NOLOGIN lookup role.
 -- It can read ONLY the credential and public-directory tables needed by its SECURITY DEFINER functions.
 GRANT SELECT ON clinicians, patient_links, link_codes, organizations, organization_keys TO glanis_lookup;
 -- SELECT ... FOR SHARE on organization_keys requires table-level UPDATE privilege;
@@ -239,7 +239,7 @@ LANGUAGE sql SECURITY DEFINER STABLE AS $$
    ORDER BY organization_id, valid_from;
 $$;
 
--- Acquires FOR SHARE locks in deterministic key_id order across the public key directory (ADR-0009 §9).
+-- Acquires FOR SHARE locks in deterministic key_id order across the public key directory.
 CREATE FUNCTION glanis_lock_org_keys_for_share(p_key_ids text[])
 RETURNS TABLE(key_id text, organization_id text, status text)
 LANGUAGE sql SECURITY DEFINER VOLATILE AS $$

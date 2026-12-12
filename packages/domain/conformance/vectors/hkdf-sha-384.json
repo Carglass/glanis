@@ -16,7 +16,7 @@
     "okm": "c8c96e710f89b0d7990bca68bcdec8cf854062e54c73a7abc743fade9b242daacc1cea5670415b52849c97c4e787c1f2"
   },
   {
-    "name": "device SQLCipher key label (ADR-0010 §2)",
+    "name": "device SQLCipher key label",
     "ikm": "1111111111111111111111111111111111111111111111111111111111111111",
     "salt": "",
     "info": "676c616e69732f6465766963652f76312f73716c636970686572",
@@ -24,7 +24,7 @@
     "okm": "88d85f31ece0ae079807f3a0a80cf7d11721e3040353b5a68df721d8f14e87dc"
   },
   {
-    "name": "device key-vault key label (ADR-0010 §2)",
+    "name": "device key-vault key label",
     "ikm": "1111111111111111111111111111111111111111111111111111111111111111",
     "salt": "",
     "info": "676c616e69732f6465766963652f76312f6b65797661756c74",

@@ -11,7 +11,7 @@ export { classify, errorText, type Failure, type FailureKind, isTransient } from
 /**
  * The one bridge between React and the node: a `ManagedRuntime` holding the generated
  * `HttpApiClient`. The client sends the browser's `HttpOnly` session cookie
- * (`credentials: "include"`) and never holds a token (ADR-0008 §5). By default it talks to the
+ * (`credentials: "include"`) and never holds a token. By default it talks to the
  * page's own origin, which Vite proxies to the node in development, so the session cookie stays
  * first-party and `SameSite=Strict`.
  */

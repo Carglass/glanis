@@ -29,7 +29,7 @@ interface MemoryKeyEntry {
 
 export interface OrgSignerMemoryOptions {
   /**
-   * Explicitly authorizes in-memory key custody (dev/test only, ADR-0010 §1).
+   * Explicitly authorizes in-memory key custody (dev/test only).
    * Must be `true`; `OrgSignerMemory` refuses to start in production mode.
    */
   readonly allowInMemory: boolean;
@@ -42,7 +42,7 @@ function isProductionEnv(): boolean {
 }
 
 /**
- * Development and test `OrgSigner` tier (ADR-0010 §1).
+ * Development and test `OrgSigner` tier.
  * Keeps 32-byte ML-DSA-87 seeds in process memory only and refuses to start outside dev/test mode.
  */
 export function makeOrgSignerMemory(
@@ -53,7 +53,7 @@ export function makeOrgSignerMemory(
     return Effect.fail(
       new OrgSignerError({
         reason: "not-allowed-in-production",
-        message: "OrgSignerMemory refuses to start outside development or test mode (ADR-0010 §1)",
+        message: "OrgSignerMemory refuses to start outside development or test mode",
       }),
     );
   }

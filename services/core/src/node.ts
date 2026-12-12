@@ -24,7 +24,7 @@ export interface NodeConfig {
   /** Runtime database URL (app role in production, PGlite in dev/test). */
   readonly databaseUrl?: string;
   /**
-   * Optional separate migration-owner database URL (ADR-0008 §8).
+   * Optional separate migration-owner database URL.
    * When set, schema migrations run on this connection before runtime services start;
    * when omitted, migrations run on `databaseUrl` unless `skipMigrations` is true.
    */
@@ -33,7 +33,7 @@ export interface NodeConfig {
   readonly skipMigrations?: boolean;
   /**
    * Refuse to serve on PostgreSQL unless the runtime role is subject to row-level security: not a
-   * superuser, without `BYPASSRLS`, and owning no table in its schema (ADR-0008 §8). On in production.
+   * superuser, without `BYPASSRLS`, and owning no table in its schema. On in production.
    */
   readonly requireIsolatedRuntimeRole?: boolean;
   /** Optional Effect `Clock` override (e.g. deterministic clock in tests). */
@@ -69,7 +69,7 @@ export interface GlanisNode {
 
 /**
  * Builds the core Effect service layer (`SqlClient | Crypto | OrgSigner | NodeIdentity`),
- * applies migrations (optionally via a dedicated owner connection, ADR-0008 §8), verifies
+ * applies migrations (optionally via a dedicated owner connection), verifies
  * post-quantum keys, and optionally seeds development data.
  */
 export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, SqlError | OrgSignerError> {
@@ -140,7 +140,7 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
   return config.clock ? Layer.provide(full, Layer.succeed(Clock.Clock, config.clock)) : full;
 }
 
-/** Fails unless the runtime PostgreSQL role is held to the row-level security policies (ADR-0008 §8). */
+/** Fails unless the runtime PostgreSQL role is held to the row-level security policies. */
 const assertIsolatedRuntimeRole = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (driverOf(sql) !== "postgres") return;

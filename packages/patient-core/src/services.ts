@@ -5,7 +5,7 @@ import type * as Effect from "effect/Effect";
 import type { WalletChange, WalletRow } from "./rows";
 
 /**
- * The patient wallet's services (ADR-0008 §3). Each has a fast memory layer for tests and a device
+ * The patient wallet's services. Each has a fast memory layer for tests and a device
  * layer in the app (SQLCipher, hardware-backed key custody, encrypted files).
  */
 
@@ -33,7 +33,7 @@ export class KeyVaultError extends Data.TaggedError("KeyVaultError")<{
  * - `pending`: generated for a re-link, not yet accepted by the organization;
  * - `active`: the current K_O;
  * - `retired`: superseded, or restored from a backup. It never signs consent again: only the optional
- *   historical signature on a patient key rotation and a remote kill (ADR-0010 §4).
+ *   historical signature on a patient key rotation and a remote kill.
  */
 export type VaultKeyStatus = "pending" | "active" | "retired";
 
@@ -66,7 +66,7 @@ export interface ExportedSeed {
 export const RETIRED_KEY_TYPES: readonly string[] = ["patient-key-rotation", "device-revocation"];
 
 /**
- * The patient's per-organization ML-DSA-87 seeds, sealed under the vault key (ADR-0010 §2). Keys are
+ * The patient's per-organization ML-DSA-87 seeds, sealed under the vault key. Keys are
  * generated and used inside the vault: callers get public keys and signatures, never a seed.
  */
 export interface KeyVaultShape {

@@ -167,14 +167,14 @@ export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, S
     `;
   });
 
-/** Returns record versions reconstructed from exact stored canonical BYTEA bytes (ADR-0009 §8). */
+/** Returns record versions reconstructed from exact stored canonical BYTEA bytes. */
 export const listVersions = (
   organizationId: string,
   subject: string,
 ): Effect.Effect<RecordVersion[], SqlError, SqlClient.SqlClient> =>
   Effect.map(listStoredVersions(organizationId, subject), (rows) => rows.map((r) => r.version));
 
-/** Returns record versions with their exact stored signed & canonical bytes (ADR-0009 §8). */
+/** Returns record versions with their exact stored signed & canonical bytes. */
 export const listStoredVersions = (
   organizationId: string,
   subject: string,

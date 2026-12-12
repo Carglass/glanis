@@ -82,7 +82,7 @@ async function sharedPatient(opts: { requesterOnly?: boolean; durationDays?: num
   return { wallet, a, b, versions, grantId, device };
 }
 
-describe("consent boundary (ADR-0003 §1)", () => {
+describe("consent boundary", () => {
   it("keeps each organization's patients and records to itself", async () => {
     const { a } = await sharedPatient();
     await expect(northside().clinician.chart({ params: { subject: a.subject } })).rejects.toMatchObject({
@@ -113,7 +113,7 @@ describe("consent boundary (ADR-0003 §1)", () => {
   });
 });
 
-describe("ingest re-checks everything (ADR-0003 §6)", () => {
+describe("ingest re-checks everything", () => {
   it("rejects records outside the grant even when the app sends them", async () => {
     const { wallet, grantId, device, versions } = await sharedPatient();
     const med = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin);
@@ -168,7 +168,7 @@ describe("ingest re-checks everything (ADR-0003 §6)", () => {
   });
 });
 
-describe("retention (ADR-0003 §7)", () => {
+describe("retention", () => {
   it("expiry is processed by the sweeper at expiry time", async () => {
     const { b, versions } = await sharedPatient({ durationDays: 1 });
     await northside().clinician.openReceived({ params: { versionId: versions["Latex allergy"] as VersionId } });
@@ -210,7 +210,7 @@ describe("retention (ADR-0003 §7)", () => {
   });
 });
 
-describe("care team and named clinicians (ADR-0003 §5)", () => {
+describe("care team and named clinicians", () => {
   it("lets the whole care team read by default", async () => {
     const { versions } = await sharedPatient();
     const r = await nurse().clinician.openReceived({ params: { versionId: versions["Latex allergy"] as VersionId } });
@@ -232,7 +232,7 @@ describe("care team and named clinicians (ADR-0003 §5)", () => {
   });
 });
 
-describe("post-quantum keys (ADR-0009)", () => {
+describe("post-quantum keys", () => {
   it("refuses a database that still holds pre-ML-DSA-87 organization keys", async () => {
     await expect(t.node.runEffect(assertPostQuantumKeys)).resolves.toBeUndefined();
     await t.node.runEffect(
@@ -269,7 +269,7 @@ describe("post-quantum keys (ADR-0009)", () => {
   });
 });
 
-describe("linking (ADR-0007)", () => {
+describe("linking", () => {
   it("uses each code once, and never reuses a key", async () => {
     const p = await harbor().clinician.registerPatient({ payload: { displayName: "Lee", birthDate: "1990-01-01" } });
     const { code } = await harbor().clinician.issueLinkCode({ params: { subject: p.subject } });
@@ -316,7 +316,7 @@ function errorDetail(err: unknown): string {
   return parts.join(" | ");
 }
 
-describe("persistence invariants (ADR-0006)", () => {
+describe("persistence invariants", () => {
   it("the database refuses to change signed records, the audit log or the feed", async () => {
     await sharedPatient();
     const cases: readonly [string, string][] = [
@@ -355,7 +355,7 @@ describe("persistence invariants (ADR-0006)", () => {
     }
   });
 
-  it("parses bodies and responses as strict I-JSON (ADR-0009 §4)", async () => {
+  it("parses bodies and responses as strict I-JSON", async () => {
     const post = (body: string | Uint8Array) =>
       t.fetch(`${t.url}/v1/patients`, {
         method: "POST",
@@ -898,7 +898,7 @@ describe("council review fixes", () => {
   });
 });
 
-describe("HTTP API contract invariants (ADR-0008 §4)", () => {
+describe("HTTP API contract invariants", () => {
   it("rejects excess properties on requests and responses, and out-of-range RFC 3339 offsets", async () => {
     const extra = await t.fetch(`${t.url}/v1/patients`, {
       method: "POST",

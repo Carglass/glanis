@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { type CryptoShape, isSignedBy, type Signed } from "./crypto";
 import { IsoDateTime, KeyId, OrganizationId, PublicKey, Subject } from "./primitives";
 
-/** Signed by the organization: "subject X at organization O is bound to key K_O" (ADR-0002 §6). */
+/** Signed by the organization: "subject X at organization O is bound to key K_O". */
 export const LinkStatement = Schema.Struct({
   type: Schema.Literal("link-statement"),
   organizationId: OrganizationId,
@@ -13,7 +13,7 @@ export const LinkStatement = Schema.Struct({
 export type LinkStatement = typeof LinkStatement.Type;
 
 /**
- * Dual-signed organization key rotation statement (ADR-0010 §1): signed by both the
+ * Dual-signed organization key rotation statement: signed by both the
  * outgoing active key and the incoming successor key to prove possession and chain trust.
  */
 export const OrgKeyRotation = Schema.Struct({
@@ -39,7 +39,7 @@ export function verifyOrgKeyRotation(
   return isSignedBy(crypto, rotation, oldPublicKey) && isSignedBy(crypto, rotation, rotation.body.newPublicKey);
 }
 
-/** Key status as the organization's directory reports it (ADR-0010 §1). */
+/** Key status as the organization's directory reports it. */
 export const OrgKeyStatus = Schema.Literals(["active", "retired", "revoked"]);
 export type OrgKeyStatus = typeof OrgKeyStatus.Type;
 
@@ -63,7 +63,7 @@ export class OrgKeyChainError extends Error {
 
 /**
  * Follows an organization's key-rotation chain from the key the patient pinned at link time
- * (ADR-0010 §1, ADR-0007 §5). A successor is accepted only through a rotation statement signed by
+ *. A successor is accepted only through a rotation statement signed by
  * the current chain key and by the successor itself; a key never reached that way is never trusted.
  *
  * - The last key reached is the active one; every earlier one is retired (still valid to verify).
@@ -121,7 +121,7 @@ export function trustedOrgKeys(chain: readonly ChainedOrgKey[]): PublicKey[] {
 
 /**
  * Transfers a patient's authority at an organization to a fresh key K'_O after device loss
- * (ADR-0010 §4). Always signed by `newPublicKey` (proof of possession); may also carry a
+ *. Always signed by `newPublicKey` (proof of possession); may also carry a
  * historical signature by the old key restored from a backup, which is evidence only.
  */
 export const PatientKeyRotation = Schema.Struct({
@@ -140,7 +140,7 @@ export function verifyPatientKeyRotation(crypto: CryptoShape, rotation: Signed<P
 }
 
 /**
- * Remote kill (ADR-0010 §4): revokes the device credentials of one link generation at once. It only
+ * Remote kill: revokes the device credentials of one link generation at once. It only
  * ever removes authority, so a key restored from a backup may sign it before any new device is set up.
  */
 export const DeviceRevocation = Schema.Struct({
@@ -161,7 +161,7 @@ export type BindingParty = typeof BindingParty.Type;
 
 /**
  * Signed with both K_source and K_target: subject X at the source organization
- * and the patient at the target organization are the same person (ADR-0002 §6).
+ * and the patient at the target organization are the same person.
  */
 export const DeliveryBinding = Schema.Struct({
   type: Schema.Literal("delivery-binding"),

@@ -1,4 +1,4 @@
--- Verified labels and restrictions about received records (ADR-0003 §6), kept apart from the copies
+-- Verified labels and restrictions about received records, kept apart from the copies
 -- they protect: deleting a copy must never erase the reason it was withheld. Immutable.
 -- Written to also upgrade development databases created while this table briefly lived in 0001
 -- with a narrower key.

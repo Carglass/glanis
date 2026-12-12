@@ -306,7 +306,7 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
 }
 
 /**
- * Development-only storage for the web build (ADR-0008 §6, ADR-0010 §2): browsers have no
+ * Development-only storage for the web build: browsers have no
  * hardware-backed keystore or SQLCipher, so the wallet is NOT encrypted at rest here.
  */
 export function createWalletCustody(options: { readonly argon2?: Argon2idShape } = {}): WalletCustody {

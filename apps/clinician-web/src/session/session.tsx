@@ -117,7 +117,7 @@ function takeSignInError(): SignInError | null {
 }
 
 /**
- * The browser session (ADR-0008 §5). The node holds it; the app only learns who is signed in from
+ * The browser session. The node holds it; the app only learns who is signed in from
  * `GET /v1/auth/session`. Locking and signing out unmount every PHI view, drop the query cache and
  * opened content, and revoke the server session, so unlocking always means authenticating again.
  */

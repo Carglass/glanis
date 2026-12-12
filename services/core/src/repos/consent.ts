@@ -75,7 +75,7 @@ export const insertRequest = (r: Signed<AccessRequest>): Effect.Effect<void, Sql
     `;
   });
 
-// Signed objects are rebuilt from their stored signed bytes; the jsonb columns are query projections only (ADR-0009 §8).
+// Signed objects are rebuilt from their stored signed bytes; the jsonb columns are query projections only.
 const toRequest = (r: {
   requestSignedBytes: Uint8Array;
   requestSignatures: Signed<AccessRequest>["signatures"];
@@ -155,7 +155,7 @@ export interface StoredGrant {
   readonly revocation: Signed<Revocation> | null;
   readonly revocationSignedBytes: Uint8Array | null;
   readonly revocationSignatures: Signed<Revocation>["signatures"] | null;
-  /** The patient key and link generation this grant was verified & accepted under (ADR-0009 §9). */
+  /** The patient key and link generation this grant was verified & accepted under. */
   readonly acceptedSignerKey: PublicKey;
   readonly acceptedSignerKeyId: KeyId;
   readonly acceptedLinkGeneration: number;
@@ -293,7 +293,7 @@ export const endGrant = (
     `;
   });
 
-/** Active grants for one organization whose expiry time has passed (called inside `orgRead`, ADR-0008 §8). */
+/** Active grants for one organization whose expiry time has passed (called inside `orgRead`). */
 export const dueForExpiryForOrg = (
   organizationId: OrganizationId,
   now: string,

@@ -17,7 +17,7 @@ import { listAttachments } from "../repos/received";
 
 /**
  * Wraps a previously accepted and immutably stored `DeliveryBundle` as a `VerifiedBundle`
- * so held-copy evaluation needs zero signature verification or content hashing (ADR-0009 §9).
+ * so held-copy evaluation needs zero signature verification or content hashing.
  */
 export function toVerifiedHeldBundle(bundle: DeliveryBundle): VerifiedBundle {
   return {
@@ -30,11 +30,11 @@ export function toVerifiedHeldBundle(bundle: DeliveryBundle): VerifiedBundle {
 }
 
 /**
- * Gathers pre-verified facts for consent evaluation inside `orgTransaction` (ADR-0009 §9).
+ * Gathers pre-verified facts for consent evaluation inside `orgTransaction`.
  *
  * Performs ZERO ML-DSA-87 signature verifications and ZERO content hashing:
  * - Stored grants, revocations, replacements, label assertions and restrictions were already
- *   verified on acceptance and are protected by column/row immutability triggers (ADR-0009 §8).
+ *   verified on acceptance and are protected by column/row immutability triggers.
  * - They preserve the signer and link generation recorded on acceptance, so future patient
  *   key rotation never invalidates accepted grants or drops accepted restrictions.
  */

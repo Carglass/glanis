@@ -12,7 +12,7 @@ import mlKem1024 from "./vectors/ml-kem-1024.json";
 import sha384 from "./vectors/sha-384.json";
 
 /**
- * Shape of the committed vector files (ADR-0009 §7). Bytes are lowercase hex
+ * Shape of the committed vector files. Bytes are lowercase hex
  * unless a field is a wire value (keys, key IDs, signatures, hashes), which is
  * base64url without padding, exactly as it appears on the wire.
  */
@@ -35,7 +35,7 @@ export interface ConformanceVectors {
     signingInput: { name: string; body: unknown; message: string }[];
     /** Raw ML-DSA-87 verification with an empty context string. */
     verify: { name: string; publicKey: string; message: string; sig: string; valid: boolean }[];
-    /** Full verification rules over a signed object (ADR-0009 §3). */
+    /** Full verification rules over a signed object. */
     signed: { name: string; publicKey: string; signed: unknown; valid: boolean }[];
   };
   mlKem1024: {

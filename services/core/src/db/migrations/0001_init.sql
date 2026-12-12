@@ -1,4 +1,4 @@
--- Glanis provider node schema (ADR-0006).
+-- Glanis provider node schema.
 -- Every table holding patient data is keyed by organization_id first.
 
 CREATE FUNCTION glanis_reject_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -7,7 +7,7 @@ BEGIN
 END;
 $$;
 
--- Organizations known to this node: hosted ones carry a signing key (ADR-0007).
+-- Organizations known to this node: hosted ones carry a signing key.
 CREATE TABLE organizations (
   id            text PRIMARY KEY,
   name          text NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE patient_links (
   FOREIGN KEY (organization_id, subject) REFERENCES patients(organization_id, subject)
 );
 
--- Drafts are the only mutable clinical content (ADR-0002 §2).
+-- Drafts are the only mutable clinical content.
 CREATE TABLE drafts (
   id              text PRIMARY KEY,
   organization_id text NOT NULL,
@@ -88,7 +88,7 @@ CREATE INDEX record_versions_subject ON record_versions (organization_id, subjec
 CREATE TRIGGER record_versions_append_only BEFORE UPDATE OR DELETE ON record_versions
   FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
 
--- Per-organization, hash-chained audit log (ADR-0002 §5). Immutable.
+-- Per-organization, hash-chained audit log. Immutable.
 CREATE TABLE audit_heads (
   organization_id text PRIMARY KEY REFERENCES organizations(id),
   seq             bigint NOT NULL,
@@ -105,7 +105,7 @@ CREATE TABLE audit_events (
 CREATE TRIGGER audit_events_append_only BEFORE UPDATE OR DELETE ON audit_events
   FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
 
--- Per-patient change feed (ADR-0002 §3). Immutable.
+-- Per-patient change feed. Immutable.
 CREATE TABLE feed_heads (
   organization_id text NOT NULL,
   subject         text NOT NULL,
@@ -160,7 +160,7 @@ CREATE TABLE grants (
 CREATE INDEX grants_active_expiry ON grants (expires_at) WHERE status = 'active';
 CREATE INDEX grants_subject ON grants (organization_id, subject);
 
--- Received copies of records authored elsewhere (ADR-0003 §6–7).
+-- Received copies of records authored elsewhere.
 CREATE TABLE received_versions (
   organization_id   text NOT NULL,
   version_id        text NOT NULL,
@@ -176,7 +176,7 @@ CREATE TABLE received_versions (
 );
 CREATE INDEX received_versions_subject ON received_versions (organization_id, subject);
 
--- Disclosure record: exactly which versions were disclosed under each grant (ADR-0003 §7). Immutable.
+-- Disclosure record: exactly which versions were disclosed under each grant. Immutable.
 CREATE TABLE disclosures (
   organization_id text NOT NULL,
   grant_id        text NOT NULL,

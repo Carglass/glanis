@@ -2,7 +2,7 @@ import type { PatientWallet } from "@glanis/patient-core";
 
 /**
  * Thrown when an encrypted wallet exists on this device but the hardware-backed DMK in
- * `expo-secure-store` was invalidated (e.g. biometric enrollment changed, ADR-0010 §2).
+ * `expo-secure-store` was invalidated (e.g. biometric enrollment changed).
  * The user recovers access on the same device using their recovery code and local DMK envelope.
  */
 export class DmkInvalidatedError extends Error {
@@ -58,7 +58,7 @@ export interface OpenedWalletSession {
   readonly prepareRecovery: () => Promise<PendingRecovery>;
   /**
    * Streams a complete encrypted `glanis-backup/v1` file to private app storage BEFORE any
-   * share sheet or Android document picker is opened (ADR-0010 §2: Android background auto-lock).
+   * share sheet or Android document picker is opened (Android background auto-lock).
    */
   readonly exportBackupFile: () => Promise<ExportedBackupFile>;
   /**
@@ -68,7 +68,7 @@ export interface OpenedWalletSession {
    */
   readonly restoreFromBackup: (source: BackupByteSource, recoveryCode: string) => Promise<OpenedWalletSession>;
   /**
-   * Locks immediately (ADR-0010 §2): closes the wallet and SQLCipher connection and zeroes/drops
+   * Locks immediately: closes the wallet and SQLCipher connection and zeroes/drops
    * the DMK, derived keys, and any unconfirmed recovery material from memory with no grace timer.
    */
   readonly lock: () => Promise<void>;
@@ -79,7 +79,7 @@ export interface WalletCustody {
   readonly status: () => Promise<{ readonly hasWallet: boolean; readonly hasDmkEnvelope: boolean }>;
   /** Unlocks via hardware-backed DMK (creating a fresh 256-bit DMK on first launch). */
   readonly unlock: () => Promise<OpenedWalletSession>;
-  /** Recovers the DMK from the local `glanis-dmk-envelope/v1` using recovery code `R` (ADR-0010 §3). */
+  /** Recovers the DMK from the local `glanis-dmk-envelope/v1` using recovery code `R`. */
   readonly unlockWithRecoveryCode: (recoveryCode: string) => Promise<OpenedWalletSession>;
   /** Restores a `glanis-backup/v1` onto this device while locked, into a new wallet generation with a fresh DMK. */
   readonly restoreWhileLocked: (source: BackupByteSource, recoveryCode: string) => Promise<OpenedWalletSession>;

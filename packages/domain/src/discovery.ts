@@ -29,7 +29,7 @@ const labelCount = (r: HeldRecordSummary) =>
 
 /**
  * Categories the patient holds records in, authored by organizations other
- * than `recipient`, with whether each would appear by default (ADR-0004 §4).
+ * than `recipient`, with whether each would appear by default.
  */
 export function discoverableCategories(
   records: readonly HeldRecordSummary[],
@@ -61,7 +61,7 @@ export type WithheldWarning =
   | { kind: "category-not-shared"; category: CategoryId; because: CategoryId };
 
 /**
- * Warnings for the approval screen (ADR-0003 §5, ADR-0004 §4): records in
+ * Warnings for the approval screen: records in
  * granted categories that sensitivity or restrictions keep out, and hidden
  * pregnancy when medications are shared.
  */
@@ -86,7 +86,7 @@ export function withheldWarnings(
   return warnings;
 }
 
-/** Categories pre-selected when answering a request: never `encounters` (ADR-0003 §5). */
+/** Categories pre-selected when answering a request: never `encounters`. */
 export function preselectedCategories(requested: readonly CategoryId[]): CategoryId[] {
   return requested.filter((c) => c !== "encounters");
 }

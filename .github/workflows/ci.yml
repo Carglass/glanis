@@ -53,8 +53,8 @@ jobs:
         run: |
           pnpm exec expo export --platform android --output-dir /tmp/export-android
           pnpm exec expo export --platform ios --output-dir /tmp/export-ios
-      # Effect barrels pull the whole library into Metro's bundle (~21 MB instead of ~4.4 MB,
-      # ADR-0008 §2); Biome's noRestrictedImports stops them at the source, this catches the rest.
+      # Effect barrels pull the whole library into Metro's bundle (~21 MB instead of ~4.4 MB).
+      # Biome's noRestrictedImports stops them at the source, this catches the rest.
       - name: Patient app bundle size
         run: node scripts/check-bundle-size.mjs /tmp/export-android /tmp/export-ios
 
@@ -117,7 +117,7 @@ jobs:
           cp "$RUNNER_TEMP/hermes-build/bin/hermes" "$RUNNER_TEMP/hermes-build/bin/hermesc" ~/hermes-bin/
       - name: Bundle the conformance runner
         run: pnpm conformance:hermes
-      # Golden vectors (ADR-0008 §4) on @noble/*, from source and as optimised bytecode.
+      # Golden vectors on @noble/*, from source and as optimised bytecode.
       - name: Run vectors (source)
         run: |
           out="$(~/hermes-bin/hermes dist/hermes/conf.js)"

@@ -1,4 +1,4 @@
--- Phase 5: clinician backend-for-frontend sessions and OIDC sign-in (ADR-0008 §5, §8).
+-- Phase 5: clinician backend-for-frontend sessions and OIDC sign-in.
 --
 -- The clinician web app holds no token: the core issues an HttpOnly session cookie whose SHA-384
 -- hash is stored here. Sessions are organization-scoped rows under FORCE ROW LEVEL SECURITY; the

@@ -10,7 +10,7 @@ export const toUint8Array = (v: unknown): Uint8Array => {
   throw new Error(`Expected BYTEA Uint8Array, received ${typeof v}`);
 };
 
-/** Reconstructs a `Signed<T>` strictly from exact stored `BYTEA` signed bytes + signatures (ADR-0009 §8). */
+/** Reconstructs a `Signed<T>` strictly from exact stored `BYTEA` signed bytes + signatures. */
 export const fromSignedBytes = <T extends Typed>(
   signedBytes: unknown,
   signatures: readonly Signature[],
@@ -20,5 +20,5 @@ export const fromSignedBytes = <T extends Typed>(
   signatures,
 });
 
-/** Reconstructs a JSON value strictly from exact stored canonical `BYTEA` bytes (ADR-0009 §8). */
+/** Reconstructs a JSON value strictly from exact stored canonical `BYTEA` bytes. */
 export const fromCanonicalBytes = <T>(bytes: unknown): T => parseJson(toUint8Array(bytes)) as T;

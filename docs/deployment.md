@@ -1,6 +1,6 @@
 # Glanis Provider Node (`services/core`) Production Deployment Guide
 
-This guide covers building and operating the Glanis Provider Node in production per [ADR-0008](./adr/0008-effect-architecture-and-polyglot-boundary.md), [ADR-0009](./adr/0009-post-quantum-cryptography-and-canonicalization.md), and [ADR-0010](./adr/0010-key-custody-and-patient-recovery.md).
+This guide covers building and operating the Glanis Provider Node in production.
 
 ## 1. Production Build & OCI Image
 
@@ -25,7 +25,7 @@ The runtime stage runs as the unprivileged `node` user (UID 1000) and invokes `n
 
 Without `GLANIS_DEV=1` the node refuses to start unless `DATABASE_URL` and an organization signing-key custody layer (`GLANIS_KEYFILE_PATH`) are configured. It stops gracefully on `SIGTERM` (exit code 130, Effect's interrupt status), closing the HTTP server, the expiry sweeper and the database pool.
 
-## 2. TLS 1.3 Post-Quantum Configuration (ADR-0009 §5)
+## 2. TLS 1.3 Post-Quantum Configuration
 
 All application-layer objects use pure CNSA 2.0 (ML-DSA-87, ML-KEM-1024, SHA-384, AES-256-GCM). Transport TLS provides defense in depth and **fails closed** with no classical-only key exchange groups.
 
@@ -92,7 +92,9 @@ node dist/main.mjs
 
 The `node-to-node` profile requires `GLANIS_TLS_CA=/etc/glanis/tls/private-ca.pem` and a client certificate issued by that CA (mutual TLS). The node refuses to start with a partial TLS configuration (a certificate without its key, or a profile without a certificate) rather than fall back to plaintext. Both profiles allow TLS 1.3 with `TLS_AES_256_GCM_SHA384` only, and offer no classical-only group.
 
-## 3. PostgreSQL 19 Role Separation & Row-Level Security (ADR-0008 §8)
+> **Before releasing the Patient App:** hybrid key exchange in the iOS and Android platform TLS stacks has not been verified. The client profile never falls back to classical key exchange, so a phone without a common hybrid group cannot connect or sync. Verify that both platforms connect to the production ingress before each release.
+
+## 3. PostgreSQL 19 Role Separation & Row-Level Security
 
 Every tenant table has `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` scoped to the transaction-local setting `glanis.organization_id`. Pre-organization lookups (clinician/device tokens, link codes, public directory) execute through narrow `SECURITY DEFINER` functions owned by the `NOLOGIN` role `glanis_lookup`.
 
@@ -134,13 +136,13 @@ For a database certificate issued by a private CA, add `&sslrootcert=/etc/glanis
 
 Migrations run over a dedicated owner connection that is closed before the node serves; the runtime pool connects only as `glanis_app`, which owns no tables. A production node refuses to start without `MIGRATION_DATABASE_URL` (or `GLANIS_SKIP_MIGRATIONS=1` when migrations run as a release step), and refuses to serve as a superuser, a `BYPASSRLS` role or a role that owns tables. Startup also checks that both RLS flags are set on every organization-keyed table in the Glanis schema. The lookup functions are not executable by `PUBLIC`; `glanis_app` gets `EXECUTE` through the default privileges above. The test suite runs the same layout: with `TEST_DATABASE_URL` set, every test node is migrated by a non-superuser owner and served by a non-owner `NOBYPASSRLS` role.
 
-## 4. Organization Signing-Key Custody (ADR-0010 §1)
+## 4. Organization Signing-Key Custody
 
 **PostgreSQL NEVER stores organization private keys.** `OrgSignerMemory` refuses to start in production. At start-up the node checks that every hosted organization's active key in the database matches the configured custody layer, and refuses to start if one does not.
 
 Development nodes (`GLANIS_DEV=1`) with a persistent database keep their organization keys in `dev-org-keys.sealed.json` next to the data directory, sealed under a fixed development-only KEK, so a restart keeps signing with the same keys. Deleting the data directory resets both.
 
-**Key rotation** (`rotateOrganizationKey`) is implemented as a core service with dual-signed rotation statements, but has no HTTP or operator entry point yet: patient apps still pin one organization key and only follow rotation chains from Phase 4 (ADR-0010 §1).
+**Key rotation** (`rotateOrganizationKey`) is implemented as a core service with dual-signed rotation statements, but has no HTTP or operator entry point yet. Patient wallets verify dual-signed rotation chains from the organization key they pinned at linking.
 
 ### Small-Clinic Tier (`OrgSignerSealedFile`)
 
@@ -174,7 +176,7 @@ Implement `ExternalSignerBackend` (`services/core/src/crypto/org-signer-kms.ts`)
 
 ## 5. PostgreSQL Backup & Restore
 
-Database backups contain **zero signing keys** and are backed up independently of the sealed keyfile (ADR-0010 §1). Back up the keyfile separately (below).
+Database backups contain **zero signing keys** and are backed up independently of the sealed keyfile. Back up the keyfile separately (below).
 
 ### Backup role
 
@@ -233,7 +235,7 @@ pg_basebackup -h db -U glanis_replication -D /backups/base-$(date +%Y%m%d) -Ft -
 
 Always back up `/var/lib/glanis/keys/org-keys.sealed.json` (including its `glanis-kek-envelope/v1` recovery envelope) separately from PostgreSQL backups, and periodically test restoring both onto an isolated host using `R_op`.
 
-## 6. Clinician Web Sign-In (OIDC Backend-for-Frontend, ADR-0008 §5)
+## 6. Clinician Web Sign-In (OIDC Backend-for-Frontend)
 
 The node is the clinician web app's OpenID Connect **confidential client** (authorization code with PKCE `S256`, `state` and `nonce`, `client_secret_basic`). The browser never holds a token: after the callback the node sets its own session cookie, and provider tokens never leave the node. Serve the web app's static assets and `/v1` from the **same origin** (for example through the reverse proxy of §2), and register `https://<web-origin>/v1/auth/oidc/callback` as the redirect URI.
 

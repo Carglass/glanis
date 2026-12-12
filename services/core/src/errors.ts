@@ -2,7 +2,7 @@ import { Conflict, Forbidden, Invalid, NotFound, Unauthorized } from "@glanis/ap
 import type * as Schema from "effect/Schema";
 
 /**
- * Expected failures are the contract's own errors (ADR-0008 §4): the HTTP layer sends them as they
+ * Expected failures are the contract's own errors: the HTTP layer sends them as they
  * are, at the status the contract declares. Anything else thrown is a defect and answers 500.
  */
 const withDetails = (details: unknown) => (details === undefined ? {} : { details: details as Schema.Json });

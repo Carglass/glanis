@@ -3,7 +3,7 @@
  * needs random bytes for its sign-then-verify and encapsulate-then-decapsulate
  * round trips. This fills the gap with a fixed xorshift stream: fine for a
  * test that checks arithmetic, never for keys. The app itself gets
- * `crypto.getRandomValues` from the platform (ADR-0008 §4).
+ * `crypto.getRandomValues` from the platform.
  *
  * It is its own module so that it runs before anything that draws randomness.
  */

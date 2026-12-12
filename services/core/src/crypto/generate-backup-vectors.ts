@@ -1,7 +1,7 @@
 /**
  * Generates `packages/domain/conformance/vectors/backup.json`: the recovery code, Argon2id, recovery
  * and device key derivations, the `glanis-backup/v1` and `glanis-dmk-envelope/v1` containers, and
- * organization key-rotation chains (ADR-0010 §1, §3). Run with `pnpm --filter @glanis/core vectors:backup`.
+ * organization key-rotation chains. Run with `pnpm --filter @glanis/core vectors:backup`.
  *
  * Argon2id is computed with `node:crypto` (`argon2Sync`) and `@noble/hashes`, and must agree byte for byte.
  * ML-KEM encapsulation and ML-DSA signatures are randomized: regenerating changes the container and
@@ -237,7 +237,7 @@ const invalidContainers = [
   { name: "wrong psk", base: "DMK envelope", mutation: { psk: "00".repeat(32) }, error: "chunk-auth-failed" },
 ];
 
-// ── Organization key-rotation chains (ADR-0010 §1) ──────────────────────
+// ── Organization key-rotation chains ──────────────────────
 
 const org = OrganizationId.make("org-chain");
 const orgKeys = [1, 2, 3, 4].map((n) => node.generateSigningKeyPair(new Uint8Array(32).fill(n)));

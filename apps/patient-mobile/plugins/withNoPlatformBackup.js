@@ -3,7 +3,7 @@ const path = require("node:path");
 const { withAndroidManifest, withAppDelegate, withDangerousMod } = require("expo/config-plugins");
 
 const BACKUP_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0010 §3: Never back up SQLCipher database, keys, envelopes or attachments via Android Auto Backup. -->
+<!-- Never back up SQLCipher database, keys, envelopes or attachments via Android Auto Backup. -->
 <full-backup-content>
   <exclude domain="database" path="." />
   <exclude domain="file" path="." />
@@ -12,7 +12,7 @@ const BACKUP_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
 `;
 
 const DATA_EXTRACTION_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0010 §3: Exclude SQLCipher database, keys, envelopes and attachments from cloud backup and device transfer. -->
+<!-- Exclude SQLCipher database, keys, envelopes and attachments from cloud backup and device transfer. -->
 <data-extraction-rules>
   <cloud-backup>
     <exclude domain="database" path="." />
@@ -28,7 +28,7 @@ const DATA_EXTRACTION_RULES_XML = `<?xml version="1.0" encoding="utf-8"?>
 `;
 
 const IOS_EXCLUDE_SWIFT = `
-  // ADR-0010 §3: Exclude SQLCipher DB, local DMK envelope, and encrypted attachments from iCloud backup.
+  // Exclude SQLCipher DB, local DMK envelope, and encrypted attachments from iCloud backup.
   private func excludeGlanisWalletFromBackup() {
     let fm = FileManager.default
     guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
@@ -43,7 +43,7 @@ const IOS_EXCLUDE_SWIFT = `
 `;
 
 /**
- * Expo config plugin enforcing ADR-0010 §3:
+ * Expo config plugin enforcing wallet backup exclusion:
  * - Android: disables Auto Backup (`android:allowBackup="false"`) and installs explicit
  *   full-backup & API 31+ data-extraction exclusion rules for databases, files and sharedprefs.
  * - iOS: marks `Documents/SQLite` and `Documents/glanis-wallet` with `isExcludedFromBackup = true`

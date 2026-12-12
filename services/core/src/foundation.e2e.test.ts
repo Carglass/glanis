@@ -14,10 +14,10 @@ import { orgRead } from "./services/context";
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 /**
- * ADR-0003 §9 — the Foundation demonstration, end to end over HTTP:
+ * The Foundation demonstration, end to end over HTTP:
  * two organizations, a real patient wallet, real signatures and a real database.
  */
-describe("Foundation demonstration (ADR-0003 §9)", () => {
+describe("Foundation demonstration", () => {
   let t: TestNode;
   let wallet: PatientWallet;
   const harbor = () => t.clinician("dev-okafor");
@@ -68,7 +68,7 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
     const pregnancy = await capture("pregnancy", "Pregnant, 12 weeks");
 
     expect(allergy.header.body.labels).toEqual([]);
-    // Pregnancy records are labeled automatically (ADR-0004 §4).
+    // Pregnancy records are labeled automatically.
     expect(pregnancy.header.body.labels).toEqual(["sexual-reproductive-health"]);
   });
 
@@ -85,7 +85,7 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
       payload: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
     });
     ids.northsideSubject = p.subject;
-    // Pseudonymous per organization: nothing to correlate (ADR-0002 §6).
+    // Pseudonymous per organization: nothing to correlate.
     expect(p.subject).not.toBe(ids.harborSubject);
     const { code } = await northside().clinician.issueLinkCode({ params: { subject: p.subject } });
     await wallet.link(t.url, code);
@@ -94,7 +94,7 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
     expect(new Set(keys).size).toBe(2);
 
     const chart = await northside().clinician.chart({ params: { subject: p.subject } });
-    // Sensitive conditions, encounter notes and pregnancy are hidden by default (ADR-0004 §4).
+    // Sensitive conditions, encounter notes and pregnancy are hidden by default.
     expect(chart.manifest?.categories).toEqual(["allergies", "medications"]);
     expect(chart.records).toEqual([]);
     expect(chart.received).toEqual([]);

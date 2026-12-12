@@ -62,7 +62,7 @@ export const appendFeed = (
 
 /**
  * Reads a patient's feed. Signed and hashed entries are rebuilt from their stored bytes, never from the
- * `payload` jsonb projection (ADR-0009 §8): access requests from the entry's signed bytes, record versions
+ * `payload` jsonb projection: access requests from the entry's signed bytes, record versions
  * from the header's signed bytes and the record's stored canonical content, audit events from their hash
  * preimage. Consent acknowledgements are not signed and are served as stored.
  */

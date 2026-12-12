@@ -1,12 +1,12 @@
--- Phase 3: Exact canonical signed bytes storage (ADR-0009 §8), delivery acceptance tracking (ADR-0009 §9),
--- and tiered organization signing-key metadata without private key material in PostgreSQL (ADR-0010 §1).
+-- Phase 3: Exact canonical signed bytes storage, delivery acceptance tracking,
+-- and tiered organization signing-key metadata without private key material in PostgreSQL.
 
--- 1. Remove private key custody from PostgreSQL (ADR-0010 §1).
+-- 1. Remove private key custody from PostgreSQL.
 -- Organization signing keys live strictly in OrgSigner (memory/dev, sealed keyfile, or KMS/HSM).
 ALTER TABLE organizations DROP CONSTRAINT IF EXISTS organizations_check;
 ALTER TABLE organizations DROP COLUMN IF EXISTS secret_key;
 
--- 2. Public organization key directory and dual-signed key rotation statements (ADR-0010 §1).
+-- 2. Public organization key directory and dual-signed key rotation statements.
 CREATE TABLE organization_keys (
   key_id          text PRIMARY KEY,
   organization_id text NOT NULL REFERENCES organizations(id),
@@ -38,7 +38,7 @@ CREATE TRIGGER organization_key_rotations_append_only BEFORE UPDATE OR DELETE ON
 CREATE TRIGGER organization_key_rotations_no_truncate BEFORE TRUNCATE ON organization_key_rotations
   FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
--- 3. Append-only tables: exact signed bytes, canonical content bytes, and audit hash preimages (ADR-0009 §8).
+-- 3. Append-only tables: exact signed bytes, canonical content bytes, and audit hash preimages.
 ALTER TABLE record_versions
   ADD COLUMN header_signed_bytes bytea NOT NULL,
   ADD COLUMN header_signatures jsonb NOT NULL,
@@ -60,7 +60,7 @@ ALTER TABLE received_attachments
   ADD COLUMN accepted_signer_key_id text NOT NULL,
   ADD COLUMN accepted_link_generation integer NOT NULL DEFAULT 1;
 
--- 4. Mutable tables: exact signed bytes, acceptance metadata, and column-level immutability triggers (ADR-0009 §8–9).
+-- 4. Mutable tables: exact signed bytes, acceptance metadata, and column-level immutability triggers.
 ALTER TABLE patient_links
   ADD COLUMN link_generation integer NOT NULL DEFAULT 1,
   ADD COLUMN device_revoked_at timestamptz,

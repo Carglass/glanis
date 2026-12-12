@@ -66,7 +66,7 @@ function toggle<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
 
-/** The approval screen (ADR-0003 §5): audience, categories, sensitive opt-in, duration, warnings, retention. */
+/** The approval screen: audience, categories, sensitive opt-in, duration, warnings, retention. */
 function Approval({ requestId, onDone }: { requestId: string; onDone: () => void }) {
   const { wallet, run } = useWallet();
   const stored = wallet.snapshot.requests[requestId];

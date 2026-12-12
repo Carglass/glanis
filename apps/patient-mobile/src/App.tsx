@@ -212,7 +212,7 @@ function Shell() {
     repairRecoveryEnvelope,
   } = useWallet();
   const [tab, setTab] = useState<TabId>(() => (wallet.connections().length ? "records" : "settings"));
-  // ADR-0010 §3: issue a 256-bit recovery code during wallet setup and commit ONLY after the
+  // Issue a 256-bit recovery code during wallet setup and commit ONLY after the
   // patient confirms saving it (so background auto-lock before confirmation never loses the code).
   const [pendingSetup, setPendingSetup] = useState<PendingRecovery | null>(null);
   const pending = wallet.pendingRequests().length;

@@ -6,7 +6,7 @@ import { canonicalBytes, parseJson } from "./canonical";
 import { base64urlDecode, base64urlEncode, bytesToHex, concatBytes, utf8Decode, utf8Encode } from "./encoding";
 import { type Digest, KeyId, type PublicKey, SignatureValue, type SigningSeed } from "./primitives";
 
-/** The one signature algorithm on the allow-list (ADR-0009 §1, §3). Anything else is rejected, never downgraded. */
+/** The one signature algorithm on the allow-list. Anything else is rejected, never downgraded. */
 export const SIGNATURE_ALGORITHM = "ML-DSA-87" as const;
 export type SignatureAlgorithm = typeof SIGNATURE_ALGORITHM;
 
@@ -25,9 +25,9 @@ export const AES_256_GCM = { keyLength: 32, nonceLength: 12, tagLength: 16 } as 
  */
 export const HKDF_SHA_384 = { maxInfoLength: 1024, maxLength: 255 * 48 } as const;
 
-/** Domain-separation label of the key ID (ADR-0009 §3). */
+/** Domain-separation label of the key ID. */
 export const KEY_ID_LABEL = "glanis/keyid/v1";
-/** Version prefix of every signing input: `glanis/v2/<type>\n` (ADR-0009 §3). */
+/** Version prefix of every signing input: `glanis/v2/<type>\n`. */
 export const SIGNING_DOMAIN = "glanis/v2";
 
 export const Signature = Schema.Struct({
@@ -91,7 +91,7 @@ export interface CryptoBackend {
   aes256GcmDecrypt(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array;
 }
 
-/** The Glanis cryptography service (ADR-0008 §3, ADR-0009 §6). All operations are synchronous. */
+/** The Glanis cryptography service. All operations are synchronous. */
 export interface CryptoShape {
   readonly backend: string;
   /** SHA-384. */
@@ -109,9 +109,9 @@ export interface CryptoShape {
   signMessage(seed: SigningSeed | Uint8Array, message: Uint8Array): Uint8Array;
   /** Raw ML-DSA-87 verification. Wrong lengths are a failed verification, not an error. */
   verifyMessage(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean;
-  /** Signs `body` with the Glanis signing input (ADR-0009 §3). */
+  /** Signs `body` with the Glanis signing input. */
   sign(body: Typed, seed: SigningSeed): Signature;
-  /** Applies every verification rule of ADR-0009 §3 to one signature over `body` by `publicKey`. */
+  /** Applies every signature verification rule to one signature over `body` by `publicKey`. */
   verify(body: Typed, signature: Signature, publicKey: PublicKey): boolean;
   /** A fresh ML-KEM-1024 key pair, or the one derived from a 64-byte seed. */
   generateKemKeyPair(seed?: Uint8Array): KemKeyPair;
@@ -313,7 +313,7 @@ export function isSignedBy<T extends Typed>(
 
 /**
  * Verifies exact stored `signedBytes` (`glanis/v2/<type>\n` ‖ JCS(body)) against `publicKey`
- * without re-canonicalizing from JSON (ADR-0009 §8).
+ * without re-canonicalizing from JSON.
  */
 export function verifySignedBytes(
   crypto: CryptoShape,
@@ -343,7 +343,7 @@ export function verifySignedBytes(
 
 /**
  * Verifies exact `signedBytes` against a candidate list of non-revoked public keys (e.g. active
- * plus retired organization keys, ADR-0010 §1). Returns the matched `KeyId`, or `undefined`.
+ * plus retired organization keys). Returns the matched `KeyId`, or `undefined`.
  */
 export function verifySignedBytesWithKeys(
   crypto: CryptoShape,

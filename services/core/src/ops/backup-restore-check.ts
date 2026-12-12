@@ -1,5 +1,5 @@
 /**
- * PostgreSQL backup and restore check (ADR-0008 §8, docs/deployment.md §5).
+ * PostgreSQL backup and restore check (docs/deployment.md §5).
  *
  * Populates a Glanis database on a PostgreSQL cluster with the production role layout, backs it up
  * with `scripts/db/backup.sh` (as a BYPASSRLS backup role), restores the archive into a fresh
@@ -402,7 +402,7 @@ async function main() {
         WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
           AND column_name ~* '(secret_key|private_key|signing_key|secret_seed|signing_seed|private_seed|key_seed)'`,
     );
-    check(keyColumns.length === 0, "no column in the restored database can hold key material (ADR-0010 §1)");
+    check(keyColumns.length === 0, "no column in the restored database can hold key material");
 
     console.log("\nBACKUP/RESTORE CHECK OK");
   } finally {

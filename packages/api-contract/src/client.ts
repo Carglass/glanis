@@ -20,7 +20,7 @@ export interface ClientOptions {
   fetch?: typeof fetch;
   /**
    * The fetch `credentials` mode. The clinician web app uses `"include"`, so the browser sends its
-   * `HttpOnly` session cookie and the app never holds a token (ADR-0008 §5).
+   * `HttpOnly` session cookie and the app never holds a token.
    */
   credentials?: "include" | "same-origin" | "omit";
   /** The cookie session id to bind each request to (`SESSION_BINDING_HEADER`), read per request. */
@@ -40,7 +40,7 @@ const ClientApi = GlanisApi.annotate(HttpApi.SuccessParseOptions, { onExcessProp
 );
 
 /**
- * Every response body must be strict I-JSON before the contract decodes it (ADR-0009 §4): duplicate
+ * Every response body must be strict I-JSON before the contract decodes it: duplicate
  * member names and invalid UTF-8 are refused, never resolved last-wins or replaced with U+FFFD.
  * The bytes are cached on the response, so the decoder later reads the same body.
  */

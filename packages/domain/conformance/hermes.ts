@@ -1,6 +1,6 @@
 /**
  * Runs the golden vectors on Hermes with `@noble/*`, the code path the
- * patient app ships (ADR-0008 §4). CI bundles this file with esbuild and runs
+ * patient app ships. CI bundles this file with esbuild and runs
  * it twice: from source, and as `hermesc -O` bytecode.
  *
  * Prints `CONFORMANCE OK <passed>/<total>` on success, the line CI looks for;
