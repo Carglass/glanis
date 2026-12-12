@@ -62,8 +62,8 @@ export class OrgKeyChainError extends Error {
 }
 
 /**
- * Follows an organization's key-rotation chain from the key the patient pinned at link time
- *. A successor is accepted only through a rotation statement signed by
+ * Follows an organization's key-rotation chain from the key the patient pinned at link time.
+ * A successor is accepted only through a rotation statement signed by
  * the current chain key and by the successor itself; a key never reached that way is never trusted.
  *
  * - The last key reached is the active one; every earlier one is retired (still valid to verify).
@@ -120,8 +120,8 @@ export function trustedOrgKeys(chain: readonly ChainedOrgKey[]): PublicKey[] {
 }
 
 /**
- * Transfers a patient's authority at an organization to a fresh key K'_O after device loss
- *. Always signed by `newPublicKey` (proof of possession); may also carry a
+ * Transfers a patient's authority at an organization to a fresh key K'_O after device loss.
+ * Always signed by `newPublicKey` (proof of possession); may also carry a
  * historical signature by the old key restored from a backup, which is evidence only.
  */
 export const PatientKeyRotation = Schema.Struct({

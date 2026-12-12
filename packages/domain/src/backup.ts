@@ -27,7 +27,7 @@ export type ContainerFormat = typeof BACKUP_FORMAT | typeof DMK_ENVELOPE_FORMAT;
 export const CONTAINER_FORMATS: readonly ContainerFormat[] = [BACKUP_FORMAT, DMK_ENVELOPE_FORMAT];
 
 export const BACKUP_CHUNK_SIZE = 1024 * 1024;
-/** Largest framed chunk: a full plaintext chunk plus the GCM tag. Checked before anything is allocated. */
+/** Checked before anything is allocated. */
 export const MAX_FRAMED_CHUNK = BACKUP_CHUNK_SIZE + AES_256_GCM.tagLength;
 /** The v1 header is about 2.3 KB (the ML-KEM-1024 ciphertext dominates): anything near this is not v1. */
 export const MAX_HEADER_LENGTH = 8 * 1024;
@@ -149,7 +149,7 @@ export function parseContainerHeader(bytes: Uint8Array, expectedFormat: Containe
 
 export type ContainerWriterOptions = {
   readonly format: ContainerFormat;
-  /** The recovery salt (16 bytes) the reader needs for Argon2id. */
+  /** The recovery salt the reader needs for Argon2id. */
   readonly salt: Uint8Array;
   readonly psk: Uint8Array;
   readonly createdAt: string;
@@ -216,14 +216,13 @@ export class ContainerWriter {
     this.key = chunkKey(crypto, sharedSecret, options.psk, this.headerHash, options.format);
   }
 
-  /** `"GLNSBK01" ‖ uint32be(len) ‖ JCS(header)`. */
   start(): Uint8Array {
     if (this.state !== "new") fail("header-invalid", "The header was already written");
     this.state = "open";
     return concatBytes(BACKUP_MAGIC, uint32be(this.headerBytes.length), this.headerBytes);
   }
 
-  /** Buffers plaintext; returns any chunks that became full (each exactly 1 MiB of plaintext). */
+  /** Buffers plaintext; returns any chunks that became full. */
   push(data: Uint8Array): Uint8Array[] {
     if (this.state !== "open") fail("missing-final", "The container is not open for writing");
     const out: Uint8Array[] = [];
@@ -242,7 +241,7 @@ export class ContainerWriter {
     return out;
   }
 
-  /** Seals what is left (0 to 1 MiB) as the one final chunk. */
+  /** Seals what is left as the one final chunk. */
   finish(): Uint8Array {
     if (this.state !== "open") fail("missing-final", "The container is not open for writing");
     try {
@@ -320,7 +319,6 @@ export class ContainerReader {
     this.buffered += data.length;
   }
 
-  /** Derives the chunk key once the header is known. */
   unlock(keys: ContainerKeys): void {
     if (!this.header || !this.headerHash)
       throw new BackupError({ reason: "locked", message: "The header has not been read yet" });

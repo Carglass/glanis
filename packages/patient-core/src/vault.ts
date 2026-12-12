@@ -84,8 +84,8 @@ const RECOVERY_PSK_AAD = utf8Encode("glanis/vault/v1/recovery-psk");
 const fail = (reason: KeyVaultError["reason"], message: string) => new KeyVaultError({ reason, message });
 
 /**
- * The `KeyVault` over a `VaultStore` and the vault key derived from the device master key
- *. Seeds are decrypted only for the operation that needs them; zeroization in
+ * The `KeyVault` over a `VaultStore` and the vault key derived from the device master key.
+ * Seeds are decrypted only for the operation that needs them; zeroization in
  * JavaScript is best effort.
  */
 export function makeKeyVault(

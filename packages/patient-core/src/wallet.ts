@@ -7,6 +7,7 @@ import {
   type DeliverySourceProof,
   type FeedEntry,
   type LinkResult,
+  MAX_DELIVERY_BUNDLES,
   OrganizationKeys,
   type RelinkResult,
   type RelinkTicket,
@@ -105,13 +106,12 @@ export interface ApprovalChoices {
 export interface WalletOptions {
   fetch?: typeof fetch;
   now?: () => Date;
-  /** Per-request deadline in milliseconds (default 15 s). */
+  /** Per-request deadline in milliseconds. */
   requestTimeoutMs?: number;
-  /** Cryptography backend (default: `@noble/*`, which runs on Hermes and in browsers). */
+  /** Cryptography backend. */
   crypto?: CryptoShape;
 }
 
-/** The services a wallet runs on. */
 export interface WalletServices {
   readonly repo: WalletRepoShape;
   readonly vault: KeyVaultShape;
@@ -127,12 +127,10 @@ const FEED_PAGE = 500;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** How often an organization's key directory is re-read even when every signature verifies. */
 const ORG_KEYS_REFRESH_MS = 60 * 60 * 1000;
-/** The API accepts at most 500 bundles per delivery. */
-const DELIVERY_BATCH = 500;
 /**
- * Bytes of bundles per request, well under the node's 32 MiB body limit: each
+ * Bytes of bundles per request, well under the node's `DELIVERY_BODY_LIMIT`: each
  * bundle carries several ML-DSA-87 signatures and keys (~30 KB) on top of its
- * record, so 500 large records no longer fit in one request.
+ * record, so a full batch of large records no longer fits in one request.
  */
 const DELIVERY_BATCH_BYTES = 16 * 1024 * 1024;
 
@@ -150,7 +148,6 @@ export function packDeliveryBatches(
   let items: DeliveryItem[] = [];
   let bytes = 0;
 
-  // Cache serialized proof size per `(sourceLink, binding)` pair so we measure each proof once.
   const proofSizeCache = new Map<DeliverySourceProof["sourceLink"], Map<DeliverySourceProof["binding"], number>>();
   const measureProof = (sourceLink: DeliverySourceProof["sourceLink"], binding: DeliverySourceProof["binding"]) => {
     let byBinding = proofSizeCache.get(sourceLink);
@@ -175,7 +172,7 @@ export function packDeliveryBatches(
     const itemSize = utf8Encode(JSON.stringify(itemPayload)).length + 18; // + `"proofIndex":NNN,`
     let proofIndex = proofs.findIndex((p) => p.sourceLink === bundle.sourceLink && p.binding === bundle.binding);
     let proofSize = proofIndex === -1 ? measureProof(bundle.sourceLink, bundle.binding) : 0;
-    if (items.length > 0 && (items.length === DELIVERY_BATCH || bytes + itemSize + proofSize > maxBytes)) {
+    if (items.length > 0 && (items.length === MAX_DELIVERY_BUNDLES || bytes + itemSize + proofSize > maxBytes)) {
       batches.push({ proofs, bundles: items });
       proofs = [];
       items = [];
@@ -202,7 +199,7 @@ export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BA
   let bytes = 0;
   for (const bundle of bundles) {
     const size = utf8Encode(JSON.stringify(bundle)).length;
-    if (current.length > 0 && (current.length === DELIVERY_BATCH || bytes + size > maxBytes)) {
+    if (current.length > 0 && (current.length === MAX_DELIVERY_BUNDLES || bytes + size > maxBytes)) {
       batches.push(current);
       current = [];
       bytes = 0;
@@ -2509,7 +2506,7 @@ export class PatientWallet {
     try {
       // Disable automatic redirects so 307/308 cannot forward one-time codes or bearer tokens (CWE-319).
       const res = await base(input, { ...init, redirect: "error", signal: controller.signal });
-      // Null-body statuses (204, 205, 304) must pass `null` to `new Response(...)`.
+      // `new Response(...)` refuses a body for these statuses.
       const isNullBody = res.status === 204 || res.status === 205 || res.status === 304;
       // Raw bytes: decoding here would hide invalid UTF-8 from the strict parser.
       const body = isNullBody ? null : await res.arrayBuffer();

@@ -133,7 +133,6 @@ const httpLayer = (options: ClientOptions) => {
   );
 };
 
-/** Minimum request payload size (bytes) before gzip compression is attempted. */
 const MIN_REQUEST_COMPRESS_BYTES = 1024;
 
 async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
@@ -265,7 +264,7 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
         c = c.pipe(HttpClient.transformResponse(Effect.flatMap(strictJson)));
       }
       // Disable W3C/B3 trace header injection so cross-origin browser requests only send
-      // headers allowed by the node's CORS preflight policy (authorization, content-type, x-glanis-session).
+      // headers allowed by the node's CORS preflight policy.
       return c.pipe(HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
     },
   }).pipe(Effect.provide(httpLayer(options))) as Effect.Effect<GlanisClient>;
