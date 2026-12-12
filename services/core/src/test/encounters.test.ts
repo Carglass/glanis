@@ -7,7 +7,9 @@ import { listAudit } from "../repos/audit";
 import { readFeed } from "../repos/feed";
 import { signOff } from "../services/clinical";
 import { nowIso, orgRead, orgTransaction } from "../services/context";
-import { openEncounterAtCheckIn, retractRecord, signEncounter } from "../services/encounters";
+import { retractRecord } from "../services/encounters/amendments";
+import { openEncounterAtCheckIn } from "../services/encounters/check-in";
+import { signEncounter } from "../services/encounters/signing";
 import {
   cancel as cancelAppointment,
   checkIn as checkInAppointment,

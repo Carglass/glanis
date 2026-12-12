@@ -1,0 +1,196 @@
+import {
+  type ActiveRecord,
+  type ClinicalSummary,
+  type Forbidden,
+  type NotFound,
+  type RecordRetraction,
+  Vitals,
+  vitalsView,
+} from "@glanis/api-contract";
+import type { CategoryId, ObservationComponent, RecordVersion, Subject } from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { SqlError } from "effect/sql/SqlError";
+import { notFound } from "../../errors";
+import { appendAudit } from "../../repos/audit";
+import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/encounters";
+import { getPatient } from "../../repos/patients";
+import { chainHeads, listVersions } from "../../repos/records";
+import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
+import { requireCurrentActor } from "../staff-authority";
+import { actorOf, CLINICAL, requireRole, type Services } from "./context";
+
+export interface RecordState {
+  readonly versions: readonly RecordVersion[];
+  /** Current, non-retracted head of each record. */
+  readonly active: Map<string, RecordVersion>;
+  readonly retracted: Set<string>;
+  readonly assertions: readonly StoredStatusAssertion[];
+}
+
+const isRetracted = (v: RecordVersion, assertions: readonly StoredStatusAssertion[]) =>
+  assertions.some(
+    ({ assertion: { body } }) =>
+      body.recordId === v.header.body.recordId &&
+      (body.status === "retracted-wrong-patient" ||
+        (body.status === "entered-in-error" && body.versionId === v.header.body.versionId)),
+  );
+
+export const recordState = (org: string, subject: string) =>
+  Effect.gen(function* () {
+    const versions = yield* listVersions(org, subject);
+    const assertions = yield* listStatusAssertions(org, subject);
+    const active = new Map<string, RecordVersion>();
+    const retracted = new Set<string>();
+    for (const head of chainHeads(versions)) {
+      if (isRetracted(head, assertions)) retracted.add(head.header.body.recordId);
+      else active.set(head.header.body.recordId, head);
+    }
+    return { versions, active, retracted, assertions } satisfies RecordState;
+  });
+
+export const NKA_CODE = { system: "http://snomed.info/sct", code: "716186003", display: "No known allergy" } as const;
+export const isNka = (v: RecordVersion) =>
+  v.content.code?.system === NKA_CODE.system && v.content.code.code === NKA_CODE.code;
+
+const activeRecord = (v: RecordVersion): ActiveRecord => {
+  const { title, code, clinicalStatus, text, effectiveAt } = v.content;
+  return {
+    recordId: v.header.body.recordId,
+    versionId: v.header.body.versionId,
+    category: v.header.body.category,
+    title,
+    ...(code ? { code } : {}),
+    ...(clinicalStatus ? { clinicalStatus } : {}),
+    ...(text !== undefined ? { text } : {}),
+    ...(effectiveAt !== undefined ? { effectiveAt } : {}),
+    signedOffAt: v.header.body.signedOffAt,
+  };
+};
+
+export const retractionView = (a: StoredStatusAssertion): RecordRetraction => ({
+  id: a.id,
+  recordId: a.assertion.body.recordId,
+  versionId: a.assertion.body.status === "entered-in-error" ? a.assertion.body.versionId : null,
+  status: a.assertion.body.status,
+  reason: a.reason,
+  issuedAt: a.assertion.body.issuedAt,
+});
+
+export const isActiveStatus = (v: RecordVersion) => (v.content.clinicalStatus ?? "active") === "active";
+
+// LOINC codes of the vital signs captured at rooming.
+const VITAL_CODES: Record<keyof Vitals | "bmi", { code: string; display: string; unit: string }> = {
+  systolicMmHg: { code: "8480-6", display: "Systolic blood pressure", unit: "mm[Hg]" },
+  diastolicMmHg: { code: "8462-4", display: "Diastolic blood pressure", unit: "mm[Hg]" },
+  heartRateBpm: { code: "8867-4", display: "Heart rate", unit: "/min" },
+  temperatureC: { code: "8310-5", display: "Body temperature", unit: "Cel" },
+  respiratoryRate: { code: "9279-1", display: "Respiratory rate", unit: "/min" },
+  spo2Pct: { code: "59408-5", display: "Oxygen saturation by pulse oximetry", unit: "%" },
+  heightCm: { code: "8302-2", display: "Body height", unit: "cm" },
+  weightKg: { code: "29463-7", display: "Body weight", unit: "kg" },
+  bmi: { code: "39156-5", display: "Body mass index", unit: "kg/m2" },
+};
+const LOINC = "http://loinc.org";
+
+export const vitalsComponents = (v: Vitals): ObservationComponent[] => {
+  const view = vitalsView(v);
+  return (Object.keys(VITAL_CODES) as (keyof typeof VITAL_CODES)[]).flatMap((k) => {
+    const value = view[k];
+    if (value === undefined || value === null) return [];
+    const c = VITAL_CODES[k];
+    return [{ code: { system: LOINC, code: c.code, display: c.display }, value, unit: c.unit }];
+  });
+};
+
+export const vitalsFromComponents = (components: readonly ObservationComponent[]): Vitals => {
+  const out: Record<string, number> = {};
+  for (const [key, def] of Object.entries(VITAL_CODES)) {
+    if (key === "bmi") continue;
+    const found = components.find((c) => c.code.system === LOINC && c.code.code === def.code);
+    if (found) out[key] = found.value;
+  }
+  return out as Vitals;
+};
+
+/** The patient's current problems, medications, allergies, latest vitals and recent results. */
+export const summarize = (state: RecordState, subject: Subject): ClinicalSummary => {
+  const heads = [...state.active.values()];
+  const by = (category: CategoryId) =>
+    heads
+      .filter((v) => v.header.body.category === category)
+      .sort((a, b) => b.header.body.signedOffAt.localeCompare(a.header.body.signedOffAt));
+  const allergyHeads = by("allergies").filter(isActiveStatus);
+  const allergies = allergyHeads.filter((v) => !isNka(v));
+  const measured = (v: RecordVersion) => {
+    const date = v.content.effectiveAt;
+    return date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : v.header.body.signedOffAt;
+  };
+  const vitals = by("vitals")
+    .sort((a, b) => measured(b).localeCompare(measured(a)))
+    .find((v) => {
+      const values = vitalsFromComponents(v.content.components ?? []);
+      return Object.keys(values).length > 0 && Schema.is(Vitals)(values);
+    });
+  const problems = by("conditions").filter(isActiveStatus);
+  const medications = by("medications").filter(isActiveStatus);
+  const results = by("results").slice(0, 10);
+  const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
+  return {
+    subject,
+    smartVersions: {
+      ".problems": problems.map((v) => v.header.body.versionId),
+      ".meds": medications.map((v) => v.header.body.versionId),
+      ".allergies": (allergies.length ? allergies : allergyHeads).map((v) => v.header.body.versionId),
+      ".results": results.map((v) => v.header.body.versionId),
+      ".vitals": vitals ? [vitals.header.body.versionId] : [],
+    },
+    smartLabels: {
+      ".problems": labels(problems),
+      ".meds": labels(medications),
+      ".allergies": labels(allergies.length ? allergies : allergyHeads),
+      ".results": labels(results),
+      ".vitals": vitals?.header.body.labels ?? [],
+    },
+    problems: problems.map(activeRecord),
+    medications: medications.map(activeRecord),
+    allergies: allergies.map(activeRecord),
+    noKnownAllergies: allergies.length === 0 && allergyHeads.some(isNka),
+    latestVitals: vitals
+      ? {
+          vitals: vitalsView(vitalsFromComponents(vitals.content.components ?? [])),
+          recordedAt: measured(vitals),
+        }
+      : null,
+    recentResults: results.map(activeRecord),
+    retractions: state.assertions.map(retractionView),
+  };
+};
+
+export const clinicalSummary = (
+  c: ClinicianPrincipal,
+  subject: string,
+): Effect.Effect<ClinicalSummary, Forbidden | NotFound | SqlError, Services> =>
+  Effect.gen(function* () {
+    yield* requireRole(c, CLINICAL);
+    return yield* orgTransaction(
+      c.organizationId,
+      Effect.gen(function* () {
+        yield* requireCurrentActor(c);
+        const patient = yield* getPatient(c.organizationId, subject);
+        if (!patient) return yield* notFound("Patient");
+        const state = yield* recordState(c.organizationId, subject);
+        yield* appendAudit(c.organizationId, {
+          type: "chart-viewed",
+          at: yield* nowIso,
+          actor: actorOf(c),
+          subject: patient.subject,
+          details: {
+            view: "clinical-summary",
+            versionIds: [...state.active.values()].map((v) => v.header.body.versionId),
+          },
+        });
+        return summarize(state, patient.subject);
+      }),
+    );
+  });

@@ -53,7 +53,7 @@ export interface DeviceLookup {
   readonly linkGeneration: number;
 }
 
-export const insertPatient = (p: {
+interface PatientDetails {
   readonly organizationId: string;
   readonly subject: string;
   readonly displayName: string;
@@ -61,8 +61,34 @@ export const insertPatient = (p: {
   readonly mrn: string;
   readonly phone: string;
   readonly email: string;
-  readonly createdAt: string;
-}): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+}
+
+export const findPatientMatch = (
+  { organizationId, subject, mrn, displayName, birthDate, email }: PatientDetails,
+  digits: string,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const matches = yield* sql<{ sameMrn: boolean; mrn: string }>`
+ SELECT lower(mrn)=lower(${mrn}) AS "sameMrn", mrn FROM patients
+ WHERE organization_id=${organizationId} AND subject<>${subject} AND (
+ lower(mrn)=lower(${mrn}) OR (lower(trim(regexp_replace(display_name, '[[:space:]]+', ' ', 'g')))=lower(${displayName}) AND birth_date=${birthDate}::date)
+ OR (${email}<>'' AND lower(email)=lower(${email}))
+ OR (${digits}<>'' AND regexp_replace(phone,'[^0-9]','','g')=${digits}))
+ ORDER BY "sameMrn" DESC LIMIT 1`;
+    return matches[0];
+  });
+
+export const updatePatient = ({ organizationId, subject, mrn, displayName, birthDate, email, phone }: PatientDetails) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE patients SET display_name=${displayName},birth_date=${birthDate}::date,mrn=${mrn},phone=${phone},email=${email},revision=revision+1
+ WHERE organization_id=${organizationId} AND subject=${subject}`;
+  });
+
+export const insertPatient = (
+  p: PatientDetails & { readonly createdAt: string },
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`

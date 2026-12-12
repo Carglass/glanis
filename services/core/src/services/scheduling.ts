@@ -27,7 +27,7 @@ import type {
   WalkInInput,
 } from "@glanis/api-contract";
 import { BUILTIN_SOAP_TEMPLATE_ID } from "@glanis/api-contract";
-import type { AuditActor, ClinicianId, Crypto, OrganizationId, Subject } from "@glanis/domain";
+import type { AuditActor, ClinicianId, Crypto, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -37,6 +37,7 @@ import { getTemplate } from "../repos/encounters";
 import * as repo from "../repos/scheduling";
 import { assertCurrentDeviceLink } from "./consent";
 import { type ClinicianPrincipal, type DevicePrincipal, nowMillis, orgRead, orgTransaction } from "./context";
+import type { CheckInEncounterInput } from "./encounters/check-in";
 import { freeSlots, isTimeZone, overlaps, parseLocalTime, zonedParts } from "./scheduling-slots";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -56,28 +57,12 @@ const requireRole = (p: ClinicianPrincipal, roles: readonly string[], action: st
 
 // ── Encounter hook ──────────────────────────────────────────────────────
 
-/** What check-in hands the encounter module (`openEncounterAtCheckIn`). */
-export interface EncounterOpenInput {
-  readonly organizationId: OrganizationId;
-  readonly subject: Subject;
-  readonly appointmentId: string | null;
-  readonly clinicianId: ClinicianId | null;
-  /** The appointment type's name. */
-  readonly visitType: string | null;
-  /** The appointment type's configured note template, if any. */
-  readonly noteTemplateId: string | null;
-  readonly reasonForVisit: string | null;
-  readonly source: CheckInSource;
-  readonly actor: AuditActor;
-  readonly at: string;
-}
-
 /**
  * Opens the visit's encounter (status `arrived`). Called inside the check-in's organization
  * transaction, so a failure rolls the check-in back.
  */
 export type OpenEncounter = (
-  input: EncounterOpenInput,
+  input: CheckInEncounterInput,
 ) => Effect.Effect<
   { readonly encounterId: string },
   NotFound | Conflict | Invalid | Forbidden | SqlError,
