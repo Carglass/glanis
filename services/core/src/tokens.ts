@@ -7,7 +7,7 @@ export const randomToken = (crypto: CryptoShape) => bytesToHex(crypto.randomByte
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
 
-/** A short, human-typeable one-time code: 10 chars from a 30-symbol alphabet, about 49 bits. */
+/** A short, human-typeable one-time code. */
 export function randomLinkCode(crypto: CryptoShape): string {
   let code = "";
   while (code.length < 10) {

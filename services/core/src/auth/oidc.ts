@@ -34,9 +34,9 @@ export interface OidcOptions {
   readonly clientSecret: string;
   /** The registered redirect URI: the web app's origin followed by `/v1/auth/oidc/callback`. */
   readonly redirectUri: string;
-  /** Where the browser lands after the callback. Never taken from the request. Defaults to `/`. */
+  /** Where the browser lands after the callback. Never taken from the request. */
   readonly postLoginRedirect?: string;
-  /** Space-separated scopes. Defaults to `openid`. */
+  /** Space-separated scopes. */
   readonly scopes?: string;
   /** Accepted ID-token algorithms. Defaults to the asymmetric algorithms providers use. */
   readonly algorithms?: ReadonlyArray<Jwk.AsymmetricAlgorithm>;

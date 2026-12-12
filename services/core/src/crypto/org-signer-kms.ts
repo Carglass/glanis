@@ -26,13 +26,13 @@ import { type OrgKeyInfo, OrgSignerError, type OrgSignerShape, type StagedOrgKey
  */
 export interface ExternalSignerBackend {
   readonly tier: "kms" | "pkcs11";
-  /** Creates a non-exportable ML-DSA-87 key and returns its opaque handle (ARN / PKCS#11 URI) + raw 2592B public key. */
+  /** Creates a non-exportable ML-DSA-87 key and returns its opaque handle (ARN / PKCS#11 URI) + raw public key. */
   readonly createKey: (
     organizationId: OrganizationId,
   ) => Effect.Effect<{ readonly handle: string; readonly publicKey: Uint8Array }, OrgSignerError>;
-  /** Signs `message` with pure ML-DSA-87, empty context string, returning the 4627-byte raw signature. */
+  /** Signs `message` with pure ML-DSA-87, empty context string, returning the raw signature. */
   readonly signRaw: (handle: string, message: Uint8Array) => Effect.Effect<Uint8Array, OrgSignerError>;
-  /** Returns the raw 2592-byte ML-DSA-87 public key for `handle`. */
+  /** Returns the raw ML-DSA-87 public key for `handle`. */
   readonly getPublicKey: (handle: string) => Effect.Effect<Uint8Array, OrgSignerError>;
   /** Optional: disables or schedules deletion of a revoked key in the KMS/HSM. */
   readonly disableKey?: (handle: string) => Effect.Effect<void, OrgSignerError>;
@@ -78,7 +78,6 @@ export function verifyExternalSignerOnboarding(
       });
     }
 
-    // Tampered message must fail verification.
     const tampered = probeMessage.slice();
     tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 0x01;
     if (crypto.verifyMessage(created.publicKey, tampered, sig)) {

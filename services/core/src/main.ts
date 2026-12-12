@@ -22,7 +22,7 @@ import { sweepExpiredGrants } from "./services/consent";
 import { sweepAuthState } from "./services/sessions";
 
 const port = Number(process.env.PORT ?? 4000);
-// Development mode (seeded tokens, token listing, loopback CORS, embedded database, dev keyfile) is strictly opt-in.
+// Development mode is strictly opt-in.
 const dev = process.env.GLANIS_DEV === "1";
 const sweepMs = Number(process.env.GLANIS_EXPIRY_SWEEP_MS ?? 30_000);
 const nodeId = process.env.GLANIS_NODE_ID ?? "node-local";

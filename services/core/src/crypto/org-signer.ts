@@ -106,5 +106,4 @@ export interface OrgSignerShape {
   ) => Effect.Effect<OrgKeyInfo, OrgSignerError>;
 }
 
-/** Effect service tag for `OrgSigner`. */
 export class OrgSigner extends Context.Service<OrgSigner, OrgSignerShape>()("glanis/OrgSigner") {}

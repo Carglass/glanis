@@ -36,7 +36,6 @@ export const sessionCookie = (
 const sessionCookieOptions = (p: BrowserPolicy) =>
   ({ httpOnly: true, secure: p.secure, sameSite: "strict", path: "/" }) as const;
 
-/** `HttpOnly; SameSite=Strict; Path=/` and `Secure` outside plain-HTTP development. A browser-session cookie. */
 export const setSessionCookie = (p: BrowserPolicy, token: string) =>
   HttpEffect.appendPreResponseHandler((_req, response) =>
     Effect.orDie(HttpServerResponse.setCookie(response, sessionCookieName(p), token, sessionCookieOptions(p))),

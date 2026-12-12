@@ -99,11 +99,11 @@ export interface AppOptions {
    */
   readonly webOrigins?: ReadonlyArray<string>;
   /**
-   * Whether cookies are `Secure` (and use the `__Host-` / `__Secure-` names). Defaults to `true`
-   * unless `dev`: only a development node served over plain HTTP may turn it off.
+   * Whether cookies are `Secure` (and use the `__Host-` / `__Secure-` names). Only a development
+   * node served over plain HTTP may turn it off.
    */
   readonly secureCookies?: boolean;
-  /** Session lifetimes; defaults to 12 hours absolute and 30 minutes idle. */
+  /** Session lifetimes, overriding `DEFAULT_SESSION_POLICY`. */
   readonly session?: Partial<SessionPolicy>;
   /** OpenID Connect sign-in; without it only development sign-in (and bearer tokens) remain. */
   readonly oidc?: OidcOptions;
@@ -689,7 +689,7 @@ const NoStore = HttpRouter.middleware(
 const Compression = HttpRouter.middleware(compressionMiddleware, { global: true });
 const ConditionalEtag = HttpRouter.middleware(etagMiddleware, { global: true });
 
-/** The node's routes layer: depends only on `CoreServices` (`SqlClient | Crypto | OrgSigner | NodeIdentity`). */
+/** The node's routes layer: depends only on `CoreServices`. */
 export function createAppRoutes(options: AppOptions) {
   const cors = HttpRouter.middleware(corsMiddleware(browserPolicy(options), options.corsOrigin), { global: true });
   return HttpApiBuilder.layer(GlanisApi).pipe(
