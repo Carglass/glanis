@@ -329,6 +329,16 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect((await call(t, "/v1/auth/session", { cookie: first })).status).toBe(401);
   });
 
+  it("confines development requests to loopback hosts, including via the Vite proxy", async () => {
+    const accounts = (host: string) => call(t, "/v1/dev/clinicians", { headers: { host }, origin: null });
+    for (const host of ["localhost:5173", "127.0.0.1:4000", "[::1]:8080"]) {
+      expect((await accounts(host)).status, host).toBe(200);
+    }
+    for (const host of ["example.org", "localhost.example:5173", "127.0.0.1.example", "192.168.0.1:4000"]) {
+      expect((await accounts(host)).status, host).toBe(403);
+    }
+  });
+
   it("gives credentialed CORS only to trusted web origins, never with a wildcard", async () => {
     const preflight = (origin: string) =>
       t.fetch(`${t.url}/v1/patients`, {
@@ -339,10 +349,13 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(trusted.status).toBe(204);
     expect(trusted.headers.get("access-control-allow-origin")).toBe(WEB);
     expect(trusted.headers.get("access-control-allow-credentials")).toBe("true");
-    // The development node's `*` serves bearer callers (the patient app), without credentials.
-    const other = await preflight("https://elsewhere.example");
-    expect(other.headers.get("access-control-allow-origin")).toBe("*");
-    expect(other.headers.get("access-control-allow-credentials")).toBeNull();
+    // The local Expo web app can make bearer calls without credentials.
+    const local = await preflight("http://localhost:8081");
+    expect(local.headers.get("access-control-allow-origin")).toBe("http://localhost:8081");
+    expect(local.headers.get("access-control-allow-credentials")).toBeNull();
+    for (const origin of ["https://elsewhere.example", "https://localhost.example", "null", "file://localhost"]) {
+      expect((await preflight(origin)).headers.get("access-control-allow-origin"), origin).toBeNull();
+    }
     const simple = await t.fetch(`${t.url}/v1/health`, { headers: { origin: WEB } });
     expect(simple.headers.get("access-control-allow-credentials")).toBe("true");
     expect(simple.headers.get("access-control-allow-origin")).toBe(WEB);

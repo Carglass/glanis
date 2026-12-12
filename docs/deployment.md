@@ -258,4 +258,6 @@ Map each provider identity to a clinician account by setting `clinicians.oidc_is
 
 Non-browser callers (scripts, adapters' operators, tests) keep using bearer tokens; they are not ambient credentials and skip the `Origin` check.
 
-A development node (`GLANIS_DEV=1`) on plain HTTP drops `Secure` and the name prefixes (`glanis_session`, `glanis_oidc_login`), offers `POST /v1/auth/dev-login` for the seeded accounts, and also trusts an `Origin` equal to the request's own host, so the Vite dev server's same-origin `/v1` proxy works without configuration.
+Development nodes (`GLANIS_DEV=1`) bind to `127.0.0.1` for both HTTP and HTTPS. Only `localhost`, `127.0.0.1` and `[::1]` are accepted as Host names. The default development CORS policy allows local Expo web origins on any port. Use local port forwarding for device development. Never expose a seeded node through a public proxy.
+
+A development node on plain HTTP drops `Secure` and the name prefixes (`glanis_session`, `glanis_oidc_login`), offers `POST /v1/auth/dev-login` for the seeded accounts, and also trusts an `Origin` equal to the request's own host, so the Vite dev server's same-origin `/v1` proxy works without configuration.

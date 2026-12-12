@@ -82,7 +82,7 @@ import {
 export interface AppOptions {
   /** Exposes development endpoints (the seeded account list and development sign-in). */
   readonly dev: boolean;
-  /** Origins allowed plain (credential-less) CORS, for bearer callers; `"*"` allows any. */
+  /** Origins allowed plain (credential-less) CORS, for bearer callers. In development, `"*"` only allows loopback origins. */
   readonly corsOrigin: string | string[];
   /**
    * Browser origins the clinician web app is served from (ADR-0008 §5). They get credentialed CORS,

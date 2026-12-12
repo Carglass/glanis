@@ -22,7 +22,7 @@ import { sweepExpiredGrants } from "./services/consent";
 import { sweepAuthState } from "./services/sessions";
 
 const port = Number(process.env.PORT ?? 4000);
-// Development mode (seeded tokens, token listing, open CORS, embedded database, dev keyfile) is strictly opt-in.
+// Development mode (seeded tokens, token listing, loopback CORS, embedded database, dev keyfile) is strictly opt-in.
 const dev = process.env.GLANIS_DEV === "1";
 const sweepMs = Number(process.env.GLANIS_EXPIRY_SWEEP_MS ?? 30_000);
 const nodeId = process.env.GLANIS_NODE_ID ?? "node-local";
@@ -93,13 +93,15 @@ function buildOrgSignerLayer() {
  * `TLS_AES_256_GCM_SHA384`, and hybrid PQC key exchange groups with zero classical-only fallback.
  */
 function buildServerLayer() {
+  // Development serves seeded credentials. Keep both listener variants off LAN interfaces.
+  const listen = dev ? { port, host: "127.0.0.1" } : { port };
   const certPath = process.env.GLANIS_TLS_CERT;
   const keyPath = process.env.GLANIS_TLS_KEY;
   const caPath = process.env.GLANIS_TLS_CA;
   const profileName = process.env.GLANIS_TLS_PROFILE;
   // Any TLS variable that is set, even to an empty string, selects TLS and goes through validation.
   if (certPath === undefined && keyPath === undefined && caPath === undefined && profileName === undefined) {
-    return { scheme: "http", layer: NodeHttpServer.layer(createHttpServer, { port }) };
+    return { scheme: "http", layer: NodeHttpServer.layer(createHttpServer, listen) };
   }
   // A partial TLS configuration never falls back to plaintext.
   if (!certPath || !keyPath) {
@@ -126,7 +128,7 @@ function buildServerLayer() {
     ciphers: "TLS_AES_256_GCM_SHA384",
     ecdhCurve: profile === "node-to-node" ? "SecP384r1MLKEM1024" : "SecP384r1MLKEM1024:X25519MLKEM768",
   };
-  return { scheme: "https", layer: NodeHttpServer.layer(() => createHttpsServer(tlsOptions), { port }) };
+  return { scheme: "https", layer: NodeHttpServer.layer(() => createHttpsServer(tlsOptions), listen) };
 }
 
 const list = (value: string | undefined) =>
