@@ -940,7 +940,7 @@ describe("HTTP API contract invariants (ADR-0008 §4)", () => {
     const preflight = await t.fetch(`${t.url}/v1/patients`, {
       method: "OPTIONS",
       headers: {
-        origin: "https://app.example",
+        origin: "http://localhost:8081",
         "access-control-request-method": "POST",
         "access-control-request-headers": sentHeaders.join(", "),
       },
