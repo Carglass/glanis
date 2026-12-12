@@ -227,6 +227,7 @@ async function main() {
     });
     const visit = await northside.scheduling.walkIn({
       payload: {
+        submissionId: crypto.randomUUID(),
         subject: b.subject,
         clinicianId: (await northside.clinician.me()).id,
         appointmentTypeId: type.id,

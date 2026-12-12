@@ -102,6 +102,16 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
       setMode({ kind: "list" });
       await load();
     } catch (e) {
+      if (
+        typeof e === "object" &&
+        e !== null &&
+        "status" in e &&
+        e.status === 409 &&
+        (mode.kind === "reschedule" || mode.kind === "list")
+      ) {
+        setMode({ kind: "list" });
+        await load();
+      }
       setError(errorText(e));
     } finally {
       setBusy(false);
@@ -147,7 +157,11 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
             void act(
               () =>
                 mode.kind === "reschedule"
-                  ? api.reschedule(mode.appointment.id, { start: slot.start, clinicianId: slot.clinicianId })
+                  ? api.reschedule(mode.appointment.id, {
+                      expectedRevision: mode.appointment.revision,
+                      start: slot.start,
+                      clinicianId: slot.clinicianId,
+                    })
                   : api.book({
                       clinicianId: slot.clinicianId,
                       appointmentTypeId: typeId,
@@ -253,7 +267,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
                   kind="danger"
                   label="Cancel visit"
                   disabled={busy}
-                  onPress={() => void act(() => api.cancel(a.id), "Your visit was cancelled.")}
+                  onPress={() => void act(() => api.cancel(a.id, a.revision), "Your visit was cancelled.")}
                 />
               </View>
             )}

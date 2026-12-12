@@ -40,6 +40,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     });
     const { encounterId, appointment } = await desk.scheduling.walkIn({
       payload: {
+        submissionId: crypto.randomUUID(),
         subject,
         appointmentTypeId: visitType.id,
         clinicianId: ClinicianId.make("clin-brandt"),
@@ -105,6 +106,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     // A later note copied the problem, but its independent care plan must survive.
     const later = await desk.scheduling.walkIn({
       payload: {
+        submissionId: crypto.randomUUID(),
         subject,
         appointmentTypeId: visitType.id,
         clinicianId: ClinicianId.make("clin-brandt"),
@@ -147,6 +149,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     t.clock.advance(60_000);
     const third = await desk.scheduling.walkIn({
       payload: {
+        submissionId: crypto.randomUUID(),
         subject,
         appointmentTypeId: visitType.id,
         clinicianId: ClinicianId.make("clin-brandt"),

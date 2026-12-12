@@ -1,4 +1,4 @@
-import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
   Appointment,
   AppointmentTypeInput,
@@ -725,11 +725,27 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
     const now = yield* nowMillis;
     const startMs = now - (now % MINUTE_MS);
     const at = isoAt(now);
-    const id = randomUUID();
+    // Scope retries to the submitting staff member. A visible appointment ID cannot be replayed to guess its reason.
+    const id = createHash("sha256")
+      .update(JSON.stringify([p.clinicianId, input.submissionId]))
+      .digest("hex");
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
+        const existing = yield* repo.appointmentById(p.organizationId, id);
+        if (existing) {
+          if (
+            !existing.walkIn ||
+            !existing.encounterId ||
+            existing.subject !== input.subject ||
+            existing.clinicianId !== input.clinicianId ||
+            existing.appointmentTypeId !== input.appointmentTypeId ||
+            existing.reasonForVisit !== cleanReason(input.reasonForVisit)
+          )
+            return yield* conflict("This submission was already used for another visit.");
+          return { row: existing, encounterId: existing.encounterId };
+        }
         yield* requirePatient(p.organizationId, input.subject);
         yield* requireProvider(p.organizationId, input.clinicianId);
         const type = yield* requireType(p.organizationId, input.appointmentTypeId);
@@ -816,6 +832,7 @@ const toPatientAppointment = (a: repo.AppointmentRow, s: SchedulingSettings, now
   const changeableUntil = startMs - s.patientCancelCutoffHours * 60 * MINUTE_MS;
   return {
     id: a.id,
+    revision: a.revision,
     clinicianId: a.clinicianId,
     clinicianName: a.clinicianName,
     appointmentTypeId: a.appointmentTypeId,
@@ -982,6 +999,7 @@ export const patientReschedule = (d: DevicePrincipal, id: string, input: Patient
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
+        yield* requireRevision(a, input.expectedRevision);
         yield* requireChangeable(a, s, now, "rescheduled");
         const clinicianId = input.clinicianId ?? a.clinicianId;
         yield* requireOfferedSlot(d.organizationId, {
@@ -1012,6 +1030,7 @@ export const patientCancel = (d: DevicePrincipal, id: string, input: PatientCanc
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
+        yield* requireRevision(a, input.expectedRevision);
         yield* requireChangeable(a, s, now, "cancelled");
         const row = yield* closeAppointment(
           d.organizationId,

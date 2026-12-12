@@ -174,6 +174,7 @@ export type CheckInInput = typeof CheckInInput.Type;
 
 /** A patient seen without a booking: an appointment starting now, checked in at once. */
 export const WalkInInput = Schema.Struct({
+  submissionId: Schema.String.check(Schema.isUUID(4)),
   subject: Subject,
   clinicianId: ClinicianId,
   appointmentTypeId: Identifier,
@@ -344,6 +345,7 @@ export type PatientAppointmentType = typeof PatientAppointmentType.Type;
 
 /** The linked patient's own appointment, with what the app may offer for it. */
 export const PatientAppointment = Schema.Struct({
+  revision: Schema.Int,
   id: Identifier,
   clinicianId: ClinicianId,
   clinicianName: Schema.String,
@@ -372,12 +374,14 @@ export const PatientBookInput = Schema.Struct({
 export type PatientBookInput = typeof PatientBookInput.Type;
 
 export const PatientRescheduleInput = Schema.Struct({
+  expectedRevision: Schema.Int,
   start: IsoDateTime,
   clinicianId: Schema.optionalKey(ClinicianId),
 });
 export type PatientRescheduleInput = typeof PatientRescheduleInput.Type;
 
 export const PatientCancelInput = Schema.Struct({
+  expectedRevision: Schema.Int,
   reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
 });
 export type PatientCancelInput = typeof PatientCancelInput.Type;

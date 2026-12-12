@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { canChange, checkInAvailability, dateLabelIn, dayIn, slotsByDay, sortAppointments, timeIn } from "./scheduling";
 
 const appt = (over: Partial<PatientAppointment>): PatientAppointment => ({
+  revision: 1,
   id: "a",
   clinicianId: "c" as never,
   clinicianName: "Dr. C",

@@ -2,7 +2,7 @@ import type { Appointment, AppointmentStatus, Provider } from "@glanis/api-contr
 import type { Subject } from "@glanis/domain";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
 import { usePatients } from "../workspace/queries";
@@ -767,19 +767,26 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
   const [typeId, setTypeId] = useState("");
   const [clinicianId, setClinicianId] = useState("");
   const [reason, setReason] = useState("");
+  const pending = useRef<{ body: string; id: string } | null>(null);
   const walkIn = useMutation({
-    mutationFn: () =>
-      call((api) =>
+    mutationFn: () => {
+      const body = JSON.stringify([subject, typeId, clinicianId, reason.trim()]);
+      if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() };
+      const submissionId = pending.current.id;
+      return call((api) =>
         api.scheduling.walkIn({
           payload: {
+            submissionId,
             subject: subject as Subject,
             appointmentTypeId: typeId,
             clinicianId: clinicianId as never,
             ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
           },
         }),
-      ),
+      );
+    },
     onSuccess: (r) => {
+      pending.current = null;
       void invalidate();
       onDone(r.appointment);
     },
