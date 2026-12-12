@@ -12,7 +12,7 @@ import {
   onUnauthenticated,
   probe,
 } from "../api/runtime";
-import { DraftAutosaver, type DraftFields } from "../drafts/autosaver";
+import { type AutosaverOptions, DraftAutosaver } from "../drafts/autosaver";
 import { WorkspaceStore } from "../workspace/store";
 import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordination";
 
@@ -68,18 +68,26 @@ const newQueryClient = () =>
     },
   });
 
-const saveDraft = (subject: Subject) => (draftId: string | null, fields: DraftFields) => {
-  const payload = {
-    category: fields.category,
-    labels: fields.labels,
-    content: { title: fields.title.trim(), ...(fields.text ? { text: fields.text } : {}) },
+const saveDraft =
+  (subject: Subject): AutosaverOptions["save"] =>
+  (target, fields) => {
+    const payload = {
+      category: fields.category,
+      labels: fields.labels,
+      content: { ...fields.structured, title: fields.title.trim(), ...(fields.text ? { text: fields.text } : {}) },
+    };
+    return call((api) =>
+      "clientDraftId" in target
+        ? api.clinician.createDraft({
+            params: { subject },
+            payload: { ...payload, clientDraftId: target.clientDraftId },
+          })
+        : api.clinician.updateDraft({
+            params: { draftId: target.id },
+            payload: { ...payload, expectedRevision: target.revision },
+          }),
+    );
   };
-  return call((api) =>
-    draftId === null
-      ? api.clinician.createDraft({ params: { subject }, payload })
-      : api.clinician.updateDraft({ params: { draftId }, payload }),
-  );
-};
 
 /**
  * Revokes the session the pending logout is for, bound to its id so a session begun since (in any

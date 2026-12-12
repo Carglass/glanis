@@ -192,13 +192,21 @@ async function main() {
     ] as const) {
       const d = await harbor.clinician.createDraft({
         params: { subject: a.subject },
-        payload: { category, labels: [], content: { title } },
+        payload: { clientDraftId: globalThis.crypto.randomUUID(), category, labels: [], content: { title } },
       });
-      versions.push((await harbor.clinician.signOffDraft({ params: { draftId: d.id } })).header.body.versionId);
+      versions.push(
+        (await harbor.clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } }))
+          .header.body.versionId,
+      );
     }
     await harbor.clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "conditions", labels: [], content: { title: "Unsigned draft", text: "in progress" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "conditions",
+        labels: [],
+        content: { title: "Unsigned draft", text: "in progress" },
+      },
     });
     const b = await northside.clinician.registerPatient({
       payload: { displayName: "Backup Patient", birthDate: "1970-03-04" },

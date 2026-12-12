@@ -528,7 +528,8 @@ const handlers = (options: AppOptions) =>
           asClinician((p) => toHandler(clinical.createDraft(p, params.subject, payload))),
         updateDraft: ({ params, payload }) =>
           asClinician((p) => toHandler(clinical.editDraft(p, params.draftId, payload))),
-        signOffDraft: ({ params }) => asClinician((p) => toHandler(clinical.signOff(p, params.draftId))),
+        signOffDraft: ({ params, payload }) =>
+          asClinician((p) => toHandler(clinical.signOff(p, params.draftId, payload.expectedRevision))),
         chart: ({ params }) => asClinician((p) => toHandler(clinical.chart(p, params.subject))),
         createAccessRequest: ({ params, payload }) =>
           asClinician((p) => toHandler(consent.createAccessRequest(p, params.subject, payload))),

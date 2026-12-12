@@ -93,9 +93,14 @@ async function signOffNewRecord(t: TestNode) {
   const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
   const d = await okafor.clinician.createDraft({
     params: { subject: p.subject },
-    payload: { category: "allergies", labels: [], content: { title: "Latex allergy" } },
+    payload: {
+      clientDraftId: globalThis.crypto.randomUUID(),
+      category: "allergies",
+      labels: [],
+      content: { title: "Latex allergy" },
+    },
   });
-  return okafor.clinician.signOffDraft({ params: { draftId: d.id } });
+  return okafor.clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
 }
 
 async function setupSharedFlow(t: TestNode) {
@@ -108,9 +113,17 @@ async function setupSharedFlow(t: TestNode) {
   await wallet.link(t.url, (await harbor.clinician.issueLinkCode({ params: { subject: a.subject } })).code);
   const d1 = await harbor.clinician.createDraft({
     params: { subject: a.subject },
-    payload: { category: "allergies", labels: [], content: { title: "Sulfa allergy" } },
+    payload: {
+      clientDraftId: globalThis.crypto.randomUUID(),
+      category: "allergies",
+      labels: [],
+      content: { title: "Sulfa allergy" },
+    },
   });
-  const v1 = await harbor.clinician.signOffDraft({ params: { draftId: d1.id } });
+  const v1 = await harbor.clinician.signOffDraft({
+    params: { draftId: d1.id },
+    payload: { expectedRevision: d1.revision },
+  });
   const b = await northside.clinician.registerPatient({
     payload: { displayName: "Elena Vance", birthDate: "1982-09-14" },
   });
@@ -374,9 +387,17 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
         });
         const d = await client.clinician.createDraft({
           params: { subject: p.subject },
-          payload: { category: "allergies", labels: [], content: { title: "After restart" } },
+          payload: {
+            clientDraftId: globalThis.crypto.randomUUID(),
+            category: "allergies",
+            labels: [],
+            content: { title: "After restart" },
+          },
         });
-        const v = await client.clinician.signOffDraft({ params: { draftId: d.id } });
+        const v = await client.clinician.signOffDraft({
+          params: { draftId: d.id },
+          payload: { expectedRevision: d.revision },
+        });
         expect(v.header.signatures[0]?.keyId).toBe(before.keyId);
         // Revoking Harbor's active key without a successor leaves Harbor unable to sign.
         await second.runEffect(revokeOrganizationKey(harbor, before.keyId));
@@ -394,9 +415,17 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
         });
         const d = await brandt.clinician.createDraft({
           params: { subject: p.subject },
-          payload: { category: "allergies", labels: [], content: { title: "Northside" } },
+          payload: {
+            clientDraftId: globalThis.crypto.randomUUID(),
+            category: "allergies",
+            labels: [],
+            content: { title: "Northside" },
+          },
         });
-        const v = await brandt.clinician.signOffDraft({ params: { draftId: d.id } });
+        const v = await brandt.clinician.signOffDraft({
+          params: { draftId: d.id },
+          payload: { expectedRevision: d.revision },
+        });
         expect(v.header.body.organizationId).toBe("org-northside");
       } finally {
         await third.close();
@@ -466,9 +495,16 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
     const d = await okafor.clinician.createDraft({
       params: { subject: p.subject },
-      payload: { category: "allergies", labels: [], content: { title: "Latex allergy" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Latex allergy" },
+      },
     });
-    const refused = await okafor.clinician.signOffDraft({ params: { draftId: d.id } }).catch((e: unknown) => e);
+    const refused = await okafor.clinician
+      .signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } })
+      .catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(Error);
     const versions = await node.runEffect(
       orgRead(
@@ -545,9 +581,17 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     // Sign a new record under the rotated key
     const d2 = await harbor.clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "allergies", labels: [], content: { title: "Bee venom allergy" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Bee venom allergy" },
+      },
     });
-    const v2 = await harbor.clinician.signOffDraft({ params: { draftId: d2.id } });
+    const v2 = await harbor.clinician.signOffDraft({
+      params: { draftId: d2.id },
+      payload: { expectedRevision: d2.revision },
+    });
     expect(v2.header.signatures[0]?.keyId).toBe(rotated.newKey.keyId);
 
     // Retired key (v1) AND new active key (v2) BOTH verify in stored integrity check
@@ -650,9 +694,16 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     // Sign a fresh second record so its signature is NOT in the LRU cache.
     const d2 = await t.clinician("dev-okafor").clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "allergies", labels: [], content: { title: "Shellfish allergy" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Shellfish allergy" },
+      },
     });
-    const v2 = await t.clinician("dev-okafor").clinician.signOffDraft({ params: { draftId: d2.id } });
+    const v2 = await t
+      .clinician("dev-okafor")
+      .clinician.signOffDraft({ params: { draftId: d2.id }, payload: { expectedRevision: d2.revision } });
     const bundle: DeliveryBundle = {
       version: v2,
       sourceLink: harborConn.linkStatement,
@@ -733,9 +784,17 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     for (let i = 0; i < 4; i++) {
       const d = await harbor.clinician.createDraft({
         params: { subject: a.subject },
-        payload: { category: "allergies", labels: [], content: { title: `Allergy #${i}` } },
+        payload: {
+          clientDraftId: globalThis.crypto.randomUUID(),
+          category: "allergies",
+          labels: [],
+          content: { title: `Allergy #${i}` },
+        },
       });
-      const v = await harbor.clinician.signOffDraft({ params: { draftId: d.id } });
+      const v = await harbor.clinician.signOffDraft({
+        params: { draftId: d.id },
+        payload: { expectedRevision: d.revision },
+      });
       bundles.push({
         version: v,
         sourceLink: harborConn.linkStatement,
@@ -813,9 +872,17 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
       await wallet.link(url, (await harbor.clinician.issueLinkCode({ params: { subject: a.subject } })).code);
       const draft = await harbor.clinician.createDraft({
         params: { subject: a.subject },
-        payload: { category: "allergies", labels: [], content: { title: "Penicillin" } },
+        payload: {
+          clientDraftId: globalThis.crypto.randomUUID(),
+          category: "allergies",
+          labels: [],
+          content: { title: "Penicillin" },
+        },
       });
-      const version = await harbor.clinician.signOffDraft({ params: { draftId: draft.id } });
+      const version = await harbor.clinician.signOffDraft({
+        params: { draftId: draft.id },
+        payload: { expectedRevision: draft.revision },
+      });
 
       const b = await northside.clinician.registerPatient({
         payload: { displayName: "RLS Patient", birthDate: "1985-05-05" },

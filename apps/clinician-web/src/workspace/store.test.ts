@@ -1,4 +1,5 @@
-import type { RecordContent, Subject } from "@glanis/domain";
+import { Digest, type RecordContent, type Subject } from "@glanis/domain";
+
 import { describe, expect, it } from "vitest";
 import { DraftAutosaver } from "../drafts/autosaver";
 import { OPENED_TTL_MS, WorkspaceStore } from "./store";
@@ -9,7 +10,12 @@ const content = { title: "Penicillin allergy" } as RecordContent;
 
 const store = () =>
   new WorkspaceStore(
-    () => new DraftAutosaver({ save: async () => ({ id: "d1" }), isTransient: () => false, describe: () => "failed" }),
+    () =>
+      new DraftAutosaver({
+        save: async () => ({ id: "d1", revision: Digest.make("A".repeat(64)) }),
+        isTransient: () => false,
+        describe: () => "failed",
+      }),
   );
 
 describe("WorkspaceStore.openGuard", () => {

@@ -1,16 +1,18 @@
+import { Digest } from "@glanis/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DraftAutosaver, type DraftFields } from "./autosaver";
 
+const revision = Digest.make("A".repeat(64));
 class Offline extends Error {}
 class Refused extends Error {}
 
 function setup() {
-  const calls: { draftId: string | null; fields: DraftFields }[] = [];
-  const pending: { resolve: (v: { id: string }) => void; reject: (e: unknown) => void }[] = [];
+  const calls: { target: unknown; fields: DraftFields }[] = [];
+  const pending: { resolve: (v: { id: string; revision: Digest }) => void; reject: (e: unknown) => void }[] = [];
   const save = vi.fn(
-    (draftId: string | null, fields: DraftFields) =>
-      new Promise<{ id: string }>((resolve, reject) => {
-        calls.push({ draftId, fields });
+    (target: unknown, fields: DraftFields) =>
+      new Promise<{ id: string; revision: Digest }>((resolve, reject) => {
+        calls.push({ target, fields });
         pending.push({ resolve, reject });
       }),
   );
@@ -20,7 +22,7 @@ function setup() {
     describe: (e) => (e as Error).message,
     debounceMs: 500,
   });
-  const settle = async (outcome: { id: string } | Error) => {
+  const settle = async (outcome: { id: string; revision: Digest } | Error) => {
     const next = pending.shift();
     if (!next) throw new Error("no save in flight");
     if (outcome instanceof Error) next.reject(outcome);
@@ -41,13 +43,13 @@ describe("DraftAutosaver", () => {
     expect(autosaver.getState().status).toBe("dirty");
     await vi.advanceTimersByTimeAsync(500);
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ draftId: null, fields: { title: "BP review" } });
-    await settle({ id: "d1" });
-    expect(autosaver.getState()).toMatchObject({ status: "saved", draftId: "d1" });
+    expect(calls[0]).toMatchObject({ target: { clientDraftId: expect.any(String) }, fields: { title: "BP review" } });
+    await settle({ id: "d1", revision });
+    expect(autosaver.getState()).toMatchObject({ status: "saved", saved: { id: "d1", revision } });
     expect(autosaver.isClean).toBe(true);
     autosaver.update({ text: "Stable." });
     await vi.advanceTimersByTimeAsync(500);
-    expect(calls[1]).toMatchObject({ draftId: "d1", fields: { title: "BP review", text: "Stable." } });
+    expect(calls[1]).toMatchObject({ target: { id: "d1", revision }, fields: { title: "BP review", text: "Stable." } });
   });
 
   it("keeps one save in flight and saves edits made meanwhile afterwards", async () => {
@@ -57,13 +59,13 @@ describe("DraftAutosaver", () => {
     autosaver.update({ title: "Two" });
     await vi.advanceTimersByTimeAsync(500);
     expect(calls).toHaveLength(1);
-    await settle({ id: "d1" });
+    await settle({ id: "d1", revision });
     // The first save covered "One" only: the newer edit goes out next, to the same draft.
     expect(autosaver.getState().status).not.toBe("saved");
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toHaveLength(2);
-    expect(calls[1]).toMatchObject({ draftId: "d1", fields: { title: "Two" } });
-    await settle({ id: "d1" });
+    expect(calls[1]).toMatchObject({ target: { id: "d1", revision }, fields: { title: "Two" } });
+    await settle({ id: "d1", revision });
     expect(autosaver.isClean).toBe(true);
   });
 
@@ -86,10 +88,29 @@ describe("DraftAutosaver", () => {
     // Connectivity returns: retrying now does not wait for the timer.
     autosaver.retryNow();
     expect(calls).toHaveLength(3);
-    await settle({ id: "d1" });
+    await settle({ id: "d1", revision });
     expect(autosaver.isClean).toBe(true);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(calls).toHaveLength(3);
+  });
+
+  it("replays the original create after a lost reply, then saves newer edits against the acknowledged revision", async () => {
+    const { autosaver, calls, settle } = setup();
+    autosaver.update({ title: "Original" });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle(new Offline("response lost"));
+    autosaver.update({ title: "Edited offline" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls[1]).toEqual(calls[0]);
+    await settle({ id: "d1", revision });
+    expect(calls[2]).toMatchObject({ target: { id: "d1", revision }, fields: { title: "Edited offline" } });
+    const next = Digest.make("B".repeat(64));
+    await settle({ id: "d1", revision: next });
+    expect(autosaver.getState().saved?.revision).toBe(next);
+    autosaver.reset();
+    autosaver.update({ title: "Another draft" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls[3]?.target).not.toEqual(calls[0]?.target);
   });
 
   it("stops on a refusal until edited or retried", async () => {
@@ -116,9 +137,9 @@ describe("DraftAutosaver", () => {
     const flushed = autosaver.flush();
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toHaveLength(1);
-    pending.shift()?.resolve({ id: "d9" });
+    pending.shift()?.resolve({ id: "d9", revision });
     expect(await flushed).toBe(true);
-    expect(autosaver.getState().draftId).toBe("d9");
+    expect(autosaver.getState().saved?.id).toBe("d9");
 
     autosaver.update({ title: "Changed" });
     const failed = autosaver.flush();
@@ -131,9 +152,9 @@ describe("DraftAutosaver", () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "First" });
     await vi.advanceTimersByTimeAsync(500);
-    autosaver.load("d2", { category: "conditions", labels: [], title: "Second", text: "" });
-    await settle({ id: "d1" });
-    expect(autosaver.getState()).toMatchObject({ draftId: "d2", status: "saved" });
+    autosaver.load({ id: "d2", revision }, { category: "conditions", labels: [], title: "Second", text: "" });
+    await settle({ id: "d1", revision });
+    expect(autosaver.getState()).toMatchObject({ saved: { id: "d2", revision }, status: "saved" });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(calls).toHaveLength(1);
   });
@@ -151,7 +172,7 @@ describe("DraftAutosaver", () => {
     expect(autosaver.hasUnsavedChanges).toBe(true);
     autosaver.resume();
     expect(calls).toHaveLength(2);
-    await settle({ id: "d1" });
+    await settle({ id: "d1", revision });
     expect(autosaver.isClean).toBe(true);
   });
 });

@@ -1,4 +1,13 @@
-import { type ClinicianId, OrganizationId, type PublicKey, RecordVersion, Subject, VersionId } from "@glanis/domain";
+import {
+  type ClinicianId,
+  Digest,
+  Identifier,
+  OrganizationId,
+  type PublicKey,
+  RecordVersion,
+  Subject,
+  VersionId,
+} from "@glanis/domain";
 import * as Context from "effect/Context";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
@@ -53,7 +62,7 @@ import {
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "1.3.0";
+export const CONTRACT_VERSION = "2.0.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 
@@ -270,7 +279,7 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
   .add(
     HttpApiEndpoint.post("createDraft", "/patients/:subject/drafts", {
       params: subjectParam,
-      payload: DraftInput,
+      payload: Schema.Struct({ ...DraftInput.fields, clientDraftId: Identifier }),
       success: Draft,
       error: DomainErrors,
     }),
@@ -278,7 +287,7 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
   .add(
     HttpApiEndpoint.put("updateDraft", "/drafts/:draftId", {
       params: { draftId: Schema.String },
-      payload: DraftInput,
+      payload: Schema.Struct({ ...DraftInput.fields, expectedRevision: Digest }),
       success: Draft,
       error: DomainErrors,
     }),
@@ -286,6 +295,7 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
   .add(
     HttpApiEndpoint.post("signOffDraft", "/drafts/:draftId/sign-off", {
       params: { draftId: Schema.String },
+      payload: Schema.Struct({ expectedRevision: Digest }),
       success: RecordVersion,
       error: DomainErrors,
     }),

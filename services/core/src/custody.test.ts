@@ -63,9 +63,11 @@ async function sharedPatient() {
   ] as const) {
     const d = await harbor().clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category, labels: [], content: { title } },
+      payload: { clientDraftId: globalThis.crypto.randomUUID(), category, labels: [], content: { title } },
     });
-    versions[title] = (await harbor().clinician.signOffDraft({ params: { draftId: d.id } })).header.body.versionId;
+    versions[title] = (
+      await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } })
+    ).header.body.versionId;
   }
   const b = await northside().clinician.registerPatient({
     payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
@@ -518,10 +520,19 @@ describe("re-link after device loss (ADR-0010 §4)", () => {
     // Clinic signs off a record under O1 BEFORE rotating its signing key O1 -> O2.
     const preRotDraft = await northside().clinician.createDraft({
       params: { subject: b.subject },
-      payload: { category: "conditions", labels: [], content: { title: "Signed under O1" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "conditions",
+        labels: [],
+        content: { title: "Signed under O1" },
+      },
     });
-    const preRotVersion = (await northside().clinician.signOffDraft({ params: { draftId: preRotDraft.id } })).header
-      .body.versionId;
+    const preRotVersion = (
+      await northside().clinician.signOffDraft({
+        params: { draftId: preRotDraft.id },
+        payload: { expectedRevision: preRotDraft.revision },
+      })
+    ).header.body.versionId;
 
     // Clinic rotates its organization signing key O1 -> O2 AFTER the patient linked, received a record, and granted under O1.
     await t.node.runEffect(rotateOrganizationKey(northsideId));
@@ -1058,9 +1069,17 @@ describe("re-link adoption guards (ADR-0010 §4)", () => {
     // A Northside record Harbor can later ask for (discovery lists categories held elsewhere).
     const nd = await northside().clinician.createDraft({
       params: { subject: b.subject },
-      payload: { category: "immunizations", labels: [], content: { title: "Tetanus booster" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "immunizations",
+        labels: [],
+        content: { title: "Tetanus booster" },
+      },
     });
-    await northside().clinician.signOffDraft({ params: { draftId: nd.id } });
+    await northside().clinician.signOffDraft({
+      params: { draftId: nd.id },
+      payload: { expectedRevision: nd.revision },
+    });
     await wallet.sync();
     const backend = await cloneIntoBackend(wallet);
     let failAdoption = true;
@@ -1241,10 +1260,19 @@ describe("remote kill (ADR-0010 §4)", () => {
     // Queue a new Harbor record after Northside's kill: the wallet must still process Harbor's feed.
     const harborDraft = await harbor().clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "conditions", labels: [], content: { title: "Post-kill Harbor note" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "conditions",
+        labels: [],
+        content: { title: "Post-kill Harbor note" },
+      },
     });
-    const harborNewVersion = (await harbor().clinician.signOffDraft({ params: { draftId: harborDraft.id } })).header
-      .body.versionId;
+    const harborNewVersion = (
+      await harbor().clinician.signOffDraft({
+        params: { draftId: harborDraft.id },
+        payload: { expectedRevision: harborDraft.revision },
+      })
+    ).header.body.versionId;
 
     await wallet.sync().catch(() => undefined);
     expect(conn(wallet, "org-northside").status).toBe("device-revoked");
