@@ -2,15 +2,14 @@
 
 This directory holds **product intent documents** for Glanis. Together with [vision.md](../vision.md), they define *who* we are building for, *what* a real clinic and its patients need to accomplish, *which* product principles constrain our design, and *where* boundaries sit between the core product, composable modules, and regional adapters.
 
-## How Intent Relates to ADRs
+## How Intent Relates to the Rest of the Docs
 
 | Directory | Purpose | Audience & Cadence |
 | --- | --- | --- |
 | [vision.md](../vision.md) | Founding mission, core principles, and long-term topology | Stable north star |
 | **`docs/intent/`** | **Product intent:** personas, clinical workflows, capabilities, boundaries, and success criteria | Evolves as product understanding matures |
-| [docs/adr/](../adr/README.md) | **Technical decisions:** data models, protocols, persistence, cryptography, and implementation trade-offs | Immutable decision log (superseded by new ADRs) |
 
-Intent documents deliberately avoid prescribing storage schemas, transport protocols, or implementation frameworks. Those choices belong in [docs/adr/](../adr/README.md), grounded in the product requirements captured here.
+Intent documents deliberately avoid prescribing storage schemas, transport protocols, or implementation frameworks. Those choices are made in the code and the pull requests that implement it, grounded in the product requirements captured here.
 
 ## Target Product Scope
 

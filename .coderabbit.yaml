@@ -25,16 +25,8 @@ reviews:
     - path: "services/core/**"
       instructions: >-
         Provider node. Check that every read path enforces consent, that append-only tables
-        stay append-only (ADR-0006), and that no health data or secrets reach logs.
+        stay append-only, and that no health data or secrets reach logs.
     - path: "packages/patient-core/**"
       instructions: >-
         Patient wallet engine. Check that sync verifies signatures before trusting data and
         that encrypted storage never persists plaintext health data.
-    - path: "docs/adr/**"
-      instructions: >-
-        ADRs on main are not rewritten. A changed decision needs a new ADR that supersedes
-        the old one (see docs/adr/README.md).
-knowledge_base:
-  code_guidelines:
-    filePatterns:
-      - "docs/adr/*.md"
