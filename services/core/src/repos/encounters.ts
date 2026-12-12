@@ -263,7 +263,7 @@ export const listAddenda = (
          AND NOT EXISTS (
            SELECT 1 FROM record_status_assertions s
             WHERE ${"encounterId" in filter}::boolean AND s.organization_id=a.organization_id AND s.record_id=a.record_id
-              AND s.status='retracted-wrong-patient'
+              AND (s.status='retracted-wrong-patient' OR (s.status='entered-in-error' AND s.version_id=a.version_id))
          )
        ORDER BY created_at, id
     `;

@@ -38,6 +38,7 @@ export const AUDIT_EVENT_TYPES = [
   // Clinic day & encounters.
   "encounter-opened",
   "encounter-roomed",
+  "encounter-documentation-reset",
   "encounter-signed",
   "encounter-cancelled",
   "encounter-addendum-added",

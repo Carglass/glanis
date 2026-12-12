@@ -30,6 +30,8 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
       run((p) => encounters.completeRooming(p, params.encounterId, payload.expectedRevision)),
     saveDocumentation: ({ params, payload }) =>
       run((p) => encounters.saveDocumentation(p, params.encounterId, payload)),
+    resetDocumentation: ({ params, payload }) =>
+      run((p) => encounters.resetDocumentation(p, params.encounterId, payload.expectedRevision)),
     validate: ({ params }) => run((p) => encounters.validateEncounter(p, params.encounterId)),
     sign: ({ params, payload }) =>
       run((p) => encounters.signEncounter(p, params.encounterId, payload.expectedRevision, payload.reviewedVersions)),

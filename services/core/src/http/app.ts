@@ -7,6 +7,7 @@ import {
   DEFAULT_BODY_LIMIT,
   DELIVERY_BODY_LIMIT,
   DeviceAuth,
+  DOCUMENTATION_BODY_LIMIT,
   Forbidden,
   GlanisApi,
   Invalid,
@@ -172,7 +173,11 @@ const tooLarge = (limit: number) =>
   new PayloadTooLarge({ code: "payload_too_large", message: `Request body exceeds ${limit} bytes` });
 
 const bodyLimit = (endpoint: HttpApiEndpoint.Top) =>
-  endpoint.path.endsWith("/deliveries") ? DELIVERY_BODY_LIMIT : DEFAULT_BODY_LIMIT;
+  endpoint.path.endsWith("/deliveries")
+    ? DELIVERY_BODY_LIMIT
+    : endpoint.path.endsWith("/documentation")
+      ? DOCUMENTATION_BODY_LIMIT
+      : DEFAULT_BODY_LIMIT;
 
 /**
  * The request gate: bounds the body, reads it as bytes and parses it as strict I-JSON

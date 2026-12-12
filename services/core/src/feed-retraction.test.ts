@@ -167,16 +167,58 @@ describe("wallet sync and delivery races", () => {
     expect(wallet.snapshot.cursors[HARBOR]?.cursor).toBeGreaterThanOrEqual(retractedThrough);
   });
 
+  it("defers approval and sync deliveries when the source feed is unavailable", async () => {
+    const { subject, records } = await harborPatient(["Latex", "Peanut"]);
+    let failedToken = "";
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (
+        failedToken &&
+        req.headers.get("authorization") === `Bearer ${failedToken}` &&
+        new URL(req.url).pathname.endsWith("/feed")
+      )
+        return new Response(null, { status: 503 });
+      return t.fetch(input, init);
+    };
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch });
+    const source = await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
+    const b = await northside().clinician.registerPatient({
+      payload: { displayName: "Test Patient", birthDate: "1980-01-05" },
+    });
+    await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
+    const request = await northside().clinician.createAccessRequest({
+      params: { subject: b.subject },
+      payload: {
+        categories: ["allergies"],
+        sensitivityScopes: [],
+        purpose: { code: "continuity-of-care", text: "Follow up" },
+        requestedDurationDays: 30,
+      },
+    });
+    await wallet.sync();
+    await retractWrongPatient(records.Latex?.recordId as RecordId);
+    if (!source.deviceToken) throw Error("Missing test credential");
+    failedToken = source.deviceToken;
+    const id = await wallet.approve(request.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
+    expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);
+    await expect(wallet.sync()).rejects.toThrow();
+    expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);
+    failedToken = "";
+    await wallet.sync();
+    expect(wallet.snapshot.grants[id]?.delivered).toEqual([records.Peanut?.versionId]);
+  });
+
   it("drops a version retracted between selection and sending from the delivery", async () => {
     const backend = makeMemoryWalletBackend();
-    let pause: ((resume: Promise<void>) => void) | null = null;
+    let pause!: () => void;
     let gate: Promise<void> | null = null;
     const repo = {
       load: backend.repo.load,
       commit: (changes: Parameters<typeof backend.repo.commit>[0]) =>
         Effect.flatMap(
           Effect.promise(async () => {
-            if (gate) {
+            if (gate && changes.some((c) => c.table === "bindings")) {
+              pause();
               const g = gate;
               gate = null;
               await g;
@@ -212,15 +254,9 @@ describe("wallet sync and delivery races", () => {
     const paused = new Promise<void>((started) => {
       pause = () => started();
     });
-    const origDeliver = wallet.deliver.bind(wallet);
-    wallet.deliver = (grantId) => {
-      wallet.deliver = origDeliver;
-      gate = new Promise<void>((r) => {
-        resume = r;
-      });
-      pause?.(gate);
-      return origDeliver(grantId);
-    };
+    gate = new Promise<void>((r) => {
+      resume = r;
+    });
     const approving = wallet.approve(r.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
     await paused;
     await retractWrongPatient(records.Latex?.recordId as RecordId);

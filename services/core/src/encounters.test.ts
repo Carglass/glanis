@@ -418,6 +418,15 @@ describe("encounters", () => {
       expect(types.filter((x) => x === type)).toHaveLength(1);
     }
 
+    const mistaken = { submissionId: crypto.randomUUID(), text: "Mistaken addendum" };
+    const ignored = await physician().addAddendum({ params: { encounterId }, payload: mistaken });
+    await physician().retractRecord({
+      params: { recordId: ignored.recordId },
+      payload: { status: "entered-in-error", versionId: ignored.versionId, reason: "Duplicate" },
+    });
+    await expect(physician().addAddendum({ params: { encounterId }, payload: mistaken })).rejects.toMatchObject({
+      status: 409,
+    });
     const wrong = { submissionId: crypto.randomUUID(), text: "Another patient's report" };
     const removed = await physician().addAddendum({ params: { encounterId }, payload: wrong });
     await physician().retractRecord({
@@ -662,7 +671,7 @@ describe("encounters", () => {
     const params = { encounterId };
     const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: e.revision } });
     expect(roomed.documentation.sections[1]?.text).toContain("Sensitive problem");
-    expect(roomed.documentation.sourceVersionIds).toEqual([source.header.body.versionId]);
+    expect(roomed.documentation.sourceVersionIds).toBeUndefined();
     const visit = await physician().saveDocumentation({
       params,
       payload: {
@@ -684,6 +693,118 @@ describe("encounters", () => {
       payload: { status: "retracted-wrong-patient", reason: "Misfiled source" },
     });
     await expect(physician().get({ params })).rejects.toMatchObject({ status: 404 });
+  });
+  it.each(["entered-in-error", "retracted-wrong-patient"] as const)(
+    "redacts %s chart text and starts a clean note on the same appointment",
+    async (status) => {
+      const { subject } = await patientWithHistory();
+      const [source] = (await physician().clinicalSummary({ params: { subject } })).problems;
+      if (!source) throw Error("No source");
+      const prepare = async (appointmentId: string) => {
+        const { encounterId } = await checkIn(subject, { appointmentId, reason: "Review" });
+        const params = { encounterId };
+        const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+        const visit = await physician().saveDocumentation({
+          params,
+          payload: {
+            expectedRevision: roomed.revision,
+            documentation: documentation({ sourceVersionIds: [source.versionId], carePlan: source.title }),
+          },
+        });
+        return { params, payload: { expectedRevision: visit.revision } };
+      };
+      const visit = await prepare("first");
+      const cancelled = await prepare("second");
+      await physician().cancel({ ...cancelled, payload: { ...cancelled.payload, reason: "Left" } });
+      await physician().retractRecord({
+        params: { recordId: source.recordId },
+        payload: { status, versionId: source.versionId, reason: "Incorrect" },
+      });
+      for (const { params } of [visit, cancelled]) {
+        const view = await nurse().get({ params });
+        expect(view.requiresNoteReset).toBe(true);
+        expect(JSON.stringify(view)).not.toContain(source.title);
+      }
+      await expect(physician().sign(visit)).rejects.toMatchObject({
+        status: 422,
+        details: { missing: ["withdrawn-source"] },
+      });
+      await expect(nurse().resetDocumentation(visit)).rejects.toMatchObject({ status: 403 });
+      await expect(physician().resetDocumentation(cancelled)).rejects.toMatchObject({ status: 409 });
+      await expect(
+        physician().resetDocumentation({ ...visit, payload: { expectedRevision: 1 } }),
+      ).rejects.toMatchObject({ status: 409 });
+      const clean = await physician().resetDocumentation(visit);
+      expect(clean.appointmentId).toBe("first");
+      expect(clean.rooming.chiefComplaint).toBe("Review");
+      expect(clean.documentation.sections.every((s) => !s.text)).toBe(true);
+      expect(clean.documentation.carePlan).toBe("");
+      const saved = await physician().saveDocumentation({
+        params: visit.params,
+        payload: { expectedRevision: clean.revision, documentation: documentation() },
+      });
+      await physician().sign({ params: visit.params, payload: { expectedRevision: saved.revision } });
+      expect((await auditTypes()).some((a) => a.type === "encounter-documentation-reset")).toBe(true);
+    },
+  );
+  it("keeps a signed note and its addendum when an unquoted taking entry was misfiled", async () => {
+    const { subject } = await patientWithHistory();
+    const [m] = (await physician().clinicalSummary({ params: { subject } })).medications;
+    if (!m) throw Error("No medication");
+    const { encounterId } = await checkIn(subject, { reason: "Visit" });
+    const params = { encounterId };
+    const before = await nurse().get({ params });
+    const saved = await nurse().saveRooming({
+      params,
+      payload: {
+        expectedRevision: 1,
+        rooming: {
+          ...before.rooming,
+          vitals: {},
+          medicationReconciliation: [
+            { recordId: m.recordId, versionId: m.versionId, title: m.title, status: "taking" },
+          ],
+        },
+      },
+    });
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: saved.revision } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    await physician().sign({ params, payload: { expectedRevision: visit.revision, reviewedVersions: [m.versionId] } });
+    await physician().addAddendum({ params, payload: { submissionId: crypto.randomUUID(), text: "Independent" } });
+    await physician().retractRecord({
+      params: { recordId: m.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Incorrect" },
+    });
+    const view = await physician().get({ params });
+    expect(view.rooming.medicationReconciliation).toEqual([]);
+    expect(view.addenda[0]?.text).toBe("Independent");
+  });
+  it("saves large provenance once and retains labels when the next save omits it", async () => {
+    const { subject } = await patientWithHistory();
+    const med = (await physician().clinicalSummary({ params: { subject } })).medications.find((m) =>
+      m.title.startsWith("Atorvastatin"),
+    );
+    if (!med) throw Error("Missing medication");
+    const { encounterId } = await checkIn(subject, { reason: "Visit" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const first = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: documentation({ sourceVersionIds: Array(7500).fill(med.versionId), carePlan: med.title }),
+      },
+    });
+    expect(first.documentation.sourceVersionIds).toBeUndefined();
+    const next = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: first.revision, documentation: { ...first.documentation, carePlan: "Reviewed" } },
+    });
+    const result = await physician().sign({ params, payload: { expectedRevision: next.revision } });
+    expect(result.published[0]?.header.body.labels).toContain("mental-health");
   });
   it("syncs labelled outputs and removes wrong-patient records from a linked wallet", async () => {
     const c = t.clinician("dev-brandt").clinician;

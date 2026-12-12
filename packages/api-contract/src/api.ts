@@ -398,8 +398,9 @@ export class DeviceApi extends HttpApiGroup.make("device")
   )
   .middleware(DeviceAuth) {}
 
-/** Request bodies the node accepts, by path: deliveries carry records, everything else is small. */
+/** Request body limits by path. Documentation can contain 30 sections and new source references. */
 export const DELIVERY_BODY_LIMIT = 32 * 1024 * 1024;
+export const DOCUMENTATION_BODY_LIMIT = 8 * 1024 * 1024;
 export const DEFAULT_BODY_LIMIT = 256 * 1024;
 
 export class GlanisApi extends HttpApi.make("glanis")

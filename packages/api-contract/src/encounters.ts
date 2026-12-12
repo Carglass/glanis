@@ -204,7 +204,8 @@ export const Procedure = Schema.Struct({
 export type Procedure = typeof Procedure.Type;
 
 export const DocumentationInput = Schema.Struct({
-  sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId)),
+  /** Only newly copied versions are submitted. The node retains existing provenance. */
+  sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),
   sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),
   sections: defaultEmpty(NoteSection, 30),
@@ -322,6 +323,7 @@ export const Encounter = Schema.Struct({
   status: EncounterStatus,
   revision: Revision,
   clinician: Schema.NullOr(StaffRef),
+  requiresNoteReset: Schema.optionalKey(Schema.Boolean),
   rooming: RoomingView,
   documentation: DocumentationView,
   arrivedAt: IsoDateTime,
@@ -579,6 +581,14 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
     HttpApiEndpoint.put("saveDocumentation", "/encounters/:encounterId/documentation", {
       params: encounterParam,
       payload: SaveDocumentationInput,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("resetDocumentation", "/encounters/:encounterId/documentation/reset", {
+      params: encounterParam,
+      payload: RevisionInput,
       success: Encounter,
       error: DomainErrors,
     }),

@@ -290,6 +290,14 @@ const encounterView = (row: EncounterRow) =>
         (x): x is ClinicianId => x !== null,
       ),
     );
+    const sources = yield* checkDraftSources(row);
+    const blocked = row.status !== "signed" && sources.blocked;
+    // Provenance stays in the database. Clients submit only new citations on subsequent edits.
+    const { sourceVersionIds: _stored, ...documentation } = withoutWrongPatientUpdates(
+      row.documentation,
+      sources.wrong,
+    );
+    const rooming = blocked ? EMPTY_ROOMING : withoutWrongPatientItems(row.rooming, sources.wrong);
     const view: Encounter = {
       id: row.id,
       subject: row.subject,
@@ -300,8 +308,9 @@ const encounterView = (row: EncounterRow) =>
       status: row.status,
       revision: row.revision,
       clinician: staffRef(staff, row.clinicianId),
-      rooming: { ...row.rooming, vitals: vitalsView(row.rooming.vitals) },
-      documentation: row.documentation,
+      rooming: { ...rooming, vitals: vitalsView(rooming.vitals) },
+      documentation: blocked ? emptyDocumentation(BUILTIN_SOAP_TEMPLATE) : documentation,
+      ...(blocked ? { requiresNoteReset: true } : {}),
       arrivedAt: row.arrivedAt,
       roomedAt: row.roomedAt,
       startedAt: row.startedAt,
@@ -309,7 +318,7 @@ const encounterView = (row: EncounterRow) =>
       signedBy: staffRef(staff, row.signedBy, row.signedByRole),
       cancelledAt: row.cancelledAt,
       cancelledBy: staffRef(staff, row.cancelledBy),
-      cancelReason: row.cancelReason,
+      cancelReason: blocked ? null : row.cancelReason,
       publishedVersionIds: row.publishedVersionIds,
       addenda: addenda.map(
         (a): Addendum => ({
@@ -428,7 +437,11 @@ const lockOpen = (c: ClinicianPrincipal, encounterId: string) =>
 const canonicalRooming = (row: EncounterRow, input: RoomingInput) =>
   Effect.gen(function* () {
     if (!input.medicationReconciliation.length && !input.allergyReview.items.length) return input;
-    const records = (yield* recordState(row.organizationId, row.subject)).active;
+    const state = yield* recordState(row.organizationId, row.subject);
+    const records = state.active;
+    const { wrong } = inspectSources(row, state);
+    if ([...input.medicationReconciliation, ...input.allergyReview.items].some((item) => wrong.has(item.recordId)))
+      return yield* conflict("A rooming entry was withdrawn. Review the chart again.");
     const named = <T extends { recordId: RecordId; versionId: VersionId; title: string }>(item: T) => {
       const record = records.get(item.recordId);
       return record?.header.body.versionId === item.versionId ? { ...item, title: record.content.title } : item;
@@ -555,6 +568,20 @@ export const saveDocumentation = (
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
+        const currentSources = yield* checkDraftSources({
+          ...row,
+          documentation: {
+            ...row.documentation,
+            problemUpdates: input.documentation.problemUpdates,
+            medicationChanges: input.documentation.medicationChanges,
+          },
+        });
+        if (
+          input.documentation.problemUpdates.some((p) => currentSources.wrong.has(p.recordId)) ||
+          input.documentation.medicationChanges.some((m) => m.action === "stop" && currentSources.wrong.has(m.recordId))
+        )
+          return yield* conflict("A chart entry was withdrawn. Review the visit again.");
+        if (currentSources.blocked) return yield* conflict("A copied chart source was withdrawn. Start a clean note.");
         const documentation: DocumentationView = {
           ...input.documentation,
           sourceVersionIds: [
@@ -583,6 +610,42 @@ export const saveDocumentation = (
           updatedAt: at,
         };
         yield* updateEncounter(next);
+        return yield* encounterView(next);
+      }),
+    );
+  });
+
+/** A withdrawn source cannot be removed independently of the text it supplied. */
+export const resetDocumentation = (c: ClinicianPrincipal, encounterId: string, expectedRevision: number) =>
+  Effect.gen(function* () {
+    yield* requireRole(c, PHYSICIAN);
+    return yield* orgTransaction(
+      c.organizationId,
+      Effect.gen(function* () {
+        yield* requireCurrentActor(c);
+        const row = yield* lockOpen(c, encounterId);
+        if (row.revision !== expectedRevision) return yield* stale();
+        const sources = yield* checkDraftSources(row);
+        if (!sources.blocked || !row.roomedAt) return yield* conflict("Only a blocked unsigned note can be reset.");
+        const at = yield* nowIso;
+        const next: EncounterRow = {
+          ...row,
+          rooming: withoutWrongPatientItems(row.rooming, sources.wrong),
+          documentation: emptyDocumentation(BUILTIN_SOAP_TEMPLATE),
+          status: "in_progress",
+          clinicianId: c.clinicianId,
+          startedAt: row.startedAt ?? at,
+          revision: row.revision + 1,
+          updatedAt: at,
+        };
+        yield* updateEncounter(next);
+        yield* appendAudit(c.organizationId, {
+          type: "encounter-documentation-reset",
+          at,
+          actor: actorOf(c),
+          subject: row.subject,
+          details: { encounterId, previousRevision: row.revision },
+        });
         return yield* encounterView(next);
       }),
     );
@@ -900,6 +963,48 @@ const renderNote = (row: EncounterRow, state: RecordState): string => {
   return parts.join("\n\n");
 };
 
+const withoutWrongPatientItems = (rooming: RoomingInput, wrong: ReadonlySet<string>): RoomingInput => ({
+  ...rooming,
+  medicationReconciliation: rooming.medicationReconciliation.filter((item) => !wrong.has(item.recordId)),
+  allergyReview: {
+    ...rooming.allergyReview,
+    items: rooming.allergyReview.items.filter((item) => !wrong.has(item.recordId)),
+  },
+});
+
+const withoutWrongPatientUpdates = (doc: DocumentationView, wrong: ReadonlySet<string>): DocumentationView => ({
+  ...doc,
+  problemUpdates: doc.problemUpdates.filter((p) => !wrong.has(p.recordId)),
+  medicationChanges: doc.medicationChanges.filter((m) => m.action === "start" || !wrong.has(m.recordId)),
+});
+
+const inspectSources = (row: EncounterRow, state: RecordState) => {
+  const wrong = new Set<RecordId>();
+  const erroneous = new Set<VersionId>();
+  for (const {
+    assertion: { body },
+  } of state.assertions) {
+    if (body.status === "retracted-wrong-patient") wrong.add(body.recordId);
+    else erroneous.add(body.versionId);
+  }
+  const required = new Set(row.documentation.sourceVersionIds);
+  const labels = new Set<ClinicianLabel>();
+  for (const version of state.versions) {
+    const h = version.header.body;
+    if (!required.has(h.versionId) || wrong.has(h.recordId) || erroneous.has(h.versionId)) continue;
+    required.delete(h.versionId);
+    for (const label of h.labels) labels.add(label);
+  }
+  return { wrong, blocked: required.size > 0, labels };
+};
+
+const checkDraftSources = (row: EncounterRow) =>
+  Effect.gen(function* () {
+    if (!row.documentation.sourceVersionIds?.length && !chartReferences(row).length)
+      return { wrong: new Set<RecordId>(), blocked: false };
+    return inspectSources(row, yield* recordState(row.organizationId, row.subject));
+  });
+
 const resolveTemplate = (row: EncounterRow) => templateById(row.organizationId, row.documentation.templateId);
 
 /**
@@ -908,18 +1013,8 @@ const resolveTemplate = (row: EncounterRow) => templateById(row.organizationId, 
  */
 const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: RecordState) => {
   const missing = signOffBlockers(row.rooming, row.documentation, template);
-  if (row.documentation.sourceVersionIds?.length) {
-    const wrong = new Set(
-      state.assertions
-        .filter((a) => a.assertion.body.status === "retracted-wrong-patient")
-        .map((a) => a.assertion.body.recordId),
-    );
-    const allowed = new Set(
-      state.versions.filter((v) => !wrong.has(v.header.body.recordId)).map((v) => v.header.body.versionId),
-    );
-    if (row.documentation.sourceVersionIds.some((id) => !allowed.has(id)))
-      missing.push("Chart text came from a missing or misfiled record. Cancel this visit and start a clean note.");
-  }
+  const sources = inspectSources(row, state);
+  if (sources.blocked) missing.push("withdrawn-source");
   if (!template) missing.push("template");
   if (row.status !== "in_progress") missing.push("documentation");
   if (!row.roomedAt) missing.push("rooming");
@@ -945,7 +1040,7 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
   const note = renderNote(row, state);
   if (note.length > 50_000) missing.push("note-too-long");
   pubs.push(
-    newRecord("encounters", [...labels, ...(d.sourceLabels ?? []), ...medicationLabels], {
+    newRecord("encounters", [...labels, ...sources.labels, ...(d.sourceLabels ?? []), ...medicationLabels], {
       title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
       text: note || "(empty)",
       ...base,
@@ -1135,6 +1230,7 @@ export const validateEncounter = (
         if (!row) return yield* notFound("Encounter");
         if (yield* isMisfiled(row)) return yield* notFound("Visit retracted as wrong patient");
         const state = yield* recordState(row.organizationId, row.subject);
+        if (inspectSources(row, state).blocked) return { ok: false, missing: ["withdrawn-source"] };
         const { missing } = planSignOff(row, yield* resolveTemplate(row), state);
         for (const ref of changedReferences(row, state)) missing.push(`chart:${ref.recordId}`);
         return { ok: missing.length === 0, missing };
@@ -1168,6 +1264,8 @@ export const signEncounter = (
         if (!isOpen(row)) return yield* conflict(`This encounter is ${row.status} and cannot be signed`);
         if (row.revision !== expectedRevision) return yield* stale();
         const state = yield* recordState(row.organizationId, row.subject);
+        if (inspectSources(row, state).blocked)
+          return yield* invalid("Start a clean note after a source was withdrawn.", { missing: ["withdrawn-source"] });
         if (changedReferences(row, state).length)
           return yield* conflict("Chart entry changed. Refresh and review the visit before signing.");
         const { missing, pubs } = planSignOff(row, yield* resolveTemplate(row), state);
@@ -1228,7 +1326,8 @@ export const addAddendum = (
             return yield* conflict("Submission ID already used for another addendum.");
           if (
             (yield* listRecordStatusAssertions(c.organizationId, existing.recordId)).some(
-              (a) => a.assertion.body.status === "retracted-wrong-patient",
+              ({ assertion: { body } }) =>
+                body.status === "retracted-wrong-patient" || body.versionId === existing.versionId,
             )
           )
             return yield* conflict("This addendum was retracted.");
@@ -1442,9 +1541,8 @@ const containMisfiledSources = (
 ) =>
   Effect.gen(function* () {
     const org = c.organizationId;
-    const byVersion = new Map(
-      (yield* listVersions(org, subject)).map((v) => [v.header.body.versionId, v.header.body.recordId]),
-    );
+    const versions = yield* listVersions(org, subject);
+    const byVersion = new Map(versions.map((v) => [v.header.body.versionId, v.header.body.recordId]));
     const visits = yield* listPatientEncounters(org, subject);
     const affected = new Set([body.recordId]);
     const already = new Set(
@@ -1453,28 +1551,51 @@ const containMisfiledSources = (
         .map((a) => a.assertion.body.recordId),
     );
     already.add(body.recordId);
-    const addVersion = (id: VersionId) => {
-      const record = byVersion.get(id);
-      if (record) affected.add(record);
+    // Only the original visit loses all of its publications. Later visits lose
+    // the note and its addenda only when content from an affected chain was copied.
+    const dependents = new Map<RecordId, Set<RecordId>>();
+    const edge = (from: RecordId, to: RecordId) => {
+      const targets = dependents.get(from) ?? new Set<RecordId>();
+      targets.add(to);
+      dependents.set(from, targets);
     };
     for (const { encounter: e } of visits) {
       const primary = e.publishedVersionIds[0];
-      if (primary && byVersion.get(primary) === body.recordId) for (const id of e.publishedVersionIds) addVersion(id);
+      const note = primary && byVersion.get(primary);
+      if (!note) continue;
+      if (note === body.recordId)
+        for (const id of e.publishedVersionIds) {
+          const output = byVersion.get(id);
+          if (output) affected.add(output);
+        }
+      for (const id of e.documentation.sourceVersionIds ?? []) {
+        const source = byVersion.get(id);
+        if (source) edge(source, note);
+      }
+      // Only these reconciliation lines contribute text to renderNote.
+      for (const m of e.rooming.medicationReconciliation) if (m.status !== "taking") edge(m.recordId, note);
     }
+    const primaryByVisit = new Map(visits.map(({ encounter: e }) => [e.id, e.publishedVersionIds[0]]));
+    for (const v of versions) {
+      const h = v.header.body;
+      if (h.category !== "encounters" || !v.content.encounterId) continue;
+      const primary = primaryByVisit.get(v.content.encounterId);
+      const note = primary && byVersion.get(primary);
+      if (note && note !== h.recordId) edge(note, h.recordId);
+    }
+    // Set iteration visits newly added records and terminates even on cycles.
+    for (const source of affected) for (const target of dependents.get(source) ?? []) affected.add(target);
+    // Staged chart actions are not publications. Remove withdrawn references from
+    // open drafts and advance the revision so another editor cannot restore them.
     for (const { encounter: e } of visits) {
-      const primary = e.publishedVersionIds[0];
-      if (!primary) continue;
-      const sources = [...(e.documentation.sourceVersionIds ?? []), ...chartReferences(e).map((r) => r.versionId)];
-      if (
-        sources.some((id) => {
-          const record = byVersion.get(id);
-          return record && affected.has(record);
-        })
-      )
-        addVersion(primary);
-      const note = byVersion.get(primary);
-      if (note && affected.has(note))
-        for (const a of yield* listAddenda(org, { encounterId: e.id })) affected.add(a.recordId);
+      if (!isOpen(e) || !chartReferences(e).some((r) => affected.has(r.recordId))) continue;
+      yield* updateEncounter({
+        ...e,
+        rooming: withoutWrongPatientItems(e.rooming, affected),
+        documentation: withoutWrongPatientUpdates(e.documentation, affected),
+        updatedAt: body.issuedAt,
+        revision: e.revision + 1,
+      });
     }
     for (const recordId of affected)
       if (!already.has(recordId)) yield* publishRetraction(c, { ...body, recordId }, subject, reason);

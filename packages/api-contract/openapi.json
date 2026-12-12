@@ -8094,6 +8094,7 @@
                           "device-revoked",
                           "encounter-opened",
                           "encounter-roomed",
+                          "encounter-documentation-reset",
                           "encounter-signed",
                           "encounter-cancelled",
                           "encounter-addendum-added",
@@ -8832,6 +8833,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "requiresNoteReset": {
+                      "type": "boolean"
                     },
                     "rooming": {
                       "type": "object",
@@ -9850,6 +9854,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "requiresNoteReset": {
+                      "type": "boolean"
                     },
                     "rooming": {
                       "type": "object",
@@ -11102,6 +11109,9 @@
                         }
                       ]
                     },
+                    "requiresNoteReset": {
+                      "type": "boolean"
+                    },
                     "rooming": {
                       "type": "object",
                       "properties": {
@@ -12141,6 +12151,9 @@
                         }
                       ]
                     },
+                    "requiresNoteReset": {
+                      "type": "boolean"
+                    },
                     "rooming": {
                       "type": "object",
                       "properties": {
@@ -13039,7 +13052,8 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 200
-                        }
+                        },
+                        "maxItems": 20000
                       },
                       "sourceLabels": {
                         "type": "array",
@@ -13384,6 +13398,1048 @@
         }
       }
     },
+    "/v1/encounters/{encounterId}/documentation/reset": {
+      "post": {
+        "tags": [
+          "encounters"
+        ],
+        "operationId": "encounters.resetDocumentation",
+        "parameters": [
+          {
+            "name": "encounterId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "subject": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "patient": {
+                      "type": "object",
+                      "properties": {
+                        "subject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "displayName": {
+                          "type": "string"
+                        },
+                        "birthDate": {
+                          "type": "string",
+                          "format": "date"
+                        }
+                      },
+                      "required": [
+                        "subject",
+                        "displayName",
+                        "birthDate"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "appointmentId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "visitType": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "front-desk",
+                        "patient-app"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "arrived",
+                        "roomed",
+                        "in_progress",
+                        "signed",
+                        "cancelled"
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "clinician": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clinicianId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "role": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "clinicianId",
+                            "displayName",
+                            "role"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "requiresNoteReset": {
+                      "type": "boolean"
+                    },
+                    "rooming": {
+                      "type": "object",
+                      "properties": {
+                        "chiefComplaint": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "vitals": {
+                          "type": "object",
+                          "properties": {
+                            "systolicMmHg": {
+                              "type": "number",
+                              "minimum": 40,
+                              "maximum": 300
+                            },
+                            "diastolicMmHg": {
+                              "type": "number",
+                              "minimum": 20,
+                              "maximum": 200
+                            },
+                            "heartRateBpm": {
+                              "type": "number",
+                              "minimum": 20,
+                              "maximum": 300
+                            },
+                            "temperatureC": {
+                              "type": "number",
+                              "minimum": 25,
+                              "maximum": 45
+                            },
+                            "respiratoryRate": {
+                              "type": "number",
+                              "minimum": 2,
+                              "maximum": 80
+                            },
+                            "spo2Pct": {
+                              "type": "number",
+                              "minimum": 50,
+                              "maximum": 100
+                            },
+                            "heightCm": {
+                              "type": "number",
+                              "minimum": 20,
+                              "maximum": 260
+                            },
+                            "weightKg": {
+                              "type": "number",
+                              "minimum": 0.5,
+                              "maximum": 500
+                            },
+                            "bmi": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "bmi"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "medicationReconciliation": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "taking",
+                                  "stopped",
+                                  "not-taking-as-prescribed"
+                                ]
+                              },
+                              "note": {
+                                "type": "string",
+                                "maxLength": 2000
+                              }
+                            },
+                            "required": [
+                              "recordId",
+                              "versionId",
+                              "title",
+                              "status"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "allergyReview": {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "not-reviewed",
+                                "reviewed",
+                                "no-known-allergies"
+                              ]
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "title": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "confirmed",
+                                      "resolved"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "recordId",
+                                  "versionId",
+                                  "title",
+                                  "status"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "maxItems": 200
+                            },
+                            "added": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "title": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reaction": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mild",
+                                      "moderate",
+                                      "severe"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "title"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "maxItems": 50
+                            }
+                          },
+                          "required": [
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "chiefComplaint",
+                        "vitals",
+                        "medicationReconciliation",
+                        "allergyReview"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "documentation": {
+                      "type": "object",
+                      "properties": {
+                        "sourceVersionIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "sourceLabels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
+                        "templateId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "sections": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                              },
+                              "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 20000
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "title",
+                              "text"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "diagnoses": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              },
+                              "primary": {
+                                "type": "boolean"
+                              },
+                              "addToProblemList": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "code",
+                              "title",
+                              "primary",
+                              "addToProblemList"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "problemUpdates": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "clinicalStatus": {
+                                "type": "string",
+                                "enum": [
+                                  "active",
+                                  "resolved",
+                                  "inactive"
+                                ]
+                              },
+                              "note": {
+                                "type": "string",
+                                "maxLength": 2000
+                              }
+                            },
+                            "required": [
+                              "recordId",
+                              "versionId",
+                              "clinicalStatus"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "orders": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "lab",
+                                  "imaging",
+                                  "referral",
+                                  "prescription"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              },
+                              "instructions": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "title",
+                              "instructions"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 50
+                        },
+                        "medicationChanges": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "action": {
+                                    "type": "string",
+                                    "enum": [
+                                      "start"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 500
+                                  },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "instructions": {
+                                    "type": "string",
+                                    "maxLength": 2000
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "title"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "action": {
+                                    "type": "string",
+                                    "enum": [
+                                      "stop"
+                                    ]
+                                  },
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "maxLength": 2000
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "recordId",
+                                  "versionId"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "procedures": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "performedAt": {
+                                "type": "string",
+                                "maxLength": 40
+                              }
+                            },
+                            "required": [
+                              "title"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "carePlan": {
+                          "type": "string"
+                        },
+                        "labels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "templateId",
+                        "sections",
+                        "diagnoses",
+                        "problemUpdates",
+                        "medicationChanges",
+                        "procedures",
+                        "carePlan",
+                        "labels"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "arrivedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                    },
+                    "roomedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "signedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "signedBy": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clinicianId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "role": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "clinicianId",
+                            "displayName",
+                            "role"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cancelledAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cancelledBy": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clinicianId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "role": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "clinicianId",
+                            "displayName",
+                            "role"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cancelReason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publishedVersionIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "addenda": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "encounterId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "object",
+                            "properties": {
+                              "clinicianId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "clinicianId",
+                              "displayName",
+                              "role"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "versionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "encounterId",
+                          "text",
+                          "author",
+                          "createdAt",
+                          "recordId",
+                          "versionId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "subject",
+                    "patient",
+                    "appointmentId",
+                    "visitType",
+                    "source",
+                    "status",
+                    "revision",
+                    "clinician",
+                    "rooming",
+                    "documentation",
+                    "arrivedAt",
+                    "roomedAt",
+                    "startedAt",
+                    "signedAt",
+                    "signedBy",
+                    "cancelledAt",
+                    "cancelledBy",
+                    "cancelReason",
+                    "publishedVersionIds",
+                    "addenda",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "expectedRevision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/v1/encounters/{encounterId}/validation": {
       "get": {
         "tags": [
@@ -13660,6 +14716,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "requiresNoteReset": {
+                          "type": "boolean"
                         },
                         "rooming": {
                           "type": "object",
@@ -15045,6 +16104,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "requiresNoteReset": {
+                      "type": "boolean"
                     },
                     "rooming": {
                       "type": "object",
@@ -24999,6 +26061,7 @@
                                       "device-revoked",
                                       "encounter-opened",
                                       "encounter-roomed",
+                                      "encounter-documentation-reset",
                                       "encounter-signed",
                                       "encounter-cancelled",
                                       "encounter-addendum-added",

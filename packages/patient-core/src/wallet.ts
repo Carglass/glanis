@@ -1410,10 +1410,12 @@ export class PatientWallet {
     }
     // Per organization: the node's signed time at which its whole feed was read.
     const readAt = new Map<string, string>();
+    const refreshed = new Set<Connection>();
     for (const conn of this.connections()) {
       if (conn.status !== "active") continue;
       await attempt(async () => {
         readAt.set(conn.organizationId, await this.pull(conn));
+        refreshed.add(conn);
       });
     }
     for (const g of Object.values(this.state.grants)) {
@@ -1452,7 +1454,7 @@ export class PatientWallet {
     }
     for (const g of this.grants()) {
       if (g.status === "active" && active(g.grant.body.grantee.organizationId)) {
-        await attempt(() => this.deliver(g.grant.body.id));
+        await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
       }
     }
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
@@ -2068,6 +2070,30 @@ export class PatientWallet {
     grantId: string,
   ): Promise<{ accepted: string[]; rejected: { versionId: string; reasons: string[] }[] }> {
     this.assertOpen();
+    // Approval and explicit delivery run outside sync. Refresh each issuing clinic
+    // before allowing its cached content to leave this device.
+    const grant = this.grant(grantId);
+    const recipient = grant.grant.body.grantee.organizationId;
+    if (this.grantStatus(grant) !== "active" || this.connection(recipient).status !== "active")
+      return { accepted: [], rejected: [] };
+    const refreshed = new Set<Connection>();
+    const issuers = new Set(this.records().map((r) => r.version.header.body.organizationId));
+    for (const source of this.connections()) {
+      if (source.status !== "active" || source.organizationId === recipient || !issuers.has(source.organizationId))
+        continue;
+      try {
+        await this.pull(source);
+        refreshed.add(source);
+      } catch (error) {
+        if (error instanceof WalletLockedError || this.closed) throw new WalletLockedError();
+        // Leave this source pending for sync. Other issuers can still deliver.
+      }
+    }
+    return this.deliverFrom(grantId, refreshed);
+  }
+
+  private async deliverFrom(grantId: string, refreshed: ReadonlySet<Connection>) {
+    this.assertOpen();
     const g = this.grant(grantId);
     if (this.grantStatus(g) !== "active") return { accepted: [], rejected: [] };
     const target = this.connection(g.grant.body.grantee.organizationId);
@@ -2079,7 +2105,13 @@ export class PatientWallet {
       const h = r.version.header.body;
       if (g.delivered.includes(h.versionId) || holdings[h.versionId] === "held") continue;
       const source = this.state.connections[h.organizationId];
-      if (!source || source.organizationId === target.organizationId || source.status !== "active") continue;
+      if (
+        !source ||
+        !refreshed.has(source) ||
+        source.organizationId === target.organizationId ||
+        source.status !== "active"
+      )
+        continue;
       const verified = {
         version: r.version,
         recordVerified: true,
@@ -2105,7 +2137,11 @@ export class PatientWallet {
       if (this.grantStatus(g) !== "active" || this.state.connections[target.organizationId] !== target) break;
       if (target.status !== "active") break;
       const current = new Set(this.records().map((r) => r.version.header.body.versionId as string));
-      const batch = selected.filter((b) => current.has(b.version.header.body.versionId));
+      const batch = selected.filter((b) => {
+        const h = b.version.header.body;
+        const source = this.state.connections[h.organizationId];
+        return source?.status === "active" && refreshed.has(source) && current.has(h.versionId);
+      });
       if (batch.length === 0) continue;
       const res = await this.asDevice(target, () =>
         this.deviceClient(target).device.deliver({ payload: { grantId: g.grant.body.id, bundles: batch } }),

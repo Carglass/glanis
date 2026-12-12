@@ -140,6 +140,36 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
       params: laterParams,
       payload: { submissionId: crypto.randomUUID(), text: "Later addendum" },
     });
+    const laterNote = laterSigned.published[0];
+    if (!laterNote) throw Error("Missing later note");
+    expect(laterNote.header.body.labels).toContain("mental-health");
+    t.clock.advance(60_000);
+    const third = await desk.scheduling.walkIn({
+      payload: {
+        subject,
+        appointmentTypeId: visitType.id,
+        clinicianId: ClinicianId.make("clin-brandt"),
+        reasonForVisit: "Another visit",
+      },
+    });
+    const thirdParams = { encounterId: third.encounterId };
+    const thirdReady = await nurse.completeRooming({ params: thirdParams, payload: { expectedRevision: 1 } });
+    const thirdDraft = await doctor.encounters.saveDocumentation({
+      params: thirdParams,
+      payload: {
+        expectedRevision: thirdReady.revision,
+        documentation: {
+          ...laterDraft.documentation,
+          sourceVersionIds: [laterNote.header.body.versionId],
+          carePlan: "",
+        },
+      },
+    });
+    await doctor.encounters.sign({ params: thirdParams, payload: { expectedRevision: thirdDraft.revision } });
+    await doctor.encounters.addAddendum({
+      params: thirdParams,
+      payload: { submissionId: crypto.randomUUID(), text: "Third addendum" },
+    });
     const next = await doctor.encounters.correctRecord({
       params: { recordId },
       payload: {

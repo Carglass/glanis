@@ -81,7 +81,83 @@ export function EncounterPage({
   if (!caps.viewEncounter) return <div className="empty">{et("enc.notAllowed")}</div>;
   if (query.isPending) return <div className="empty">{et("enc.loading")}</div>;
   if (query.error || !encounter) return <div className="empty error">{classify(query.error).message}</div>;
+  if (encounter.requiresNoteReset)
+    return (
+      <BlockedNote key={encounter.id} encounter={encounter} docs={docs} canReset={caps.document} onBack={onBack} />
+    );
   return <Loaded key={encounterId} encounter={encounter} docs={docs} caps={caps} onBack={onBack} />;
+}
+
+/** Never hydrate retained editor state over a redacted response. */
+function BlockedNote({
+  encounter,
+  docs,
+  canReset,
+  onBack,
+}: {
+  encounter: Encounter;
+  docs: EncounterDocs;
+  canReset: boolean;
+  onBack: (() => void) | undefined;
+}) {
+  const qc = useQueryClient();
+  const { id, revision } = encounter;
+  const closed = encounter.status === "cancelled";
+  useLayoutEffect(() => {
+    docs.close(id);
+  }, [docs, id]);
+  const reset = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.encounters.resetDocumentation({ params: { encounterId: id }, payload: { expectedRevision: revision } }),
+      ),
+    onSuccess: (fresh) => {
+      qc.setQueryData(encounterKey(id), fresh);
+      void qc.invalidateQueries({ queryKey: trackerKey });
+      void qc.invalidateQueries({ queryKey: patientEncountersKey(encounter.subject) });
+      void qc.invalidateQueries({ queryKey: summaryKey(encounter.subject) });
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: encounterKey(id) });
+    },
+  });
+  return (
+    <section className="enc-page stack-lg">
+      {onBack && (
+        <button type="button" className="link" onClick={onBack}>
+          ← Back to tracker
+        </button>
+      )}
+      <h1>{encounter.patient.displayName}</h1>
+      <div className="card stack">
+        <h2>{closed ? "Cancelled visit" : "Note unavailable"}</h2>
+        <p>This note used a chart entry that was withdrawn or could not be verified. Its contents are hidden.</p>
+        {!closed &&
+          (canReset ? (
+            <>
+              <p>
+                Starting a clean note discards all unsigned documentation, including diagnoses and orders. The
+                appointment and valid rooming data stay linked to this visit.
+              </p>
+              <button
+                type="button"
+                className="primary"
+                disabled={reset.isPending}
+                onClick={() => {
+                  if (window.confirm("Discard the blocked documentation and start a blank note for this appointment?"))
+                    reset.mutate();
+                }}
+              >
+                Start a clean note
+              </button>
+            </>
+          ) : (
+            <p>A physician can start a clean note for this visit.</p>
+          ))}
+        {reset.error && <p role="alert">{classify(reset.error).message}</p>}
+      </div>
+    </section>
+  );
 }
 
 function Loaded({
@@ -176,7 +252,8 @@ function Loaded({
   const actionKey = ["encounter-action", id];
   const busy = useIsMutating({ mutationKey: actionKey }) > 0;
   const onConflict = async (error: unknown) => {
-    if (classify(error).kind === "conflict") await Promise.allSettled([reload(), summary.refetch()]);
+    if (classify(error).kind === "conflict" || missingFrom(error)?.includes("withdrawn-source"))
+      await Promise.allSettled([reload(), summary.refetch()]);
   };
 
   const complete = useMutation({
@@ -235,10 +312,20 @@ function Loaded({
   const sign = useMutation({
     mutationKey: signKey,
     mutationFn: async () => {
+      const room = rooming.getState().doc;
+      const doc = documentation.getState().doc;
+      if (!room || !doc) throw new Error(et("action.needsSave"));
+      const reviewedVersions = [
+        ...room.medicationReconciliation,
+        ...room.allergyReview.items,
+        ...doc.problemUpdates,
+        ...doc.medicationChanges.filter((m) => m.action === "stop"),
+      ].map((r) => r.versionId);
       const chart = summary.data;
-      const reviewedVersions = chart
-        ? [...chart.problems, ...chart.medications, ...chart.allergies].map((r) => r.versionId)
-        : [];
+      const seen = new Set(
+        chart ? [...chart.problems, ...chart.medications, ...chart.allergies].map((r) => r.versionId) : [],
+      );
+      if (reviewedVersions.some((id) => !seen.has(id))) throw new Error(et("review.changed"));
       const result = await signEncounter(id, await settledRevision(), reviewedVersions);
       setSigned(result);
       // Nothing of this encounter can be saved any more.
