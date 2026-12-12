@@ -29,6 +29,7 @@ export interface Publication {
   readonly category: CategoryId;
   readonly labels: readonly ClinicianLabel[];
   readonly content: RecordContent;
+  readonly correctionReason?: string;
 }
 
 /** Signs, stores and feeds one record version. Callers hold the organization transaction. */
@@ -57,7 +58,7 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
     };
     const header = yield* signAsOrganization(org.id, headerBody);
     const version: RecordVersion = { header, content: p.content };
-    yield* insertVersion(version);
+    yield* insertVersion(version, p.correctionReason);
     yield* appendFeed(org.id, subject, "record-version", version, at, {
       signedBytes: signingInput(headerBody),
       signatures: header.signatures,

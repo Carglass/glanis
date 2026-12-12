@@ -161,7 +161,8 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
   }
   const remainingReal = activeAllergies.filter((v) => !isNka(v) && !resolved.has(v.header.body.recordId));
   if (review.state === "no-known-allergies") {
-    if (remainingReal.length > 0 || review.added.length > 0) missing.push("allergy-review");
+    const resolvingNka = activeAllergies.some((v) => isNka(v) && resolved.has(v.header.body.recordId));
+    if (remainingReal.length > 0 || review.added.length > 0 || resolvingNka) missing.push("allergy-review");
     else if (!activeAllergies.some(isNka)) {
       pubs.push(
         newRecord("allergies", labels, {

@@ -1,13 +1,12 @@
-import {
-  type Addendum,
-  type Conflict,
-  type Forbidden,
-  type Invalid,
-  type NotFound,
-  type RecordCorrectionInput,
-  type RecordRetraction,
-  type RecordRetractionInput,
-  Vitals,
+import type {
+  Addendum,
+  Conflict,
+  Forbidden,
+  Invalid,
+  NotFound,
+  RecordCorrectionInput,
+  RecordRetraction,
+  RecordRetractionInput,
 } from "@glanis/api-contract";
 import {
   type CategoryId,
@@ -20,7 +19,6 @@ import {
   VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSignerError } from "../../crypto/org-signer";
 import { conflict, invalid, notFound } from "../../errors";
@@ -41,7 +39,7 @@ import { chainHeads, listRecordVersions, listVersions } from "../../repos/record
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { signAsOrganization } from "../org-keys";
 import { requireCurrentActor } from "../staff-authority";
-import { retractionView, vitalsFromComponents } from "./chart";
+import { retractionView, validVitalCorrection } from "./chart";
 import { actorOf, isOpen, PHYSICIAN, requireRole, type SigningServices } from "./context";
 import { newRecord, publish } from "./publication";
 import { chartReferences, withoutWrongPatientItems, withoutWrongPatientUpdates } from "./sources";
@@ -155,8 +153,10 @@ export const correctRecord = (
         yield* requireCurrentActor(c);
         const { head, assertions } = yield* loadRecord(c, recordId);
         const h = head.header.body;
-        if (h.category === "vitals" && !Schema.is(Vitals)(vitalsFromComponents(input.content.components ?? [])))
-          return yield* conflict("Corrected measurements are outside the supported range.");
+        if (h.category === "vitals" && !validVitalCorrection(input.content.components ?? []))
+          return yield* conflict(
+            "Corrected measurements must be unique, in range and consistent with the calculated BMI.",
+          );
         if (h.category === "encounters") return yield* conflict("Signed notes are amended with an addendum");
         if (assertions.some((a) => a.assertion.body.status === "retracted-wrong-patient")) {
           return yield* conflict("This record was retracted as filed on the wrong patient");
@@ -168,7 +168,14 @@ export const correctRecord = (
         const version = yield* publish(
           c,
           h.subject,
-          { recordId: h.recordId, previous: head, category: h.category, labels: input.labels, content: input.content },
+          {
+            recordId: h.recordId,
+            previous: head,
+            category: h.category,
+            labels: input.labels,
+            content: input.content,
+            correctionReason: input.reason,
+          },
           at,
           at,
         );
@@ -181,7 +188,6 @@ export const correctRecord = (
             recordId: h.recordId,
             versionId: version.header.body.versionId,
             previousVersionId: h.versionId,
-            reason: input.reason,
           },
         });
         return version;
@@ -273,8 +279,7 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
   });
 
 // Wrong-patient assertions cover whole chains. A primary note owns its visit's
-// publications. A later note that copied one of them owns only its own text and
-// addenda for this purpose, leaving independent results of that visit intact.
+// publications. Later visits lose dependent text and retain independent results.
 const containMisfiledSources = (
   c: ClinicianPrincipal,
   body: Extract<StatusAssertion, { status: "retracted-wrong-patient" }>,
@@ -293,8 +298,6 @@ const containMisfiledSources = (
         .map((a) => a.assertion.body.recordId),
     );
     already.add(body.recordId);
-    // Only the original visit loses all of its publications. Later visits lose
-    // the note and its addenda only when content from an affected chain was copied.
     const dependents = new Map<RecordId, Set<RecordId>>();
     const edge = (from: RecordId, to: RecordId) => {
       const targets = dependents.get(from) ?? new Set<RecordId>();
@@ -337,6 +340,18 @@ const containMisfiledSources = (
       for (const id of outputs) {
         const v = versionById.get(id);
         if (!v || v.header.body.previousVersionId !== null) continue;
+        // Citations are visit-wide. Only link the narrative plan when it contains copied
+        // text from that cited version. Lab orders share its category but are separate outputs.
+        if (v.header.body.category === "care-plan" && !v.content.order && v.content.text) {
+          const plan = v.content.text;
+          for (const sourceId of e.documentation.sourceVersionIds ?? []) {
+            const source = versionById.get(sourceId);
+            if (!source) continue;
+            const { title, text } = source.content;
+            if ([title, text].some((part) => part?.trim() && plan.includes(part.trim())))
+              edge(source.header.body.recordId, v.header.body.recordId);
+          }
+        }
         if (rendered.has(v.header.body.category) || v.content.order) edge(v.header.body.recordId, note);
       }
     }

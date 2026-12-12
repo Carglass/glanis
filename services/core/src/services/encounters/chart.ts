@@ -103,7 +103,7 @@ export const vitalsComponents = (v: Vitals): ObservationComponent[] => {
   });
 };
 
-export const vitalsFromComponents = (components: readonly ObservationComponent[]): Vitals => {
+const vitalsFromComponents = (components: readonly ObservationComponent[]): Vitals => {
   const out: Record<string, number> = {};
   for (const [key, def] of Object.entries(VITAL_CODES)) {
     if (key === "bmi") continue;
@@ -111,6 +111,19 @@ export const vitalsFromComponents = (components: readonly ObservationComponent[]
     if (found) out[key] = found.value;
   }
   return out as Vitals;
+};
+
+export const validVitalCorrection = (components: readonly ObservationComponent[]): boolean => {
+  const values = vitalsFromComponents(components);
+  if (!Schema.is(Vitals)(values)) return false;
+  const seen = new Set<string>();
+  for (const { code, value } of components) {
+    if (code.system !== LOINC || !Object.values(VITAL_CODES).some((v) => v.code === code.code)) continue;
+    if (seen.has(code.code)) return false;
+    seen.add(code.code);
+    if (code.code === VITAL_CODES.bmi.code && value !== vitalsView(values).bmi) return false;
+  }
+  return true;
 };
 
 /** The patient's current problems, medications, allergies, latest vitals and recent results. */

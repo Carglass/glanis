@@ -387,7 +387,7 @@ describe("encounters", () => {
     expect(summary.latestVitals?.recordedAt).toBe(e.arrivedAt);
     const measurement = byCategory("vitals")[0];
     if (!measurement) throw new Error("missing vitals");
-    await expect(
+    const correctPressure = (...values: number[]) =>
       physician().correctRecord({
         params: { recordId: measurement.header.body.recordId },
         payload: {
@@ -396,11 +396,18 @@ describe("encounters", () => {
           reason: "incorrect",
           content: {
             ...measurement.content,
-            components: [{ code: { system: "http://loinc.org", code: "8480-6" }, value: 301, unit: "mm[Hg]" }],
+            components: values.map((value) => ({
+              code: { system: "http://loinc.org", code: "8480-6" },
+              value,
+              unit: "mm[Hg]",
+            })),
           },
         },
-      }),
-    ).rejects.toMatchObject({ status: 409 });
+      });
+    await expect(correctPressure(301)).rejects.toMatchObject({ status: 409 });
+    await expect(correctPressure(120, 999)).rejects.toMatchObject({ status: 409 });
+    await expect(correctPressure(120, 121)).rejects.toMatchObject({ status: 409 });
+    await expect(correctPressure(120)).resolves.toMatchObject({ content: { components: [{ value: 120 }] } });
 
     // Signed encounters are immutable and leave the tracker.
     expect((await physician().tracker()).encounters).toHaveLength(0);
@@ -573,6 +580,37 @@ describe("encounters", () => {
     ]);
     const summary = await physician().clinicalSummary({ params: { subject } });
     expect(summary).toMatchObject({ noKnownAllergies: true, allergies: [], latestVitals: null });
+
+    const nka = signed.published.find((v) => v.header.body.category === "allergies");
+    if (!nka) throw new Error("Missing NKA statement");
+    const { recordId, versionId } = nka.header.body;
+    const followUp = await checkIn(subject, { appointmentId: "review", reason: "Follow-up" });
+    const params = { encounterId: followUp.encounterId };
+    const review = await nurse().saveRooming({
+      params,
+      payload: {
+        expectedRevision: 1,
+        rooming: {
+          chiefComplaint: "Follow-up",
+          vitals: {},
+          medicationReconciliation: [],
+          allergyReview: {
+            state: "no-known-allergies",
+            items: [{ recordId, versionId, title: nka.content.title, status: "resolved" }],
+            added: [],
+          },
+        },
+      },
+    });
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: review.revision } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    await expect(
+      physician().sign({ params, payload: { expectedRevision: visit.revision, reviewedVersions: [versionId] } }),
+    ).rejects.toMatchObject({ status: 422, details: { missing: ["allergy-review"] } });
+    expect((await physician().clinicalSummary({ params: { subject } })).noKnownAllergies).toBe(true);
   });
 
   it("corrects longitudinal records with versions and retracts them with signed assertions", async () => {
@@ -597,6 +635,27 @@ describe("encounters", () => {
       },
     });
     expect(v2.header.body.previousVersionId).toBe(v1);
+    const correctionFeed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
+    const correction = correctionFeed.find(
+      (f) => f.kind === "audit-event" && (f.payload as { type: string }).type === "record-corrected",
+    );
+    expect(correction?.payload).toMatchObject({
+      details: { previousVersionId: v1, versionId: v2.header.body.versionId },
+    });
+    expect(JSON.stringify(correctionFeed)).not.toContain('"dose"');
+    const reasons = await t.node.runEffect(
+      orgRead(
+        ORG,
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
+            sql<{
+              reason: string;
+            }>`SELECT correction_reason AS reason FROM record_versions WHERE version_id=${v2.header.body.versionId}`,
+        ),
+      ),
+    );
+    expect(reasons).toEqual([{ reason: "dose" }]);
     // A correction based on a superseded version is refused.
     await expect(
       physician().correctRecord({
@@ -843,6 +902,42 @@ describe("encounters", () => {
     expect(result.published[0]?.header.body.labels).toContain("mental-health");
     const carePlan = result.published.find((v) => v.header.body.category === "care-plan");
     expect(carePlan?.header.body.labels).toContain("mental-health");
+  });
+  it("withdraws a care plan containing a misfiled source and keeps independent results", async () => {
+    const { subject } = await patientWithHistory();
+    const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
+    if (!source) throw new Error("Missing source");
+    const { encounterId } = await checkIn(subject, { reason: "Review" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: documentation({
+          sourceVersionIds: [source.versionId],
+          carePlan: `Review: ${source.title}`,
+          orders: [{ kind: "lab", title: "Independent lab", instructions: "Once" }],
+        }),
+      },
+    });
+    const signed = await physician().sign({ params, payload: { expectedRevision: visit.revision } });
+    await physician().retractRecord({
+      params: { recordId: source.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+    });
+    const summary = await physician().clinicalSummary({ params: { subject } });
+    const withdrawn = new Set(summary.retractions.map((r) => r.recordId));
+    const lab = signed.published.find((v) => v.content.order?.kind === "lab");
+    if (!lab) throw new Error("Missing lab order");
+    expect(withdrawn.has(lab.header.body.recordId)).toBe(false);
+    expect(
+      signed.published
+        .filter((v) => withdrawn.has(v.header.body.recordId))
+        .map((v) => v.header.body.category)
+        .sort(),
+    ).toEqual(["care-plan", "encounters"]);
+    expect(summary.problems.map((p) => p.title)).toContain("Acute bronchitis");
   });
   it("refuses a newly copied withdrawn source unsaved and resets with the visit's template", async () => {
     await admin().putTemplate({

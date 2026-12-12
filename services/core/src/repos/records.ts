@@ -149,7 +149,10 @@ export const listDrafts = (
     return rows.map(toDraft);
   });
 
-export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+export const insertVersion = (
+  v: RecordVersion,
+  correctionReason?: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const h = v.header.body;
@@ -158,12 +161,12 @@ export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, S
     yield* sql`
       INSERT INTO record_versions
         (organization_id, version_id, record_id, subject, category, header, content,
-         header_signed_bytes, header_signatures, content_canonical_bytes, signed_off_at)
+         header_signed_bytes, header_signatures, content_canonical_bytes, signed_off_at, correction_reason)
       VALUES
         (${h.organizationId}, ${h.versionId}, ${h.recordId}, ${h.subject}, ${h.category},
          ${json(v.header)}::jsonb, ${json(v.content)}::jsonb,
          ${headerSignedBytes}, ${json(v.header.signatures)}::jsonb, ${contentCanonicalBytes},
-         ${h.signedOffAt}::timestamptz)
+         ${h.signedOffAt}::timestamptz, ${correctionReason ?? null})
     `;
   });
 

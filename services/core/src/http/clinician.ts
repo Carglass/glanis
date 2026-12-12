@@ -1,4 +1,4 @@
-import { Forbidden, GlanisApi } from "@glanis/api-contract";
+import { Forbidden, GlanisApi, type StaffRole } from "@glanis/api-contract";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { getHostedOrganization } from "../repos/organizations";
@@ -13,11 +13,11 @@ import { sessionView } from "./auth-handlers";
 import { asClinician, type HandlerError } from "./handler";
 
 const allowRoles =
-  (...roles: string[]) =>
+  (...roles: StaffRole[]) =>
   <A, E extends HandlerError, R>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E, R>) =>
     asClinician(
       (p): Effect.Effect<A, E | Forbidden, R> =>
-        roles.includes(p.role)
+        roles.some((role) => role === p.role)
           ? f(p)
           : Effect.fail(new Forbidden({ code: "forbidden", message: "This action is unavailable for your role" })),
     );
