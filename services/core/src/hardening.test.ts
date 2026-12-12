@@ -619,22 +619,20 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
       wallet.records().find((r) => r.version.header.body.versionId === v1.header.body.versionId),
       "v1 record",
     );
-    const bundleV1: DeliveryBundle = {
-      version: v1Record.version,
+    const proofV1 = {
       sourceLink: harborConn.linkStatement,
       binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
-      labelAssertions: [],
-      restrictions: [],
     };
+    const itemV1 = { version: v1Record.version, proofIndex: 0 };
     const retiredDelivery = await t.client(northsideConn.deviceToken).device.deliver({
-      payload: { grantId: grant2, bundles: [bundleV1] },
+      payload: { grantId: grant2, proofs: [proofV1], bundles: [itemV1] },
     });
     expect(retiredDelivery.accepted).toEqual([v1.header.body.versionId]);
 
     // 3. Now REVOKE Harbor's old key -> deliveries signed by the revoked key MUST BE REJECTED!
     await t.node.runEffect(revokeOrganizationKey(harborId, harborKey1.keyId));
     const revokedDelivery = await t.client(northsideConn.deviceToken).device.deliver({
-      payload: { grantId: grant2, bundles: [bundleV1] },
+      payload: { grantId: grant2, proofs: [proofV1], bundles: [itemV1] },
     });
     expect(revokedDelivery.accepted).toEqual([]);
     expect(revokedDelivery.rejected[0]?.reasons).toContain("record-signature-invalid");
@@ -756,7 +754,8 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
             patientKey: northsideConn.publicKey,
           },
           grantId,
-          [bundle],
+          [{ sourceLink: bundle.sourceLink, binding: bundle.binding }],
+          [{ version: bundle.version, proofIndex: 0 }],
         ).pipe(Effect.provideService(SqlClient.SqlClient, wrappedSql));
       }),
     );
@@ -808,7 +807,15 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
 
     const device = t.client(northsideConn.deviceToken);
     const outcomes = await Promise.all(
-      bundles.map((bundle) => device.device.deliver({ payload: { grantId, bundles: [bundle] } })),
+      bundles.map((bundle) =>
+        device.device.deliver({
+          payload: {
+            grantId,
+            proofs: [{ sourceLink: bundle.sourceLink, binding: bundle.binding }],
+            bundles: [{ version: bundle.version, proofIndex: 0 }],
+          },
+        }),
+      ),
     );
     for (const [i, res] of outcomes.entries()) {
       expect(res.accepted).toEqual([must(bundles[i], "bundle").version.header.body.versionId]);
@@ -820,8 +827,15 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     await t.node.runEffect(
       orgTransaction("org-northside", revokeDeviceToken("org-northside", b.subject, t.clock.now().toISOString())),
     );
+    const firstBundle = must(bundles[0], "bundle");
     await expect(
-      device.device.deliver({ payload: { grantId, bundles: [must(bundles[0], "bundle")] } }),
+      device.device.deliver({
+        payload: {
+          grantId,
+          proofs: [{ sourceLink: firstBundle.sourceLink, binding: firstBundle.binding }],
+          bundles: [{ version: firstBundle.version, proofIndex: 0 }],
+        },
+      }),
     ).rejects.toMatchObject({
       status: 401,
     });

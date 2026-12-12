@@ -5,7 +5,7 @@ import {
   CategoryId,
   ClinicianId,
   ClinicianLabel,
-  DeliveryBundle,
+  DeliveryBinding,
   DeviceRevocation,
   Digest,
   DiscoveryManifest,
@@ -15,12 +15,14 @@ import {
   IsoDate,
   IsoDateTime,
   KeyId,
+  LabelAssertion,
   LinkStatement,
   NodeId,
   OrganizationId,
   OrgKeyRotation,
   OrgKeyStatus,
   PatientKeyRotation,
+  PatientRestriction,
   PublicKey,
   Purpose,
   RecordContent,
@@ -42,6 +44,9 @@ import * as Schema from "effect/Schema";
  */
 
 export const SignedLinkStatement = Signed(LinkStatement);
+export const SignedDeliveryBinding = Signed(DeliveryBinding);
+export const SignedLabelAssertion = Signed(LabelAssertion);
+export const SignedPatientRestriction = Signed(PatientRestriction);
 export const SignedAccessRequest = Signed(AccessRequest);
 export const SignedGrant = Signed(Grant);
 export const SignedRevocation = Signed(Revocation);
@@ -346,10 +351,33 @@ export const RevocationResult = Schema.Struct({
 /** A delivery carries at most this many bundles; the wallet batches larger syncs. */
 export const MAX_DELIVERY_BUNDLES = 500;
 
+/**
+ * Shared provenance for one source organization in a delivery batch:
+ * sent once per source instead of repeated on every record.
+ */
+export const DeliverySourceProof = Schema.Struct({
+  sourceLink: SignedLinkStatement,
+  binding: SignedDeliveryBinding,
+});
+export type DeliverySourceProof = typeof DeliverySourceProof.Type;
+
+/** One record delivered under a shared proof in `DeliveryInput.proofs`. */
+export const DeliveryItem = Schema.Struct({
+  version: RecordVersion,
+  /** Index into `DeliveryInput.proofs` naming the `(sourceLink, binding)` pair for this record. */
+  proofIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_DELIVERY_BUNDLES - 1 })),
+  labelAssertions: Schema.optionalKey(Schema.Array(SignedLabelAssertion).check(Schema.isMaxLength(16))),
+  restrictions: Schema.optionalKey(Schema.Array(SignedPatientRestriction).check(Schema.isMaxLength(16))),
+});
+export type DeliveryItem = typeof DeliveryItem.Type;
+
 export const DeliveryInput = Schema.Struct({
   grantId: GrantId,
-  bundles: Schema.Array(DeliveryBundle).check(Schema.isMaxLength(MAX_DELIVERY_BUNDLES)),
+  /** Shared source-link and delivery-binding proofs referenced by `bundles[i].proofIndex`. */
+  proofs: Schema.Array(DeliverySourceProof).check(Schema.isMaxLength(MAX_DELIVERY_BUNDLES)),
+  bundles: Schema.Array(DeliveryItem).check(Schema.isMaxLength(MAX_DELIVERY_BUNDLES)),
 });
+export type DeliveryInput = typeof DeliveryInput.Type;
 
 export const DeliveryResult = Schema.Struct({
   accepted: Schema.Array(Schema.String),

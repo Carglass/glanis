@@ -47,6 +47,8 @@ export const MAX_JSON_DEPTH = 128;
 export function checkString(value: string, path: string): void {
   for (let i = 0; i < value.length; i++) {
     let cp = value.charCodeAt(i);
+    // Code units 0x0001..0xD7FF are never NUL, surrogates, or Unicode noncharacters.
+    if (cp > 0 && cp < 0xd800) continue;
     if (cp >= 0xd800 && cp <= 0xdfff) {
       const next = value.charCodeAt(i + 1);
       if (cp > 0xdbff || !(next >= 0xdc00 && next <= 0xdfff)) {
@@ -254,22 +256,43 @@ class Parser {
   }
 
   private string(path: string): string {
-    this.i++;
+    const s = this.s;
+    const len = s.length;
+    let i = this.i + 1;
+    let start = i;
     let out = "";
+    let hasEscapes = false;
+    let needsCheck = false;
     for (;;) {
-      const c = this.s.charCodeAt(this.i);
-      if (Number.isNaN(c)) this.fail(path, "unterminated string");
-      if (c === 0x22) {
-        this.i++;
-        break;
+      if (i >= len) {
+        this.i = i;
+        this.fail(path, "unterminated string");
       }
-      if (c < 0x20) this.fail(path, "unescaped control character");
-      if (c !== 0x5c) {
-        out += this.s[this.i++];
+      const c = s.charCodeAt(i);
+      if (c === 0x22) {
+        const result = hasEscapes ? out + s.slice(start, i) : s.slice(start, i);
+        this.i = i + 1;
+        if (needsCheck) checkString(result, path);
+        return result;
+      }
+      if (c >= 0x20 && c < 0xd800 && c !== 0x5c) {
+        i++;
         continue;
       }
-      const e = this.s[this.i + 1];
-      this.i += 2;
+      if (c < 0x20) {
+        this.i = i;
+        this.fail(path, "unescaped control character");
+      }
+      if (c !== 0x5c) {
+        // c >= 0xd800: surrogates or high BMP characters (checked by checkString).
+        needsCheck = true;
+        i++;
+        continue;
+      }
+      hasEscapes = true;
+      out += s.slice(start, i);
+      const e = s[i + 1];
+      i += 2;
       switch (e) {
         case '"':
           out += '"';
@@ -296,18 +319,23 @@ class Parser {
           out += "\t";
           break;
         case "u": {
-          const hex = this.s.slice(this.i, this.i + 4);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) this.fail(path, "invalid \\u escape");
-          out += String.fromCharCode(Number.parseInt(hex, 16));
-          this.i += 4;
+          const hex = s.slice(i, i + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+            this.i = i;
+            this.fail(path, "invalid \\u escape");
+          }
+          const unit = Number.parseInt(hex, 16);
+          if (unit === 0 || unit >= 0xd800) needsCheck = true;
+          out += String.fromCharCode(unit);
+          i += 4;
           break;
         }
         default:
+          this.i = i;
           this.fail(path, "invalid escape");
       }
+      start = i;
     }
-    checkString(out, path);
-    return out;
   }
 
   private number(path: string): number {

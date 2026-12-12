@@ -1,4 +1,11 @@
-import type { Conflict, NotFound, Unauthorized } from "@glanis/api-contract";
+import type {
+  Conflict,
+  DeliveryItem,
+  DeliverySourceProof,
+  Invalid,
+  NotFound,
+  Unauthorized,
+} from "@glanis/api-contract";
 import {
   Crypto,
   type CryptoShape,
@@ -23,13 +30,13 @@ import {
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { conflict, notFound, unauthorized } from "../errors";
+import { conflict, invalid, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getGrant } from "../repos/consent";
 import { listOrganizationKeys, lockOrganizationKeysForShare } from "../repos/organizations";
 import { getLink, isValidDeviceTokenHash, type PatientLink } from "../repos/patients";
 import {
-  getReceivedState,
+  getReceivedStates,
   insertDisclosure,
   insertReceived,
   insertVerifiedAttachments,
@@ -95,22 +102,80 @@ interface Phase1Result {
   readonly allVerifiedRestrictions: readonly Phase1Restriction[];
 }
 
+interface VerifiedProof {
+  readonly proof: DeliverySourceProof;
+  readonly sourceLinkSignedBytes: Uint8Array;
+  readonly bindingSignedBytes: Uint8Array;
+  readonly sourceLinkKeyId: KeyId | undefined;
+  readonly sourceOrgId: OrganizationId;
+  readonly sourceSubject: string;
+  readonly kaValid: boolean;
+  readonly kbValid: boolean;
+}
+
 function verifyDeliveryPhase1(
   crypto: CryptoShape,
   device: DevicePrincipal,
-  bundles: readonly DeliveryBundle[],
+  proofs: readonly DeliverySourceProof[],
+  items: readonly DeliveryItem[],
   linkSnapshot: PatientLink,
   nonRevokedOrgKeys: ReadonlyMap<OrganizationId, readonly PublicKey[]>,
 ): Phase1Result {
   const reliedOrgKeyIds = new Set<KeyId>();
   const keysFor = (orgId: OrganizationId): readonly PublicKey[] => nonRevokedOrgKeys.get(orgId) ?? [];
 
+  // Verify each shared `(sourceLink, binding)` proof once instead of once per record.
+  const verifiedProofs: VerifiedProof[] = proofs.map((proof) => {
+    const sourceLinkBody = proof.sourceLink.body;
+    const sourceLinkSignedBytes = signingInput(sourceLinkBody);
+    const bindingSignedBytes = signingInput(proof.binding.body);
+    const sourceKeys = keysFor(sourceLinkBody.organizationId);
+    const sourceLinkKeyId = verifySignedBytesWithKeys(
+      crypto,
+      sourceLinkSignedBytes,
+      proof.sourceLink.signatures,
+      sourceKeys,
+    );
+    if (sourceLinkKeyId) reliedOrgKeyIds.add(sourceLinkKeyId);
+
+    const src = proof.binding.body.source;
+    const tgt = proof.binding.body.target;
+    const bindingMatchesLinkAndTarget =
+      src.organizationId === sourceLinkBody.organizationId &&
+      src.subject === sourceLinkBody.subject &&
+      src.patientKey === sourceLinkBody.patientKey &&
+      tgt.organizationId === device.organizationId &&
+      tgt.subject === device.subject &&
+      tgt.patientKey === linkSnapshot.patientKey;
+
+    // K_A (source patient signature) is verified ONLY here in Phase 1 against sourceLink.body.patientKey.
+    const kaValid =
+      bindingMatchesLinkAndTarget &&
+      verifySignedBytes(crypto, bindingSignedBytes, proof.binding.signatures, sourceLinkBody.patientKey);
+    // K_B (recipient patient signature) is verified here against linkSnapshot.patientKey; Phase 2 re-checks
+    // that linkSnapshot.patientKeyId is still the subject's current key for the locked link generation.
+    const kbValid =
+      bindingMatchesLinkAndTarget &&
+      verifySignedBytes(crypto, bindingSignedBytes, proof.binding.signatures, linkSnapshot.patientKey);
+
+    return {
+      proof,
+      sourceLinkSignedBytes,
+      bindingSignedBytes,
+      sourceLinkKeyId,
+      sourceOrgId: sourceLinkBody.organizationId,
+      sourceSubject: sourceLinkBody.subject,
+      kaValid,
+      kbValid,
+    };
+  });
+
   // Deduplicate and verify all label assertions & patient restrictions across the batch once.
   const verifiedLabelsByHash = new Map<Digest, Phase1LabelAssertion>();
   const verifiedRestrictionsByHash = new Map<Digest, Phase1Restriction>();
 
-  for (const b of bundles) {
-    for (const a of b.labelAssertions) {
+  for (const item of items) {
+    for (const a of item.labelAssertions ?? []) {
       let bodyHash: Digest;
       let signedBytes: Uint8Array;
       try {
@@ -130,7 +195,7 @@ function verifyDeliveryPhase1(
       if (entry.signers.length > 0) verifiedLabelsByHash.set(bodyHash, entry);
     }
 
-    for (const r of b.restrictions) {
+    for (const r of item.restrictions ?? []) {
       if (r.body.organizationId !== device.organizationId || r.body.patientRef !== device.subject) continue;
       let bodyHash: Digest;
       let signedBytes: Uint8Array;
@@ -156,49 +221,25 @@ function verifyDeliveryPhase1(
   const allVerifiedLabelAssertions = [...verifiedLabelsByHash.values()];
   const allVerifiedRestrictions = [...verifiedRestrictionsByHash.values()];
 
-  const phase1Bundles: Phase1Bundle[] = bundles.map((bundle) => {
-    const h = bundle.version.header.body;
+  const phase1Bundles: Phase1Bundle[] = items.map((item) => {
+    const vp = verifiedProofs[item.proofIndex] as VerifiedProof;
+    const h = item.version.header.body;
     const headerSignedBytes = signingInput(h);
-    const contentCanonicalBytes = canonicalBytes(bundle.version.content);
-    const sourceLinkSignedBytes = signingInput(bundle.sourceLink.body);
-    const bindingSignedBytes = signingInput(bundle.binding.body);
+    const contentCanonicalBytes = canonicalBytes(item.version.content);
 
     const sourceKeys = keysFor(h.organizationId);
     const headerKeyId = verifySignedBytesWithKeys(
       crypto,
       headerSignedBytes,
-      bundle.version.header.signatures,
+      item.version.header.signatures,
       sourceKeys,
     );
     if (headerKeyId) reliedOrgKeyIds.add(headerKeyId);
     const contentHashValid = digest(crypto, contentCanonicalBytes) === h.contentHash;
 
     // Source organization's link is treated strictly as cryptographic evidence, NEVER a locked DB row.
-    const sourceLinkBodyMatches =
-      bundle.sourceLink.body.organizationId === h.organizationId && bundle.sourceLink.body.subject === h.subject;
-    const sourceLinkKeyId = sourceLinkBodyMatches
-      ? verifySignedBytesWithKeys(crypto, sourceLinkSignedBytes, bundle.sourceLink.signatures, sourceKeys)
-      : undefined;
-    if (sourceLinkKeyId) reliedOrgKeyIds.add(sourceLinkKeyId);
-
-    const src = bundle.binding.body.source;
-    const tgt = bundle.binding.body.target;
-    const partiesMatch =
-      src.organizationId === h.organizationId &&
-      src.subject === h.subject &&
-      src.patientKey === bundle.sourceLink.body.patientKey &&
-      tgt.organizationId === device.organizationId &&
-      tgt.subject === device.subject &&
-      tgt.patientKey === linkSnapshot.patientKey;
-
-    // K_A (source patient signature) is verified ONLY here in Phase 1 against sourceLink.body.patientKey.
-    const kaValid =
-      partiesMatch &&
-      verifySignedBytes(crypto, bindingSignedBytes, bundle.binding.signatures, bundle.sourceLink.body.patientKey);
-    // K_B (recipient patient signature) is verified here against linkSnapshot.patientKey; Phase 2 re-checks
-    // that linkSnapshot.patientKeyId is still the subject's current key for the locked link generation.
-    const kbValid =
-      partiesMatch && verifySignedBytes(crypto, bindingSignedBytes, bundle.binding.signatures, linkSnapshot.patientKey);
+    const proofMatchesRecord = vp.sourceOrgId === h.organizationId && vp.sourceSubject === h.subject;
+    const sourceLinkKeyId = proofMatchesRecord ? vp.sourceLinkKeyId : undefined;
 
     // Re-attach every verified assertion in the batch that applies to this record/version.
     const matchingLabels = allVerifiedLabelAssertions.filter((a) => {
@@ -207,17 +248,25 @@ function verifyDeliveryPhase1(
     });
     const matchingRestrictions = allVerifiedRestrictions.filter((r) => r.restriction.body.recordId === h.recordId);
 
+    const raw: DeliveryBundle = {
+      version: item.version,
+      sourceLink: vp.proof.sourceLink,
+      binding: vp.proof.binding,
+      labelAssertions: item.labelAssertions ?? [],
+      restrictions: item.restrictions ?? [],
+    };
+
     return {
-      raw: bundle,
+      raw,
       headerSignedBytes,
       contentCanonicalBytes,
-      sourceLinkSignedBytes,
-      bindingSignedBytes,
+      sourceLinkSignedBytes: vp.sourceLinkSignedBytes,
+      bindingSignedBytes: vp.bindingSignedBytes,
       headerKeyId,
       contentHashValid,
       sourceLinkKeyId,
-      sourceChainMetadataAndKaValid: sourceLinkKeyId !== undefined && kaValid,
-      targetBindingKbValid: kbValid,
+      sourceChainMetadataAndKaValid: sourceLinkKeyId !== undefined && vp.kaValid,
+      targetBindingKbValid: proofMatchesRecord && vp.kbValid,
       labelAssertions: matchingLabels,
       restrictions: matchingRestrictions,
     };
@@ -247,13 +296,19 @@ function verifyDeliveryPhase1(
 export const ingestDelivery = (
   device: DevicePrincipal,
   grantId: string,
-  bundles: readonly DeliveryBundle[],
+  proofs: readonly DeliverySourceProof[],
+  bundles: readonly DeliveryItem[],
 ): Effect.Effect<
   { accepted: string[]; rejected: { versionId: string; reasons: string[] }[] },
-  NotFound | Conflict | Unauthorized | SqlError,
+  Invalid | NotFound | Conflict | Unauthorized | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
   Effect.gen(function* () {
+    for (const item of bundles) {
+      if (item.proofIndex < 0 || item.proofIndex >= proofs.length) {
+        return yield* invalid(`Delivery bundle proofIndex ${item.proofIndex} is out of range`);
+      }
+    }
     const crypto = yield* Crypto;
     const currentTokenHash = yield* CurrentDeviceTokenHash;
 
@@ -275,7 +330,7 @@ export const ingestDelivery = (
       return yield* unauthorized("Device credential is no longer valid");
     }
 
-    const phase1 = verifyDeliveryPhase1(crypto, device, bundles, linkSnapshot, nonRevokedOrgKeys);
+    const phase1 = verifyDeliveryPhase1(crypto, device, proofs, bundles, linkSnapshot, nonRevokedOrgKeys);
 
     // ── Phase 2: Commit inside orgTransaction with fixed lock order and ZERO cryptography ──
     return yield* orgTransaction(
@@ -367,10 +422,14 @@ export const ingestDelivery = (
 
         const accepted: string[] = [];
         const rejected: { versionId: string; reasons: string[] }[] = [];
+        const existingStates = yield* getReceivedStates(
+          device.organizationId,
+          phase1.bundles.map((pb) => pb.raw.version.header.body.versionId),
+        );
 
         for (const pb of phase1.bundles) {
           const versionId = pb.raw.version.header.body.versionId;
-          const existing = yield* getReceivedState(device.organizationId, versionId);
+          const existing = existingStates.get(versionId);
           if (existing && existing.subject !== device.subject) {
             rejected.push({ versionId, reasons: ["version-held-for-another-patient"] });
             continue;
@@ -414,6 +473,7 @@ export const ingestDelivery = (
               sourceLinkSignedBytes: pb.sourceLinkSignedBytes,
               bindingSignedBytes: pb.bindingSignedBytes,
             });
+            existingStates.set(versionId, { subject: device.subject, state: "active" });
             // Disclosed under every active grant that covers it, not only the one delivering it.
             reconcile = true;
           }

@@ -32,6 +32,20 @@ export const initFeedHead = (
     ),
   );
 
+/** Current feed head sequence for one patient (single primary-key lookup). */
+export const feedHeadSeq = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ seq: number | bigint }>`
+      SELECT seq FROM feed_heads
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+    `;
+    return Number(rows[0]?.seq ?? 0);
+  });
+
 export const appendFeed = (
   organizationId: string,
   subject: string,
@@ -88,7 +102,9 @@ export const readFeed = (
       preimage_bytes: Uint8Array | null;
       content_bytes: Uint8Array | null;
     }>`
-      SELECT f.seq, f.kind, f.payload, f.signed_bytes, f.signatures, f.preimage_bytes,
+      SELECT f.seq, f.kind,
+             CASE WHEN f.kind = 'consent-ack' THEN f.payload ELSE NULL END AS payload,
+             f.signed_bytes, f.signatures, f.preimage_bytes,
              rv.content_canonical_bytes AS content_bytes
         FROM feed_entries f
         LEFT JOIN record_versions rv

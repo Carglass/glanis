@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "3.0.0",
+    "version": "4.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -27638,6 +27638,225 @@
                     "minLength": 1,
                     "maxLength": 200
                   },
+                  "proofs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "sourceLink": {
+                          "type": "object",
+                          "properties": {
+                            "body": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "link-statement"
+                                  ]
+                                },
+                                "organizationId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "subject": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "patientKey": {
+                                  "type": "string",
+                                  "minLength": 3456,
+                                  "maxLength": 3456,
+                                  "pattern": "^[A-Za-z0-9_-]*$"
+                                },
+                                "issuedAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "organizationId",
+                                "subject",
+                                "patientKey",
+                                "issuedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "signatures": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "alg": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ML-DSA-87"
+                                    ]
+                                  },
+                                  "keyId": {
+                                    "type": "string",
+                                    "minLength": 64,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  },
+                                  "sig": {
+                                    "type": "string",
+                                    "minLength": 6170,
+                                    "maxLength": 6170,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "alg",
+                                  "keyId",
+                                  "sig"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 4
+                            }
+                          },
+                          "required": [
+                            "body",
+                            "signatures"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "binding": {
+                          "type": "object",
+                          "properties": {
+                            "body": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "delivery-binding"
+                                  ]
+                                },
+                                "source": {
+                                  "type": "object",
+                                  "properties": {
+                                    "organizationId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "subject": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "patientKey": {
+                                      "type": "string",
+                                      "minLength": 3456,
+                                      "maxLength": 3456,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    }
+                                  },
+                                  "required": [
+                                    "organizationId",
+                                    "subject",
+                                    "patientKey"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "target": {
+                                  "type": "object",
+                                  "properties": {
+                                    "organizationId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "subject": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "patientKey": {
+                                      "type": "string",
+                                      "minLength": 3456,
+                                      "maxLength": 3456,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    }
+                                  },
+                                  "required": [
+                                    "organizationId",
+                                    "subject",
+                                    "patientKey"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "issuedAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "source",
+                                "target",
+                                "issuedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "signatures": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "alg": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ML-DSA-87"
+                                    ]
+                                  },
+                                  "keyId": {
+                                    "type": "string",
+                                    "minLength": 64,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  },
+                                  "sig": {
+                                    "type": "string",
+                                    "minLength": 6170,
+                                    "maxLength": 6170,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "alg",
+                                  "keyId",
+                                  "sig"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 4
+                            }
+                          },
+                          "required": [
+                            "body",
+                            "signatures"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "sourceLink",
+                        "binding"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 500
+                  },
                   "bundles": {
                     "type": "array",
                     "items": {
@@ -27971,210 +28190,10 @@
                           ],
                           "additionalProperties": false
                         },
-                        "sourceLink": {
-                          "type": "object",
-                          "properties": {
-                            "body": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "enum": [
-                                    "link-statement"
-                                  ]
-                                },
-                                "organizationId": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 200
-                                },
-                                "subject": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 200
-                                },
-                                "patientKey": {
-                                  "type": "string",
-                                  "minLength": 3456,
-                                  "maxLength": 3456,
-                                  "pattern": "^[A-Za-z0-9_-]*$"
-                                },
-                                "issuedAt": {
-                                  "type": "string",
-                                  "format": "date-time",
-                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "organizationId",
-                                "subject",
-                                "patientKey",
-                                "issuedAt"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "signatures": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "alg": {
-                                    "type": "string",
-                                    "enum": [
-                                      "ML-DSA-87"
-                                    ]
-                                  },
-                                  "keyId": {
-                                    "type": "string",
-                                    "minLength": 64,
-                                    "maxLength": 64,
-                                    "pattern": "^[A-Za-z0-9_-]*$"
-                                  },
-                                  "sig": {
-                                    "type": "string",
-                                    "minLength": 6170,
-                                    "maxLength": 6170,
-                                    "pattern": "^[A-Za-z0-9_-]*$"
-                                  }
-                                },
-                                "required": [
-                                  "alg",
-                                  "keyId",
-                                  "sig"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "minItems": 1,
-                              "maxItems": 4
-                            }
-                          },
-                          "required": [
-                            "body",
-                            "signatures"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "binding": {
-                          "type": "object",
-                          "properties": {
-                            "body": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "enum": [
-                                    "delivery-binding"
-                                  ]
-                                },
-                                "source": {
-                                  "type": "object",
-                                  "properties": {
-                                    "organizationId": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "subject": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "patientKey": {
-                                      "type": "string",
-                                      "minLength": 3456,
-                                      "maxLength": 3456,
-                                      "pattern": "^[A-Za-z0-9_-]*$"
-                                    }
-                                  },
-                                  "required": [
-                                    "organizationId",
-                                    "subject",
-                                    "patientKey"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "target": {
-                                  "type": "object",
-                                  "properties": {
-                                    "organizationId": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "subject": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
-                                    },
-                                    "patientKey": {
-                                      "type": "string",
-                                      "minLength": 3456,
-                                      "maxLength": 3456,
-                                      "pattern": "^[A-Za-z0-9_-]*$"
-                                    }
-                                  },
-                                  "required": [
-                                    "organizationId",
-                                    "subject",
-                                    "patientKey"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "issuedAt": {
-                                  "type": "string",
-                                  "format": "date-time",
-                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "source",
-                                "target",
-                                "issuedAt"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "signatures": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "alg": {
-                                    "type": "string",
-                                    "enum": [
-                                      "ML-DSA-87"
-                                    ]
-                                  },
-                                  "keyId": {
-                                    "type": "string",
-                                    "minLength": 64,
-                                    "maxLength": 64,
-                                    "pattern": "^[A-Za-z0-9_-]*$"
-                                  },
-                                  "sig": {
-                                    "type": "string",
-                                    "minLength": 6170,
-                                    "maxLength": 6170,
-                                    "pattern": "^[A-Za-z0-9_-]*$"
-                                  }
-                                },
-                                "required": [
-                                  "alg",
-                                  "keyId",
-                                  "sig"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "minItems": 1,
-                              "maxItems": 4
-                            }
-                          },
-                          "required": [
-                            "body",
-                            "signatures"
-                          ],
-                          "additionalProperties": false
+                        "proofIndex": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 499
                         },
                         "labelAssertions": {
                           "type": "array",
@@ -28390,10 +28409,7 @@
                       },
                       "required": [
                         "version",
-                        "sourceLink",
-                        "binding",
-                        "labelAssertions",
-                        "restrictions"
+                        "proofIndex"
                       ],
                       "additionalProperties": false
                     },
@@ -28402,6 +28418,7 @@
                 },
                 "required": [
                   "grantId",
+                  "proofs",
                   "bundles"
                 ],
                 "additionalProperties": false
