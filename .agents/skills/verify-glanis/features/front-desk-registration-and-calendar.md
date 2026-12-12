@@ -1,0 +1,66 @@
+# Front desk registration and calendar
+
+The Northside receptionist registers patients with an MRN and contact details, finds them by any identifier, issues Patient App link codes, and runs the day calendar: booking, rescheduling, cancelling, checking in, walk-ins, and the per-appointment status history. The desk never sees clinical content.
+
+## Sub-features
+
+- `desk-landing` sends `Sam Patel` (receptionist) to `Schedule` (`/schedule`), with sidebar link `Calendar` only and the patient list.
+- `register-full` registers a patient with `Full name`, `Date of birth`, `MRN (optional)`, `Phone` and `Email`. A blank MRN gets a generated one.
+- `duplicate-guard` refuses a second registration matching an MRN, name with birth date, email or phone (`409 possible_duplicate`) until `Confirm separate patient`.
+- `search-identifiers` filters the sidebar by name, birth date, MRN, email or phone digits.
+- `registration-view` opens a patient as `Registration` + `Patient app` cards, not the chart, with `Edit details` and `Issue link code`.
+- `book` books an open slot for a patient, type and provider (or `Any provider`).
+- `reschedule` moves an appointment with `Move appointment`, and the history records both times.
+- `cancel` cancels with a required reason.
+- `walk-in` checks a patient in now and opens the encounter for the care team.
+- `check-in-code` shows today's six-digit `Check-in code` for the Patient App.
+- `no-show` stays disabled until the appointment start (`Available once the appointment starts`).
+- `reason-redaction` hides the reason for visit from the desk. Clinical staff see it.
+
+## How to get to it (user POV)
+
+- Sign in as `Sam Patel receptionist · Northside Hospital`. The workspace opens on `Schedule`.
+- Sidebar `+ Register` opens the registration form. Selecting a patient opens their registration view.
+- The `Schedule` toolbar has `Walk-in`, `Book`, the `Check-in code`, the `Day` / `Provider week` views and date navigation. Clicking an appointment opens complementary `"Details"` with `Check in`, `Reschedule`, `Cancel`, `No-show` and `Status history`.
+
+## Driving it with the T3 preview and curl
+
+Preconditions:
+
+- [Practice and scheduling setup](./practice-and-scheduling-setup.md) is done: `Follow-up visit` exists and `Dr. Lucas Brandt` has a block covering the rest of today.
+- `clinicianTabId` shows `Clinician sign-in` (click `Sign out` first if needed).
+
+- **Sign in at the desk.** `click` button `"Sam Patel receptionist · Northside Hospital"`, `preview_wait_for` `text: "Check-in code"`. Navigation `"Clinic day"` holds only link `Calendar`. Read the six-digit code from `preview_evaluate` `document.querySelector('[title^="Patient App check-in code"] strong').textContent` and keep it for the Patient App visits recipe.
+- **Register a patient with identifiers.** `click` button `"+ Register"`. `type` `clear: true` `text: "Noor Haddad"` on textbox `"Full name"`, `text: "1979-03-22"` on `locator: 'internal:label="Date of birth"'`, `text: "NS-1001"` on textbox `"MRN (optional)"`, `text: "+1 555 0100 222"` on textbox `"Phone"` and `text: "noor@example.org"` on textbox `"Email"`. `click` button `"Register patient"`, then `preview_wait_for` `text: "Noor Haddad · 1979-03-22"`. The page shows `Registration` with `MRN NS-1001 · +1 555 0100 222 · noor@example.org` and a `Patient app` card with `Issue link code`, but no chart tabs. The sidebar link is `"Noor Haddad <locale birth date> · MRN NS-1001 · not linked"`.
+- **Search by identifier.** `type` `clear: true` `text: "555-0100"` on searchbox `"Search patients"`: navigation `"Patients"` still lists `Noor Haddad`. Repeat with `NS-1001` and `noor@`, then `text: "zzz"` shows `No patient matches.` Clear the search afterwards.
+- **Duplicate guard (API).** Registering the same name and birth date again is refused:
+  ```bash
+  curl -sS -w '\nHTTP %{http_code}\n' -X POST -H 'content-type: application/json' -H "Authorization: Bearer dev-desk" \
+    -d '{"displayName":"Noor Haddad","birthDate":"1979-03-22"}' "http://127.0.0.1:$CORE_PORT/v1/patients"
+  ```
+  Expect HTTP `409` with `"code":"possible_duplicate"` and `Review MRN NS-1001`. In the UI, the same form shows that alert and a `Confirm separate patient` button. Do not click it in a chained run.
+- **Book an appointment.** `click` link `"Calendar"`, then button `"Book"`. Inside complementary `"Details"`, `select` `values: ["Noor Haddad · 1979-03-22 · MRN NS-1001"]` on combobox `"Patient"` and `values: ["Follow-up visit (20 min)"]` on combobox `"Appointment type"`. Leave `Provider` on `Any provider`. `click` the first open time with `locator: 'role=listbox[name="Open times"] >> role=option >> nth=0'` (options read `05:00 PM · Dr. Lucas Brandt` in the clinic time zone), `type` `text: "Blood pressure follow-up"` on textbox `"Reason for visit (optional)"`, and `click` `role=complementary[name="Details"] >> role=button[name="Book"]` (the toolbar has another `Book`). `preview_wait_for` `text: "1 scheduled"`. The appointment button is named `"Noor Haddad · Follow-up visit · Scheduled"`, and its details show `booked by staff`, `Scheduled` and history `booked · <time> · Sam Patel`. Keep this appointment: the Patient App checks in to it.
+- **Book, reschedule and cancel a second appointment.** Book again as above, picking `nth=3`. In its `Details` (shown after booking), `click` button `"Reschedule"`, `click` `role=complementary[name="Details"] >> role=option[name="08:00 PM"]` (any later free time), then button `"Move appointment"`. `preview_wait_for` `text: "rescheduled"`: history reads `rescheduled · … — from <old> to <new>`. `click` `role=complementary[name="Details"] >> role=button[name="Cancel"]`, `type` `text: "Patient called to cancel"` on `role=complementary[name="Details"] >> role=textbox[name="Reason"]`, `click` button `"Cancel appointment"`, then `preview_wait_for` `text: "1 cancelled"`. The details show `Cancelled: Patient called to cancel`, and the action buttons are gone.
+- **No-show is gated.** On any future `Scheduled` appointment, button `"No-show"` is disabled with title `Available once the appointment starts`.
+- **Walk-in.** `click` toolbar button `"Walk-in"`. Inside `Details`, `select` the patient, `Follow-up visit (20 min)` and `values: ["Dr. Lucas Brandt"]` on combobox `"Provider"`. `type` `text: "Headache for three days"` on textbox `"Reason for visit (optional)"`, then `click` button `"Check in walk-in"`. `preview_wait_for` `text: "1 checked in"`. The details show `Follow-up visit · walk-in · booked by staff`, `Checked in <time> via front desk` and history `walked-in` + `checked-in`. This opens the encounter that [Encounter rooming, documentation and signing](./encounter-rooming-documentation-and-signing.md) documents.
+- **Issue a link code.** In that `Details`, `click` link `"Registration & app link"`, then button `"Issue link code"`. `preview_wait_for` `text: "Link code — valid until"` and read the 10-character code below it for the Patient App.
+- **Verify persistence and redaction over the API.**
+  ```bash
+  DAY="$(date -u +%Y-%m-%d)"
+  for who in dev-desk dev-brandt; do
+    curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $who" \
+      "http://127.0.0.1:$CORE_PORT/v1/scheduling/appointments?from=${DAY}T00:00:00Z&to=${DAY}T23:59:59Z"
+  done
+  ```
+  Both return `200` with three appointments: `scheduled`, `cancelled` (with `cancelReason`) and the walk-in `checked_in` (`"walkIn":true` with an `encounterId`). For `dev-desk` every `reasonForVisit` is `null`. For `dev-brandt` they read `Blood pressure follow-up` and `Headache for three days`. `GET /v1/scheduling/appointments/<id>/history` returns the same actions as `Status history`.
+- **Proof.** Save `registered.png` + `.aria.txt`, `calendar.png` + `.aria.txt` (with the history panel of the cancelled appointment), `walk-in.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/front-desk-registration-and-calendar/<run-id>/`.
+
+## Gotchas
+
+- The receptionist never sees the reason for visit. Booking and walk-in forms accept it, but the desk's details panel and API responses show none. Do not report this as a lost field: read it back as `dev-brandt`.
+- The calendar's times (`05:00 PM`) use the clinic time zone. Tracker and encounter times use the browser's time zone, so the same visit can show two different clock times.
+- `Check in` is enabled only for today's appointments (`Only today's appointments can be checked in`), and `No-show` only once the start time has passed.
+- `Book` appears twice (toolbar and form). Scope the submit with `role=complementary[name="Details"]`. The same goes for `Cancel` (details action vs. elsewhere) and `Reason`.
+- `Show cancelled & no-shows` is checked by default. Unchecking it hides cancelled rows from the grid, but the summary counts still include them.
+- A receptionist opening `/patients/<subject>` gets the registration view. Notes, records and encounters are not reachable (`GET /v1/encounters/:id` returns `403` for `dev-desk`).
+- Sidebar patient links now read `<name> <birth date> · MRN <mrn> · not linked|app linked`. Match them with a prefix regex such as `role=link[name=/^Noor Haddad/]`.

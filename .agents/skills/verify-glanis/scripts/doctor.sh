@@ -136,25 +136,58 @@ else
 fi
 
 SEED_BODY="$(curl -fsS --max-time 3 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicians" 2>/dev/null || true)"
-if [[ "$SEED_BODY" == *'"clin-okafor"'* && "$SEED_BODY" == *'"clin-brandt"'* && "$SEED_BODY" == *'"clin-moreau"'* ]]; then
-  ok "seed: development clinicians present (Harbor Family Clinic & Northside Hospital)"
+# Every seeded staff account: id|bearer token|display name|role (Harbor Family Clinic, then Northside Hospital).
+SEEDED_STAFF=(
+  "clin-okafor|dev-okafor|Dr. Amara Okafor|physician"
+  "clin-brandt|dev-brandt|Dr. Lucas Brandt|physician"
+  "clin-desk|dev-desk|Sam Patel|receptionist"
+  "clin-admin|dev-admin|Alex Chen|admin"
+  "clin-moreau|dev-moreau|Ines Moreau|nurse"
+)
+MISSING_SEED=()
+for entry in "${SEEDED_STAFF[@]}"; do
+  IFS='|' read -r staff_id _ _ _ <<<"$entry"
+  [[ "$SEED_BODY" == *"\"$staff_id\""* ]] || MISSING_SEED+=("$staff_id")
+done
+if [[ "${#MISSING_SEED[@]}" -eq 0 ]]; then
+  ok "seed: all ${#SEEDED_STAFF[@]} development staff accounts present (Harbor Family Clinic & Northside Hospital)"
 else
-  fail "seed: /v1/dev/clinicians missing seeded clinicians (is GLANIS_DEV=1 set?)"
+  fail "seed: /v1/dev/clinicians missing ${MISSING_SEED[*]} (is GLANIS_DEV=1 set, or is the database older than the seed?)"
 fi
 
-OKAFOR_BODY="$(curl -fsS --max-time 3 -H "Authorization: Bearer dev-okafor" "http://127.0.0.1:$CORE_PORT/v1/me" 2>/dev/null || true)"
-if [[ "$OKAFOR_BODY" == *'"Dr. Amara Okafor"'* ]]; then
-  ok "auth: Bearer dev-okafor authenticates as Dr. Amara Okafor"
-else
-  fail "auth: Bearer dev-okafor failed /v1/me"
-fi
+for entry in "${SEEDED_STAFF[@]}"; do
+  IFS='|' read -r _ staff_token staff_name staff_role <<<"$entry"
+  ME_BODY="$(curl -fsS --max-time 3 -H "Authorization: Bearer $staff_token" "http://127.0.0.1:$CORE_PORT/v1/me" 2>/dev/null || true)"
+  if [[ "$ME_BODY" == *"\"$staff_name\""* && "$ME_BODY" == *"\"role\":\"$staff_role\""* ]]; then
+    ok "auth: Bearer $staff_token authenticates as $staff_name ($staff_role)"
+  else
+    fail "auth: Bearer $staff_token did not authenticate as $staff_name ($staff_role) on /v1/me"
+  fi
+done
 
-BRANDT_BODY="$(curl -fsS --max-time 3 -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/me" 2>/dev/null || true)"
-if [[ "$BRANDT_BODY" == *'"Dr. Lucas Brandt"'* ]]; then
-  ok "auth: Bearer dev-brandt authenticates as Dr. Lucas Brandt"
-else
-  fail "auth: Bearer dev-brandt failed /v1/me"
-fi
+# Clinic-day surfaces answer for the role that owns them (status only; these reads have no side effects).
+probe_status() {
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 3 -H "Authorization: Bearer $1" "http://127.0.0.1:$CORE_PORT$2" 2>/dev/null || true
+}
+PROBE_DAY="$(date -u +%Y-%m-%d)"
+CLINIC_DAY_PROBES=(
+  "dev-admin|/v1/scheduling/settings|200|admin reads scheduling settings"
+  "dev-admin|/v1/practice/staff|200|admin lists staff accounts"
+  "dev-admin|/v1/note-templates|200|admin lists visit note templates"
+  "dev-desk|/v1/scheduling/appointments?from=${PROBE_DAY}T00:00:00Z&to=${PROBE_DAY}T23:59:59Z|200|receptionist reads the desk calendar"
+  "dev-moreau|/v1/encounters/unsigned|200|nurse reads unsigned encounters"
+  "dev-brandt|/v1/encounters/unsigned|200|physician reads unsigned encounters"
+  "dev-desk|/v1/practice/staff|403|receptionist is refused staff administration"
+)
+for entry in "${CLINIC_DAY_PROBES[@]}"; do
+  IFS='|' read -r probe_token probe_path probe_expected probe_label <<<"$entry"
+  probe_got="$(probe_status "$probe_token" "$probe_path")"
+  if [[ "$probe_got" == "$probe_expected" ]]; then
+    ok "clinic day: $probe_label (GET $probe_path as $probe_token -> $probe_got)"
+  else
+    fail "clinic day: $probe_label expected HTTP $probe_expected, got ${probe_got:-no answer} (GET $probe_path as $probe_token)"
+  fi
+done
 
 PROXY_DIR_BODY="$(curl -fsS --max-time 3 "http://127.0.0.1:$CLINICIAN_PORT/v1/directory" 2>/dev/null || true)"
 if [[ "$PROXY_DIR_BODY" == *"\"nodeId\":\"$EXPECTED_NODE_ID\""* ]]; then

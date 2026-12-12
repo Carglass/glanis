@@ -1,0 +1,53 @@
+# Encounter rooming, documentation and signing
+
+A checked-in visit becomes an encounter that the care team works through `Arrived → Roomed → In progress → Signed`. The nurse rooms the patient: chief complaint, vitals with computed BMI, medication reconciliation and allergy review. The physician writes the templated note with smart text, coded diagnoses, orders and a care plan, reviews what signing will publish, and signs. Signing publishes the records to the chart and the linked Patient App.
+
+## Sub-features
+
+- `tracker` lists open encounters oldest first (`Unsigned encounters`), with status filter, and `Only mine` for physicians.
+- `rooming-autosave` autosaves rooming (`Saved <time>`).
+- `bmi` computes BMI from height and weight.
+- `rooming-incomplete-confirm` asks for confirmation before completing rooming without blood pressure or heart rate.
+- `complete-rooming` moves the encounter to `Roomed` and seeds the note from the appointment type's template (`.cc` → chief complaint, `.vitals` → vitals).
+- `start-visit` moves a roomed encounter to `In progress` (physician only).
+- `documentation` covers the template switch, section text, `Insert…` smart text, coded diagnoses with `Add to problem list`, medication changes, orders and prescriptions, procedures, sensitivity labels and the care plan.
+- `review` shows `Everything required is documented.` and the list of records `SIGNING PUBLISHES TO THE PATIENT’S RECORD`.
+- `sign` locks the note (`Signed note`, `Signed by …`) and publishes records to the chart and wallet.
+- `role-boundaries` gives the desk and admin `403` on the encounter, and the nurse `403` on sign.
+
+## How to get to it (user POV)
+
+- Nurse: sign in as `Ines Moreau nurse · Northside Hospital` (opens `/clinic/tracker`) → `Open` on a row.
+- Physician: sign in as `Dr. Lucas Brandt physician · Northside Hospital` → sidebar `Unsigned encounters` → `Open` → `Start visit` → tabs `Rooming`, `Visit note`, `Review & sign`.
+- From the desk calendar, clinical staff also get `Open visit` on a checked-in appointment.
+
+## Driving it with the T3 preview and curl
+
+Preconditions:
+
+- [Front desk registration and calendar](./front-desk-registration-and-calendar.md) checked in the `Noor Haddad` walk-in (`Headache for three days`). [Practice and scheduling setup](./practice-and-scheduling-setup.md) made `Follow-up SOAP` the default template for `Follow-up visit`.
+- For the wallet check, `patientTabId` has Northside linked ([Patient App visits](./patient-app-visits.md)).
+- Read the walk-in's `encounterId` from the desk appointments API (as `dev-brandt`) or from the URL after `Open`.
+
+- **Room as the nurse.** Sign out, then sign in as `"Ines Moreau nurse · Northside Hospital"` and `preview_wait_for` `urlIncludes: "/clinic/tracker"`. The table shows `Noor Haddad · Arrived · Dr. Lucas Brandt · Follow-up visit`. `click` `role=row[name=/Arrived/] >> role=button[name="Open"]` (the oldest row is the walk-in), then `preview_wait_for` `text: "Complete rooming"`. Textbox `"Reason for visit / chief complaint"` holds `Headache for three days`. `type` `clear: true` `128` on `"Systolic (mmHg)"`, `82` on `"Diastolic (mmHg)"`, `72` on `"Heart rate (bpm)"`, `180` on `"Height (cm)"` and `81` on `"Weight (kg)"`, then `click` checkbox `"No Known Allergies"`. `preview_wait_for` `text: "Reviewed"`. The BMI status reads `25`.
+- **Incomplete-vitals confirm.** Clicking `Complete rooming` without blood pressure or heart rate opens a `confirm` dialog (`Rooming is incomplete: • Blood pressure or heart rate is missing.`). `preview_status` shows it under `dialog`. Answer with `preview_dialog` `accept: false` to go back. With the vitals above, no dialog appears.
+- **Complete rooming.** `click` button `"Complete rooming"`. The button disappears and the tracker row reads `Roomed`. Over the API, `GET /v1/encounters/<id>` as `dev-moreau` returns `"status":"roomed"`, `rooming.vitals.bmi` `25`, and `documentation.sections` `Subjective: Headache for three days` and `Objective: BP 128/82 mmHg, HR 72 bpm, Height 180 cm, Weight 81 kg, BMI 25` from `Follow-up SOAP`.
+- **Start the visit as the physician.** Sign in as `"Dr. Lucas Brandt physician · Northside Hospital"`, `click` link `"Unsigned encounters"`, then `role=row[name=/Roomed/] >> role=button[name="Open"]`. `click` button `"Start visit"`. Tab `"Visit note"` is selected and combobox `"Template"` shows `Follow-up SOAP`.
+- **Document.** `type` `clear: true` on textbox `"Assessment"` (`Tension-type headache, no red flags.`) and on textbox `"Plan"`. Under `Diagnoses / assessment`, leave `Code system` on `ICD-10`, `type` `G44.2` on textbox `"Code"` and `Tension-type headache` on textbox `"Description"`, `click` button `"Add diagnosis"`, then `click` checkbox `"Add to problem list"`. Under `Orders & prescriptions`, `select` `Lab` on combobox `"Type"`, `type` `Basic metabolic panel` on textbox `"Order"` and `Fasting, this week` on `role=textbox[name="Instructions"] >> nth=1` (`nth=0` is medication changes), then `click` `role=button[name="Add"] >> nth=1`. `type` the care plan on textbox `"Care plan"`. The status `Saved <time>` updates after each pause.
+- **Review.** `click` tab `"Review & sign"` and `preview_wait_for` `text: "Everything required is documented."`. The publish list reads `ENCOUNTERS Visit note`, `VITALS …`, `CONDITIONS New problem: Tension-type headache`, `ALLERGIES No Known Allergies`, `CARE-PLAN lab: Basic metabolic panel …` and `CARE-PLAN Care plan`.
+- **Nurse cannot sign (API).** Before signing, `curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -H "Authorization: Bearer dev-moreau" -d '{"expectedRevision":1}' "http://127.0.0.1:$CORE_PORT/v1/encounters/<id>/sign"` prints `403`. `GET /v1/encounters/<id>` prints `403` for `dev-desk` and `dev-admin`.
+- **Sign.** `click` button `"Sign encounter"` and `preview_wait_for` `text: "Signed note"`. The page shows `Signed by Dr. Lucas Brandt (physician) on <date>`, the locked sections, and `PUBLISHED TO THE RECORD` with 6 entries. The progress list reaches `Signed`, and `Unsigned encounters` no longer lists this visit.
+- **Patient wallet receives the records.** On `patientTabId`, `click` button `"Sync now"`, then tab `role=tab[name=/^Records/]`, and `preview_wait_for` `text: "Tension-type headache"`. Expect `No known allergies`, `Tension-type headache`, `Vital signs`, `Basic metabolic panel`, `Care plan` and `Visit note — Follow-up visit`, all from `Northside Hospital`.
+- **Verify the chart over the API.** `curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients/<subject>/chart"` returns `200` with 6 `records` (categories `encounters`, `vital-signs`, `conditions`, `allergies` and 2× `care-plan`).
+- **Proof.** Save `rooming.png` + `.aria.txt`, `review.png` + `.aria.txt`, `signed.png` + `.aria.txt`, `wallet-records.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/encounter-rooming-documentation-and-signing/<run-id>/`.
+
+## Gotchas
+
+- Signing needs at least one coded diagnosis (`No diagnosis yet. Signing needs at least one coded diagnosis.`), and every `· required` section must have text.
+- `Instructions` and `Add` appear in several sections. Scope by `nth` as above, or snapshot and use refs.
+- Orders and prescriptions publish as local `care-plan` / `medications` records only. Signing does not transmit them to a lab or pharmacy, so never claim delivery.
+- Sensitivity labels checked under `Sensitivity labels for visit records` apply to every published record of the visit.
+- `Saved <time>` and `Arrived <time>` use the browser's time zone, not the clinic's.
+- Both rooming and the note autosave to the node, debounced. Until a save succeeds, edits live only in that tab. Keep it open through outages. After session expiry, unlock with the same account.
+- The receptionist and admin have no `Unsigned encounters` access to clinical content (`403`). The admin's sidebar link exists but opening an encounter fails.
+- A second open encounter (from the app check-in) stays `Arrived` in the tracker. Leave it, or use `Cancel encounter`, before reporting tracker counts.
