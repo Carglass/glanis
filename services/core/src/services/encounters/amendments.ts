@@ -174,22 +174,24 @@ export const correctRecord = (
             category: h.category,
             labels: input.labels,
             content: input.content,
-            correctionReason: input.reason,
           },
           at,
           at,
         );
-        yield* appendAudit(c.organizationId, {
-          type: "record-corrected",
+        const correction = {
           at,
           actor: actorOf(c),
           subject: h.subject,
-          details: {
-            recordId: h.recordId,
-            versionId: version.header.body.versionId,
-            previousVersionId: h.versionId,
-          },
+          details: { recordId: h.recordId, versionId: version.header.body.versionId, previousVersionId: h.versionId },
+        };
+        // Keep the reason in the verified provider chain. A private nonce prevents guessing it
+        // from the previous hash exposed by the following patient-visible event.
+        yield* appendAudit(c.organizationId, {
+          ...correction,
+          type: "record-correction-reason",
+          details: { ...correction.details, reason: input.reason, nonce: newId() },
         });
+        yield* appendAudit(c.organizationId, { ...correction, type: "record-corrected" });
         return version;
       }),
     );
@@ -340,16 +342,11 @@ const containMisfiledSources = (
       for (const id of outputs) {
         const v = versionById.get(id);
         if (!v || v.header.body.previousVersionId !== null) continue;
-        // Citations are visit-wide. Only link the narrative plan when it contains copied
-        // text from that cited version. Lab orders share its category but are separate outputs.
-        if (v.header.body.category === "care-plan" && !v.content.order && v.content.text) {
-          const plan = v.content.text;
-          for (const sourceId of e.documentation.sourceVersionIds ?? []) {
-            const source = versionById.get(sourceId);
-            if (!source) continue;
-            const { title, text } = source.content;
-            if ([title, text].some((part) => part?.trim() && plan.includes(part.trim())))
-              edge(source.header.body.recordId, v.header.body.recordId);
+        // Lab orders share the category but do not render the narrative care plan.
+        if (v.header.body.category === "care-plan" && !v.content.order) {
+          for (const sourceId of e.documentation.carePlanSourceVersionIds ?? []) {
+            const source = byVersion.get(sourceId);
+            if (source) edge(source, v.header.body.recordId);
           }
         }
         if (rendered.has(v.header.body.category) || v.content.order) edge(v.header.body.recordId, note);

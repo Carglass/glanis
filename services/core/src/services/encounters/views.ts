@@ -54,10 +54,8 @@ export const encounterView = (row: EncounterRow) =>
     const sources = yield* checkDraftSources(row);
     const blocked = row.status !== "signed" && sources.blocked;
     // Provenance stays in the database. Clients submit only new citations on subsequent edits.
-    const { sourceVersionIds: _stored, ...documentation } = withoutWrongPatientUpdates(
-      row.documentation,
-      sources.wrong,
-    );
+    const { sourceVersionIds: _stored, carePlanSourceVersionIds: _plan, ...visible } = row.documentation;
+    const documentation = withoutWrongPatientUpdates(visible, sources.wrong);
     const rooming = blocked ? EMPTY_ROOMING : withoutWrongPatientItems(row.rooming, sources.wrong);
     const view: Encounter = {
       id: row.id,

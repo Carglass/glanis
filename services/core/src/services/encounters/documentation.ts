@@ -3,7 +3,6 @@ import {
   type CancelEncounterInput,
   type Conflict,
   type DocumentationInput,
-  type DocumentationView,
   type Encounter,
   expandSmartText,
   type Forbidden,
@@ -171,8 +170,21 @@ export const saveDocumentation = (
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
+        const carePlanSourceVersionIds = input.documentation.carePlan.trim()
+          ? [
+              ...new Set([
+                ...(row.documentation.carePlanSourceVersionIds ?? []),
+                ...(input.documentation.carePlanSourceVersionIds ?? []),
+              ]),
+            ]
+          : [];
+        // The note renders the plan too, so validate and label both with the same source checks.
         const sourceVersionIds = [
-          ...new Set([...(row.documentation.sourceVersionIds ?? []), ...(input.documentation.sourceVersionIds ?? [])]),
+          ...new Set([
+            ...(row.documentation.sourceVersionIds ?? []),
+            ...(input.documentation.sourceVersionIds ?? []),
+            ...carePlanSourceVersionIds,
+          ]),
         ];
         // Newly cited versions are checked too, so a citation withdrawn since it was copied is refused unsaved.
         const currentSources = yield* checkDraftSources({
@@ -191,8 +203,9 @@ export const saveDocumentation = (
           return yield* conflict("A chart entry was withdrawn. Review the visit again.");
         if (currentSources.blocked)
           return yield* conflict("A copied chart source was withdrawn. Discard the copied text or start a clean note.");
-        const documentation: DocumentationView = {
+        const documentation: EncounterRow["documentation"] = {
           ...input.documentation,
+          carePlanSourceVersionIds,
           sourceVersionIds,
           sourceLabels: [
             ...new Set([...(row.documentation.sourceLabels ?? []), ...(input.documentation.sourceLabels ?? [])]),

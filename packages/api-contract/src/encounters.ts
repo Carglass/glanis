@@ -204,7 +204,9 @@ export const Procedure = Schema.Struct({
 export type Procedure = typeof Procedure.Type;
 
 export const DocumentationInput = Schema.Struct({
-  /** Only newly copied versions are submitted. The node retains existing provenance. */
+  /** New sources copied into the standalone care plan. These also apply to the visit note. */
+  carePlanSourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),
+  /** New note citations. The node retains existing provenance across saves. */
   sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),
   sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),

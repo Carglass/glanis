@@ -226,7 +226,7 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
     );
   }
   if (d.carePlan.trim()) {
-    // Source provenance is kept per visit, so a care plan is labelled as if it holds cited text.
+    // Retain the visit-wide sensitivity labels even when only the note cites a source.
     pubs.push(
       newRecord("care-plan", [...labels, ...sources.labels, ...(d.sourceLabels ?? [])], {
         title: "Care plan",

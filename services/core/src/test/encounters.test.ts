@@ -1,8 +1,9 @@
 import type { DocumentationInput, RoomingInput } from "@glanis/api-contract";
-import { ClinicianId, OrganizationId, Subject } from "@glanis/domain";
+import { ClinicianId, findChainBreak, OrganizationId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { coreCrypto } from "../crypto/node";
 import { listAudit } from "../repos/audit";
 import { readFeed } from "../repos/feed";
 import { signOff } from "../services/clinical";
@@ -643,19 +644,15 @@ describe("encounters", () => {
       details: { previousVersionId: v1, versionId: v2.header.body.versionId },
     });
     expect(JSON.stringify(correctionFeed)).not.toContain('"dose"');
-    const reasons = await t.node.runEffect(
-      orgRead(
-        ORG,
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{
-              reason: string;
-            }>`SELECT correction_reason AS reason FROM record_versions WHERE version_id=${v2.header.body.versionId}`,
-        ),
-      ),
-    );
-    expect(reasons).toEqual([{ reason: "dose" }]);
+    const events = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
+    const index = events.findIndex((e) => e.type === "record-correction-reason");
+    const reason = events[index];
+    if (!reason) throw new Error("Missing private correction reason");
+    expect(reason.details).toMatchObject({ versionId: v2.header.body.versionId, reason: "dose" });
+    expect(findChainBreak(coreCrypto, events)).toBe(-1);
+    const altered = [...events];
+    altered[index] = { ...reason, details: { ...reason.details, reason: "changed" } };
+    expect(findChainBreak(coreCrypto, altered)).toBe(index);
     // A correction based on a superseded version is refused.
     await expect(
       physician().correctRecord({
@@ -915,13 +912,21 @@ describe("encounters", () => {
       payload: {
         expectedRevision: roomed.revision,
         documentation: documentation({
-          sourceVersionIds: [source.versionId],
-          carePlan: `Review: ${source.title}`,
+          carePlanSourceVersionIds: [source.versionId],
+          carePlan: "Review the cited treatment",
           orders: [{ kind: "lab", title: "Independent lab", instructions: "Once" }],
         }),
       },
     });
-    const signed = await physician().sign({ params, payload: { expectedRevision: visit.revision } });
+    expect(visit.documentation).not.toHaveProperty("carePlanSourceVersionIds");
+    const edited = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: visit.revision,
+        documentation: { ...visit.documentation, carePlan: "Review this treatment again" },
+      },
+    });
+    const signed = await physician().sign({ params, payload: { expectedRevision: edited.revision } });
     await physician().retractRecord({
       params: { recordId: source.recordId },
       payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
