@@ -48,11 +48,11 @@ export function Shell() {
         lock("manual");
       }
     };
-    // Connectivity is back: retry unsaved drafts at once instead of waiting for the backoff.
     const warnOnExit = (event: BeforeUnloadEvent) => {
       if (workspace.unsavedCount() > 0) event.preventDefault();
     };
     window.addEventListener("beforeunload", warnOnExit);
+    // Connectivity is back: retry unsaved drafts at once instead of waiting for the backoff.
     const onOnline = () => workspace.retryAll();
     window.addEventListener("keydown", onKey);
     window.addEventListener("online", onOnline);
