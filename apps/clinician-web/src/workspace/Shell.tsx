@@ -17,7 +17,8 @@ export function Shell() {
 
   useIdleLock(
     idleLockMs(session.idleTimeoutSeconds),
-    () => lock("idle"),
+    session.expiresAt,
+    lock,
     // The keepalive also notices a cookie that now belongs to someone else (another tab signed in).
     () =>
       void call((api) => api.clinician.session())

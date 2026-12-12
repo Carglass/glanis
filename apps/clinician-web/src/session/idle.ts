@@ -14,6 +14,7 @@ export class IdleTimer {
   constructor(
     private readonly timeoutMs: number,
     private readonly now: () => number = Date.now,
+    private readonly expiresAt = Number.POSITIVE_INFINITY,
   ) {
     this.lastActivity = now();
     this.lastPing = now();
@@ -24,7 +25,7 @@ export class IdleTimer {
   }
 
   get deadline(): number {
-    return this.lastActivity + this.timeoutMs;
+    return Math.min(this.lastActivity + this.timeoutMs, this.expiresAt);
   }
 
   expired(): boolean {
@@ -44,7 +45,8 @@ export class IdleTimer {
 export function idleLockMs(serverIdleSeconds: number | null): number {
   const configured = Number(import.meta.env.VITE_GLANIS_IDLE_LOCK_SECONDS ?? 600);
   const seconds = Number.isFinite(configured) && configured > 0 ? configured : 600;
-  const ceiling = serverIdleSeconds === null ? Number.POSITIVE_INFINITY : Math.max(30, serverIdleSeconds - 60);
+  const ceiling =
+    serverIdleSeconds === null ? Number.POSITIVE_INFINITY : Math.max(serverIdleSeconds / 2, serverIdleSeconds - 60);
   return Math.min(seconds, ceiling) * 1000;
 }
 
@@ -53,14 +55,23 @@ export function idleLockMs(serverIdleSeconds: number | null): number {
  * is active, `onKeepAlive` runs every few minutes so the server session does not idle out under a
  * clinician who is reading without making requests.
  */
-export function useIdleLock(timeoutMs: number, onIdle: () => void, onKeepAlive: () => void): void {
+export function useIdleLock(
+  timeoutMs: number,
+  expiresAt: string | null,
+  onIdle: (reason: "idle" | "expired") => void,
+  onKeepAlive: () => void,
+): void {
   const callbacks = useRef({ onIdle, onKeepAlive });
   callbacks.current = { onIdle, onKeepAlive };
   useEffect(() => {
-    const timer = new IdleTimer(timeoutMs);
+    const absolute = expiresAt === null ? Number.POSITIVE_INFINITY : Date.parse(expiresAt);
+    const timer = new IdleTimer(timeoutMs, Date.now, absolute);
     const keepAliveMs = Math.min(5 * 60_000, timeoutMs);
+    let alarm: ReturnType<typeof setTimeout> | undefined;
     const check = () => {
-      if (timer.expired()) callbacks.current.onIdle();
+      clearTimeout(alarm);
+      if (timer.expired()) callbacks.current.onIdle(Date.now() >= absolute ? "expired" : "idle");
+      else alarm = setTimeout(check, Math.min(2_147_483_647, Math.max(0, timer.deadline - Date.now())));
     };
     const onActivity = () => {
       // A page hidden past its deadline locks on return, whatever the first event is.
@@ -71,12 +82,14 @@ export function useIdleLock(timeoutMs: number, onIdle: () => void, onKeepAlive: 
     for (const event of ACTIVITY_EVENTS) window.addEventListener(event, onActivity, { passive: true, capture: true });
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
-    const interval = setInterval(check, 5_000);
+    window.addEventListener("pageshow", check);
+    check();
     return () => {
       for (const event of ACTIVITY_EVENTS) window.removeEventListener(event, onActivity, { capture: true });
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
-      clearInterval(interval);
+      window.removeEventListener("pageshow", check);
+      clearTimeout(alarm);
     };
-  }, [timeoutMs]);
+  }, [timeoutMs, expiresAt]);
 }

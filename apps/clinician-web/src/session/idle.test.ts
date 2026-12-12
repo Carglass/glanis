@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { IdleTimer } from "./idle";
+import { IdleTimer, idleLockMs } from "./idle";
 
 describe("IdleTimer", () => {
+  it("caps local activity at absolute expiry even when disconnected", () => {
+    let now = 100;
+    const timer = new IdleTimer(100, () => now, 250);
+    now = 190;
+    timer.activity();
+    expect(timer.deadline).toBe(250);
+    now = 250;
+    timer.activity();
+    expect(timer.expired()).toBe(true);
+    expect(idleLockMs(20)).toBeLessThan(20_000);
+  });
+
   it("expires on the wall clock, however late it is checked", () => {
     let now = 0;
     const timer = new IdleTimer(600_000, () => now);

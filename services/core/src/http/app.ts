@@ -241,7 +241,7 @@ const authLayers = (
             ),
           // Tried after the bearer token. The contract names the production cookie; a plain-HTTP
           // development node reads its unprefixed development cookie instead.
-          session: (httpEffect, { credential }) =>
+          session: (httpEffect, { credential, endpoint }) =>
             Effect.gen(function* () {
               const request = yield* HttpServerRequest.HttpServerRequest;
               const token = policy.secure ? bearer(credential) : yield* sessionCookie(policy);
@@ -256,6 +256,14 @@ const authLayers = (
               // site still sends a SameSite=Strict cookie.
               if ((isStateChanging(request.method) || isFromAnotherOrigin(request)) && !(yield* checkOrigin(policy))) {
                 return yield* forbidden("Cross-origin request refused: untrusted Origin");
+              }
+              // These GETs write an audit event and opening a received record changes retention.
+              // Require the non-simple binding header even when Fetch Metadata is missing.
+              if (
+                (endpoint.identifier === "chart" || endpoint.identifier === "openReceived") &&
+                !request.headers[SESSION_BINDING_HEADER]
+              ) {
+                return yield* forbidden("A session binding is required for audited reads");
               }
               // With the page's session binding, a cookie that now names another session is refused.
               const { principal, info } = yield* toAuth(

@@ -249,7 +249,8 @@ const SweeperLive = Layer.effectDiscard(
   }),
 );
 
-const MainLive = Layer.merge(HttpRouter.serve(routesLayer), SweeperLive).pipe(
+// Default request logging includes patient and record identifiers in URL paths. Keep access history in the audit chain.
+const MainLive = Layer.merge(HttpRouter.serve(routesLayer, { disableLogger: true }), SweeperLive).pipe(
   Layer.provide(coreLayer),
   Layer.provide(server.layer),
 );

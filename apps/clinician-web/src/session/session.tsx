@@ -146,7 +146,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const previous = stateRef.current;
       bindSession(session.sessionId);
       // Every entry, OIDC callbacks included: the other tabs check whether their session survived.
-      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
+      channel.current.post({ type: "signed-in" });
       workspace.bind(session.clinician.id);
       // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
       const queries =

@@ -1094,6 +1094,21 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
           /not subject to row-level security/,
         );
       }
+      // Even an isolated role loses the backstop when a migration or restore drops table flags.
+      for (const change of ["NO FORCE", "DISABLE"]) {
+        await runAdminPostgresSql(base, [`ALTER TABLE ${schema}.patients ${change} ROW LEVEL SECURITY`]);
+        await expect(
+          createNode({
+            nodeId: "node-rls-drift",
+            databaseUrl: roleUrl(base, appRole, schema, pw),
+            skipMigrations: true,
+            requireIsolatedRuntimeRole: true,
+            clock,
+            orgSignerLayer: OrgSignerMemoryLive({ allowInMemory: true }),
+          }),
+        ).rejects.toThrow(/patients requires ENABLE and FORCE ROW LEVEL SECURITY/);
+        await runAdminPostgresSql(base, [`ALTER TABLE ${schema}.patients FORCE ROW LEVEL SECURITY`]);
+      }
     } finally {
       await node.close();
       await runAdminPostgresSql(base, [

@@ -5013,6 +5013,15 @@
               "maxLength": 200
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-glanis-session",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required with a session cookie. Send the sessionId from GET /v1/auth/session."
           }
         ],
         "security": [
@@ -6215,6 +6224,15 @@
               "maxLength": 200
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-glanis-session",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Required with a session cookie. Send the sessionId from GET /v1/auth/session."
           }
         ],
         "security": [
@@ -7170,6 +7188,8 @@
                                   "type": {
                                     "type": "string",
                                     "enum": [
+                                      "clinician-signed-in",
+                                      "clinician-session-revoked",
                                       "patient-registered",
                                       "link-code-issued",
                                       "patient-linked",

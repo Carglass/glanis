@@ -102,12 +102,7 @@ export const checkOrigin = (p: BrowserPolicy) =>
   Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
     isTrustedOrigin(p, request)
       ? Effect.succeed(true)
-      : Effect.as(
-          Effect.logWarning(
-            `refused a cookie-authenticated ${request.method} ${request.url}: untrusted Origin ${JSON.stringify(request.headers.origin ?? null)}`,
-          ),
-          false,
-        ),
+      : Effect.as(Effect.logWarning(`refused a cookie-authenticated ${request.method} with untrusted Origin`), false),
   );
 
 const ALLOWED_METHODS = "GET, POST, PUT, PATCH, OPTIONS";

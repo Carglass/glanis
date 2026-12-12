@@ -109,7 +109,7 @@ export const DEV_SESSION_COOKIE = "glanis_session";
  */
 export const LOGIN_STATE_COOKIE = "__Host-glanis_oidc_login";
 /**
- * Optional on cookie-authenticated requests: the session id the caller believes it holds. When the
+ * Required on cookie-authenticated chart and received-record reads, optional elsewhere: the session id the caller believes it holds. When the
  * cookie names another session (another tab signed in meanwhile), the request is refused with 401
  * and a logout revokes nothing.
  */
