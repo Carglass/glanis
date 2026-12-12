@@ -1,5 +1,6 @@
 export * from "./attachments";
 export * from "./backup";
+export { deliveryBatches, packDeliveryBatches } from "./delivery-batches";
 export * from "./memory";
 export * from "./rows";
 export * from "./scheduling";
