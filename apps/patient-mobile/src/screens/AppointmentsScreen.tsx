@@ -362,7 +362,7 @@ function Booking(props: {
             {days.map((d) => (
               <Chip
                 key={d.day}
-                label={dateLabelIn(d.slots[0]!.start, tz)}
+                label={d.slots[0] ? dateLabelIn(d.slots[0].start, tz) : d.day}
                 on={d.day === shownDay.day}
                 onPress={() => {
                   setDay(d.day);

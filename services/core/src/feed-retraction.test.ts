@@ -197,7 +197,7 @@ describe("wallet sync and delivery races", () => {
     });
     await wallet.sync();
     await retractWrongPatient(records.Latex?.recordId as RecordId);
-    if (!source.deviceToken) throw Error("Missing test credential");
+    if (!source.deviceToken) throw new Error("Missing test credential");
     failedToken = source.deviceToken;
     const id = await wallet.approve(request.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
     expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);

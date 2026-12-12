@@ -173,12 +173,11 @@ function joinBytes(parts: readonly Uint8Array[], totalLength?: number): Uint8Arr
   let len = totalLength;
   if (len === undefined) {
     len = 0;
-    for (let i = 0; i < parts.length; i++) len += (parts[i] as Uint8Array).length;
+    for (const part of parts) len += part.length;
   }
   const out = new Uint8Array(len);
   let offset = 0;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i] as Uint8Array;
+  for (const part of parts) {
     out.set(part, offset);
     offset += part.length;
   }

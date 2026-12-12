@@ -165,7 +165,7 @@ class Parser {
   }
 
   private ws() {
-    for (;;) {
+    while (true) {
       const c = this.s.charCodeAt(this.i);
       if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) this.i++;
       else return;
@@ -210,7 +210,7 @@ class Parser {
       this.i++;
       return out;
     }
-    for (;;) {
+    while (true) {
       this.ws();
       if (this.s[this.i] !== '"') this.fail(path, "expected a member name");
       const key = this.string(path);
@@ -243,7 +243,7 @@ class Parser {
       this.i++;
       return out;
     }
-    for (;;) {
+    while (true) {
       this.ws();
       out.push(this.value(`${path}[${out.length}]`, depth + 1));
       this.ws();
@@ -261,7 +261,7 @@ class Parser {
     let out = "";
     let hasEscapes = false;
     let needsCheck = false;
-    for (;;) {
+    while (true) {
       if (i >= len) {
         this.i = i;
         this.fail(path, "unterminated string");

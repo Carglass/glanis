@@ -22,6 +22,8 @@
   },
   "devDependencies": {
     "@effect/vitest": "4.2.0",
-    "@glanis/patient-core": "workspace:*"
+    "@glanis/patient-core": "workspace:*",
+    "esbuild": "0.28.2",
+    "vitest": "^5.1.2"
   }
 }

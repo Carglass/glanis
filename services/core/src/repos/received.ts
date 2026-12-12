@@ -64,7 +64,7 @@ export interface StoredAttachment<T extends LabelAssertion | PatientRestriction>
   readonly acceptedLinkGeneration: number;
 }
 
-type ReceivedRow = {
+interface ReceivedRow {
   organizationId: OrganizationId;
   versionId: VersionId;
   recordId: RecordId;
@@ -82,7 +82,7 @@ type ReceivedRow = {
   state: "active" | "sealed";
   firstAccessedAt: Date | string | null;
   receivedAt: Date | string;
-};
+}
 
 /**
  * Rebuilds a held delivery bundle from its stored signed and canonical bytes, never from the `bundle`
@@ -195,7 +195,7 @@ export const getReceived = (
       [organizationId, versionId],
     );
     const row = rows[0];
-    if (!row) return undefined;
+    if (!row) return;
     return toReceived(row, yield* listAttachments(organizationId, row.subject));
   });
 

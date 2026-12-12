@@ -115,8 +115,8 @@ const liveSessionByHash = (
   Effect.gen(function* () {
     const now = yield* nowMillis;
     const row = yield* sessionByTokenHash(tokenHash, iso(now));
-    if (!row) return undefined;
-    if (Date.parse(row.lastSeenAt) + policy.idleMs <= now) return undefined;
+    if (!row) return;
+    if (Date.parse(row.lastSeenAt) + policy.idleMs <= now) return;
     return { row, now };
   });
 

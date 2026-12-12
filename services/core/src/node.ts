@@ -22,13 +22,13 @@ import { NodeIdentity, nowIso, orgRead } from "./services/context";
 export interface NodeConfig {
   readonly nodeId: string;
   /** Runtime database URL (app role in production, PGlite in dev/test). */
-  readonly databaseUrl?: string;
+  readonly databaseUrl?: string | undefined;
   /**
    * Optional separate migration-owner database URL.
    * When set, schema migrations run on this connection before runtime services start;
    * when omitted, migrations run on `databaseUrl` unless `skipMigrations` is true.
    */
-  readonly migrationDatabaseUrl?: string;
+  readonly migrationDatabaseUrl?: string | undefined;
   /** Skip running migrations on boot (e.g. when migrations were already run by an owner role). */
   readonly skipMigrations?: boolean;
   /**

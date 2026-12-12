@@ -13,7 +13,7 @@ import type { EncounterStatus } from "./wire";
 export function useEncounterEnv(override?: EncounterCapabilities) {
   const { session, workspace } = useSignedIn();
   const docs = workspace.encounters;
-  if (!docs) throw Error("Encounter registry missing from signed-in workspace");
+  if (!docs) throw new Error("Encounter registry missing from signed-in workspace");
   return { docs, caps: override ?? capabilitiesFor(session.clinician.role), me: session.clinician };
 }
 
@@ -117,7 +117,7 @@ export function Field({
   label: string;
   hint?: string;
   error?: string | null;
-  children: ReactElement<{ id?: string; "aria-describedby"?: string }>;
+  children: ReactElement<{ id?: string; "aria-describedby"?: string | undefined }>;
 }) {
   const id = useId();
   const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;

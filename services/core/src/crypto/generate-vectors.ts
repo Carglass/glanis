@@ -583,13 +583,13 @@ const ids = {
   binding: put("binding", w.binding),
   granteeLink: put("grantee-link", w.granteeLink),
 };
-type BundleRef = {
+interface BundleRef {
   version: string;
   sourceLink: string;
   binding: string;
   labelAssertions: string[];
   restrictions: string[];
-};
+}
 const bundle = (over: Partial<BundleRef> = {}): BundleRef => ({
   version: ids.version,
   sourceLink: ids.sourceLink,

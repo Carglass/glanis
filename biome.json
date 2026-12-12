@@ -25,7 +25,67 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error",
+        "noUnusedPrivateClassMembers": "error",
+        "noUndeclaredDependencies": "error"
+      },
+      "suspicious": {
+        "noImportCycles": "error",
+        "noEvolvingTypes": "error",
+        "noDeprecatedImports": "error",
+        "noImplicitAnyLet": "error",
+        "noVar": "error",
+        "useErrorMessage": "error",
+        "noUnusedExpressions": "error"
+      },
+      "style": {
+        "useImportType": "error",
+        "useExportType": "error",
+        "useNodejsImportProtocol": "error",
+        "noNonNullAssertion": "error",
+        "useConst": "error",
+        "noParameterAssign": "error",
+        "useConsistentArrayType": "error",
+        "useThrowNewError": "error",
+        "useForOf": "error",
+        "useConsistentTypeDefinitions": "error",
+        "noUselessElse": "error",
+        "useTemplate": "error",
+        "noInferrableTypes": "error",
+        "useAsConstAssertion": "error",
+        "useNumberNamespace": "error",
+        "noUnusedTemplateLiteral": "error",
+        "useCollapsedIf": "error",
+        "useAtIndex": "error",
+        "noCommonJs": "error",
+        "noYodaExpression": "error",
+        "useShorthandAssign": "error",
+        "useSingleVarDeclarator": "error",
+        "noNamespace": "error",
+        "useEnumInitializers": "error"
+      },
+      "complexity": {
+        "noUselessUndefined": "error",
+        "useOptionalChain": "error",
+        "useWhile": "error",
+        "noImplicitCoercions": "error",
+        "noUselessStringConcat": "error",
+        "noUselessCatch": "error",
+        "useMathMinMax": "error"
+      },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "useExhaustiveSwitchCases": "error",
+        "noMisusedSpread": "error",
+        "noReturnInFinally": "error",
+        "usePromiseRejectErrors": "error",
+        "noAwaitInPromiseMethods": "error",
+        "noSinglePromiseInPromiseMethods": "error"
+      }
     }
   },
   "assist": {
@@ -111,6 +171,16 @@
         "rules": {
           "style": {
             "noDescendingSpecificity": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/patient-mobile/plugins/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noCommonJs": "off"
           }
         }
       }

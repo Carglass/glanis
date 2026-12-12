@@ -14,7 +14,7 @@ export function Templates() {
         <h2>Visit note templates</h2>
         <button
           type="button"
-          disabled={!!editing}
+          disabled={Boolean(editing)}
           onClick={() => setEditing({ ...BUILTIN_SOAP_TEMPLATE, id: newId(), name: "", builtin: false })}
         >
           New template

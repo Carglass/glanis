@@ -39,7 +39,7 @@ export interface OidcOptions {
   /** Space-separated scopes. */
   readonly scopes?: string;
   /** Accepted ID-token algorithms. Defaults to the asymmetric algorithms providers use. */
-  readonly algorithms?: ReadonlyArray<Jwk.AsymmetricAlgorithm>;
+  readonly algorithms?: readonly Jwk.AsymmetricAlgorithm[];
   /** Allows `http:` provider endpoints. Development and tests only. */
   readonly allowInsecureHttp?: boolean;
   /** A `fetch` for the provider's endpoints (tests). */
@@ -83,7 +83,7 @@ export interface OidcClient {
  */
 const AUTH_TIME_SKEW_MS = 10_000;
 
-const DEFAULT_ALGORITHMS: ReadonlyArray<Jwk.AsymmetricAlgorithm> = [
+const DEFAULT_ALGORITHMS: readonly Jwk.AsymmetricAlgorithm[] = [
   "RS256",
   "RS384",
   "RS512",

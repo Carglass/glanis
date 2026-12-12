@@ -97,7 +97,7 @@ export interface AppOptions {
    * Browser origins the clinician web app is served from. They get credentialed CORS,
    * and a cookie-authenticated request that changes state must carry one of them as its `Origin`.
    */
-  readonly webOrigins?: ReadonlyArray<string>;
+  readonly webOrigins?: readonly string[];
   /**
    * Whether cookies are `Secure` (and use the `__Host-` / `__Secure-` names). Only a development
    * node served over plain HTTP may turn it off.

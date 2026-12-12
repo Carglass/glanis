@@ -234,6 +234,7 @@ export function DeskCalendar() {
               <BookingPanel
                 providers={providers.data ?? []}
                 timeZone={timeZone}
+                // biome-ignore lint/complexity/useMathMinMax: ISO day strings compare lexically; Math.max would coerce them to NaN.
                 day={shownDay < today ? today : shownDay}
                 defaultProvider={view === "provider" ? provider : ""}
                 onDone={showAppointment}
@@ -612,18 +613,20 @@ function BookingPanel({
   const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
   const [reason, setReason] = useState("");
   const book = useMutation({
-    mutationFn: () =>
-      call((api) =>
+    mutationFn: () => {
+      if (!slot) return Promise.reject(new Error("No slot selected"));
+      return call((api) =>
         api.scheduling.book({
           payload: {
             subject: subject as Subject,
             appointmentTypeId: typeId,
-            clinicianId: slot!.clinicianId as never,
-            start: slot!.start,
+            clinicianId: slot.clinicianId as never,
+            start: slot.start,
             ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
           },
         }),
-      ),
+      );
+    },
     onSuccess: (a) => {
       void invalidate();
       onDone(a);
@@ -699,17 +702,19 @@ function ReschedulePanel({
   const [clinicianId, setClinicianId] = useState<string>(a.clinicianId);
   const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
   const move = useMutation({
-    mutationFn: () =>
-      call((api) =>
+    mutationFn: () => {
+      if (!slot) return Promise.reject(new Error("No slot selected"));
+      return call((api) =>
         api.scheduling.reschedule({
           params: { appointmentId: a.id },
           payload: {
-            start: slot!.start,
+            start: slot.start,
             expectedRevision: a.revision,
-            ...(slot!.clinicianId !== a.clinicianId ? { clinicianId: slot!.clinicianId as never } : {}),
+            ...(slot.clinicianId !== a.clinicianId ? { clinicianId: slot.clinicianId as never } : {}),
           },
         }),
-      ),
+      );
+    },
     onSuccess: onDone,
   });
   return (

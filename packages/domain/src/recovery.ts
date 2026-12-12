@@ -21,7 +21,12 @@ export const DEVICE_MASTER_KEY_LENGTH = 32;
 
 /** RFC 9106 second recommended setting, fixed for v1 and never read from a file. */
 export const ARGON2ID_V1 = { t: 3, m: 64 * 1024, p: 4, length: 64 } as const;
-export type Argon2idParams = { readonly t: number; readonly m: number; readonly p: number; readonly length: number };
+export interface Argon2idParams {
+  readonly t: number;
+  readonly m: number;
+  readonly p: number;
+  readonly length: number;
+}
 
 export const RECOVERY_KEM_INFO = "glanis/recovery/v1/kem";
 export const RECOVERY_PSK_INFO = "glanis/recovery/v1/psk";

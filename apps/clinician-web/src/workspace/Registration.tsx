@@ -72,7 +72,7 @@ export function Registration({ patient, onSaved }: { patient?: Patient; onSaved:
       <fieldset className="bare stack" disabled={save.isPending || reload.isPending}>
         {input("displayName", t("patients.fullName"), "text", true)}
         {input("birthDate", t("patients.birthDate"), "date", true)}
-        {input("mrn", patient ? "MRN" : "MRN (optional)", "text", !!patient)}
+        {input("mrn", patient ? "MRN" : "MRN (optional)", "text", Boolean(patient))}
         {input("phone", "Phone", "tel")}
         {input("email", "Email", "email")}
         <button className="primary" type="submit">

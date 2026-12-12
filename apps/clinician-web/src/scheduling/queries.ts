@@ -34,16 +34,19 @@ export function useAppointments(range: { from: string; to: string } | null, clin
   return useQuery({
     queryKey: key("appointments", range?.from, range?.to, clinicianId ?? null),
     enabled: range !== null,
-    queryFn: (): Promise<readonly Appointment[]> =>
-      call((api) =>
+    queryFn: (): Promise<readonly Appointment[]> => {
+      // `enabled` keeps this from running without a range.
+      if (!range) return Promise.reject(new Error("No appointment range"));
+      return call((api) =>
         api.scheduling.listAppointments({
           query: {
-            from: range!.from,
-            to: range!.to,
+            from: range.from,
+            to: range.to,
             ...(clinicianId ? { clinicianId: clinicianId as never } : {}),
           },
         }),
-      ).then((r) => r.appointments),
+      ).then((r) => r.appointments);
+    },
     // The front desk watches the day change: self-check-ins and bookings from the Patient App.
     refetchInterval: 30_000,
   });
@@ -55,18 +58,21 @@ export function useSlots(
   return useQuery({
     queryKey: key("slots", query),
     enabled: query !== null && query.appointmentTypeId !== "",
-    queryFn: () =>
-      call((api) =>
+    queryFn: () => {
+      // `enabled` keeps this from running without a query.
+      if (!query) return Promise.reject(new Error("No slot query"));
+      return call((api) =>
         api.scheduling.slots({
           query: {
-            from: query!.from,
-            to: query!.to,
-            appointmentTypeId: query!.appointmentTypeId,
-            ...(query?.movingId ? { movingId: query.movingId } : {}),
-            ...(query!.clinicianId ? { clinicianId: query!.clinicianId as never } : {}),
+            from: query.from,
+            to: query.to,
+            appointmentTypeId: query.appointmentTypeId,
+            ...(query.movingId ? { movingId: query.movingId } : {}),
+            ...(query.clinicianId ? { clinicianId: query.clinicianId as never } : {}),
           },
         }),
-      ).then((r) => r.slots),
+      ).then((r) => r.slots);
+    },
   });
 }
 

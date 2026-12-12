@@ -172,7 +172,7 @@ const server = buildServerLayer();
 
 const minutes = (name: string) => {
   const value = process.env[name];
-  if (value === undefined) return undefined;
+  if (value === undefined) return;
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) {
     console.error(`${name} must be a positive number of minutes`);

@@ -100,7 +100,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     await wallet.sync();
     expect(wallet.records()).toHaveLength(signed.published.length + 1);
     const problem = signed.published.find((v) => v.header.body.category === "conditions");
-    if (!problem) throw Error("Missing problem");
+    if (!problem) throw new Error("Missing problem");
     const { recordId, versionId } = problem.header.body;
     // A later note copied the problem, but its independent care plan must survive.
     const later = await desk.scheduling.walkIn({
@@ -135,13 +135,13 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
       payload: { expectedRevision: laterDraft.revision },
     });
     const plan = laterSigned.published.find((v) => v.header.body.category === "care-plan");
-    if (!plan) throw Error("Missing plan");
+    if (!plan) throw new Error("Missing plan");
     await doctor.encounters.addAddendum({
       params: laterParams,
       payload: { submissionId: crypto.randomUUID(), text: "Later addendum" },
     });
     const laterNote = laterSigned.published[0];
-    if (!laterNote) throw Error("Missing later note");
+    if (!laterNote) throw new Error("Missing later note");
     expect(laterNote.header.body.labels).toContain("mental-health");
     t.clock.advance(60_000);
     const third = await desk.scheduling.walkIn({
@@ -193,7 +193,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     await wallet.sync();
     expect(wallet.records().some((r) => r.version.header.body.recordId === recordId)).toBe(false);
     const note = signed.published.find((v) => v.header.body.category === "encounters");
-    if (!note) throw Error("Missing visit note");
+    if (!note) throw new Error("Missing visit note");
     await doctor.encounters.addAddendum({
       params,
       payload: { submissionId: crypto.randomUUID(), text: "Additional details" },

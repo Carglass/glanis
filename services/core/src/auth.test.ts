@@ -17,7 +17,11 @@ import { type MockIdp, startMockIdp } from "./testing-oidc";
 const WEB = "https://clinic.example";
 
 /** A test node's `fetch`, answering as the node behind `WEB` would. */
-const call = (t: TestNode, path: string, init: RequestInit & { cookie?: string; origin?: string | null } = {}) => {
+const call = (
+  t: TestNode,
+  path: string,
+  init: RequestInit & { cookie?: string; origin?: string | null | undefined } = {},
+) => {
   const headers = new Headers(init.headers);
   if (init.cookie) headers.set("cookie", init.cookie);
   if (init.origin !== null) headers.set("origin", init.origin ?? WEB);
@@ -28,7 +32,7 @@ const call = (t: TestNode, path: string, init: RequestInit & { cookie?: string; 
 /** The `Set-Cookie` header for `name`, parsed into its value and lowercased attributes. */
 function setCookie(res: Response, name: string) {
   const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
-  if (!raw) return undefined;
+  if (!raw) return;
   const [pair, ...attrs] = raw.split(";").map((s) => s.trim());
   const value = (pair ?? "").slice(name.length + 1);
   const attributes = new Map(

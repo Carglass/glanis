@@ -16,5 +16,8 @@
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
     "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
   }
 }

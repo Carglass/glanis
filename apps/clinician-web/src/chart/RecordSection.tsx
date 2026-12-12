@@ -45,7 +45,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
               {!historical && session.clinician.role === "physician" && (
-                <button type="button" className="small" disabled={!!editing} onClick={() => setEditing(r)}>
+                <button type="button" className="small" disabled={Boolean(editing)} onClick={() => setEditing(r)}>
                   {["conditions", "medications", "allergies"].includes(r.header.body.category)
                     ? "Correct or retract"
                     : "Retract"}

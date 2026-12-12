@@ -297,11 +297,9 @@ export function WalletProvider({
       appStateRef.current = next;
       if (next === "background") {
         void lock();
-      } else if (next === "active") {
-        if (sessionRef.current) {
-          startSyncFor(sessionRef.current);
-          fiberRef.current?.wake();
-        }
+      } else if (next === "active" && sessionRef.current) {
+        startSyncFor(sessionRef.current);
+        fiberRef.current?.wake();
       }
     };
     const sub = AppState.addEventListener("change", onAppStateChange);
@@ -341,7 +339,7 @@ export function WalletProvider({
 
   const prepareRecovery = useCallback(async () => {
     const current = sessionRef.current;
-    if (!current) return undefined;
+    if (!current) return;
     setSyncing(true);
     try {
       const pending = await current.prepareRecovery();
@@ -349,7 +347,7 @@ export function WalletProvider({
       return pending;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      return undefined;
+      return;
     } finally {
       setSyncing(false);
     }
@@ -411,17 +409,17 @@ export function WalletProvider({
 
   const exportBackup = useCallback(async () => {
     const current = sessionRef.current;
-    if (!current) return undefined;
+    if (!current) return;
     setSyncing(true);
     try {
       const res = await current.exportBackupFile();
-      if (sessionRef.current !== current || current.wallet.isClosed) return undefined;
+      if (sessionRef.current !== current || current.wallet.isClosed) return;
       setError(null);
       setRevision((r) => r + 1);
       return res;
     } catch (e) {
       if (sessionRef.current === current) setError(e instanceof Error ? e.message : String(e));
-      return undefined;
+      return;
     } finally {
       if (sessionRef.current === current) setSyncing(false);
     }

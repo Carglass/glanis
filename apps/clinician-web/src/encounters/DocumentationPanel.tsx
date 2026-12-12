@@ -115,7 +115,7 @@ export function DocumentationPanel({
         <MedicationChangesCard doc={doc} summary={summary} set={set} />
         <OrdersCard doc={doc} set={set} />
         <ProceduresCard doc={doc} set={set} />
-        {!!doc.sourceLabels?.length && (
+        {doc.sourceLabels !== undefined && doc.sourceLabels.length > 0 && (
           <p>Note sensitivity inherited from chart data · {doc.sourceLabels.join(", ")}</p>
         )}
         <LabelPicker

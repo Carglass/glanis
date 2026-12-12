@@ -407,7 +407,8 @@ describe("scheduling & check-in", () => {
       to: "2026-06-05T00:00:00.000Z",
       appointmentTypeId: followUp,
     });
-    expect(slots.length).toBeGreaterThan(0);
+    const [firstSlot, secondSlot] = slots;
+    if (!firstSlot || !secondSlot) throw new Error("Expected at least two open slots");
     await expect(
       app.book({ clinicianId: BRANDT, appointmentTypeId: followUp, start: "2026-06-04T07:05:00.000Z" }),
     ).rejects.toMatchObject({ status: 409 });
@@ -423,7 +424,7 @@ describe("scheduling & check-in", () => {
     const mine = await app.book({
       clinicianId: BRANDT,
       appointmentTypeId: followUp,
-      start: slots[0]!.start,
+      start: firstSlot.start,
       reasonForVisit: "Blood pressure check",
     });
     expect(mine).toMatchObject({
@@ -442,8 +443,8 @@ describe("scheduling & check-in", () => {
     const moving = { appointmentTypeId: followUp, from: mine.start, to: mine.end };
     expect(await app.slots(moving)).toEqual([]);
     expect(await app.slots({ ...moving, movingId: mine.id })).toHaveLength(1);
-    const moved = await app.reschedule(mine.id, { start: slots[1]!.start });
-    expect(moved.start).toBe(slots[1]!.start);
+    const moved = await app.reschedule(mine.id, { start: secondSlot.start });
+    expect(moved.start).toBe(secondSlot.start);
     const { events } = await desk.scheduling.history({ params: { appointmentId: mine.id } });
     expect(events.map((e) => [e.action, e.actor.kind, e.actor.displayName])).toEqual([
       ["booked", "patient", "Eli Novak"],

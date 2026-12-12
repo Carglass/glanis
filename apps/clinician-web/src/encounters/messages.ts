@@ -230,7 +230,10 @@ const en = {
   "error.conflict": "This encounter changed meanwhile. It has been reloaded; check it and try again.",
 } as const satisfies Record<string, string | PluralMessage>;
 
-type PluralMessage = { readonly one: string; readonly other: string };
+interface PluralMessage {
+  readonly one: string;
+  readonly other: string;
+}
 export type EncounterMessageKey = keyof typeof en;
 type Catalog = { readonly [K in EncounterMessageKey]: string | PluralMessage };
 

@@ -164,7 +164,7 @@ export const isMisfiled = (row: EncounterRow) =>
       `SELECT ${misfiledNote} AS misfiled FROM encounters e WHERE e.organization_id = $1 AND e.id = $2`,
       [row.organizationId, row.id],
     );
-    return !!result?.misfiled;
+    return Boolean(result?.misfiled);
   });
 
 const listWhere = (where: string, params: readonly unknown[], order: string) =>
@@ -195,7 +195,7 @@ export const listPatientEncounters = (
   organizationId: string,
   subject: string,
 ): Effect.Effect<EncounterListRow[], SqlError, SqlClient.SqlClient> =>
-  listWhere(`e.organization_id = $1 AND e.subject = $2`, [organizationId, subject], "e.arrived_at DESC, e.id DESC");
+  listWhere("e.organization_id = $1 AND e.subject = $2", [organizationId, subject], "e.arrived_at DESC, e.id DESC");
 
 // ── Staff ───────────────────────────────────────────────────────────────
 
@@ -331,14 +331,14 @@ export const listRecordStatusAssertions = (
 
 // ── Note templates ──────────────────────────────────────────────────────
 
-type RawTemplate = {
+interface RawTemplate {
   id: string;
   name: string;
   visitType: string | null;
   sections: TemplateSection[];
   phrases: Phrase[];
   updatedAt: unknown;
-};
+}
 
 const toTemplate = (r: RawTemplate): NoteTemplate => ({
   id: r.id,

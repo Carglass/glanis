@@ -208,7 +208,10 @@ const en = {
   "chart.invalidSubject": "This is not a patient identifier.",
 } as const satisfies Record<string, string | PluralMessage>;
 
-type PluralMessage = { readonly one: string; readonly other: string };
+interface PluralMessage {
+  readonly one: string;
+  readonly other: string;
+}
 export type MessageKey = keyof typeof en;
 export type Messages = { readonly [K in MessageKey]: string | PluralMessage };
 

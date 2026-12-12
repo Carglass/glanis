@@ -35,7 +35,12 @@ export interface LoginState {
   readonly expiresAt: string;
 }
 
-type AccountRow = { id: ClinicianId; organization_id: OrganizationId; display_name: string; role: string };
+interface AccountRow {
+  id: ClinicianId;
+  organization_id: OrganizationId;
+  display_name: string;
+  role: string;
+}
 const toAccount = (r: AccountRow): ClinicianAccount => ({
   id: r.id,
   organizationId: r.organization_id,

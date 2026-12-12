@@ -57,7 +57,7 @@ describe("smart text", () => {
   });
 
   it("inherits labels only from data that was inserted", () => {
-    if (!src.summary) throw Error("missing fixture");
+    if (!src.summary) throw new Error("missing fixture");
     const labels: string[] = [];
     const data: SmartSource = {
       ...src,
@@ -71,7 +71,7 @@ describe("smart text", () => {
   });
 
   it("tracks versions of inserted chart text even without sensitivity labels", () => {
-    if (!src.summary) throw Error("Missing fixture");
+    if (!src.summary) throw new Error("Missing fixture");
     const versions: string[] = [];
     const data: SmartSource = {
       ...src,

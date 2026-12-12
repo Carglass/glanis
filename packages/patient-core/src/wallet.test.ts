@@ -214,7 +214,7 @@ describe("granular WalletRepo, KeyVault and AttachmentStore", () => {
     await expect(Effect.runPromise(store.get(a1.id, a2.key))).rejects.toMatchObject({ reason: "corrupt" });
     // Tamper with a ciphertext byte on disk.
     const raw = blobs.files.get(a1.id) as Uint8Array;
-    raw[raw.length - 1] = (raw[raw.length - 1] ?? 0) ^ 1;
+    raw[raw.length - 1] = (raw.at(-1) ?? 0) ^ 1;
     await expect(Effect.runPromise(store.get(a1.id, a1.key))).rejects.toMatchObject({ reason: "corrupt" });
     await Effect.runPromise(store.remove(a1.id));
     await expect(Effect.runPromise(store.get(a1.id, a1.key))).rejects.toMatchObject({ reason: "not-found" });

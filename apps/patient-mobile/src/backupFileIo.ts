@@ -39,7 +39,7 @@ async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
       target = tempCopy;
     }
     handle = target.open(FileMode.ReadOnly);
-    for (;;) {
+    while (true) {
       const chunk = await handle.readBytes(READ_CHUNK_BYTES);
       if (chunk.length === 0) break;
       yield chunk;
