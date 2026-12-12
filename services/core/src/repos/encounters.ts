@@ -145,21 +145,40 @@ export const updateEncounter = (e: EncounterRow): Effect.Effect<void, SqlError, 
 export interface EncounterListRow {
   readonly encounter: EncounterRow;
   readonly patientName: string;
+  readonly misfiled: boolean;
 }
+
+// The first publication is always the signed visit note.
+const misfiledNote = `EXISTS (
+  SELECT 1 FROM record_versions v JOIN record_status_assertions s
+    ON s.organization_id = v.organization_id AND s.record_id = v.record_id
+  WHERE v.organization_id = e.organization_id AND v.version_id = (e.published_version_ids ->> 0)
+    AND s.status = 'retracted-wrong-patient'
+)`;
+
+export const isMisfiled = (row: EncounterRow) =>
+  Effect.gen(function* () {
+    if (row.status !== "signed") return false;
+    const sql = yield* SqlClient.SqlClient;
+    const [result] = yield* sql.unsafe<{ misfiled: boolean }>(
+      `SELECT ${misfiledNote} AS misfiled FROM encounters e WHERE e.organization_id = $1 AND e.id = $2`,
+      [row.organizationId, row.id],
+    );
+    return !!result?.misfiled;
+  });
 
 const listWhere = (where: string, params: readonly unknown[], order: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<RawEncounter & { patientName: string }>(
-      `SELECT ${COLUMNS}, p.display_name AS "patientName"
+    const rows = yield* sql.unsafe<RawEncounter & { patientName: string; misfiled: boolean }>(
+      `SELECT ${COLUMNS}, p.display_name AS "patientName", ${misfiledNote} AS misfiled
          FROM encounters e
          JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
         WHERE ${where}
-        ORDER BY ${order}
-        LIMIT 500`,
+        ORDER BY ${order}`,
       params,
     );
-    return rows.map(({ patientName, ...r }) => ({ encounter: toEncounter(r), patientName }));
+    return rows.map(({ patientName, misfiled, ...r }) => ({ encounter: toEncounter(r), patientName, misfiled }));
   });
 
 /** Open (unsigned, not cancelled) encounters, oldest first. */

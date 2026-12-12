@@ -15,15 +15,28 @@ export function Registration({ patient, onSaved }: { patient?: Patient; onSaved:
     phone: patient?.phone ?? "",
     email: patient?.email ?? "",
   }));
+  const [base, setBase] = useState(patient);
+  const reload = useMutation({
+    mutationFn: () => call((api) => api.clinician.listPatients()),
+    onSuccess: (list) => {
+      qc.setQueryData(patientsKey, list);
+      const latest = list.patients.find((p) => p.subject === patient?.subject);
+      if (!latest) return;
+      setBase(latest);
+      const { displayName, birthDate, mrn, phone, email } = latest;
+      setFields({ displayName, birthDate, mrn, phone, email });
+      save.reset();
+    },
+  });
   const save = useMutation({
     mutationFn: (confirmDistinct: boolean) => {
       const { mrn, ...rest } = fields;
       const payload = mrn ? { ...rest, mrn } : rest;
-      return patient
+      return base
         ? call((api) =>
             api.clinician.editPatient({
-              params: { subject: patient.subject },
-              payload: { ...payload, expectedRevision: patient.revision },
+              params: { subject: base.subject },
+              payload: { ...payload, expectedRevision: base.revision },
             }),
           )
         : call((api) => api.clinician.registerPatient({ payload: { ...payload, confirmDistinct } }));
@@ -56,7 +69,7 @@ export function Registration({ patient, onSaved }: { patient?: Patient; onSaved:
         save.mutate(false);
       }}
     >
-      <fieldset className="bare stack" disabled={save.isPending}>
+      <fieldset className="bare stack" disabled={save.isPending || reload.isPending}>
         {input("displayName", t("patients.fullName"), "text", true)}
         {input("birthDate", t("patients.birthDate"), "date", true)}
         {input("mrn", patient ? "MRN" : "MRN (optional)", "text", !!patient)}
@@ -70,6 +83,12 @@ export function Registration({ patient, onSaved }: { patient?: Patient; onSaved:
             {classify(save.error).message}
           </p>
         )}
+        {patient && save.error && classify(save.error).kind === "conflict" && (
+          <button type="button" onClick={() => reload.mutate()}>
+            Discard edits and reload registration
+          </button>
+        )}
+        {reload.error && <p role="alert">{classify(reload.error).message}</p>}
         {save.error && classify(save.error).code === "possible_duplicate" && (
           <button type="button" onClick={() => save.mutate(true)}>
             Confirm separate patient

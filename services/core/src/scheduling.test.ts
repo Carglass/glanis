@@ -32,6 +32,18 @@ describe("scheduling slots (pure)", () => {
     expect(zonedToInstant("2026-03-28", 540, PARIS)).toBe(Date.parse("2026-03-28T08:00:00Z"));
     expect(zonedToInstant("2026-03-30", 540, PARIS)).toBe(Date.parse("2026-03-30T07:00:00Z"));
     expect(zonedToInstant("2026-03-29", 150, PARIS)).toBeNull();
+    // An elapsed two-hour visit at 01:30 would finish at 04:30 after the jump.
+    expect(
+      freeSlots({
+        templates: [{ ...sunday, startMinute: 90, endMinute: 240, slotMinutes: 30 }],
+        busy: [],
+        timeZone: PARIS,
+        fromMs: Date.parse("2026-03-29T00:00:00Z"),
+        toMs: Date.parse("2026-03-29T04:00:00Z"),
+        notBeforeMs: 0,
+        durationMinutes: 120,
+      }),
+    ).toEqual([]);
     // 25 October 2026: 02:30 happens twice; the first occurrence (CEST) wins.
     expect(zonedToInstant("2026-10-25", 150, PARIS)).toBe(Date.parse("2026-10-25T00:30:00Z"));
     expect(zonedParts(Date.parse("2026-06-01T22:30:00Z"), PARIS)).toEqual({
@@ -374,6 +386,20 @@ describe("scheduling & check-in", () => {
       appointmentTypes: [{ id: followUp, name: "Follow-up", durationMinutes: 15 }],
     });
     expect(overview.providers.map((x) => x.id)).toEqual(["clin-brandt"]);
+    await expect(
+      admin.scheduling.createAppointmentType({
+        payload: {
+          name: "Missing",
+          active: true,
+          durationMinutes: 15,
+          patientBookable: true,
+          noteTemplateId: "not-present",
+        },
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(
+      await app.slots({ from: "0001-01-01T00:00:00Z", to: "0001-01-02T00:00:00Z", appointmentTypeId: followUp }),
+    ).toEqual([]);
     // Physicals are desk-only.
     await expect(app.slots({ ...tuesday, appointmentTypeId: physical })).rejects.toMatchObject({ status: 404 });
     const slots = await app.slots({
@@ -413,6 +439,9 @@ describe("scheduling & check-in", () => {
     ).appointments;
     expect(staffView.find((x) => x.id === mine.id)).toMatchObject({ bookedBy: "patient", subject: p.subject });
 
+    const moving = { appointmentTypeId: followUp, from: mine.start, to: mine.end };
+    expect(await app.slots(moving)).toEqual([]);
+    expect(await app.slots({ ...moving, movingId: mine.id })).toHaveLength(1);
     const moved = await app.reschedule(mine.id, { start: slots[1]!.start });
     expect(moved.start).toBe(slots[1]!.start);
     const { events } = await desk.scheduling.history({ params: { appointmentId: mine.id } });
@@ -430,6 +459,7 @@ describe("scheduling & check-in", () => {
         start: "2026-06-05T07:00:00.000Z",
       },
     });
+    await expect(app.slots({ ...moving, movingId: theirs.id })).rejects.toMatchObject({ status: 404 });
     await expect(app.cancel(theirs.id)).rejects.toMatchObject({ status: 404 });
     expect((await app.appointments()).map((x) => x.id)).toEqual([mine.id]);
 
@@ -447,10 +477,16 @@ describe("scheduling & check-in", () => {
       expect({ required, date, code: code.length }).toEqual({ required: true, date: "2026-06-04", code: 6 });
       expect((await desk.scheduling.checkInCode()).code).toBe(code);
       await expect(app.checkIn(mine.id, { checkInCode: "nope" })).rejects.toMatchObject({ status: 403 });
+      await expect(
+        app.checkIn(mine.id, {
+          checkInCode: code,
+          contact: { phone: "555", email: "", expectedRevision: overview.contact.revision + 1 },
+        }),
+      ).rejects.toMatchObject({ status: 409 });
       const done = await app.checkIn(mine.id, {
         checkInCode: code,
         reasonForVisit: "BP check and refill",
-        contact: { phone: "+33 6 12 34 56 78", email: "eli@example.org" },
+        contact: { phone: "+33 6 12 34 56 78", email: "eli@example.org", expectedRevision: overview.contact.revision },
       });
       expect(done).toMatchObject({ status: "checked_in", reasonForVisit: "BP check and refill" });
       expect(checkInAvailability(done, t.clock.now())).toBe("done");

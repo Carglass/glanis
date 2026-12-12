@@ -76,7 +76,9 @@ export function expandAt(text: string, caret: number, phrases: readonly Phrase[]
 export function insertAt(text: string, caret: number, insertion: string): Expanded {
   const at = Math.max(0, Math.min(caret, text.length));
   const chunk = (at > 0 && text[at - 1] !== "\n" ? "\n" : "") + insertion;
-  return { text: text.slice(0, at) + chunk + text.slice(at), caret: at + chunk.length };
+  // Text left on the line after the caret moves to its own line too.
+  const after = at < text.length && text[at] !== "\n" ? "\n" : "";
+  return { text: text.slice(0, at) + chunk + after + text.slice(at), caret: at + chunk.length };
 }
 
 export function smartTemplate(doc: DocumentationInput, template: NoteTemplate, src: SmartSource): DocumentationInput {

@@ -13,6 +13,7 @@ const col = recordColumns<OwnRecord>();
 /** The organisation's own signed-off entries for this patient. */
 export function RecordSection({ records, statuses }: { records: Chart["records"]; statuses: Chart["recordStatuses"] }) {
   const { session } = useSignedIn();
+  const [editing, setEditing] = useState<OwnRecord | null>(null);
   const previous = useMemo(() => new Set(records.map((r) => r.header.body.previousVersionId)), [records]);
   const i18n = useI18n();
   const { t } = i18n;
@@ -43,8 +44,12 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
-              {!error && !historical && session.clinician.role === "physician" && (
-                <AmendRecord key={version} record={r} />
+              {!historical && session.clinician.role === "physician" && (
+                <button type="button" className="small" disabled={!!editing} onClick={() => setEditing(r)}>
+                  {["conditions", "medications", "allergies"].includes(r.header.body.category)
+                    ? "Correct or retract"
+                    : "Retract"}
+                </button>
               )}
             </div>
           );
@@ -71,7 +76,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
         cell: (info) => <time dateTime={info.getValue()}>{i18n.dateTime(info.getValue())}</time>,
       }),
     ],
-    [i18n, t, previous, statuses, session.clinician.role],
+    [i18n, t, previous, statuses, session.clinician.role, editing],
   );
   const data = useMemo(
     () => (view.cat ? records.filter((r) => r.header.body.category === view.cat) : records),
@@ -79,6 +84,9 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
   );
   return (
     <section className="card">
+      {editing && editing.header.body.subject === records[0]?.header.body.subject && (
+        <AmendRecord key={editing.header.body.versionId} record={editing} close={() => setEditing(null)} />
+      )}
       <TableToolbar filter={filter} onFilter={setFilter} />
       <DataTable
         label={t("section.record")}

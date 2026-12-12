@@ -21,7 +21,12 @@ const Text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.
 const Int = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 
 /** A wall-clock time of day in the clinic's time zone, `HH:MM` (24-hour). */
-export const LocalTime = Schema.String.check(Schema.isPattern(/^(?:[01]\d|2[0-3]):[0-5]\d$/));
+const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+export const LocalTime = Schema.String.check(
+  Schema.makeFilter((value: string) => timePattern.test(value), {
+    toJsonSchema: () => ({ pattern: timePattern.source }),
+  }),
+);
 /** An IANA time zone name, e.g. `Europe/Paris`. The node checks that it is known. */
 export const TimeZoneName = Text(64);
 /** ISO weekday: 1 = Monday … 7 = Sunday. */
@@ -261,7 +266,12 @@ export class SchedulingApi extends HttpApiGroup.make("scheduling")
   )
   .add(
     HttpApiEndpoint.get("slots", "/scheduling/slots", {
-      query: { ...RangeQuery, appointmentTypeId: Identifier, clinicianId: Schema.optionalKey(ClinicianId) },
+      query: {
+        ...RangeQuery,
+        appointmentTypeId: Identifier,
+        movingId: Schema.optionalKey(Identifier),
+        clinicianId: Schema.optionalKey(ClinicianId),
+      },
       success: Schema.Struct({ slots: Schema.Array(Slot) }),
       error: DomainErrors,
     }),
@@ -372,13 +382,17 @@ export const PatientCancelInput = Schema.Struct({
 });
 export type PatientCancelInput = typeof PatientCancelInput.Type;
 
-const ContactValue = Schema.String.check(Schema.isMaxLength(200));
-
 export const PatientCheckInInput = Schema.Struct({
   checkInCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
   reasonForVisit: ReasonForVisit,
   /** The patient confirms (or corrects) the clinic's contact details for them. */
-  contact: Schema.optionalKey(Schema.Struct({ phone: ContactValue, email: ContactValue })),
+  contact: Schema.optionalKey(
+    Schema.Struct({
+      phone: Schema.String.check(Schema.isMaxLength(40)),
+      email: Schema.String.check(Schema.isMaxLength(254)),
+      expectedRevision: Schema.Int,
+    }),
+  ),
 });
 export type PatientCheckInInput = typeof PatientCheckInInput.Type;
 
@@ -388,7 +402,7 @@ export const PatientSchedulingOverview = Schema.Struct({
   timeZone: TimeZoneName,
   bookingHorizonDays: Schema.Int,
   /** The contact details on file, to confirm at check-in. */
-  contact: Schema.Struct({ phone: Schema.String, email: Schema.String }),
+  contact: Schema.Struct({ phone: Schema.String, email: Schema.String, revision: Schema.Int }),
 });
 export type PatientSchedulingOverview = typeof PatientSchedulingOverview.Type;
 
@@ -401,7 +415,12 @@ export class PatientSchedulingApi extends HttpApiGroup.make("patientScheduling")
   )
   .add(
     HttpApiEndpoint.get("slots", "/patient-scheduling/slots", {
-      query: { ...RangeQuery, appointmentTypeId: Identifier, clinicianId: Schema.optionalKey(ClinicianId) },
+      query: {
+        ...RangeQuery,
+        appointmentTypeId: Identifier,
+        movingId: Schema.optionalKey(Identifier),
+        clinicianId: Schema.optionalKey(ClinicianId),
+      },
       success: Schema.Struct({ slots: Schema.Array(Slot) }),
       error: DomainErrors,
     }),

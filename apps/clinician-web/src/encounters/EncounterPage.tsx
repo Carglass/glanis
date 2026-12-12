@@ -17,7 +17,7 @@ import {
   useEncounter,
   useTemplates,
 } from "./client";
-import { DocumentationPanel } from "./DocumentationPanel";
+import { DocumentationPanel, UnsavedCopy } from "./DocumentationPanel";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
@@ -29,13 +29,15 @@ import {
   defaultTemplate,
   documentationEditable,
   type EncounterCapabilities,
+  MAX_SECTIONS,
   missingForSign,
   pendingOutputs,
   roomingEditable,
   roomingGaps,
+  templateFits,
 } from "./model";
 import { ReviewPanel } from "./ReviewPanel";
-import { RoomingPanel } from "./RoomingPanel";
+import { type RawVitals, RoomingPanel, unparsedVitals } from "./RoomingPanel";
 import type { EncounterDocs } from "./registry";
 import { SignedView } from "./SignedView";
 import { Lifecycle, useEncounterEnv } from "./shared";
@@ -98,6 +100,8 @@ function Loaded({
   const id = encounter.id;
   const subject = encounter.subject as Subject;
   const open = encounter.status !== "signed" && encounter.status !== "cancelled";
+  // Re-render when parts are dropped (signed, cancelled, or a retained copy discarded).
+  useSyncExternalStore(docs.subscribe, docs.snapshot);
   const rooming = docs.get(id, "rooming");
   const documentation = docs.get(id, "documentation");
   // Every read feeds the parts: the first loads them; later ones bring in someone else's saves when
@@ -112,8 +116,11 @@ function Loaded({
   );
   const [signed, setSigned] = useState<SignedEncounter | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  // Typed vitals live here, not in the rooming tab, so unparsed text survives switching tabs.
+  const [rawVitals, setRawVitals] = useState<RawVitals>({});
+  const unparsed = open && unparsedVitals(rawVitals).length > 0;
 
-  useUnloadGuard(docs.hasUnsaved(id));
+  useUnloadGuard(docs.hasUnsaved(id) || unparsed);
 
   const refreshAround = () =>
     Promise.all([
@@ -133,18 +140,34 @@ function Loaded({
     accept(fresh);
   };
 
-  /** Everything both parts hold is saved, nothing was edited meanwhile: the revision to act at. */
+  /**
+   * Everything both parts hold is saved and neither changed since the action began (no edit, and no
+   * one else's copy loaded over it): the revision to act at. Both parts must be verified at that very
+   * revision, so an action never approves a newer revision nobody here reviewed.
+   */
   const settledRevision = async (): Promise<number> => {
-    const [r, d] = await Promise.all([rooming.prepareSign(), documentation.prepareSign()]);
-    if (r === null || d === null || rooming.hasUnsavedChanges || documentation.hasUnsavedChanges)
-      throw new Error(et("action.needsSave"));
-    return Math.max(r, d, qc.getQueryData<Encounter>(encounterKey(id))?.revision ?? 0);
+    if (unparsed) throw new Error(et("vital.unparsed"));
+    const marks = [rooming.changeMark, documentation.changeMark];
+    const changed = () => rooming.changeMark !== marks[0] || documentation.changeMark !== marks[1];
+    for (let round = 0; round < 2; round++) {
+      const [r, d] = await Promise.all([rooming.prepareSign(), documentation.prepareSign()]);
+      // Rechecked once both are done: one part can change while the other is still saving.
+      if (r === null || d === null || changed() || rooming.hasUnsavedChanges || documentation.hasUnsavedChanges)
+        throw new Error(et("action.needsSave"));
+      const known = qc.getQueryData<Encounter>(encounterKey(id))?.revision ?? 0;
+      if (r === d && known <= r) return r;
+      // A part was verified at an older revision than the encounter's: read it again, which brings
+      // both parts to the newest revision (or loads changed content, which needs a fresh review).
+      await reload();
+      if (changed()) throw new Error(et("action.needsSave"));
+    }
+    throw new Error(et("action.needsSave"));
   };
 
   const actionKey = ["encounter-action", id];
   const busy = useIsMutating({ mutationKey: actionKey }) > 0;
   const onConflict = async (error: unknown) => {
-    if (classify(error).kind === "conflict") await reload().catch(() => undefined);
+    if (classify(error).kind === "conflict") await Promise.allSettled([reload(), summary.refetch()]);
   };
 
   const complete = useMutation({
@@ -173,6 +196,8 @@ function Loaded({
       const template = current.templateId
         ? templates.data?.find((t) => t.id === current.templateId)
         : defaultTemplate(templates.data ?? [], encounter.visitType);
+      if (template && !templateFits(current, template))
+        throw new Error(et("doc.templateTooMany", { max: MAX_SECTIONS }));
       const roomingDoc = rooming.getState().doc;
       // Completing rooming may have seeded some sections already: laying out the template keeps
       // their text and adds whatever sections are missing, with default text expanded.
@@ -199,7 +224,11 @@ function Loaded({
   const sign = useMutation({
     mutationKey: actionKey,
     mutationFn: async () => {
-      const result = await signEncounter(id, await settledRevision());
+      const chart = summary.data;
+      const reviewedVersions = chart
+        ? [...chart.problems, ...chart.medications, ...chart.allergies].map((r) => r.versionId)
+        : [];
+      const result = await signEncounter(id, await settledRevision(), reviewedVersions);
       setSigned(result);
       // Nothing of this encounter can be saved any more.
       docs.close(id);
@@ -228,6 +257,9 @@ function Loaded({
   });
 
   const actions = availableActions(encounter.status, caps);
+  // Signing freezes editing from the first flush until the node answers: an edit made meanwhile
+  // would be dropped when the signed encounter closes the parts. A refused sign unfreezes, edits kept.
+  const frozen = sign.isPending;
   const roomingDoc: RoomingInput | null = roomingState.doc;
   const docDoc: DocumentationInput | null = docState.doc;
   const template = docDoc ? templates.data?.find((t) => t.id === docDoc.templateId) : undefined;
@@ -239,6 +271,7 @@ function Loaded({
           // The node signs only a roomed visit whose note was started.
           ...(encounter.roomedAt ? [] : ["rooming"]),
           ...(encounter.status === "in_progress" ? [] : ["documentation"]),
+          ...(unparsed ? ["vitals-unparsed"] : []),
         ]
       : [];
   const error = complete.error ?? start.error ?? sign.error ?? cancel.error;
@@ -296,9 +329,30 @@ function Loaded({
   );
 
   if (!open) {
+    // Someone else signed or cancelled under unsaved edits: keep them readable until dismissed.
+    const retained =
+      (roomingState.status === "closed" && rooming.hasUnsavedChanges) ||
+      (docState.status === "closed" && documentation.hasUnsavedChanges);
     return (
       <div className="enc-page stack-lg">
         {header}
+        {retained && (
+          <div className="stack">
+            <p className="notice">{et("save.closed")}</p>
+            {documentation.hasUnsavedChanges && docDoc && <UnsavedCopy doc={docDoc} />}
+            {rooming.hasUnsavedChanges && roomingDoc?.chiefComplaint.trim() && (
+              <div className="notice stack">
+                <span>{et("room.cc")}</span>
+                <textarea readOnly rows={2} value={roomingDoc.chiefComplaint} />
+              </div>
+            )}
+            <div className="row-actions">
+              <button type="button" className="small" onClick={() => docs.close(id)}>
+                {et("save.copyDiscard")}
+              </button>
+            </div>
+          </div>
+        )}
         {encounter.status === "cancelled" ? (
           <p className="notice">
             {et("cancel.cancelled", {
@@ -319,7 +373,7 @@ function Loaded({
   }
 
   const tabs: { id: Tab; label: string; dirty: boolean }[] = [
-    { id: "rooming", label: et("enc.tab.rooming"), dirty: rooming.hasUnsavedChanges },
+    { id: "rooming", label: et("enc.tab.rooming"), dirty: rooming.hasUnsavedChanges || unparsed },
     ...(caps.document
       ? [
           { id: "documentation" as const, label: et("enc.tab.documentation"), dirty: documentation.hasUnsavedChanges },
@@ -361,7 +415,9 @@ function Loaded({
           <RoomingPanel
             saver={rooming as DocAutosaver<RoomingInput>}
             summary={summary.data}
-            editable={roomingEditable(encounter.status, caps)}
+            editable={roomingEditable(encounter.status, caps) && !frozen}
+            rawVitals={rawVitals}
+            onRawVitals={setRawVitals}
           />
         )}
         {tab === "documentation" &&
@@ -372,7 +428,7 @@ function Loaded({
                 templates={templates.data ?? []}
                 summary={summary.data}
                 rooming={roomingDoc}
-                editable={documentationEditable(encounter.status, caps)}
+                editable={documentationEditable(encounter.status, caps) && !frozen}
               />
             )
           ) : (

@@ -66,7 +66,15 @@ export const instantOf = (day: string, minute: number, timeZone: string): number
     .filter((t) => t + offsetAt(t, timeZone) === wall)
     .sort((a, b) => a - b);
   // A skipped wall time (spring forward): use the instant just after the gap.
-  return candidates[0] ?? wall - offsetAt(wall, timeZone);
+  if (candidates[0] !== undefined) return candidates[0];
+  let lo = wall - DAY_MS;
+  let hi = wall + DAY_MS;
+  while (hi - lo > 60_000) {
+    const mid = lo + Math.floor((hi - lo) / 120_000) * 60_000;
+    if (mid + offsetAt(mid, timeZone) >= wall) hi = mid;
+    else lo = mid;
+  }
+  return hi;
 };
 
 /** `[from, to)` ISO instants spanning `days` clinic days starting at `day`. */

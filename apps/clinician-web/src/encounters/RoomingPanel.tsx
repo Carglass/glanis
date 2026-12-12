@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState, useSyncExternalStore } from "react";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
@@ -25,10 +25,15 @@ export function RoomingPanel({
   saver,
   summary,
   editable,
+  rawVitals,
+  onRawVitals,
 }: {
   saver: DocAutosaver<RoomingInput>;
   summary: ClinicalSummary | undefined;
   editable: boolean;
+  /** Typed vital text, held by the encounter page so an unparsed entry outlives a tab switch. */
+  rawVitals: RawVitals;
+  onRawVitals: Dispatch<SetStateAction<RawVitals>>;
 }) {
   const { et } = useEncounterText();
   const state = useSyncExternalStore(saver.subscribe, saver.getState);
@@ -63,7 +68,12 @@ export function RoomingPanel({
             />
           </Field>
         </section>
-        <VitalsCard vitals={doc.vitals} onChange={(vitals) => set((d) => ({ ...d, vitals }))} />
+        <VitalsCard
+          vitals={doc.vitals}
+          raw={rawVitals}
+          setRaw={onRawVitals}
+          onChange={(vitals) => set((d) => ({ ...d, vitals }))}
+        />
         <MedicationsCard
           items={doc.medicationReconciliation}
           summary={summary}
@@ -79,16 +89,28 @@ export function RoomingPanel({
   );
 }
 
+export type RawVitals = Partial<Record<VitalKey, string>>;
+
+/** Vitals whose typed text is not a number: the document still holds the previous value. */
+export const unparsedVitals = (raw: RawVitals): VitalKey[] =>
+  VITAL_KEYS.filter((key) => {
+    const typed = raw[key];
+    return typed !== undefined && parseVital(typed) === "invalid";
+  });
+
 function VitalsCard({
   vitals,
+  raw,
+  setRaw,
   onChange,
 }: {
   vitals: RoomingInput["vitals"];
+  // What is typed, so "37." or "12a" can be shown while only valid numbers reach the document.
+  raw: RawVitals;
+  setRaw: Dispatch<SetStateAction<RawVitals>>;
   onChange: (v: RoomingInput["vitals"]) => void;
 }) {
   const { et } = useEncounterText();
-  // What is typed, so "37." or "12a" can be shown while only valid numbers reach the document.
-  const [raw, setRaw] = useState<Partial<Record<VitalKey, string>>>({});
   // A value replaced from elsewhere (someone else's save, "use theirs") drops the stale typed text.
   useEffect(() => {
     setRaw((r) => {
@@ -101,7 +123,7 @@ function VitalsCard({
       }
       return next;
     });
-  }, [vitals]);
+  }, [vitals, setRaw]);
   const issues = vitalIssues(vitals);
   const b = bmi(vitals);
   return (

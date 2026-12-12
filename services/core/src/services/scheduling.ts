@@ -26,13 +26,16 @@ import type {
   Slot,
   WalkInInput,
 } from "@glanis/api-contract";
+import { BUILTIN_SOAP_TEMPLATE_ID } from "@glanis/api-contract";
 import type { AuditActor, ClinicianId, Crypto, OrganizationId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
+import { getTemplate } from "../repos/encounters";
 import * as repo from "../repos/scheduling";
+import { assertCurrentDeviceLink } from "./consent";
 import { type ClinicianPrincipal, type DevicePrincipal, nowMillis, orgRead, orgTransaction } from "./context";
 import { freeSlots, isTimeZone, overlaps, parseLocalTime, zonedParts } from "./scheduling-slots";
 
@@ -201,9 +204,10 @@ const computeSlots = (
         effectiveFrom: t.effectiveFrom,
         effectiveTo: t.effectiveTo,
       }));
+    if (toMs <= now) return { slots: [], type, settings };
     const busy = (yield* repo.activeOverlapping(
       organizationId,
-      isoAt(input.fromMs - DAY_MS),
+      isoAt(Math.max(input.fromMs, now) - DAY_MS),
       isoAt(toMs + DAY_MS),
       input.clinicianId,
     )).filter((b) => b.id !== input.exceptAppointmentId);
@@ -385,6 +389,12 @@ export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentT
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        if (
+          t.noteTemplateId &&
+          t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
+          !(yield* getTemplate(p.organizationId, t.noteTemplateId))
+        )
+          return yield* invalid("Select an available clinic note template.");
         if (yield* repo.appointmentTypeNameTaken(p.organizationId, t.name, null)) {
           return yield* conflict(`An appointment type named “${t.name}” exists.`);
         }
@@ -402,6 +412,12 @@ export const updateAppointmentType = (p: ClinicianPrincipal, id: string, input: 
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        if (
+          t.noteTemplateId &&
+          t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
+          !(yield* getTemplate(p.organizationId, t.noteTemplateId))
+        )
+          return yield* invalid("Select an available clinic note template.");
         if (yield* repo.appointmentTypeNameTaken(p.organizationId, t.name, id)) {
           return yield* conflict(`An appointment type named “${t.name}” exists.`);
         }
@@ -429,7 +445,13 @@ export const listAppointments = (
 
 export const slots = (
   p: ClinicianPrincipal,
-  query: { from: string; to: string; appointmentTypeId: string; clinicianId?: string | undefined },
+  query: {
+    from: string;
+    to: string;
+    appointmentTypeId: string;
+    movingId?: string | undefined;
+    clinicianId?: string | undefined;
+  },
 ) =>
   Effect.gen(function* () {
     yield* requireRole(p, CONFIG_READERS, "view open slots");
@@ -437,6 +459,9 @@ export const slots = (
     const { slots } = yield* orgRead(
       p.organizationId,
       computeSlots(p.organizationId, {
+        ...(query.movingId && DESK.includes(p.role as (typeof DESK)[number])
+          ? { exceptAppointmentId: query.movingId }
+          : {}),
         appointmentTypeId: query.appointmentTypeId,
         fromMs,
         toMs,
@@ -629,7 +654,7 @@ const checkInAppointment = (
   openEncounter: OpenEncounter,
 ) =>
   Effect.gen(function* () {
-    const reasonForVisit = input.reasonForVisit ?? a.reasonForVisit;
+    const reasonForVisit = input.reasonForVisit;
     const { encounterId } = yield* openEncounter({
       organizationId,
       subject: a.subject,
@@ -684,7 +709,7 @@ export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput, 
           p.organizationId,
           a,
           {
-            reasonForVisit: cleanReason(input.reasonForVisit),
+            reasonForVisit: cleanReason(input.reasonForVisit) ?? a.reasonForVisit,
             source: "front-desk",
             actor: staffActor(p),
             auditActor: { kind: "clinician", id: p.clinicianId },
@@ -835,25 +860,38 @@ export const patientOverview = (d: DevicePrincipal) =>
           .map((x) => ({ id: x.id, displayName: x.displayName })),
         timeZone: s.timeZone,
         bookingHorizonDays: s.patientBookingHorizonDays,
-        contact: { phone: patient.phone, email: patient.email },
+        contact: { phone: patient.phone, email: patient.email, revision: patient.revision },
       } satisfies PatientSchedulingOverview;
     }),
   );
 
 export const patientSlots = (
   d: DevicePrincipal,
-  query: { from: string; to: string; appointmentTypeId: string; clinicianId?: string | undefined },
+  query: {
+    from: string;
+    to: string;
+    appointmentTypeId: string;
+    movingId?: string | undefined;
+    clinicianId?: string | undefined;
+  },
 ) =>
   Effect.gen(function* () {
     const { fromMs, toMs } = yield* parseRange(query.from, query.to);
     const { slots } = yield* orgRead(
       d.organizationId,
-      computeSlots(d.organizationId, {
-        appointmentTypeId: query.appointmentTypeId,
-        fromMs,
-        toMs,
-        clinicianId: query.clinicianId,
-        forPatient: true,
+      Effect.gen(function* () {
+        if (query.movingId) {
+          const own = yield* repo.appointmentById(d.organizationId, query.movingId);
+          if (!own || own.subject !== d.subject || own.status !== "scheduled") return yield* notFound("Appointment");
+        }
+        return yield* computeSlots(d.organizationId, {
+          ...(query.movingId ? { exceptAppointmentId: query.movingId } : {}),
+          appointmentTypeId: query.appointmentTypeId,
+          fromMs,
+          toMs,
+          clinicianId: query.clinicianId,
+          forPatient: true,
+        });
       }),
     );
     return { slots };
@@ -881,6 +919,7 @@ export const patientBook = (d: DevicePrincipal, input: PatientBookInput) =>
     return yield* orgTransaction(
       d.organizationId,
       Effect.gen(function* () {
+        yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const upcoming = yield* repo.appointmentsForPatient(d.organizationId, d.subject, at);
         if (upcoming.filter((a) => a.status === "scheduled").length >= MAX_PATIENT_UPCOMING) {
@@ -941,6 +980,7 @@ export const patientReschedule = (d: DevicePrincipal, id: string, input: Patient
       d.organizationId,
       Effect.gen(function* () {
         const s = yield* repo.getSettings(d.organizationId);
+        yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
         yield* requireChangeable(a, s, now, "rescheduled");
@@ -970,6 +1010,7 @@ export const patientCancel = (d: DevicePrincipal, id: string, input: PatientCanc
       d.organizationId,
       Effect.gen(function* () {
         const s = yield* repo.getSettings(d.organizationId);
+        yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
         yield* requireChangeable(a, s, now, "cancelled");
@@ -1005,6 +1046,7 @@ export const patientCheckIn = (
       d.organizationId,
       Effect.gen(function* () {
         const s = yield* repo.getSettings(d.organizationId);
+        yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
         yield* requireScheduled(a, "checked in");
@@ -1022,7 +1064,10 @@ export const patientCheckIn = (
           }
         }
         if (input.contact) {
+          if (input.contact.expectedRevision !== patient.revision)
+            return yield* conflict("Contact details changed. Reopen check-in to review them.");
           const phone = input.contact.phone.trim();
+          if (phone && !/\d/.test(phone)) return yield* invalid("Enter a phone number.");
           const email = input.contact.email.trim();
           if (email && !/^[^@\s]+@[^@\s]+$/.test(email)) return yield* invalid("Enter a valid email address.");
           if (yield* repo.updatePatientContact(d.organizationId, d.subject, { phone, email })) {
@@ -1040,7 +1085,7 @@ export const patientCheckIn = (
           d.organizationId,
           a,
           {
-            reasonForVisit: cleanReason(input.reasonForVisit),
+            reasonForVisit: input.reasonForVisit === undefined ? a.reasonForVisit : cleanReason(input.reasonForVisit),
             source: "patient-app",
             actor: patientActor(patient.displayName),
             auditActor: { kind: "patient", id: d.subject },

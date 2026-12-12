@@ -305,6 +305,16 @@ export function applyTemplate(
   return { ...doc, templateId: template.id, sections: [...sections, ...extra] };
 }
 
+/** The most sections a note holds (`DocumentationInput.sections`). */
+export const MAX_SECTIONS = 30;
+
+/** Laying `doc` out by `template` (written sections kept) stays within the note's section limit. */
+export function templateFits(doc: DocumentationInput, template: NoteTemplate): boolean {
+  const keys = new Set(template.sections.map((s) => s.key));
+  const kept = doc.sections.filter((s) => !keys.has(s.key) && s.text.trim()).length;
+  return template.sections.length + kept <= MAX_SECTIONS;
+}
+
 export function setSectionText(doc: DocumentationInput, key: string, text: string): DocumentationInput {
   return { ...doc, sections: doc.sections.map((s) => (s.key === key ? { ...s, text } : s)) };
 }

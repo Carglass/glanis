@@ -2,7 +2,7 @@ import type { Appointment, AppointmentStatus, Provider } from "@glanis/api-contr
 import type { Subject } from "@glanis/domain";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
 import { usePatients } from "../workspace/queries";
@@ -44,15 +44,26 @@ export function DeskCalendar() {
   const [providerId, setProviderId] = useState<string>("");
   const [panel, setPanel] = useState<Panel>(null);
   const [showClosed, setShowClosed] = useState(true);
-  const today = dayOf(Date.now(), timeZone);
+  const [now, setNow] = useState(Date.now);
+  const today = dayOf(now, timeZone);
+  useEffect(() => {
+    const tomorrow = Date.parse(dayRange(today, 1, timeZone).to);
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, tomorrow - Date.now()));
+    return () => clearTimeout(timer);
+  }, [today, timeZone]);
   const shownDay = day ?? today;
   const provider = providerId || providers.data?.[0]?.id || "";
   const firstDay = view === "day" ? shownDay : weekStart(shownDay);
   const days = view === "day" ? 1 : 7;
   const range = settings.data ? dayRange(firstDay, days, timeZone) : null;
   const appointments = useAppointments(range, view === "provider" ? provider : undefined);
+  const showAppointment = (a: Appointment) => {
+    setDay(dayOf(Date.parse(a.start), timeZone));
+    setProviderId(a.clinicianId);
+    setPanel({ kind: "appointment", id: a.id });
+  };
   const canEdit = DESK_ROLES.includes(role);
-  const code = useCheckInCode(CALENDAR_ROLES.includes(role));
+  const code = useCheckInCode(CALENDAR_ROLES.includes(role), today);
 
   if (!CALENDAR_ROLES.includes(role)) return <p>The calendar is available to the front desk and the care team.</p>;
   const error = settings.error ?? providers.error ?? appointments.error;
@@ -60,12 +71,14 @@ export function DeskCalendar() {
   const list = (appointments.data ?? []).filter(
     (a) => showClosed || a.status === "scheduled" || a.status === "checked_in",
   );
+  const displayed = new Map((providers.data ?? []).map((p) => [p.id, p.displayName]));
+  for (const a of list) if (!displayed.has(a.clinicianId)) displayed.set(a.clinicianId, a.clinicianName);
   const columns: { key: string; title: string; items: readonly Appointment[] }[] =
     view === "day"
-      ? (providers.data ?? []).map((p) => ({
-          key: p.id,
-          title: p.displayName,
-          items: list.filter((a) => a.clinicianId === p.id),
+      ? [...displayed].map(([key, title]) => ({
+          key,
+          title,
+          items: list.filter((a) => a.clinicianId === key),
         }))
       : Array.from({ length: 7 }, (_, i) => {
           const d = addDays(firstDay, i);
@@ -129,7 +142,7 @@ export function DeskCalendar() {
           cancelled &amp; no-shows
         </label>
         <div className="grow" />
-        {code.data && (
+        {code.data && code.data.date === today && (
           <span className="sched-code" title={`Patient App check-in code for ${code.data.date}`}>
             Check-in code <strong>{code.data.code}</strong>
             {!code.data.required && <span className="muted"> (optional)</span>}
@@ -213,6 +226,7 @@ export function DeskCalendar() {
                 timeZone={timeZone}
                 canEdit={canEdit}
                 today={today}
+                onMove={showAppointment}
               />
             )}
             {panel.kind === "appointment" && !selected && <p className="muted">This appointment is not in view.</p>}
@@ -222,18 +236,10 @@ export function DeskCalendar() {
                 timeZone={timeZone}
                 day={shownDay < today ? today : shownDay}
                 defaultProvider={view === "provider" ? provider : ""}
-                onDone={(id) => setPanel({ kind: "appointment", id })}
+                onDone={showAppointment}
               />
             )}
-            {panel.kind === "walk-in" && (
-              <WalkInPanel
-                providers={providers.data ?? []}
-                onDone={(id) => {
-                  setDay(null);
-                  setPanel({ kind: "appointment", id });
-                }}
-              />
-            )}
+            {panel.kind === "walk-in" && <WalkInPanel providers={providers.data ?? []} onDone={showAppointment} />}
           </aside>
         )}
       </div>
@@ -271,7 +277,9 @@ function AppointmentPanel({
   timeZone,
   canEdit,
   today,
+  onMove,
 }: {
+  onMove: (a: Appointment) => void;
   a: Appointment;
   timeZone: string;
   canEdit: boolean;
@@ -422,7 +430,16 @@ function AppointmentPanel({
           <ErrorLine error={cancel.error} />
         </form>
       )}
-      {mode === "reschedule" && <ReschedulePanel a={a} timeZone={timeZone} onDone={done} />}
+      {mode === "reschedule" && (
+        <ReschedulePanel
+          a={a}
+          timeZone={timeZone}
+          onDone={(a) => {
+            done();
+            onMove(a);
+          }}
+        />
+      )}
 
       <section>
         <h3>Status history</h3>
@@ -448,6 +465,7 @@ function AppointmentPanel({
 }
 
 function SlotPicker({
+  movingId,
   appointmentTypeId,
   clinicianId,
   day,
@@ -456,6 +474,7 @@ function SlotPicker({
   onChange,
 }: {
   appointmentTypeId: string;
+  movingId?: string;
   clinicianId: string;
   day: string;
   timeZone: string;
@@ -464,7 +483,12 @@ function SlotPicker({
 }) {
   const slots = useSlots(
     appointmentTypeId
-      ? { ...dayRange(day, 1, timeZone), appointmentTypeId, ...(clinicianId ? { clinicianId } : {}) }
+      ? {
+          ...dayRange(day, 1, timeZone),
+          appointmentTypeId,
+          ...(movingId ? { movingId } : {}),
+          ...(clinicianId ? { clinicianId } : {}),
+        }
       : null,
   );
   if (!appointmentTypeId) return <p className="muted">Choose an appointment type to see open times.</p>;
@@ -578,7 +602,7 @@ function BookingPanel({
   timeZone: string;
   day: string;
   defaultProvider: string;
-  onDone: (id: string) => void;
+  onDone: (a: Appointment) => void;
 }) {
   const invalidate = useInvalidateScheduling();
   const [subject, setSubject] = useState<Subject | "">("");
@@ -602,7 +626,7 @@ function BookingPanel({
       ),
     onSuccess: (a) => {
       void invalidate();
-      onDone(a.id);
+      onDone(a);
     },
   });
   return (
@@ -661,7 +685,15 @@ function BookingPanel({
   );
 }
 
-function ReschedulePanel({ a, timeZone, onDone }: { a: Appointment; timeZone: string; onDone: () => void }) {
+function ReschedulePanel({
+  a,
+  timeZone,
+  onDone,
+}: {
+  a: Appointment;
+  timeZone: string;
+  onDone: (a: Appointment) => void;
+}) {
   const providers = useProviders();
   const [day, setDay] = useState(dayOf(Date.parse(a.start), timeZone));
   const [clinicianId, setClinicianId] = useState<string>(a.clinicianId);
@@ -708,6 +740,7 @@ function ReschedulePanel({ a, timeZone, onDone }: { a: Appointment; timeZone: st
         />
       </Field>
       <SlotPicker
+        movingId={a.id}
         appointmentTypeId={a.appointmentTypeId}
         clinicianId={clinicianId}
         day={day}
@@ -723,7 +756,7 @@ function ReschedulePanel({ a, timeZone, onDone }: { a: Appointment; timeZone: st
   );
 }
 
-function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; onDone: (id: string) => void }) {
+function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; onDone: (a: Appointment) => void }) {
   const invalidate = useInvalidateScheduling();
   const [subject, setSubject] = useState<Subject | "">("");
   const [typeId, setTypeId] = useState("");
@@ -743,7 +776,7 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
       ),
     onSuccess: (r) => {
       void invalidate();
-      onDone(r.appointment.id);
+      onDone(r.appointment);
     },
   });
   return (

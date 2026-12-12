@@ -191,6 +191,32 @@ describe("DocAutosaver", () => {
     expect(saver.getState().doc).toEqual({ text: "b+" });
   });
 
+  it("keeps theirs on the newest copy in a conflict, even when the node returns to the base", () => {
+    const { saver } = setup(snap(1, "a"));
+    saver.update(() => ({ text: "mine" }));
+    expect(saver.hydrate(snap(3, "b"))).toBe("conflict");
+    // A delayed older read never replaces the newer conflicting copy.
+    expect(saver.hydrate(snap(2, "older"))).toBe("ignored");
+    expect(saver.getState().theirs).toMatchObject({ revision: 3, doc: { text: "b" } });
+    // Someone restored the base: theirs follows, mine is kept until the user chooses.
+    expect(saver.hydrate(snap(4, "a"))).toBe("advanced");
+    expect(saver.getState()).toMatchObject({ status: "conflict", doc: { text: "mine" }, theirs: { revision: 4 } });
+    saver.takeTheirs();
+    expect(saver.getState()).toMatchObject({ status: "saved", doc: { text: "a" }, revision: 4 });
+  });
+
+  it("retries with backoff when the read after a 409 fails transiently", async () => {
+    const { saver, calls, settle, refetch } = setup();
+    saver.update(() => ({ text: "mine" }));
+    await vi.advanceTimersByTimeAsync(500);
+    refetch.mockRejectedValueOnce(new Fail("offline"));
+    await settle(new Fail("conflict"));
+    expect(saver.getState().status).toBe("offline");
+    expect(saver.getState().retryAt).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(2);
+  });
+
   it("prepareSign refuses when the session paused or an edit happened while flushing", async () => {
     const { saver, settle } = setup();
     saver.update(() => ({ text: "x" }));

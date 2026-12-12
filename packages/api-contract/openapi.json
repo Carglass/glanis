@@ -8226,6 +8226,9 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "misfiled": {
+                            "type": "boolean"
+                          },
                           "id": {
                             "type": "string",
                             "minLength": 1,
@@ -8480,6 +8483,9 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "misfiled": {
+                            "type": "boolean"
+                          },
                           "id": {
                             "type": "string",
                             "minLength": 1,
@@ -9075,7 +9081,8 @@
                             "type": "object",
                             "properties": {
                               "key": {
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$"
                               },
                               "title": {
                                 "type": "string",
@@ -10060,7 +10067,8 @@
                             "type": "object",
                             "properties": {
                               "key": {
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$"
                               },
                               "title": {
                                 "type": "string",
@@ -11266,7 +11274,8 @@
                             "type": "object",
                             "properties": {
                               "key": {
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$"
                               },
                               "title": {
                                 "type": "string",
@@ -12272,7 +12281,8 @@
                             "type": "object",
                             "properties": {
                               "key": {
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$"
                               },
                               "title": {
                                 "type": "string",
@@ -12916,7 +12926,8 @@
                           "type": "object",
                           "properties": {
                             "key": {
-                              "type": "string"
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9-]{0,39}$"
                             },
                             "title": {
                               "type": "string",
@@ -13738,7 +13749,8 @@
                                 "type": "object",
                                 "properties": {
                                   "key": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
                                   },
                                   "title": {
                                     "type": "string",
@@ -14683,6 +14695,14 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 9007199254740991
+                  },
+                  "reviewedVersions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
                   }
                 },
                 "required": [
@@ -15082,7 +15102,8 @@
                             "type": "object",
                             "properties": {
                               "key": {
-                                "type": "string"
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,39}$"
                               },
                               "title": {
                                 "type": "string",
@@ -16554,7 +16575,8 @@
                               "type": "object",
                               "properties": {
                                 "key": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{0,39}$"
                                 },
                                 "title": {
                                   "type": "string",
@@ -16583,7 +16605,8 @@
                               "type": "object",
                               "properties": {
                                 "trigger": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "pattern": "^\\.[a-z][a-z0-9-]{0,39}$"
                                 },
                                 "text": {
                                   "type": "string",
@@ -16776,7 +16799,8 @@
                         "type": "object",
                         "properties": {
                           "key": {
-                            "type": "string"
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,39}$"
                           },
                           "title": {
                             "type": "string",
@@ -16805,7 +16829,8 @@
                         "type": "object",
                         "properties": {
                           "trigger": {
-                            "type": "string"
+                            "type": "string",
+                            "pattern": "^\\.[a-z][a-z0-9-]{0,39}$"
                           },
                           "text": {
                             "type": "string",
@@ -16960,7 +16985,8 @@
                       "type": "object",
                       "properties": {
                         "key": {
-                          "type": "string"
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,39}$"
                         },
                         "title": {
                           "type": "string",
@@ -16991,7 +17017,8 @@
                       "type": "object",
                       "properties": {
                         "trigger": {
-                          "type": "string"
+                          "type": "string",
+                          "pattern": "^\\.[a-z][a-z0-9-]{0,39}$"
                         },
                         "text": {
                           "type": "string",
@@ -18369,10 +18396,12 @@
                             "maximum": 7
                           },
                           "startTime": {
-                            "type": "string"
+                            "type": "string",
+                            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                           },
                           "endTime": {
-                            "type": "string"
+                            "type": "string",
+                            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                           },
                           "slotMinutes": {
                             "type": "integer",
@@ -18537,10 +18566,12 @@
                       "maximum": 7
                     },
                     "startTime": {
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                     },
                     "endTime": {
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                     },
                     "slotMinutes": {
                       "type": "integer",
@@ -18676,10 +18707,12 @@
                     "maximum": 7
                   },
                   "startTime": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                   },
                   "endTime": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                   },
                   "slotMinutes": {
                     "type": "integer",
@@ -18769,10 +18802,12 @@
                       "maximum": 7
                     },
                     "startTime": {
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                     },
                     "endTime": {
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                     },
                     "slotMinutes": {
                       "type": "integer",
@@ -18908,10 +18943,12 @@
                     "maximum": 7
                   },
                   "startTime": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                   },
                   "endTime": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
                   },
                   "slotMinutes": {
                     "type": "integer",
@@ -20271,6 +20308,16 @@
               "maxLength": 200
             },
             "required": true
+          },
+          {
+            "name": "movingId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false
           },
           {
             "name": "clinicianId",
@@ -22409,11 +22456,17 @@
                         },
                         "email": {
                           "type": "string"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
                         "phone",
-                        "email"
+                        "email",
+                        "revision"
                       ],
                       "additionalProperties": false
                     }
@@ -22549,6 +22602,16 @@
               "maxLength": 200
             },
             "required": true
+          },
+          {
+            "name": "movingId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false
           },
           {
             "name": "clinicianId",
@@ -23983,16 +24046,22 @@
                     "properties": {
                       "phone": {
                         "type": "string",
-                        "maxLength": 200
+                        "maxLength": 40
                       },
                       "email": {
                         "type": "string",
-                        "maxLength": 200
+                        "maxLength": 254
+                      },
+                      "expectedRevision": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
                       }
                     },
                     "required": [
                       "phone",
-                      "email"
+                      "email",
+                      "expectedRevision"
                     ],
                     "additionalProperties": false
                   }

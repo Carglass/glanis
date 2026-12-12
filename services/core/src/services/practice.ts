@@ -27,6 +27,10 @@ export const updateStaff = (
     Effect.gen(function* () {
       if (p.clinicianId === id) return yield* forbidden("Another administrator must change your access.");
       const sql = yield* SqlClient.SqlClient;
+      // Recheck after taking the organization lock. A previous writer may have suspended this actor.
+      const [admin] = yield* sql`SELECT 1 FROM clinicians WHERE organization_id=${p.organizationId}
+        AND id=${p.clinicianId} AND active AND role='admin'`;
+      if (!admin) return yield* forbidden("Administrator access is no longer active.");
       const [before] =
         yield* sql<StaffAccount>`SELECT id,display_name AS "displayName",role,active FROM clinicians WHERE organization_id=${p.organizationId} AND id=${id} FOR UPDATE`;
       if (!before) return yield* notFound("Staff account");

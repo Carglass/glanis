@@ -97,6 +97,28 @@ export const zonedToInstant = (date: string, minute: number, timeZone: string): 
 
 const wallOf = (ms: number, timeZone: string) => ms + offsetAt(ms, timeZone);
 
+/**
+ * The instant a block boundary at `date` + `minute` (up to 1440, the next midnight) falls on. A
+ * boundary inside a skipped wall-clock gap resolves to the gap's start, the first instant after it.
+ */
+export const zonedBoundary = (date: string, minute: number, timeZone: string): number => {
+  const day = minute >= 1440 ? addDays(date, 1) : date;
+  const m = minute >= 1440 ? minute - 1440 : minute;
+  const exact = zonedToInstant(day, m, timeZone);
+  if (exact !== null) return exact;
+  // Skipped: the earliest instant whose wall clock reads at or after the boundary.
+  const [y, mo, d] = day.split("-").map(Number) as [number, number, number];
+  const wall = Date.UTC(y, mo - 1, d, 0, m);
+  let lo = wall - DAY_MS;
+  let hi = wall + DAY_MS;
+  while (hi - lo > MINUTE_MS) {
+    const mid = lo + Math.floor((hi - lo) / 2 / MINUTE_MS) * MINUTE_MS;
+    if (wallOf(mid, timeZone) >= wall) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+};
+
 /** `HH:MM` to minutes since midnight. */
 export const parseLocalTime = (time: string): number => {
   const [h, m] = time.split(":").map(Number) as [number, number];
@@ -144,9 +166,25 @@ export const freeSlots = (input: {
   readonly notBeforeMs: number;
   readonly durationMinutes: number;
 }): FreeSlot[] => {
-  const { templates, busy, timeZone, fromMs, toMs, notBeforeMs, durationMinutes } = input;
+  const { templates, busy, timeZone, toMs, notBeforeMs, durationMinutes } = input;
+  // Nothing before `notBeforeMs` is offered: clamp first, so calendar arithmetic never runs on far-past dates.
+  const fromMs = Math.max(input.fromMs, notBeforeMs);
   if (toMs <= fromMs || templates.length === 0) return [];
   const durationMs = durationMinutes * MINUTE_MS;
+  const busyByProvider = new Map<string, Busy[]>();
+  for (const b of busy) {
+    const list = busyByProvider.get(b.clinicianId);
+    if (list) list.push(b);
+    else busyByProvider.set(b.clinicianId, [b]);
+  }
+  for (const list of busyByProvider.values()) list.sort((a, b) => a.startMs - b.startMs);
+  const isBusy = (clinicianId: string, startMs: number, endMs: number) => {
+    for (const b of busyByProvider.get(clinicianId) ?? []) {
+      if (b.startMs >= endMs) return false;
+      if (overlaps(startMs, endMs, b.startMs, b.endMs)) return true;
+    }
+    return false;
+  };
   const firstDay = addDays(zonedParts(fromMs, timeZone).date, -1);
   const lastDay = addDays(zonedParts(toMs, timeZone).date, 1);
   const seen = new Set<string>();
@@ -155,13 +193,16 @@ export const freeSlots = (input: {
     const weekday = weekdayOf(day);
     for (const t of templates) {
       if (t.weekday !== weekday || day < t.effectiveFrom || (t.effectiveTo !== null && day > t.effectiveTo)) continue;
+      // The elapsed visit must also end by the block's real end (a clock change can shorten the block).
+      const blockEndMs = zonedBoundary(day, t.endMinute, timeZone);
       for (let m = t.startMinute; m + durationMinutes <= t.endMinute; m += t.slotMinutes) {
         const startMs = zonedToInstant(day, m, timeZone);
-        if (startMs === null || startMs < fromMs || startMs >= toMs || startMs < notBeforeMs) continue;
+        if (startMs === null || startMs < fromMs || startMs >= toMs) continue;
         const endMs = startMs + durationMs;
+        if (endMs > blockEndMs) continue;
         const key = `${t.clinicianId}@${startMs}`;
         if (seen.has(key)) continue;
-        if (busy.some((b) => b.clinicianId === t.clinicianId && overlaps(startMs, endMs, b.startMs, b.endMs))) continue;
+        if (isBusy(t.clinicianId, startMs, endMs)) continue;
         seen.add(key);
         out.push({ clinicianId: t.clinicianId, startMs, endMs });
       }

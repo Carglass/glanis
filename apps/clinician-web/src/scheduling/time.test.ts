@@ -10,6 +10,7 @@ describe("clinic time", () => {
   });
 
   it("spans whole clinic days across daylight-saving changes", () => {
+    expect(dayRange("2026-09-06", 1, "America/Santiago").from).toBe("2026-09-06T04:00:00.000Z");
     expect(dayRange("2026-03-29", 1, "Europe/Paris")).toEqual({
       from: "2026-03-28T23:00:00.000Z",
       to: "2026-03-29T22:00:00.000Z",

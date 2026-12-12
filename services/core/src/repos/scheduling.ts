@@ -113,7 +113,7 @@ const templateRow = (r: {
   clinicianId: ClinicianId.make(r.clinicianId),
   weekday: Number(r.weekday),
   startTime: formatLocalTime(Number(r.startMinute)),
-  endTime: formatLocalTime(Number(r.endMinute)),
+  endTime: formatLocalTime(Number(r.endMinute) % 1440),
   slotMinutes: Number(r.slotMinutes),
   effectiveFrom: dateOnly(r.effectiveFrom),
   effectiveTo: r.effectiveTo === null || r.effectiveTo === undefined ? null : dateOnly(r.effectiveTo),
@@ -409,7 +409,7 @@ export const setAppointmentCheckedIn = (
     Effect.asVoid(sql`
       UPDATE appointments SET status = 'checked_in', encounter_id = ${change.encounterId},
         check_in_source = ${change.source}, checked_in_at = ${change.at},
-        reason_for_visit = COALESCE(${change.reasonForVisit}, reason_for_visit),
+        reason_for_visit = ${change.reasonForVisit},
         revision = revision + 1, updated_at = ${change.at}
        WHERE organization_id = ${organizationId} AND id = ${id}`),
   );
@@ -518,11 +518,11 @@ export const ensureCheckInCode = (organizationId: string, day: string, code: str
 export const patientContact = (
   organizationId: string,
   subject: string,
-): Q<{ displayName: string; phone: string; email: string } | undefined> =>
+): Q<{ displayName: string; phone: string; email: string; revision: number } | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{ displayName: string; phone: string; email: string }>`
-        SELECT display_name AS "displayName", phone, email FROM patients
+      sql<{ displayName: string; phone: string; email: string; revision: number }>`
+        SELECT display_name AS "displayName", phone, email, revision FROM patients
          WHERE organization_id = ${organizationId} AND subject = ${subject}`,
       (rows) => rows[0],
     ),

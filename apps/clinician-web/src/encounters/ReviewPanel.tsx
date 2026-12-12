@@ -13,6 +13,7 @@ const SIMPLE = [
   "order",
   "note-too-long",
   "duplicate-record-update",
+  "vitals-unparsed",
 ] as const;
 
 /**

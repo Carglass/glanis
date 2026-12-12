@@ -108,6 +108,12 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
     }
   };
 
+  useEffect(() => {
+    if (mode.kind !== "list" || busy) return;
+    const timer = setInterval(() => void load(), 60_000);
+    return () => clearInterval(timer);
+  }, [mode.kind, busy, load]);
+
   if (!overview || !appointments) {
     return error ? (
       <Card>
@@ -168,7 +174,10 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
           overview={overview}
           pendingConsent={pendingConsent.map(({ request }) => request.body)}
           busy={busy}
-          onCancel={() => setMode({ kind: "list" })}
+          onCancel={() => {
+            setMode({ kind: "list" });
+            void load();
+          }}
           onConfirm={(input) =>
             void act(
               () => api.checkIn(mode.appointment.id, input),
@@ -274,6 +283,7 @@ function Booking(props: {
   const [clinicianId, setClinicianId] = useState<string | null>(reschedule?.clinicianId ?? null);
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
   const [day, setDay] = useState<string | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
   const [reason, setReason] = useState("");
@@ -284,12 +294,13 @@ function Booking(props: {
     setSlots(null);
     setSlot(null);
     setError(null);
-    const from = new Date();
-    const days = Math.min(overview.bookingHorizonDays, 28);
+    const from = new Date(Date.now() + offset * DAY_MS);
+    const days = Math.min(overview.bookingHorizonDays - offset, 28);
     api
       .slots({
         appointmentTypeId: typeId,
         from: from.toISOString(),
+        ...(reschedule ? { movingId: reschedule.id } : {}),
         to: new Date(from.getTime() + days * DAY_MS).toISOString(),
         ...(clinicianId ? { clinicianId } : {}),
       })
@@ -298,7 +309,7 @@ function Booking(props: {
     return () => {
       live = false;
     };
-  }, [api, typeId, clinicianId, overview.bookingHorizonDays]);
+  }, [api, typeId, clinicianId, overview.bookingHorizonDays, offset, reschedule]);
 
   const days = slots ? slotsByDay(slots, tz) : [];
   const shownDay = days.find((d) => d.day === day) ?? days[0];
@@ -330,8 +341,18 @@ function Booking(props: {
       </View>
       {error && <Muted>{error}</Muted>}
       {!slots && !error && <ActivityIndicator />}
+      {overview.bookingHorizonDays > 28 && (
+        <View style={s.row}>
+          <Button label="Earlier dates" disabled={!offset} onPress={() => setOffset(offset - 28)} />
+          <Button
+            label="Later dates"
+            disabled={offset + 28 >= overview.bookingHorizonDays}
+            onPress={() => setOffset(offset + 28)}
+          />
+        </View>
+      )}
       {slots && days.length === 0 && (
-        <Muted>No open times in the next weeks. Try another clinician or call the clinic.</Muted>
+        <Muted>No open times in this date range. Try another clinician or call the clinic.</Muted>
       )}
       {shownDay && (
         <>
@@ -390,7 +411,11 @@ function CheckIn(props: {
   pendingConsent: readonly { id: string; purpose: { text: string } }[];
   busy: boolean;
   onCancel(): void;
-  onConfirm(input: { checkInCode?: string; reasonForVisit?: string; contact: { phone: string; email: string } }): void;
+  onConfirm(input: {
+    checkInCode?: string;
+    reasonForVisit?: string;
+    contact?: { phone: string; email: string; expectedRevision: number };
+  }): void;
 }) {
   const { appointment: a, overview } = props;
   const [code, setCode] = useState("");
@@ -432,12 +457,20 @@ function CheckIn(props: {
       />
       <Text style={s.cat}>Your contact details</Text>
       <Muted>Confirm or correct how the clinic can reach you.</Muted>
-      <TextInput style={s.input} value={phone} onChangeText={setPhone} placeholder="Phone" keyboardType="phone-pad" />
+      <TextInput
+        style={s.input}
+        value={phone}
+        onChangeText={setPhone}
+        placeholder="Phone"
+        maxLength={40}
+        keyboardType="phone-pad"
+      />
       <TextInput
         style={s.input}
         value={email}
         onChangeText={setEmail}
         placeholder="Email"
+        maxLength={254}
         keyboardType="email-address"
         autoCapitalize="none"
       />
@@ -456,8 +489,10 @@ function CheckIn(props: {
           onPress={() =>
             props.onConfirm({
               ...(a.checkInCodeRequired ? { checkInCode: code.trim() } : {}),
-              ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
-              contact: { phone: phone.trim(), email: email.trim() },
+              reasonForVisit: reason.trim(),
+              ...(phone.trim() !== overview.contact.phone || email.trim() !== overview.contact.email
+                ? { contact: { phone: phone.trim(), email: email.trim(), expectedRevision: overview.contact.revision } }
+                : {}),
             })
           }
         />

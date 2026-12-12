@@ -3,7 +3,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
-import { addDiagnosis, makePrimary, removeDiagnosis, setSectionText } from "./model";
+import { addDiagnosis, MAX_SECTIONS, makePrimary, removeDiagnosis, setSectionText, templateFits } from "./model";
 import { Field, occurrenceKeys, SaveIndicator } from "./shared";
 import { BUILTIN_TOKENS, expandAt, expansionFor, insertAt, type SmartSource, smartTemplate } from "./smart-text";
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, ProblemUpdate, RoomingInput } from "./wire";
@@ -33,6 +33,7 @@ export function DocumentationPanel({
 }) {
   const { et } = useEncounterText();
   const state = useSyncExternalStore(saver.subscribe, saver.getState);
+  const [templateError, setTemplateError] = useState(false);
   const doc = state.doc;
   if (!doc) return <p className="muted">{et("save.idle")}</p>;
   const template = templates.find((t) => t.id === doc.templateId);
@@ -67,7 +68,11 @@ export function DocumentationPanel({
                 value={doc.templateId ?? ""}
                 onChange={(e) => {
                   const next = templates.find((t) => t.id === e.target.value);
-                  if (next) set((d) => smartTemplate(d, next, src));
+                  if (!next) return;
+                  // Written sections are never dropped, so a switch that would exceed the limit waits.
+                  const fits = templateFits(doc, next);
+                  setTemplateError(!fits);
+                  if (fits) set((d) => smartTemplate(d, next, src));
                 }}
               >
                 {doc.templateId === null && <option value="" />}
@@ -78,6 +83,7 @@ export function DocumentationPanel({
                 ))}
               </select>
             </Field>
+            {templateError && <p className="error">{et("doc.templateTooMany", { max: MAX_SECTIONS })}</p>}
             <p className="muted small-text">{et("doc.insertHint")}</p>
           </div>
           {doc.sections.map((s) => (
@@ -308,13 +314,24 @@ function ProblemsCard({
 }) {
   const { et } = useEncounterText();
   const problems = summary?.problems ?? [];
+  // Staged updates for entries the chart no longer lists (retracted meanwhile): signing refuses them.
+  const stale = summary ? doc.problemUpdates.filter((u) => !problems.some((p) => p.recordId === u.recordId)) : [];
   return (
     <section className="card">
       <h3>{et("doc.problems")}</h3>
-      {problems.length === 0 ? (
+      {problems.length === 0 && stale.length === 0 ? (
         <p className="muted">{et("doc.problems.none")}</p>
       ) : (
         <ul className="enc-lines">
+          {stale.map((u) => (
+            <StaleLine
+              key={u.recordId}
+              title={`${u.recordId} → ${et(`doc.problems.${u.clinicalStatus}`)}`}
+              onRemove={() =>
+                set((d) => ({ ...d, problemUpdates: d.problemUpdates.filter((x) => x.recordId !== u.recordId) }))
+              }
+            />
+          ))}
           {problems.map((p) => {
             const update = doc.problemUpdates.find((u) => u.recordId === p.recordId);
             return (
@@ -366,6 +383,7 @@ function MedicationChangesCard({
   const meds = summary?.medications ?? [];
   const changeKeys = occurrenceKeys(doc.medicationChanges, (c) => (c.action === "start" ? c.title : c.recordId));
   const stopping = new Set<string>(doc.medicationChanges.flatMap((m) => (m.action === "stop" ? [m.recordId] : [])));
+  const stale = summary ? [...stopping].filter((id) => !meds.some((m) => m.recordId === id)) : [];
   const start = () => {
     const title = draft.title.trim();
     if (!title) return;
@@ -383,6 +401,18 @@ function MedicationChangesCard({
     <section className="card">
       <h3>{et("doc.meds")}</h3>
       <ul className="enc-lines">
+        {stale.map((id) => (
+          <StaleLine
+            key={id}
+            title={`${et("doc.meds.stopped")}: ${id}`}
+            onRemove={() =>
+              set((d) => ({
+                ...d,
+                medicationChanges: d.medicationChanges.filter((c) => !(c.action === "stop" && c.recordId === id)),
+              }))
+            }
+          />
+        ))}
         {meds.map((m) => (
           <li key={m.recordId}>
             <span className="enc-line-title">{m.title}</span>
@@ -578,8 +608,22 @@ function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
   );
 }
 
+/** A staged change whose chart entry is gone: it can only be removed. */
+function StaleLine({ title, onRemove }: { title: string; onRemove: () => void }) {
+  const { et } = useEncounterText();
+  return (
+    <li>
+      <span className="enc-line-title">{title}</span>
+      <span className="badge warn">{et("doc.staleEntry")}</span>
+      <button type="button" className="small" onClick={onRemove}>
+        {et("doc.dx.remove")}
+      </button>
+    </li>
+  );
+}
+
 /** The encounter closed under unsaved edits: show them so they can go into an addendum. */
-function UnsavedCopy({ doc }: { doc: DocumentationInput }) {
+export function UnsavedCopy({ doc }: { doc: DocumentationInput }) {
   const { et } = useEncounterText();
   const text = doc.sections
     .filter((s) => s.text.trim())

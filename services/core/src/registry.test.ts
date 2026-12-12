@@ -1,4 +1,6 @@
+import { OrganizationId } from "@glanis/domain";
 import { expect, it } from "vitest";
+import { updateStaff } from "./services/practice";
 import { startTestNode } from "./testing";
 
 it("keeps registry edits local, requires duplicate review, and limits access by role", async () => {
@@ -70,6 +72,24 @@ it("restricts staff changes and audit metadata to local administrators", async (
     const p = await desk.clinician.registerPatient({ payload: { displayName: "Private", birthDate: "1984-09-01" } });
     const payload = { role: "nurse", active: false, previousRole: "receptionist", previousActive: true } as const;
     await expect(admin.updateStaff({ params: { id: target.id }, payload })).resolves.toMatchObject({ active: false });
+    const currentAdmin = staff.find((s) => s.role === "admin");
+    if (!currentAdmin) throw Error("missing admin");
+    // The request was authenticated as an admin before the organization lock was acquired.
+    await expect(
+      t.node.runEffect(
+        updateStaff(
+          {
+            kind: "clinician",
+            organizationId: OrganizationId.make("org-northside"),
+            clinicianId: target.id,
+            role: "admin",
+            displayName: target.displayName,
+          },
+          currentAdmin.id,
+          { ...payload, previousRole: "admin" },
+        ),
+      ),
+    ).rejects.toThrow(/Administrator access/);
     await expect(desk.clinician.me()).rejects.toMatchObject({ status: 401 });
     const audit = await admin.exportAudit();
     expect(audit.map((e) => e.type)).toContain("staff-updated");

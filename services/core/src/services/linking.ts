@@ -104,7 +104,7 @@ const savePatient = (
       const matches = yield* sql<{ sameMrn: boolean; mrn: string }>`
  SELECT lower(mrn)=lower(${mrn}) AS "sameMrn", mrn FROM patients
  WHERE organization_id=${organizationId} AND subject<>${subject} AND (
- lower(mrn)=lower(${mrn}) OR (lower(display_name)=lower(${displayName}) AND birth_date=${birthDate}::date)
+ lower(mrn)=lower(${mrn}) OR (lower(trim(regexp_replace(display_name, '[[:space:]]+', ' ', 'g')))=lower(${displayName}) AND birth_date=${birthDate}::date)
  OR (${email}<>'' AND lower(email)=lower(${email}))
  OR (${digits}<>'' AND regexp_replace(phone,'[^0-9]','','g')=${digits}))
  ORDER BY "sameMrn" DESC LIMIT 1`;

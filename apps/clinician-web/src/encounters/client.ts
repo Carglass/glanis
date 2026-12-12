@@ -1,5 +1,5 @@
 import { ApiError } from "@glanis/api-contract";
-import type { Subject } from "@glanis/domain";
+import type { Subject, VersionId } from "@glanis/domain";
 import { useQuery } from "@tanstack/react-query";
 import { call, classify } from "../api/runtime";
 import { DocAutosaver } from "./doc-autosaver";
@@ -103,8 +103,8 @@ export function useTemplates(enabled = true) {
 export const completeRooming = (encounterId: string, expectedRevision: number): Promise<Encounter> =>
   call((api) => api.encounters.completeRooming({ params: { encounterId }, payload: { expectedRevision } }));
 
-export const signEncounter = (encounterId: string, expectedRevision: number) =>
-  call((api) => api.encounters.sign({ params: { encounterId }, payload: { expectedRevision } }));
+export const signEncounter = (encounterId: string, expectedRevision: number, reviewedVersions: readonly VersionId[]) =>
+  call((api) => api.encounters.sign({ params: { encounterId }, payload: { expectedRevision, reviewedVersions } }));
 
 export const cancelEncounter = (encounterId: string, expectedRevision: number, reason: string): Promise<Encounter> =>
   call((api) => api.encounters.cancel({ params: { encounterId }, payload: { expectedRevision, reason } }));

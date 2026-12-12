@@ -29,9 +29,13 @@ export function PatientVisits({ subject }: { subject: Subject }) {
               </p>
             </div>
             <StatusBadge status={v.status} />
-            <Link to="/encounters/$encounterId" params={{ encounterId: v.id }}>
-              Open visit
-            </Link>
+            {v.misfiled ? (
+              <span className="badge warn">Retracted · wrong patient</span>
+            ) : (
+              <Link to="/encounters/$encounterId" params={{ encounterId: v.id }}>
+                Open visit
+              </Link>
+            )}
           </li>
         ))}
       </ul>

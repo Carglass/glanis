@@ -58,6 +58,19 @@ export function SignedView({
             <p>{vitals}</p>
           </div>
         )}
+        {r.medicationReconciliation.length > 0 && (
+          <div className="enc-note-block">
+            <h3>{et("room.meds")}</h3>
+            <ul>
+              {r.medicationReconciliation.map((m) => (
+                <li key={m.recordId}>
+                  {m.title} · {et(`med.${m.status}`)}
+                  {m.note && <span className="muted"> · {m.note}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {doc.sections
           .filter((s) => s.text.trim())
           .map((s) => (

@@ -71,7 +71,7 @@ function checkPatientSigned(
  * Re-checks inside `orgTransaction` (with `FOR SHARE`) that the device credential has not been
  * revoked and the subject's current key still matches what was verified outside the lock.
  */
-const assertCurrentDeviceLink = (
+export const assertCurrentDeviceLink = (
   device: DevicePrincipal,
 ): Effect.Effect<import("../repos/patients").PatientLink, Unauthorized | Invalid | SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {

@@ -1,16 +1,17 @@
 import type { RecordVersion } from "@glanis/domain";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useRefreshChart } from "../workspace/queries";
 
 type Action = "correct" | "entered-in-error" | "retracted-wrong-patient";
 
-export function AmendRecord({ record }: { record: RecordVersion }) {
+export function AmendRecord({ record, close }: { record: RecordVersion; close: () => void }) {
+  const qc = useQueryClient();
   const h = record.header.body;
   const refresh = useRefreshChart(h.subject);
-  const [open, setOpen] = useState(false);
-  const [action, setAction] = useState<Action>("correct");
+  const correctable = ["conditions", "medications", "allergies"].includes(h.category);
+  const [action, setAction] = useState<Action>(correctable ? "correct" : "entered-in-error");
   const [title, setTitle] = useState(record.content.title);
   const [text, setText] = useState(record.content.text ?? "");
   const [stopReason, setStopReason] = useState(record.content.stopReason ?? "");
@@ -43,24 +44,13 @@ export function AmendRecord({ record }: { record: RecordVersion }) {
       }
     },
     onSuccess: async () => {
-      setOpen(false);
+      close();
+      if (record.content.encounterId) qc.removeQueries({ queryKey: ["encounter", record.content.encounterId] });
+      void qc.invalidateQueries({ queryKey: ["encounters", "patient", h.subject] });
+      void qc.invalidateQueries({ queryKey: ["clinical-summary", h.subject] });
       await refresh();
     },
   });
-  const correctable = ["conditions", "medications", "allergies"].includes(h.category);
-  if (!open)
-    return (
-      <button
-        className="small"
-        type="button"
-        onClick={() => {
-          setAction(correctable ? "correct" : "entered-in-error");
-          setOpen(true);
-        }}
-      >
-        {correctable ? "Correct or retract" : "Retract"}
-      </button>
-    );
   return (
     <form
       onSubmit={(e) => {
@@ -68,6 +58,7 @@ export function AmendRecord({ record }: { record: RecordVersion }) {
         save.mutate();
       }}
     >
+      <h3>Amend {record.content.title}</h3>
       <fieldset className="stack bare" disabled={save.isPending}>
         <label>
           Amendment
@@ -100,7 +91,7 @@ export function AmendRecord({ record }: { record: RecordVersion }) {
           <textarea value={reason} required maxLength={1000} onChange={(e) => setReason(e.target.value)} />
         </label>
         <div className="row-actions">
-          <button type="button" onClick={() => setOpen(false)}>
+          <button type="button" onClick={close}>
             Cancel
           </button>
           <button type="submit" disabled={!reason.trim()}>

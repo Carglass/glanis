@@ -79,5 +79,7 @@ describe("smart text", () => {
   it("inserts on a line of its own", () => {
     expect(insertAt("Plan", 4, "Follow up")).toEqual({ text: "Plan\nFollow up", caret: 14 });
     expect(insertAt("", 0, "A")).toEqual({ text: "A", caret: 1 });
+    expect(insertAt("BeforeAfter", 6, "Result")).toEqual({ text: "Before\nResult\nAfter", caret: 13 });
+    expect(insertAt("A\nB", 1, "X")).toEqual({ text: "A\nX\nB", caret: 3 });
   });
 });

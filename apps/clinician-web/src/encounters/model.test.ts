@@ -12,6 +12,7 @@ import {
   documentationEditable,
   EMPTY_DOCUMENTATION,
   formatAge,
+  MAX_SECTIONS,
   makePrimary,
   missingForSign,
   parseVital,
@@ -22,6 +23,7 @@ import {
   sameJson,
   setNoKnownAllergies,
   setVital,
+  templateFits,
   unsignedByAge,
   vitalIssues,
 } from "./model";
@@ -160,6 +162,22 @@ describe("documentation", () => {
     expect(applied.templateId).toBe("builtin-soap");
     expect(applied.sections.map((s) => s.key)).toEqual(["subjective", "objective", "assessment", "plan", "hpi"]);
     expect(applied.sections[0]?.text).toBe("Cough for 3 days");
+  });
+
+  it("refuses a template switch that would push written sections past the limit", () => {
+    const full = {
+      ...EMPTY_DOCUMENTATION,
+      sections: Array.from({ length: MAX_SECTIONS }, (_, i) => ({ key: `k${i}`, title: `K${i}`, text: "x" })),
+    };
+    const one: NoteTemplate = {
+      ...soap,
+      id: "one",
+      sections: [{ key: "other", title: "Other", required: false, defaultText: "" }],
+    };
+    expect(templateFits(full, one)).toBe(false);
+    expect(
+      templateFits(full, { ...one, sections: [{ key: "k0", title: "K0", required: false, defaultText: "" }] }),
+    ).toBe(true);
   });
 
   it("lays out a note rooming already seeded, keeping the seed and expanding the defaults", () => {

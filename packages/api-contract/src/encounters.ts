@@ -149,7 +149,13 @@ export const EMPTY_ROOMING: RoomingInput = {
 
 // ── Documentation ───────────────────────────────────────────────────────
 
-const SectionKey = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/));
+const matching = (pattern: RegExp) =>
+  Schema.String.check(
+    Schema.makeFilter((value: string) => pattern.test(value), {
+      toJsonSchema: () => ({ pattern: pattern.source }),
+    }),
+  );
+const SectionKey = matching(/^[a-z][a-z0-9-]{0,39}$/);
 
 export const NoteSection = Schema.Struct({ key: SectionKey, title: NonEmpty(200), text: Text(20_000) });
 export type NoteSection = typeof NoteSection.Type;
@@ -232,7 +238,7 @@ export type TemplateSection = typeof TemplateSection.Type;
 
 /** A reusable clinical phrase: typing `trigger` (e.g. `.normalexam`) inserts `text`. */
 export const Phrase = Schema.Struct({
-  trigger: Schema.String.check(Schema.isPattern(/^\.[a-z][a-z0-9-]{0,39}$/)),
+  trigger: matching(/^\.[a-z][a-z0-9-]{0,39}$/),
   text: NonEmpty(5000),
 });
 export type Phrase = typeof Phrase.Type;
@@ -324,6 +330,7 @@ export type Encounter = typeof Encounter.Type;
 
 /** One encounter in a list: no clinical content. */
 export const EncounterSummary = Schema.Struct({
+  misfiled: Schema.optionalKey(Schema.Boolean),
   id: Identifier,
   subject: Subject,
   patientName: Schema.String,
@@ -431,7 +438,11 @@ export function formatVitals(v: VitalsView): string {
   const parts = [
     v.systolicMmHg !== undefined && v.diastolicMmHg !== undefined
       ? `BP ${v.systolicMmHg}/${v.diastolicMmHg} mmHg`
-      : null,
+      : v.systolicMmHg !== undefined
+        ? `Systolic ${v.systolicMmHg} mmHg`
+        : v.diastolicMmHg !== undefined
+          ? `Diastolic ${v.diastolicMmHg} mmHg`
+          : null,
     v.heartRateBpm !== undefined ? `HR ${v.heartRateBpm} bpm` : null,
     v.temperatureC !== undefined ? `Temp ${v.temperatureC} °C` : null,
     v.respiratoryRate !== undefined ? `RR ${v.respiratoryRate}/min` : null,
@@ -569,7 +580,10 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
   .add(
     HttpApiEndpoint.post("sign", "/encounters/:encounterId/sign", {
       params: encounterParam,
-      payload: RevisionInput,
+      payload: Schema.Struct({
+        expectedRevision: Revision,
+        reviewedVersions: Schema.optionalKey(Schema.Array(VersionId)),
+      }),
       success: SignedEncounter,
       error: DomainErrors,
     }),

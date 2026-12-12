@@ -7,7 +7,7 @@ import { listAudit } from "./repos/audit";
 import { readFeed } from "./repos/feed";
 import { nowIso, orgRead, orgTransaction } from "./services/context";
 import { openEncounterAtCheckIn } from "./services/encounters";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
 
@@ -61,7 +61,7 @@ async function patientWithHistory() {
       payload: {
         clientDraftId: globalThis.crypto.randomUUID(),
         category,
-        labels: [],
+        labels: title === "Atorvastatin 20 mg" ? ["mental-health"] : [],
         content: { title, clinicalStatus: "active", ...(category === "medications" ? { text: "Daily" } : {}) },
       },
     });
@@ -99,6 +99,35 @@ const documentation = (overrides: Partial<DocumentationInput> = {}): Documentati
 });
 
 describe("encounters", () => {
+  it("rolls back publication when the final encounter update fails", async () => {
+    const { subject } = await patientWithHistory();
+    const { encounterId } = await checkIn(subject, { reason: "Test" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    // This constraint fails only after the visit outputs have been inserted.
+    const failure = "ADD CONSTRAINT fail_final_write CHECK (status <> 'signed')";
+    if (t.schema && process.env.TEST_DATABASE_URL) {
+      await runAdminPostgresSql(process.env.TEST_DATABASE_URL, [`ALTER TABLE ${t.schema}.encounters ${failure}`]);
+    } else {
+      await t.node.runEffect(
+        Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`ALTER TABLE encounters ${failure}`)),
+      );
+    }
+    const feed = () => t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
+    const previous = await feed();
+    await expect(physician().sign({ params, payload: { expectedRevision: visit.revision } })).rejects.toMatchObject({
+      status: 502,
+    });
+    expect(await feed()).toEqual(previous);
+    expect((await physician().get({ params })).status).toBe("in_progress");
+    const chart = await t.clinician("dev-brandt").clinician.chart({ params: { subject } });
+    expect(chart.records.some((r) => r.content.encounterId === encounterId)).toBe(false);
+  });
+
   it("runs check-in → rooming → documentation → atomic sign-off → addendum", async () => {
     const { subject, records } = await patientWithHistory();
     const opened = await checkIn(subject, { reason: "Cough" });
@@ -199,7 +228,21 @@ describe("encounters", () => {
     expect(e.status).toBe("in_progress");
     expect((await physician().validate({ params: { encounterId } })).ok).toBe(true);
 
-    const signed = await physician().sign({ params: { encounterId }, payload: { expectedRevision: e.revision } });
+    const reviewed = await physician().clinicalSummary({ params: { subject } });
+    const reviewedVersions = [...reviewed.allergies, ...reviewed.problems, ...reviewed.medications].map(
+      (r) => r.versionId,
+    );
+    await expect(
+      physician().sign({
+        params: { encounterId },
+        payload: { expectedRevision: e.revision, reviewedVersions: reviewedVersions.slice(1) },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    const signed = await physician().sign({
+      params: { encounterId },
+      payload: { expectedRevision: e.revision, reviewedVersions },
+    });
+    expect(signed.published[0]?.header.body.labels).toContain("mental-health");
     expect(signed.encounter).toMatchObject({
       status: "signed",
       signedBy: { clinicianId: "clin-brandt", role: "physician" },
@@ -246,6 +289,23 @@ describe("encounters", () => {
     expect(summary.problems.map((m) => m.title)).toEqual(["Acute bronchitis"]);
     expect(summary.allergies.map((m) => m.title).sort()).toEqual(["Latex", "Penicillin"]);
     expect(summary.latestVitals?.vitals).toMatchObject({ systolicMmHg: 128, bmi: 24.9 });
+    expect(summary.latestVitals?.recordedAt).toBe(e.arrivedAt);
+    const measurement = byCategory("vitals")[0];
+    if (!measurement) throw Error("missing vitals");
+    await expect(
+      physician().correctRecord({
+        params: { recordId: measurement.header.body.recordId },
+        payload: {
+          expectedVersionId: measurement.header.body.versionId,
+          labels: [],
+          reason: "incorrect",
+          content: {
+            ...measurement.content,
+            components: [{ code: { system: "http://loinc.org", code: "8480-6" }, value: 301, unit: "mm[Hg]" }],
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
 
     // Signed encounters are immutable and leave the tracker.
     expect((await physician().tracker()).encounters).toHaveLength(0);
@@ -284,6 +344,12 @@ describe("encounters", () => {
       physician().addAddendum({ params: { encounterId }, payload: { ...payload, text: "Changed." } }),
     ).rejects.toMatchObject({ status: 409 });
     expect(addendum.author).toMatchObject({ clinicianId: "clin-brandt", role: "physician" });
+    expect(
+      await physician().addAddendum({
+        params: { encounterId },
+        payload: { ...payload, submissionId: payload.submissionId.toUpperCase() },
+      }),
+    ).toEqual(addendum);
     const after = await physician().get({ params: { encounterId } });
     expect(after.addenda).toHaveLength(1);
     expect(after.documentation.sections[2]?.text).toBe("Viral bronchitis.");
@@ -293,6 +359,17 @@ describe("encounters", () => {
       expect(types.filter((x) => x === type)).toHaveLength(1);
     }
 
+    const note = signed.published[0];
+    if (!note) throw Error("missing note");
+    await physician().retractRecord({
+      params: { recordId: note.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "misfiled" },
+    });
+    await expect(physician().get({ params: { encounterId } })).rejects.toMatchObject({ status: 404 });
+    expect((await physician().listForPatient({ params: { subject } })).encounters[0]?.misfiled).toBe(true);
+    await expect(
+      physician().addAddendum({ params: { encounterId }, payload: { ...payload, submissionId: crypto.randomUUID() } }),
+    ).rejects.toMatchObject({ status: 409 });
     const second = await checkIn(subject, { appointmentId: "another", reason: "Follow-up" });
     const params = { encounterId: second.encounterId };
     const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });

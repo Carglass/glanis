@@ -49,7 +49,9 @@ export function useAppointments(range: { from: string; to: string } | null, clin
   });
 }
 
-export function useSlots(query: { from: string; to: string; appointmentTypeId: string; clinicianId?: string } | null) {
+export function useSlots(
+  query: { from: string; to: string; appointmentTypeId: string; movingId?: string; clinicianId?: string } | null,
+) {
   return useQuery({
     queryKey: key("slots", query),
     enabled: query !== null && query.appointmentTypeId !== "",
@@ -60,6 +62,7 @@ export function useSlots(query: { from: string; to: string; appointmentTypeId: s
             from: query!.from,
             to: query!.to,
             appointmentTypeId: query!.appointmentTypeId,
+            ...(query?.movingId ? { movingId: query.movingId } : {}),
             ...(query!.clinicianId ? { clinicianId: query!.clinicianId as never } : {}),
           },
         }),
@@ -74,9 +77,9 @@ export function useHistory(appointmentId: string) {
   });
 }
 
-export function useCheckInCode(enabled: boolean) {
+export function useCheckInCode(enabled: boolean, today: string) {
   return useQuery({
-    queryKey: key("check-in-code"),
+    queryKey: key("check-in-code", today),
     enabled,
     queryFn: () => call((api) => api.scheduling.checkInCode()),
     refetchInterval: 10 * 60_000,

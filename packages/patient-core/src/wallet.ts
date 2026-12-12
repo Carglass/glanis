@@ -215,6 +215,8 @@ export class PatientWallet {
   private readonly inflightProofs = new Set<string>();
   /** Serializes same-clinic consent signing/queueing with re-link adoption (`vault.activate` + commit). */
   private readonly orgMutationLocks = new Map<string, Promise<void>>();
+  /** One feed pull per organization at a time: a stale page must never land after a newer one. */
+  private readonly pullLocks = new Map<string, Promise<unknown>>();
   /** Organizations whose `vault.activate` succeeded but whose local adoption commit failed (must retry re-link). */
   private readonly failedAdoptionOrgs = new Set<string>();
   private readonly aborter = new AbortController();
@@ -1454,13 +1456,37 @@ export class PatientWallet {
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }
 
-  /** Reads the whole feed; returns the node's signed time for the final page. */
-  private async pull(conn: Connection): Promise<string> {
+  /**
+   * Reads the whole feed; returns the node's signed time for the final page. Pulls of one organization
+   * run one at a time, so an older response can never re-insert a record a newer page retracted.
+   */
+  private pull(conn: Connection): Promise<string> {
+    const org = conn.organizationId;
+    const prev = this.pullLocks.get(org) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(() => this.pullLocked(conn));
+    const tail = run.catch(() => undefined);
+    this.pullLocks.set(org, tail);
+    void tail.then(() => {
+      if (this.pullLocks.get(org) === tail) this.pullLocks.delete(org);
+    });
+    return run;
+  }
+
+  private async pullLocked(conn: Connection): Promise<string> {
+    this.assertOpen();
     const client = this.deviceClient(conn);
     await this.refreshOrgKeys(conn).catch(() => undefined);
     for (;;) {
-      const cursor = this.state.cursors[conn.organizationId] ?? { cursor: 0, lastNewsSeq: null };
+      if (this.state.connections[conn.organizationId] !== conn)
+        throw new Error(`${conn.organizationName} changed during sync`);
+      const stored = this.state.cursors[conn.organizationId];
+      const cursor = stored ?? { cursor: 0, lastNewsSeq: null };
       const res = await this.asDevice(conn, () => client.device.feed({ query: { after: cursor.cursor } }));
+      // A re-link may have replaced the connection or reset its cursor meanwhile: never apply this page
+      // over it, nor move the cursor back.
+      if (this.state.connections[conn.organizationId] !== conn)
+        throw new Error(`${conn.organizationName} changed during sync`);
+      if (this.state.cursors[conn.organizationId] !== stored) continue;
       const checkpointOk = () =>
         res.checkpoint.body.organizationId === conn.organizationId &&
         this.signedByOrg(conn.organizationId, res.checkpoint);
@@ -1486,7 +1512,7 @@ export class PatientWallet {
         this.state.checkpoints[conn.organizationId] = kept.slice(-MAX_CHECKPOINTS);
         this.touch("checkpoints", cpKey);
         this.state.cursors[conn.organizationId] = {
-          cursor: res.entries.at(-1)?.seq ?? cursor.cursor,
+          cursor: Math.max(cursor.cursor, res.entries.at(-1)?.seq ?? cursor.cursor),
           lastNewsSeq: res.checkpoint.body.seq,
         };
         this.touch("cursors", conn.organizationId);
@@ -2063,9 +2089,14 @@ export class PatientWallet {
     const result = { accepted: [] as string[], rejected: [] as { versionId: string; reasons: string[] }[] };
     if (bundles.length === 0) return result;
     await this.flush();
-    for (const batch of deliveryBatches(bundles)) {
-      // Re-check right before sending: a revocation may have been signed meanwhile.
-      if (this.grantStatus(g) !== "active") break;
+    for (const selected of deliveryBatches(bundles)) {
+      // Re-check right before sending: a revocation may have been signed, or a sync may have
+      // retracted, corrected or removed a selected version meanwhile.
+      if (this.grantStatus(g) !== "active" || this.state.connections[target.organizationId] !== target) break;
+      if (target.status !== "active") break;
+      const current = new Set(this.records().map((r) => r.version.header.body.versionId as string));
+      const batch = selected.filter((b) => current.has(b.version.header.body.versionId));
+      if (batch.length === 0) continue;
       const res = await this.asDevice(target, () =>
         this.deviceClient(target).device.deliver({ payload: { grantId: g.grant.body.id, bundles: batch } }),
       );

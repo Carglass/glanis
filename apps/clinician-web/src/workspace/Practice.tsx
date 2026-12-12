@@ -1,5 +1,5 @@
 import { type StaffAccount, staffRoles } from "@glanis/api-contract";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
@@ -7,6 +7,7 @@ import { Templates } from "./Templates";
 
 export function Practice() {
   const { session } = useSignedIn();
+  const qc = useQueryClient();
   const admin = session.clinician.role === "admin";
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => call((api) => api.practice.staff()), enabled: admin });
   const download = useMutation({
@@ -41,7 +42,12 @@ export function Practice() {
             key={JSON.stringify(account)}
             account={account}
             self={account.id === session.clinician.id}
-            refresh={() => void staff.refetch()}
+            refresh={(updated) => {
+              qc.setQueryData<readonly StaffAccount[]>(["staff"], (list) =>
+                list?.map((s) => (s.id === updated.id ? updated : s)),
+              );
+              void staff.refetch();
+            }}
           />
         ))}
       </section>
@@ -57,7 +63,15 @@ export function Practice() {
   );
 }
 
-function StaffRow({ account, self, refresh }: { account: StaffAccount; self: boolean; refresh: () => void }) {
+function StaffRow({
+  account,
+  self,
+  refresh,
+}: {
+  account: StaffAccount;
+  self: boolean;
+  refresh: (updated: StaffAccount) => void;
+}) {
   const [role, setRole] = useState(account.role);
   const [active, setActive] = useState(account.active);
   const save = useMutation({

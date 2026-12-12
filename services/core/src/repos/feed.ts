@@ -66,6 +66,9 @@ export const appendFeed = (
  * `payload` jsonb projection: access requests from the entry's signed bytes, record versions
  * from the header's signed bytes and the record's stored canonical content, audit events from their hash
  * preimage. Consent acknowledgements are not signed and are served as stored.
+ *
+ * Every version of a record retracted as wrong-patient is withheld (before `LIMIT`, so pages stay full and
+ * the device cursor advances past them). Storage stays immutable and the signed retraction is still served.
  */
 export const readFeed = (
   organizationId: string,
@@ -92,6 +95,11 @@ export const readFeed = (
           ON f.kind = 'record-version' AND rv.organization_id = f.organization_id
          AND rv.header_signed_bytes = f.signed_bytes
        WHERE f.organization_id = ${organizationId} AND f.subject = ${subject} AND f.seq > ${after}::bigint
+         AND NOT EXISTS (
+           SELECT 1 FROM record_status_assertions s
+            WHERE f.kind = 'record-version' AND s.organization_id = f.organization_id
+              AND s.record_id = rv.record_id AND s.status = 'retracted-wrong-patient'
+         )
        ORDER BY f.seq
        LIMIT ${limit}
     `;

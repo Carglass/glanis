@@ -13,7 +13,13 @@ import type {
  */
 export interface PatientScheduling {
   overview(): Promise<PatientSchedulingOverview>;
-  slots(query: { appointmentTypeId: string; from: string; to: string; clinicianId?: string }): Promise<Slot[]>;
+  slots(query: {
+    appointmentTypeId: string;
+    from: string;
+    to: string;
+    movingId?: string;
+    clinicianId?: string;
+  }): Promise<Slot[]>;
   appointments(): Promise<PatientAppointment[]>;
   book(input: PatientBookInput): Promise<PatientAppointment>;
   reschedule(appointmentId: string, input: { start: string; clinicianId?: string }): Promise<PatientAppointment>;
@@ -34,6 +40,7 @@ export function makePatientScheduling(run: <A>(call: (api: Group) => Promise<A>)
             appointmentTypeId: query.appointmentTypeId,
             from: query.from,
             to: query.to,
+            ...(query.movingId ? { movingId: query.movingId } : {}),
             ...(query.clinicianId === undefined ? {} : { clinicianId: query.clinicianId as never }),
           },
         }),

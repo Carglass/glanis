@@ -16,7 +16,7 @@ import {
   useScheduleTemplates,
   useSchedulingSettings,
 } from "./queries";
-import { WEEKDAYS } from "./time";
+import { dayOf, WEEKDAYS } from "./time";
 import "./scheduling.css";
 
 /** Practice admin: scheduling settings, provider schedule templates and appointment types. */
@@ -266,6 +266,7 @@ function TypeForm({ initial, id, onDone }: { initial: AppointmentTypeInput; id?:
 }
 
 function TemplatesCard() {
+  const settings = useSchedulingSettings();
   const providers = useProviders();
   const templates = useScheduleTemplates();
   const [adding, setAdding] = useState<string | null>(null);
@@ -297,7 +298,7 @@ function TemplatesCard() {
                   startTime: "09:00",
                   endTime: "12:00",
                   slotMinutes: 15,
-                  effectiveFrom: new Date().toISOString().slice(0, 10),
+                  effectiveFrom: dayOf(Date.now(), settings.data?.timeZone ?? "UTC"),
                   effectiveTo: null,
                 }}
                 onDone={() => setAdding(null)}

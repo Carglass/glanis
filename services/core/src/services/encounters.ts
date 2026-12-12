@@ -30,7 +30,7 @@ import {
   type StaffRole,
   signOffBlockers,
   type TrackerRow,
-  type Vitals,
+  Vitals,
   vitalsView,
 } from "@glanis/api-contract";
 import {
@@ -57,6 +57,7 @@ import {
   VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
@@ -73,6 +74,7 @@ import {
   insertAddendum,
   insertEncounter,
   insertStatusAssertion,
+  isMisfiled,
   listAddenda,
   listOpenEncounters,
   listPatientEncounters,
@@ -327,7 +329,8 @@ const summaryRows = (rows: readonly EncounterListRow[]) =>
         )
       : new Map<string, StaffRow>();
     return rows.map(
-      ({ encounter: e, patientName }): EncounterSummary => ({
+      ({ encounter: e, patientName, misfiled }): EncounterSummary => ({
+        misfiled,
         id: e.id,
         subject: e.subject,
         patientName,
@@ -390,6 +393,7 @@ export const getEncounterView = (
           subject: row.subject,
           details: { encounterId: row.id },
         });
+        if (yield* isMisfiled(row)) return yield* notFound("Visit retracted as wrong patient");
         return yield* encounterView(row);
       }),
     );
@@ -475,6 +479,8 @@ export const completeRooming = (
               }
             : section;
         });
+        if ([first, ...rest].some((s) => s && s.text.length > 20_000))
+          return yield* invalid("Expanded template exceeds 20,000 characters in one section. Shorten the template.");
         const sections =
           first && first.text.trim() === ""
             ? [{ ...first, text: row.rooming.chiefComplaint }, ...rest]
@@ -686,7 +692,16 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
       .sort((a, b) => b.header.body.signedOffAt.localeCompare(a.header.body.signedOffAt));
   const allergyHeads = by("allergies").filter(isActiveStatus);
   const allergies = allergyHeads.filter((v) => !isNka(v));
-  const vitals = by("vitals").find((v) => (v.content.components?.length ?? 0) > 0);
+  const measured = (v: RecordVersion) => {
+    const date = v.content.effectiveAt;
+    return date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : v.header.body.signedOffAt;
+  };
+  const vitals = by("vitals")
+    .sort((a, b) => measured(b).localeCompare(measured(a)))
+    .find((v) => {
+      const values = vitalsFromComponents(v.content.components ?? []);
+      return Object.keys(values).length > 0 && Schema.is(Vitals)(values);
+    });
   const problems = by("conditions").filter(isActiveStatus);
   const medications = by("medications").filter(isActiveStatus);
   const results = by("results").slice(0, 10);
@@ -707,7 +722,7 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
     latestVitals: vitals
       ? {
           vitals: vitalsView(vitalsFromComponents(vitals.content.components ?? [])),
-          recordedAt: vitals.header.body.signedOffAt,
+          recordedAt: measured(vitals),
         }
       : null,
     recentResults: results.map(activeRecord),
@@ -862,10 +877,13 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
   const effectiveAt = row.arrivedAt;
   const base = { encounterId: row.id, effectiveAt };
 
+  const medicationLabels = r.medicationReconciliation.flatMap((m) =>
+    m.status === "taking" ? [] : (state.active.get(m.recordId)?.header.body.labels ?? []),
+  );
   const note = renderNote(row);
   if (note.length > 50_000) missing.push("note-too-long");
   pubs.push(
-    newRecord("encounters", [...labels, ...(d.sourceLabels ?? [])], {
+    newRecord("encounters", [...labels, ...(d.sourceLabels ?? []), ...medicationLabels], {
       title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
       text: note || "(empty)",
       ...base,
@@ -1058,6 +1076,7 @@ export const signEncounter = (
   c: ClinicianPrincipal,
   encounterId: string,
   expectedRevision: number,
+  reviewedVersions: readonly VersionId[] = [],
 ): Effect.Effect<
   SignedEncounter,
   Forbidden | NotFound | Conflict | Invalid | SqlError | OrgSignerError,
@@ -1077,11 +1096,26 @@ export const signEncounter = (
         const { missing, pubs } = planSignOff(row, yield* resolveTemplate(row), state);
         if (missing.length > 0) return yield* invalid("This encounter is not ready to sign", { missing });
         const at = yield* nowIso;
+        // Sign only against the versions the clinician saw, including reconciled items
+        // which do not themselves produce a successor.
+        const reviewed = new Set(reviewedVersions);
+        const references = [
+          ...row.rooming.medicationReconciliation,
+          ...row.rooming.allergyReview.items,
+          ...row.documentation.problemUpdates,
+          ...row.documentation.medicationChanges.filter((m) => m.action === "stop"),
+        ];
+        for (const { recordId } of references) {
+          const current = state.active.get(recordId);
+          if (!current || !reviewed.has(current.header.body.versionId))
+            return yield* conflict("Chart entry changed. Refresh and review the visit before signing.");
+        }
         const published: RecordVersion[] = [];
         for (const p of pubs) published.push(yield* publish(c, row.subject, p, row.startedAt ?? row.arrivedAt, at));
         const next: EncounterRow = {
           ...row,
           status: "signed",
+          documentation: { ...row.documentation, sourceLabels: published[0]?.header.body.labels ?? [] },
           signedAt: at,
           signedBy: c.clinicianId,
           signedByRole: c.role,
@@ -1135,6 +1169,7 @@ export const addAddendum = (
             author: { clinicianId: c.clinicianId, displayName: c.displayName, role: existing.authorRole },
           };
         }
+        if (yield* isMisfiled(row)) return yield* conflict("This visit was retracted as wrong patient.");
         const at = yield* nowIso;
         const version = yield* publish(
           c,
@@ -1205,6 +1240,8 @@ export const correctRecord = (
       Effect.gen(function* () {
         const { head, assertions } = yield* loadRecord(c, recordId);
         const h = head.header.body;
+        if (h.category === "vitals" && !Schema.is(Vitals)(vitalsFromComponents(input.content.components ?? [])))
+          return yield* conflict("Corrected measurements are outside the supported range.");
         if (h.category === "encounters") return yield* conflict("Signed notes are amended with an addendum");
         if (assertions.some((a) => a.assertion.body.status === "retracted-wrong-patient")) {
           return yield* conflict("This record was retracted as filed on the wrong patient");

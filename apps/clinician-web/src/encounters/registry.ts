@@ -106,6 +106,17 @@ export class EncounterDocs {
     return [...ids];
   }
 
+  /** Encounters whose unsaved edits wait on the clinician (a conflict, or closed meanwhile): retrying cannot help. */
+  unresolvedEncounters(): string[] {
+    const ids = new Set<string>();
+    for (const [key, { saver }] of this.docs) {
+      const { status } = saver.getState();
+      if ((status === "conflict" || status === "closed") && saver.hasUnsavedChanges)
+        ids.add(key.slice(0, key.lastIndexOf("/")));
+    }
+    return [...ids];
+  }
+
   /** Saves every part; resolves `true` when nothing is left unsaved. Gives up after `timeoutMs`. */
   async flushAll(timeoutMs = 5_000): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;

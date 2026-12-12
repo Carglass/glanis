@@ -119,4 +119,13 @@ describe("EncounterDocs", () => {
     rooming.update((d) => ({ ...d, chiefComplaint: "Fatigue" }));
     await expect(docs.flushAll()).resolves.toBe(true);
   });
+
+  it("lists encounters whose unsaved edits were closed under them as unresolved", () => {
+    const { docs, documentation } = setup();
+    documentation.update((d) => ({ ...d, carePlan: "late" }));
+    expect(docs.unresolvedEncounters()).toEqual([]);
+    docs.observe(encounter(5, { status: "signed" }));
+    expect(docs.unresolvedEncounters()).toEqual(["e1"]);
+    expect(docs.unsavedEncounters(true)).toEqual([]);
+  });
 });

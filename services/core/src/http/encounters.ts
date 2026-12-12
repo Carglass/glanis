@@ -32,10 +32,10 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
       run((p) => encounters.saveDocumentation(p, params.encounterId, payload)),
     validate: ({ params }) => run((p) => encounters.validateEncounter(p, params.encounterId)),
     sign: ({ params, payload }) =>
-      run((p) => encounters.signEncounter(p, params.encounterId, payload.expectedRevision)),
+      run((p) => encounters.signEncounter(p, params.encounterId, payload.expectedRevision, payload.reviewedVersions)),
     cancel: ({ params, payload }) => run((p) => encounters.cancelEncounter(p, params.encounterId, payload)),
     addAddendum: ({ params, payload }) =>
-      run((p) => encounters.addAddendum(p, params.encounterId, payload.text, payload.submissionId)),
+      run((p) => encounters.addAddendum(p, params.encounterId, payload.text, payload.submissionId.toLowerCase())),
     clinicalSummary: ({ params }) => run((p) => encounters.clinicalSummary(p, params.subject)),
     listTemplates: () => run((p) => encounters.listNoteTemplates(p)),
     putTemplate: ({ params, payload }) => run((p) => encounters.putNoteTemplate(p, params.templateId, payload)),

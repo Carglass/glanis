@@ -1,0 +1,203 @@
+import type { FeedEntry } from "@glanis/api-contract";
+import { OrganizationId, type RecordId, type Subject } from "@glanis/domain";
+import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
+import * as Effect from "effect/Effect";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFeed } from "./repos/feed";
+import { orgRead } from "./services/context";
+import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+
+const HARBOR = OrganizationId.make("org-harbor");
+
+let t: TestNode;
+beforeEach(async () => {
+  t = await startTestNode();
+});
+afterEach(() => t.close());
+
+const harbor = () => t.clinician("dev-okafor");
+const northside = () => t.clinician("dev-brandt");
+
+const recordIdsIn = (feed: readonly FeedEntry[]) =>
+  feed.flatMap((f) => (f.kind === "record-version" ? [f.payload.header.body.recordId as string] : []));
+
+/** A Harbor patient with signed allergy records; returns their record IDs by title. */
+async function harborPatient(titles: readonly string[]) {
+  const c = harbor().clinician;
+  const p = await c.registerPatient({ payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" } });
+  const records: Record<string, { recordId: RecordId; versionId: string }> = {};
+  for (const title of titles) {
+    const d = await c.createDraft({
+      params: { subject: p.subject },
+      payload: { clientDraftId: globalThis.crypto.randomUUID(), category: "allergies", labels: [], content: { title } },
+    });
+    const v = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+    records[title] = { recordId: v.header.body.recordId, versionId: v.header.body.versionId };
+  }
+  return { subject: p.subject as Subject, records };
+}
+
+const retractWrongPatient = (recordId: RecordId) =>
+  harbor().encounters.retractRecord({
+    params: { recordId },
+    payload: { status: "retracted-wrong-patient", reason: "filed on wrong chart" },
+  });
+
+const feedOf = (subject: string, after = 0, limit?: number) =>
+  t.node.runEffect(orgRead(HARBOR, readFeed(HARBOR, subject, after, limit)));
+
+describe("wrong-patient retractions in the device feed", () => {
+  it("withholds every version of a retracted record while keeping the signed notice and paging", async () => {
+    const { subject, records } = await harborPatient(["Latex", "Peanut", "Shellfish"]);
+    const latex = records.Latex?.recordId as RecordId;
+    const shellfish = records.Shellfish?.recordId as RecordId;
+    await retractWrongPatient(latex);
+    await retractWrongPatient(shellfish);
+
+    const full = await feedOf(subject);
+    expect(recordIdsIn(full)).toEqual([records.Peanut?.recordId]);
+    expect(
+      full
+        .filter((f) => f.kind === "status-assertion")
+        .map((f) => f.kind === "status-assertion" && f.payload.body.recordId),
+    ).toEqual([latex, shellfish]);
+
+    // Suppression happens before the page limit: one-entry pages walk the same sequence with no gaps or stalls.
+    const walked: FeedEntry[] = [];
+    for (let after = 0; ; ) {
+      const page = await feedOf(subject, after, 1);
+      if (page.length === 0) break;
+      expect(page).toHaveLength(1);
+      walked.push(...page);
+      after = page.at(-1)?.seq ?? after;
+    }
+    expect(walked.map((f) => f.seq)).toEqual(full.map((f) => f.seq));
+  });
+
+  it("never sends the misfiled body to a device that first syncs after the retraction", async () => {
+    const { subject, records } = await harborPatient(["Latex", "Peanut"]);
+    await retractWrongPatient(records.Latex?.recordId as RecordId);
+    const fed: FeedEntry[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const res = await t.fetch(input, init);
+      if (new URL(new Request(input, init).url).pathname.endsWith("/feed")) {
+        fed.push(...((await res.clone().json()) as { entries: FeedEntry[] }).entries);
+      }
+      return res;
+    };
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch });
+    await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
+    await wallet.sync();
+    expect(recordIdsIn(fed)).toEqual([records.Peanut?.recordId]);
+    expect(fed.some((f) => f.kind === "status-assertion")).toBe(true);
+    expect(wallet.records().map((r) => r.version.header.body.recordId)).toEqual([records.Peanut?.recordId]);
+    const last = (await feedOf(subject)).at(-1)?.seq;
+    expect(wallet.snapshot.cursors[HARBOR]?.cursor).toBe(last);
+  });
+});
+
+describe("wallet sync and delivery races", () => {
+  it("does not let an older pull restore a retracted record or move the cursor back", async () => {
+    const { subject, records } = await harborPatient(["Latex"]);
+    let hold: Promise<void> | null = null;
+    let release!: () => void;
+    let held!: () => void;
+    const heldNow = new Promise<void>((r) => {
+      held = r;
+    });
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const res = await t.fetch(input, init);
+      if (hold && new URL(new Request(input, init).url).pathname.endsWith("/feed")) {
+        const gate = hold;
+        hold = null;
+        held();
+        await gate;
+      }
+      return res;
+    };
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch });
+    hold = new Promise<void>((r) => {
+      release = r;
+    });
+    // Linking syncs: its first feed page (with the record, before the retraction) is held back.
+    const linking = wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
+    await heldNow;
+    await retractWrongPatient(records.Latex?.recordId as RecordId);
+    const retractedThrough = (await feedOf(subject)).at(-1)?.seq ?? 0;
+    const newer = wallet.sync();
+    release();
+    await linking;
+    await newer;
+    expect(wallet.records()).toEqual([]);
+    expect(wallet.snapshot.cursors[HARBOR]?.cursor).toBeGreaterThanOrEqual(retractedThrough);
+  });
+
+  it("drops a version retracted between selection and sending from the delivery", async () => {
+    const backend = makeMemoryWalletBackend();
+    let pause: ((resume: Promise<void>) => void) | null = null;
+    let gate: Promise<void> | null = null;
+    const repo = {
+      load: backend.repo.load,
+      commit: (changes: Parameters<typeof backend.repo.commit>[0]) =>
+        Effect.flatMap(
+          Effect.promise(async () => {
+            if (gate) {
+              const g = gate;
+              gate = null;
+              await g;
+            }
+          }),
+          () => backend.repo.commit(changes),
+        ),
+    };
+    const wallet = await PatientWallet.open(
+      { repo, vault: backend.vault, attachments: backend.attachments },
+      { now: () => t.clock.now(), fetch: t.fetch },
+    );
+    const { subject, records } = await harborPatient(["Latex", "Peanut"]);
+    await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
+    const b = await northside().clinician.registerPatient({
+      payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
+    });
+    await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
+    const r = await northside().clinician.createAccessRequest({
+      params: { subject: b.subject },
+      payload: {
+        categories: ["allergies"],
+        sensitivityScopes: [],
+        purpose: { code: "continuity-of-care", text: "Admission" },
+        requestedDurationDays: 30,
+      },
+    });
+    await wallet.sync();
+    expect(wallet.records()).toHaveLength(2);
+
+    // Pause the delivery's first write (its new binding), after it selected both versions.
+    let resume!: () => void;
+    const paused = new Promise<void>((started) => {
+      pause = () => started();
+    });
+    const origDeliver = wallet.deliver.bind(wallet);
+    wallet.deliver = (grantId) => {
+      wallet.deliver = origDeliver;
+      gate = new Promise<void>((r) => {
+        resume = r;
+      });
+      pause?.(gate);
+      return origDeliver(grantId);
+    };
+    const approving = wallet.approve(r.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
+    await paused;
+    await retractWrongPatient(records.Latex?.recordId as RecordId);
+    // A concurrent sync applies the retraction in memory, then waits on the paused write.
+    const syncing = wallet.sync().catch(() => undefined);
+    for (let i = 0; i < 200 && wallet.records().length !== 1; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(wallet.records().map((x) => x.version.header.body.recordId)).toEqual([records.Peanut?.recordId]);
+    resume();
+    const grantId = await approving;
+    await syncing;
+    const delivered = wallet.snapshot.grants[grantId]?.delivered ?? [];
+    expect(delivered).toContain(records.Peanut?.versionId);
+    expect(delivered).not.toContain(records.Latex?.versionId);
+  });
+});

@@ -127,6 +127,11 @@ export class DocAutosaver<T> {
     return this.state.doc !== null && this.local !== this.savedLocal;
   }
 
+  /** Changes whenever the local copy changes (an edit, or the node's copy loaded over it). */
+  get changeMark(): number {
+    return this.local;
+  }
+
   /** The node holds exactly what is on screen. */
   get isClean(): boolean {
     return this.state.doc !== null && !this.hasUnsavedChanges && this.state.status === "saved";
@@ -164,7 +169,8 @@ export class DocAutosaver<T> {
       this.load(snapshot);
       return "loaded";
     }
-    const current = this.state.revision ?? 0;
+    // The newest copy seen so far, the conflicting one included: a delayed older read never wins.
+    const current = Math.max(this.state.revision ?? 0, this.state.theirs?.revision ?? 0);
     if (snapshot.revision <= current || this.inFlight) return "ignored";
     if (snapshot.closed) {
       if (!this.hasUnsavedChanges) {
@@ -177,7 +183,12 @@ export class DocAutosaver<T> {
       return "closed";
     }
     if (this.base !== null && sameJson(snapshot.doc, this.base)) {
-      this.set({ revision: snapshot.revision });
+      // In a conflict, "theirs" must stay the latest copy (here, back to the base); the edits stay.
+      this.set(
+        this.state.status === "conflict"
+          ? { revision: snapshot.revision, theirs: snapshot }
+          : { revision: snapshot.revision },
+      );
       return "advanced";
     }
     if (!this.hasUnsavedChanges) {
@@ -347,21 +358,11 @@ export class DocAutosaver<T> {
   private async failed(error: unknown, attempt: Attempt<T>, generation: number): Promise<void> {
     const describe = this.options.describe(error);
     switch (this.options.classify(error)) {
-      case "offline": {
+      case "offline":
         // The write may have landed: replay it as is before anything newer.
         this.uncertain = attempt;
-        const delay = RETRY_DELAYS_MS[Math.min(this.attempts, RETRY_DELAYS_MS.length - 1)] ?? 30_000;
-        this.attempts++;
-        this.set({ status: "offline", error: describe, retryAt: this.now() + delay });
-        this.clearRetry();
-        if (!this.paused) {
-          this.retry = setTimeout(() => {
-            this.retry = undefined;
-            void this.saveRound();
-          }, delay);
-        }
+        this.backoff(describe);
         return;
-      }
       case "unauthenticated":
         // Refused before it was applied. The session locks; the same user's unlock resumes.
         this.uncertain = undefined;
@@ -383,13 +384,16 @@ export class DocAutosaver<T> {
       fresh = await this.options.refetch();
     } catch (error) {
       if (generation !== this.generation || this.disposed) return;
-      // Could not even read: keep the edits and treat it like a transient failure.
+      // Could not even read: keep the edits and treat it like a transient failure (the retry's 409
+      // reads again).
       const kind = this.options.classify(error);
-      this.set({
-        status: kind === "unauthenticated" ? "held" : kind === "offline" ? "offline" : "error",
-        error: this.options.describe(error),
-        retryAt: null,
-      });
+      if (kind === "offline") this.backoff(this.options.describe(error));
+      else
+        this.set({
+          status: kind === "unauthenticated" ? "held" : "error",
+          error: this.options.describe(error),
+          retryAt: null,
+        });
       return;
     }
     if (generation !== this.generation || this.disposed) return;
@@ -412,10 +416,25 @@ export class DocAutosaver<T> {
     this.toConflict(fresh, describe);
   }
 
+  private backoff(error: string): void {
+    const delay = RETRY_DELAYS_MS[Math.min(this.attempts, RETRY_DELAYS_MS.length - 1)] ?? 30_000;
+    this.attempts++;
+    this.set({ status: "offline", error, retryAt: this.now() + delay });
+    this.clearRetry();
+    if (!this.paused) {
+      this.retry = setTimeout(() => {
+        this.retry = undefined;
+        void this.saveRound();
+      }, delay);
+    }
+  }
+
   private toConflict(theirs: Snapshot<T>, error: string | null): void {
     this.cancelTimers();
     this.uncertain = undefined;
-    this.set({ status: "conflict", theirs, error, retryAt: null });
+    // A refetch that raced an observed newer copy keeps the newer one.
+    const newest = this.state.theirs && this.state.theirs.revision > theirs.revision ? this.state.theirs : theirs;
+    this.set({ status: "conflict", theirs: newest, error, retryAt: null });
   }
 
   private clearRetry(): void {
