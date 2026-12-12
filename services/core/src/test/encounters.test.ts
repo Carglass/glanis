@@ -970,7 +970,7 @@ describe("encounters", () => {
     ).toEqual(dependent ? ["care-plan", "encounters"] : []);
     expect(summary.problems.map((p) => p.title)).toContain("Acute bronchitis");
   });
-  it("signs a blanked care plan whose stored citation was withdrawn", async () => {
+  it.each(["before", "after"])("signs a care plan blanked %s its stored citation was withdrawn", async (order) => {
     const { subject } = await patientWithHistory();
     const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
     if (!source) throw new Error("Missing source");
@@ -984,14 +984,25 @@ describe("encounters", () => {
         documentation: documentation({ carePlanSourceVersionIds: [source.versionId], carePlan: "Cited plan" }),
       },
     });
+    const retract = () =>
+      physician().retractRecord({
+        params: { recordId: source.recordId },
+        payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+      });
+    if (order === "after") await retract();
+    // The incoming blank text decides, so removing the dependent plan is accepted.
     const blanked = await physician().saveDocumentation({
       params,
       payload: { expectedRevision: cited.revision, documentation: { ...cited.documentation, carePlan: "" } },
     });
-    await physician().retractRecord({
-      params: { recordId: source.recordId },
-      payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
-    });
+    if (order === "before") await retract();
+    // Restoring the cited text revives the withdrawn citation, so the save is refused.
+    await expect(
+      physician().saveDocumentation({
+        params,
+        payload: { expectedRevision: blanked.revision, documentation: cited.documentation },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
     const signed = await physician().sign({ params, payload: { expectedRevision: blanked.revision } });
     expect(signed.published.map((v) => v.header.body.category)).not.toContain("care-plan");
   });

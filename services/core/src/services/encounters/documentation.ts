@@ -184,6 +184,7 @@ export const saveDocumentation = (
           ...row,
           documentation: {
             ...row.documentation,
+            carePlan: input.documentation.carePlan,
             carePlanSourceVersionIds,
             sourceVersionIds,
             problemUpdates: input.documentation.problemUpdates,
