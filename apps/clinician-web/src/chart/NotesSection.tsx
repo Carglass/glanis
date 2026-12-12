@@ -53,11 +53,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
   const signOff = useMutation({
     mutationKey: signOffKey,
     mutationFn: async (target: Pick<Draft, "id" | "revision"> | null) => {
-      if (!target) {
-        // Sign-off needs the server to hold exactly what is on screen.
-        if (!(await draft.flush())) throw new Error(t("compose.signOffNeedsServer"));
-      }
-      const reviewed = target ?? draft.getState().saved;
+      const reviewed = target ?? (await draft.prepareSignOff());
       if (!reviewed) throw new Error(t("compose.signOffNeedsServer"));
       const signed = reviewed.id;
       await call((api) =>
@@ -181,14 +177,13 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
               {signing ? t("compose.signingOff") : t("compose.signOff")}
             </button>
           </div>
-          {state.status === "error" && state.saved && (
+          {state.status === "error" && (
             <button
               type="button"
               className="small"
               disabled={signing}
               onClick={() => {
-                draft.reset();
-                draft.update(f);
+                draft.saveCopy();
                 refresh();
               }}
             >

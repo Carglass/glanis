@@ -80,6 +80,7 @@ export class DraftAutosaver {
   private disposed = false;
   /** While locked: nothing is sent, since the browser's cookie may by then belong to someone else. */
   private paused = false;
+  private lockEpoch = 0;
   private readonly listeners = new Set<() => void>();
   private readonly debounceMs: number;
   private readonly now: () => number;
@@ -143,6 +144,23 @@ export class DraftAutosaver {
     this.set({ fields: EMPTY_FIELDS, saved: null, status: "empty", savedAt: null, error: null, retryAt: null });
   }
 
+  /** Keep local work when a retry conflicts with a changed or already signed draft. */
+  saveCopy(): void {
+    const fields = this.state.fields;
+    this.reset();
+    this.update(fields);
+  }
+
+  /** A delayed save can finish after lock, unlock or a switch to another draft. Never
+   * let the old sign-off action approve a different note or cross a session boundary. */
+  async prepareSignOff(): Promise<SavedDraft | null> {
+    if (this.paused || this.disposed) return null;
+    const epoch = this.lockEpoch;
+    const reviewed = this.revision;
+    if (!(await this.flush()) || epoch !== this.lockEpoch || reviewed !== this.revision || this.disposed) return null;
+    return this.isClean ? this.state.saved : null;
+  }
+
   /** Saves now. Resolves `true` when nothing is left unsaved (the server holds the latest edit, or there is none). */
   async flush(): Promise<boolean> {
     this.cancelTimers();
@@ -165,6 +183,7 @@ export class DraftAutosaver {
 
   /** Stops saving (the workspace locked). Edits stay in memory; `resume` saves them. */
   pause(): void {
+    this.lockEpoch++;
     this.paused = true;
     this.cancelTimers();
   }

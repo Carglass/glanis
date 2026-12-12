@@ -148,6 +148,36 @@ describe("DraftAutosaver", () => {
     expect(await failed).toBe(false);
   });
 
+  it.each(["switch", "lock", "dispose"])("cancels delayed sign-off after %s", async (action) => {
+    const { autosaver, settle } = setup();
+    autosaver.update({ title: "Reviewed" });
+    const preparing = autosaver.prepareSignOff();
+    if (action === "switch") {
+      autosaver.load({ id: "d2", revision }, { category: "conditions", labels: [], title: "Other", text: "" });
+    } else if (action === "lock") {
+      autosaver.pause();
+      autosaver.resume();
+    } else autosaver.dispose();
+    await settle({ id: "d1", revision });
+    expect(await preparing).toBeNull();
+    if (action === "lock") expect(await autosaver.prepareSignOff()).toEqual({ id: "d1", revision });
+  });
+
+  it("saves local edits under a new create id after an ambiguous create conflicts", async () => {
+    const { autosaver, calls, settle } = setup();
+    autosaver.update({ title: "Original" });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle(new Offline("lost response"));
+    autosaver.update({ title: "Keep this" });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle(new Refused("already signed"));
+    expect(autosaver.getState()).toMatchObject({ status: "error", saved: null });
+    autosaver.saveCopy();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls[2]?.target).not.toEqual(calls[0]?.target);
+    expect(calls[2]?.fields.title).toBe("Keep this");
+  });
+
   it("ignores a save that finishes after switching to another draft", async () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "First" });
