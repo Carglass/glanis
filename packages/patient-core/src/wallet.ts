@@ -207,6 +207,8 @@ export class PatientWallet {
   private readonly latestCheckpoint = new Map<string, Signed<AuditCheckpoint>>();
   private readonly polledAt = new Map<string, string>();
   private readonly orgKeysCheckedAt = new Map<string, number>();
+  /** Keep publication in issue order, independently of feed reads and other clinics. */
+  private readonly manifestLocks = new Map<string, Promise<unknown>>();
   private readonly manifestLastIssuedMs = new Map<string, number>();
   private readonly requestLocks = new Map<string, Promise<void>>();
   /** Deduplicates concurrent `relink()` calls for the same `(nodeUrl, code)` so only one POST runs. */
@@ -1461,13 +1463,17 @@ export class PatientWallet {
    * run one at a time, so an older response can never re-insert a record a newer page retracted.
    */
   private pull(conn: Connection): Promise<string> {
-    const org = conn.organizationId;
-    const prev = this.pullLocks.get(org) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(() => this.pullLocked(conn));
+    return this.inOrder(this.pullLocks, conn.organizationId, () => this.pullLocked(conn));
+  }
+
+  /** Each caller sees its own error. A failed request cannot stall the next one. */
+  private inOrder<T>(locks: Map<string, Promise<unknown>>, org: string, work: () => Promise<T>): Promise<T> {
+    const prev = locks.get(org) ?? Promise.resolve();
+    const run = prev.then(work);
     const tail = run.catch(() => undefined);
-    this.pullLocks.set(org, tail);
+    locks.set(org, tail);
     void tail.then(() => {
-      if (this.pullLocks.get(org) === tail) this.pullLocks.delete(org);
+      if (locks.get(org) === tail) locks.delete(org);
     });
     return run;
   }
@@ -1638,7 +1644,12 @@ export class PatientWallet {
   }
 
   /** Publishes the manifest if its categories changed. */
-  private async refreshManifest(organizationId: string, force = false): Promise<void> {
+  private refreshManifest(organizationId: string, force = false): Promise<void> {
+    return this.inOrder(this.manifestLocks, organizationId, () => this.refreshManifestLocked(organizationId, force));
+  }
+
+  private async refreshManifestLocked(organizationId: string, force: boolean): Promise<void> {
+    this.assertOpen();
     const conn = this.connection(organizationId);
     if (conn.status !== "active") return;
     const categories = manifestCategories(this.heldSummaries(), conn.organizationId, conn.discovery);
@@ -1647,8 +1658,7 @@ export class PatientWallet {
       conn.manifest.categories.length === categories.length &&
       conn.manifest.categories.every((c, i) => c === categories[i]);
     if (same && !force) return;
-    // Strictly increasing per organization: reserve before awaiting signAs so overlapping
-    // refreshes never share an issuedAt and a stale response cannot acknowledge a newer manifest.
+    // Keep issue times strictly increasing even if the device clock stands still or moves back.
     const previous = Math.max(
       conn.manifest ? Date.parse(conn.manifest.issuedAt) : 0,
       this.manifestLastIssuedMs.get(organizationId) ?? 0,

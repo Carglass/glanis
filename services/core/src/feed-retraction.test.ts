@@ -97,6 +97,41 @@ describe("wrong-patient retractions in the device feed", () => {
 });
 
 describe("wallet sync and delivery races", () => {
+  it("finishes publishing a clinic's manifest before issuing its replacement", async () => {
+    const { subject } = await harborPatient(["Latex"]);
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let puts = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (new URL(new Request(input, init).url).pathname.endsWith("/manifest") && ++puts === 1) {
+        started();
+        await gate;
+      }
+      return t.fetch(input, init);
+    };
+    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch });
+    const linking = wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
+    await sending;
+    const manifest = () => wallet.snapshot.connections[HARBOR]?.manifest;
+    const first = manifest()?.issuedAt;
+    const changing = wallet.setDiscoveryPreferences(HARBOR, { include: [], exclude: ["allergies"] });
+    // Queue a write behind the preference flush so its refresh has started before we inspect the in-flight row.
+    await wallet.updateMeta({});
+    const inFlight = manifest()?.issuedAt;
+    release();
+    await Promise.all([linking, changing]);
+    expect(inFlight).toBe(first);
+    expect(puts).toBe(2);
+    expect(manifest()?.issuedAt).not.toBe(first);
+    expect(manifest()?.acknowledged).toBe(true);
+  });
+
   it("does not let an older pull restore a retracted record or move the cursor back", async () => {
     const { subject, records } = await harborPatient(["Latex"]);
     let hold: Promise<void> | null = null;
