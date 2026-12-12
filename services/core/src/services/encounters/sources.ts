@@ -29,10 +29,7 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
     else erroneous.add(body.versionId);
   }
   // The note renders the plan, but a replaced plan must not leave stale citations in the note.
-  const required = new Set([
-    ...(row.documentation.sourceVersionIds ?? []),
-    ...(row.documentation.carePlanSourceVersionIds ?? []),
-  ]);
+  const required = new Set([...(row.documentation.sourceVersionIds ?? []), ...planCitations(row)]);
   const labels = new Set<ClinicianLabel>();
   for (const version of state.versions) {
     const h = version.header.body;
@@ -43,13 +40,13 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
   return { wrong, blocked: required.size > 0, labels };
 };
 
+// A blank plan publishes nothing, so its stored citations wait for restored text.
+const planCitations = (row: EncounterRow) =>
+  row.documentation.carePlan.trim() ? (row.documentation.carePlanSourceVersionIds ?? []) : [];
+
 export const checkDraftSources = (row: EncounterRow) =>
   Effect.gen(function* () {
-    if (
-      !row.documentation.sourceVersionIds?.length &&
-      !row.documentation.carePlanSourceVersionIds?.length &&
-      !chartReferences(row).length
-    )
+    if (!row.documentation.sourceVersionIds?.length && !planCitations(row).length && !chartReferences(row).length)
       return { wrong: new Set<RecordId>(), blocked: false };
     return inspectSources(row, yield* recordState(row.organizationId, row.subject));
   });

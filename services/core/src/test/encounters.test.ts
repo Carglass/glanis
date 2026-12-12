@@ -904,6 +904,8 @@ describe("encounters", () => {
     { edit: "unchanged", dependent: true },
     // The web editor omits the hidden citations, so changed text keeps them.
     { edit: "edited", dependent: true },
+    // An autosave can blank the plan before the physician restores the cited text.
+    { edit: "blanked", dependent: true },
     { edit: "recited", dependent: true },
     { edit: "cleared", dependent: false },
   ])("withdraws only current care plan dependencies ($edit)", async ({ edit, dependent }) => {
@@ -925,10 +927,17 @@ describe("encounters", () => {
       },
     });
     expect(visit.documentation).not.toHaveProperty("carePlanSourceVersionIds");
+    const draft =
+      edit === "blanked"
+        ? await physician().saveDocumentation({
+            params,
+            payload: { expectedRevision: visit.revision, documentation: { ...visit.documentation, carePlan: "" } },
+          })
+        : visit;
     const edited = await physician().saveDocumentation({
       params,
       payload: {
-        expectedRevision: visit.revision,
+        expectedRevision: draft.revision,
         documentation: {
           ...visit.documentation,
           carePlan:
@@ -960,6 +969,31 @@ describe("encounters", () => {
         .sort(),
     ).toEqual(dependent ? ["care-plan", "encounters"] : []);
     expect(summary.problems.map((p) => p.title)).toContain("Acute bronchitis");
+  });
+  it("signs a blanked care plan whose stored citation was withdrawn", async () => {
+    const { subject } = await patientWithHistory();
+    const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
+    if (!source) throw new Error("Missing source");
+    const { encounterId } = await checkIn(subject, { reason: "Review" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const cited = await physician().saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: documentation({ carePlanSourceVersionIds: [source.versionId], carePlan: "Cited plan" }),
+      },
+    });
+    const blanked = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: cited.revision, documentation: { ...cited.documentation, carePlan: "" } },
+    });
+    await physician().retractRecord({
+      params: { recordId: source.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+    });
+    const signed = await physician().sign({ params, payload: { expectedRevision: blanked.revision } });
+    expect(signed.published.map((v) => v.header.body.category)).not.toContain("care-plan");
   });
   it("refuses a newly copied withdrawn source unsaved and resets with the visit's template", async () => {
     await admin().putTemplate({
