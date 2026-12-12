@@ -1,0 +1,61 @@
+# Structured Clinical Record & Chart Experience
+
+## Why This Exists
+
+Free-text clinical records look fast at first but fail both sides of Glanis’s mission: clinicians cannot quickly scan a longitudinal history or run safety checks, and patients cannot carry meaningful, machine-readable health data across providers and borders.
+
+Glanis captures clinical facts as **structured, coded data from day one**—no retrofit later—while presenting clinicians with a fast, high-signal longitudinal workspace that cleanly unifies the clinic’s own records with history shared by the patient.
+
+---
+
+## Structured Clinical Domains
+
+Every clinical fact lands in its proper longitudinal category rather than being buried inside free-text encounter notes:
+
+| Domain | Required Structured Capture |
+| --- | --- |
+| **Vitals** | Blood pressure, heart rate, temperature, respiratory rate, SpO₂, height, weight, and derived BMI, each with explicit measurement units and timestamp. |
+| **Problems / conditions** | Coded diagnosis or clinical condition, clinical status (`active`, `resolved`, `inactive`), onset/resolution dates, and priority/relevance to an encounter. |
+| **Allergies & intolerances** | Coded drug or substance (or structured non-drug allergen), reaction, severity, status, and an explicit coded **No Known Allergies (NKA)** state—distinguishing "reviewed and none" from "not yet asked". |
+| **Medications** | Coded medication, dose, route, frequency, start/stop dates, prescriber/source, and reconciliation status (`active`, `stopped`, `not taking`). |
+| **Procedures** | Coded clinical procedures performed during or outside the clinic, with date and performer. |
+| **Results & imaging** | Structured numeric or coded lab observations with reference ranges and abnormal flags; imaging study metadata and diagnostic reports. |
+| **Clinical notes** | Templated encounter narratives (e.g., SOAP) that remain separate from structured facts so patients can share core safety data (allergies, meds, problems) without exposing free-text notes by default. |
+| **Sensitivity tagging** | Clinicians assess each record and apply sensitivity labels (e.g., mental health, sexual/reproductive health, substance use, genetic) at sign-off, assisted by code-based suggestions, before the record is shared. Labels added later are corrections and cannot retroactively protect records already shared. |
+
+---
+
+## Borderless Terminology Strategy (US & EU Ready)
+
+Glanis must work smoothly across both the **US and the EU** (and beyond) without hardcoding any single nation’s drug or billing code sets into the core:
+
+- **Coded entry, not free text:** Problems, medications, allergies, vitals, diagnoses, and orders are selected through fast terminology search rather than uncoded text fields (with controlled escape hatches only where no code exists, clearly marked as uncoded).
+- **International clinical baseline:** The core relies on globally portable clinical terminologies for cross-border meaning (LOINC for labs/vitals, SNOMED CT and ICD-10/ICD-11 for conditions/problems, and UCUM for units).
+- **Pluggable regional code sets:**
+  - **US:** ICD-10-CM for encounter diagnoses, RxNorm for medications, and CPT/HCPCS (in the separate billing module) for procedures/visits.
+  - **EU:** National ICD-10 editions / ICD-11, SNOMED CT / IPS value sets, ATC and national medicinal product dictionaries for medications, and national act/tariff catalogs (in the separate billing module).
+- **Unit localization:** Measurements are stored unambiguously with units and displayed in the clinic’s and patient’s preferred unit system (metric in the EU, US customary or metric in the US) without loss of precision.
+
+---
+
+## Longitudinal Chart Summary UX
+
+When a clinician opens a patient’s chart, they need clinical situational awareness on **one screen** without hunting across tabs:
+
+- **Unified clinical snapshot:** Active problems, active medications, allergies (or explicit NKA), most recent vitals, recent abnormal or unreviewed results, and recent encounters—all scannable at a glance.
+- **Local + patient-shared history together:** Records authored by the clinic and records shared by the patient from other organizations appear in the same coherent clinical workspace, with **clear provenance** showing where each fact came from and when it was last synced.
+- **Consent transparency & safety:**
+  - The workspace always makes clear that patient-shared history reflects what the patient consented to share and **may be incomplete**—without ever leaking whether specific records were withheld.
+  - Viewing metadata lists of received records stays lightweight; opening full received clinical content is explicit so patient privacy and retention commitments remain meaningful.
+  - When a linked patient has relevant external categories available in their discovery manifest (e.g., lab results or medications from another clinic), the clinician can request access directly from the chart.
+- **Clean longitudinal views:** Default views show only current, valid clinical entries; superseded versions and entered-in-error markers remain inspectable in history without cluttering active care.
+
+---
+
+## Patient Sync & Release Expectations
+
+Because Glanis’s Patient App is a first-class longitudinal replica rather than a secondary portal:
+
+- **Automatic sync on sign-off (and unlinked patients):** Sign-off always proceeds normally whether or not the patient has linked the Patient App. For linked patients, signed clinical outputs flow to the patient’s device automatically so they leave the visit with an up-to-date, verifiable record of their vitals, problems, medications, allergies, and visit summary. When an unlinked patient links the app later, their previously signed clinic records become available to sync.
+- **Result release policy:** Clinics need a clear, locally configurable policy for when inbound lab or imaging results release to the patient (for example, immediate release vs. held briefly for clinician review, subject to local law such as information-blocking rules).
+- **Correction propagation:** Content-bearing amendments flow to the patient’s device and only to clinics holding an active covering grant. Content-free status notices (supersession, entered-in-error markings, and wrong-patient retractions) propagate to the patient’s device and to any clinic holding a copy of the record, even after a grant expires or is revoked.

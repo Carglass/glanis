@@ -5,7 +5,8 @@
 An open-source, decentralized, patient-centered Electronic Health Record (EHR) system with modern clinical UX.
 
 - [Vision & Founding Intent](docs/vision.md)
-- [Documentation & ADRs](docs/README.md)
+- [Product Intent](docs/intent/README.md)
+- [Architecture Decision Records (ADRs)](docs/adr/README.md)
 
 ## Repository layout
 
