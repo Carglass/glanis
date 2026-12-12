@@ -35,7 +35,7 @@ export function useAppointments(range: { from: string; to: string } | null, clin
     queryKey: key("appointments", range?.from, range?.to, clinicianId ?? null),
     enabled: range !== null,
     queryFn: (): Promise<readonly Appointment[]> => {
-      // `enabled` keeps this from running without a range.
+      // `enabled` stops automatic fetches without a range; a manual refetch still lands here.
       if (!range) return Promise.reject(new Error("No appointment range"));
       return call((api) =>
         api.scheduling.listAppointments({
@@ -59,7 +59,7 @@ export function useSlots(
     queryKey: key("slots", query),
     enabled: query !== null && query.appointmentTypeId !== "",
     queryFn: () => {
-      // `enabled` keeps this from running without a query.
+      // `enabled` stops automatic fetches without a query; a manual refetch still lands here.
       if (!query) return Promise.reject(new Error("No slot query"));
       return call((api) =>
         api.scheduling.slots({
