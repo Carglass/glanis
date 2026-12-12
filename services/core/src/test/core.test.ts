@@ -4,10 +4,10 @@ import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
-import { listAudit } from "./repos/audit";
-import { assertPostQuantumKeys } from "./repos/organizations";
-import { DAY_MS, orgRead, setOrgContext } from "./services/context";
+import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
+import { listAudit } from "../repos/audit";
+import { assertPostQuantumKeys } from "../repos/organizations";
+import { DAY_MS, orgRead, setOrgContext } from "../services/context";
 import { openMemoryWallet, startTestNode, type TestNode, walletSeed } from "./testing";
 
 let t: TestNode;

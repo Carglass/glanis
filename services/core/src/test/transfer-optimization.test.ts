@@ -2,10 +2,10 @@ import { brotliDecompressSync, gunzipSync, gzipSync, inflateSync, zstdDecompress
 import { OrganizationId } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listAudit } from "./repos/audit";
-import { revokeDeviceToken } from "./repos/patients";
-import { orgRead, orgTransaction } from "./services/context";
-import { rotateOrganizationKey } from "./services/org-keys";
+import { listAudit } from "../repos/audit";
+import { revokeDeviceToken } from "../repos/patients";
+import { orgRead, orgTransaction } from "../services/context";
+import { rotateOrganizationKey } from "../services/org-keys";
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;

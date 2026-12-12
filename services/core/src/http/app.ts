@@ -1,41 +1,26 @@
 import {
-  BadRequest,
   ClinicianAuth,
   Conflict,
   CurrentClinician,
   CurrentDevice,
-  DEFAULT_BODY_LIMIT,
-  DELIVERY_BODY_LIMIT,
   DeviceAuth,
-  DOCUMENTATION_BODY_LIMIT,
   Forbidden,
   GlanisApi,
   Invalid,
   NotFound,
-  PayloadTooLarge,
-  RequestGate,
   SESSION_BINDING_HEADER,
   Unauthorized,
-  UnsupportedMediaType,
 } from "@glanis/api-contract";
-import { base64urlEncode, CanonicalizationError, Crypto, parseJson } from "@glanis/domain";
-import * as ByteSize from "effect/ByteSize";
+import { base64urlEncode, Crypto } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
-import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
-import * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerError from "effect/http/HttpServerError";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
-import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import type * as Schema from "effect/Schema";
-import * as SchemaIssue from "effect/SchemaIssue";
-import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { makeOidcClient, type OidcOptions, sameSecret } from "../auth/oidc";
@@ -83,9 +68,10 @@ import {
   sessionCookie,
   setSessionCookie,
 } from "./auth";
-import { compressionMiddleware, decompressRequestBody } from "./compression";
+import { compressionMiddleware } from "./compression";
 import { encounterHandlers } from "./encounters";
 import { etagMiddleware } from "./etag";
+import { RequestGateLive } from "./request-gate";
 import { schedulingHandlers } from "./scheduling";
 
 export interface AppOptions {
@@ -167,126 +153,6 @@ const careTeam = allowRoles("physician", "nurse");
 const physician = allowRoles("physician");
 
 const asDevice = <A, E, R>(f: (d: DevicePrincipal) => Effect.Effect<A, E, R>) => Effect.flatMap(CurrentDevice, f);
-
-const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
-
-const badRequest = (message: string, details: ReadonlyArray<{ code?: string; path: unknown; message: string }>) =>
-  new BadRequest({ code: "bad_request", message, details: details as never });
-
-const tooLarge = (limit: number) =>
-  new PayloadTooLarge({ code: "payload_too_large", message: `Request body exceeds ${limit} bytes` });
-
-const bodyLimit = (endpoint: HttpApiEndpoint.Top) =>
-  endpoint.path.endsWith("/deliveries")
-    ? DELIVERY_BODY_LIMIT
-    : endpoint.path.endsWith("/documentation")
-      ? DOCUMENTATION_BODY_LIMIT
-      : DEFAULT_BODY_LIMIT;
-
-/** Wraps an `HttpServerRequest` to serve already-decompressed (and optionally pre-parsed) body bytes. */
-function withPlainBody(
-  request: HttpServerRequest.HttpServerRequest,
-  bytes: Uint8Array,
-  parsedJson?: unknown,
-): HttpServerRequest.HttpServerRequest {
-  const textEffect = Effect.sync(() => new TextDecoder().decode(bytes));
-  const jsonEffect =
-    parsedJson !== undefined
-      ? Effect.succeed(parsedJson as Schema.Json)
-      : Effect.map(textEffect, (t) => JSON.parse(t) as Schema.Json);
-  return Object.create(request, {
-    arrayBuffer: {
-      value: Effect.sync(
-        () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
-      ),
-      enumerable: true,
-    },
-    text: { value: textEffect, enumerable: true },
-    json: { value: jsonEffect, enumerable: true },
-    stream: { value: Stream.make(bytes), enumerable: true },
-  }) as HttpServerRequest.HttpServerRequest;
-}
-
-/**
- * The request gate: bounds the body, decompresses `Content-Encoding: gzip` with a strict
- * size ceiling, and parses it as strict I-JSON before the contract decodes it.
- * Decoding failures become structured 400s.
- */
-const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoint }) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const limit = bodyLimit(endpoint);
-    if (Number(request.headers["content-length"] ?? 0) > limit) return yield* tooLarge(limit);
-    const hasPayload = endpoint.payload.size > 0;
-    if (hasPayload) {
-      const mediaType = (request.headers["content-type"]?.split(";")[0] ?? "application/json").trim().toLowerCase();
-      if (mediaType !== "application/json") {
-        return yield* new UnsupportedMediaType({
-          code: "unsupported_media_type",
-          message: `Unsupported content-type: ${mediaType}`,
-        });
-      }
-    }
-    let nextEffect = httpEffect;
-    if (hasPayload || HttpMethod.hasBody(request.method)) {
-      const rawBody = yield* request.arrayBuffer.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
-        Effect.catch((error) =>
-          error.reason._tag === "RequestParseError" && error.reason.reason === "BodyTooLarge"
-            ? Effect.fail(tooLarge(limit))
-            : Effect.die(error),
-        ),
-      );
-      const contentEncoding = request.headers["content-encoding"];
-      const plainBytes = yield* decompressRequestBody(new Uint8Array(rawBody), contentEncoding, limit);
-      if (hasPayload) {
-        let parsed: unknown;
-        try {
-          parsed = parseJson(plainBytes);
-        } catch (error) {
-          if (!(error instanceof CanonicalizationError)) throw error;
-          return yield* badRequest("Request body is not I-JSON", [
-            { code: error.reason, path: error.path, message: error.message },
-          ]);
-        }
-        nextEffect = Effect.provideService(
-          httpEffect,
-          HttpServerRequest.HttpServerRequest,
-          withPlainBody(request, plainBytes, parsed),
-        );
-      } else if (contentEncoding) {
-        nextEffect = Effect.provideService(
-          httpEffect,
-          HttpServerRequest.HttpServerRequest,
-          withPlainBody(request, plainBytes),
-        );
-      }
-    }
-    return yield* Effect.catchIf(
-      nextEffect,
-      // Response encoding failures ("Body", "ResponseHeaders") are the node's bugs: they stay 500s.
-      (e) => HttpApiSchemaError.is(e) && e.kind !== "Body" && e.kind !== "ResponseHeaders",
-      (error) => {
-        const e = error as unknown as HttpApiSchemaError;
-        return Effect.fail(
-          badRequest(
-            "Request does not match the API contract",
-            formatIssues(e.cause.issue).issues.map((issue) => ({
-              path: [
-                e.kind.toLowerCase(),
-                ...(issue.path ?? []).map((s) => {
-                  const key = typeof s === "object" ? s.key : s;
-                  return typeof key === "number" ? key : String(key);
-                }),
-              ],
-              message: issue.message,
-            })),
-          ),
-        );
-      },
-    );
-  }),
-);
 
 const bearer = (credential: Redacted.Redacted<string>) => Redacted.value(credential) || undefined;
 

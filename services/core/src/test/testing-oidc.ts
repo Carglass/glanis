@@ -8,7 +8,7 @@ import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { pkceChallenge } from "./auth/oidc";
+import { pkceChallenge } from "../auth/oidc";
 
 const cryptoLayer = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
 const run = <A, E>(effect: Effect.Effect<A, E, Signature.Signature>) =>

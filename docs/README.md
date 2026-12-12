@@ -1,6 +1,6 @@
 # Glanis Documentation
 
-This directory holds the founding vision, product intent, and deployment guide for **Glanis**.
+The [agent quick start](../AGENTS.md) covers setup and verification.
 
 ## Structure
 

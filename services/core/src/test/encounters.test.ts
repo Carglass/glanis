@@ -3,18 +3,18 @@ import { ClinicianId, OrganizationId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listAudit } from "./repos/audit";
-import { readFeed } from "./repos/feed";
-import { signOff } from "./services/clinical";
-import { nowIso, orgRead, orgTransaction } from "./services/context";
-import { openEncounterAtCheckIn, retractRecord, signEncounter } from "./services/encounters";
+import { listAudit } from "../repos/audit";
+import { readFeed } from "../repos/feed";
+import { signOff } from "../services/clinical";
+import { nowIso, orgRead, orgTransaction } from "../services/context";
+import { openEncounterAtCheckIn, retractRecord, signEncounter } from "../services/encounters";
 import {
   cancel as cancelAppointment,
   checkIn as checkInAppointment,
   markNoShow,
   reschedule,
   walkIn,
-} from "./services/scheduling";
+} from "../services/scheduling";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");

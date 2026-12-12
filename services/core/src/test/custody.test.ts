@@ -20,9 +20,9 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listAudit } from "./repos/audit";
-import { orgRead } from "./services/context";
-import { rotateOrganizationKey, verifyStoredIntegrity } from "./services/org-keys";
+import { listAudit } from "../repos/audit";
+import { orgRead } from "../services/context";
+import { rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode, walletSeed } from "./testing";
 
 /**

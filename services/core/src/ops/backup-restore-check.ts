@@ -34,7 +34,7 @@ import { createNode, type GlanisNode } from "../node";
 import { orgReadSnapshot, setOrgContext } from "../services/context";
 import { verifyStoredIntegrity } from "../services/org-keys";
 import { authenticateSession, createSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
-import { openMemoryWallet, runAdminPostgresSql } from "../testing";
+import { openMemoryWallet, runAdminPostgresSql } from "../test/testing";
 
 const REPO = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../..");
 const ADMIN = process.env.ADMIN_DATABASE_URL ?? "postgres://postgres:glanis@localhost:5432/postgres";

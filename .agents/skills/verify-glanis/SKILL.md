@@ -15,7 +15,7 @@ Read [`features/README.md`](features/README.md) before driving a feature, then f
 | --- | --- | --- | --- |
 | **Clinician Workspace** (primary UI) | `apps/clinician-web` (React + Vite) | Dynamic (checkout-derived) | T3 preview tools (`preview_*`) |
 | **Patient App** (companion UI) | `apps/patient-mobile` (Expo / React Native) | Dynamic (Expo web) or native simulator | T3 preview tools (web) or T3 device tools (`device_*` + `agent-device`) |
-| **Provider Node API** | `services/core` (Hono + PGlite) | Dynamic (checkout-derived) | `curl -sS -w '\n%{http_code}\n'` (side-effect & API verification) |
+| **Provider Node API** | `services/core` (Effect HttpApi + PGlite) | Dynamic (checkout-derived) | `curl -sS -w '\n%{http_code}\n'` (side-effect & API verification) |
 
 Every verification run uses three free ports starting from a hash of the canonical checkout path (`pwd -P`) — serialized by a per-checkout launch lock so concurrent runs never pick identical ports — and a disposable PGlite database under `.verify-artifacts/<run-id>/data/node`. Multiple T3 worktrees of Glanis can launch and verify side by side without port or database collisions.
 

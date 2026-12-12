@@ -6,13 +6,14 @@ An open-source, decentralized, patient-centered Electronic Health Record (EHR) s
 
 - [Vision & Founding Intent](docs/vision.md)
 - [Product Intent](docs/intent/README.md)
+- [Agent quick start](AGENTS.md) · [Deployment](docs/deployment.md)
 
 ## Repository layout
 
 | Path | What it is |
 | ---- | ---------- |
 | [`packages/domain`](packages/domain) | Record, taxonomy, identity and consent model; consent evaluation; canonical JSON, signatures and the audit chain. No I/O. |
-| [`packages/api-contract`](packages/api-contract) | Zod wire schemas, the route table and a typed client derived from it. |
+| [`packages/api-contract`](packages/api-contract) | Effect Schema wire types and HttpApi definitions for the typed client, server and OpenAPI document. |
 | [`packages/patient-core`](packages/patient-core) | The patient wallet engine: linking, verified sync, consent decisions, deliveries, encrypted storage format. |
 | [`services/core`](services/core) | The provider node (Medical Data Core): PostgreSQL persistence, feeds, consent enforcement, retention, audit. |
 | [`apps/clinician-web`](apps/clinician-web) | Clinician workspace (React + Vite). |
@@ -25,7 +26,7 @@ Glanis is pre-production: patient linking and organization key trust use interim
 Tool versions (Node.js, pnpm) are pinned in [`mise.toml`](mise.toml). Install [mise](https://mise.jdx.dev), then `mise install` in the repository; `mise outdated` shows newer releases and `mise upgrade --bump` moves the pins.
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm test            # unit, integration and end-to-end tests on in-process PGlite
 pnpm lint && pnpm typecheck
 pnpm conformance:hermes   # bundles the golden-vector runner for a Hermes VM (CI runs it)
@@ -36,7 +37,7 @@ Run the whole system locally. The node uses an embedded PGlite database under `s
 ```sh
 pnpm dev:core        # provider node on http://localhost:4000
 pnpm dev:clinician   # clinician workspace on http://localhost:5173
-pnpm dev:patient     # patient app (Expo); press w for web, or open in Expo Go
+pnpm dev:patient     # patient app (Expo web)
 ```
 
 To run the persistence and end-to-end tests against a real PostgreSQL as well (CI does both):

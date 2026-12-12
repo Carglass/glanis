@@ -5,12 +5,12 @@ import { ClinicianId, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { makeOidcClient } from "./auth/oidc";
-import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
-import { listAudit } from "./repos/audit";
-import { createClinician } from "./repos/organizations";
-import { setClinicianOidcIdentity } from "./repos/sessions";
-import { orgRead, setOrgContext } from "./services/context";
+import { makeOidcClient } from "../auth/oidc";
+import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
+import { listAudit } from "../repos/audit";
+import { createClinician } from "../repos/organizations";
+import { setClinicianOidcIdentity } from "../repos/sessions";
+import { orgRead, setOrgContext } from "../services/context";
 import { startTestNode, type TestNode } from "./testing";
 import { type MockIdp, startMockIdp } from "./testing-oidc";
 

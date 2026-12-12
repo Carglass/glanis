@@ -3,8 +3,8 @@ import { OrganizationId, type RecordId, type Subject } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readFeed } from "./repos/feed";
-import { orgRead } from "./services/context";
+import { readFeed } from "../repos/feed";
+import { orgRead } from "../services/context";
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 const HARBOR = OrganizationId.make("org-harbor");

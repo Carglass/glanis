@@ -22,19 +22,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, describe, expect, it } from "vitest";
-import { coreCrypto } from "./crypto/node";
-import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
-import { OrgSignerSealedFileLive } from "./crypto/org-signer-sealed-file";
-import { makeSqlLayer } from "./db/database";
-import { createNode } from "./node";
-import { listGrants } from "./repos/consent";
-import { listOrganizationKeyRotations, listOrganizationKeys } from "./repos/organizations";
-import { revokeDeviceToken } from "./repos/patients";
-import { listAttachments, listReceived } from "./repos/received";
-import { orgRead, orgTransaction, setOrgContext } from "./services/context";
-import { ingestDelivery } from "./services/delivery";
-import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "./services/org-keys";
-import { authenticateSession, createSession, DEFAULT_SESSION_POLICY } from "./services/sessions";
+import { coreCrypto } from "../crypto/node";
+import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
+import { OrgSignerSealedFileLive } from "../crypto/org-signer-sealed-file";
+import { makeSqlLayer } from "../db/database";
+import { createNode } from "../node";
+import { listGrants } from "../repos/consent";
+import { listOrganizationKeyRotations, listOrganizationKeys } from "../repos/organizations";
+import { revokeDeviceToken } from "../repos/patients";
+import { listAttachments, listReceived } from "../repos/received";
+import { orgRead, orgTransaction, setOrgContext } from "../services/context";
+import { ingestDelivery } from "../services/delivery";
+import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";
+import { authenticateSession, createSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
 import {
   createRoleSchema,
   ensureTestRoles,

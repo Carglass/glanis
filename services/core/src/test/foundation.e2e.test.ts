@@ -9,8 +9,8 @@ import {
 } from "@glanis/domain";
 import type { PatientWallet } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { listAudit } from "./repos/audit";
-import { orgRead } from "./services/context";
+import { listAudit } from "../repos/audit";
+import { orgRead } from "../services/context";
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 /**
