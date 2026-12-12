@@ -28,7 +28,11 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
     if (body.status === "retracted-wrong-patient") wrong.add(body.recordId);
     else erroneous.add(body.versionId);
   }
-  const required = new Set(row.documentation.sourceVersionIds);
+  // The note renders the plan, but a replaced plan must not leave stale citations in the note.
+  const required = new Set([
+    ...(row.documentation.sourceVersionIds ?? []),
+    ...(row.documentation.carePlanSourceVersionIds ?? []),
+  ]);
   const labels = new Set<ClinicianLabel>();
   for (const version of state.versions) {
     const h = version.header.body;
@@ -41,7 +45,11 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
 
 export const checkDraftSources = (row: EncounterRow) =>
   Effect.gen(function* () {
-    if (!row.documentation.sourceVersionIds?.length && !chartReferences(row).length)
+    if (
+      !row.documentation.sourceVersionIds?.length &&
+      !row.documentation.carePlanSourceVersionIds?.length &&
+      !chartReferences(row).length
+    )
       return { wrong: new Set<RecordId>(), blocked: false };
     return inspectSources(row, yield* recordState(row.organizationId, row.subject));
   });

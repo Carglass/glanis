@@ -900,7 +900,12 @@ describe("encounters", () => {
     const carePlan = result.published.find((v) => v.header.body.category === "care-plan");
     expect(carePlan?.header.body.labels).toContain("mental-health");
   });
-  it("withdraws a care plan containing a misfiled source and keeps independent results", async () => {
+  it.each([
+    { edit: "unchanged", dependent: true },
+    { edit: "recited", dependent: true },
+    { edit: "replaced", dependent: false },
+    { edit: "cleared", dependent: false },
+  ])("withdraws only current care plan dependencies ($edit)", async ({ edit, dependent }) => {
     const { subject } = await patientWithHistory();
     const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
     if (!source) throw new Error("Missing source");
@@ -923,7 +928,18 @@ describe("encounters", () => {
       params,
       payload: {
         expectedRevision: visit.revision,
-        documentation: { ...visit.documentation, carePlan: "Review this treatment again" },
+        documentation: {
+          ...visit.documentation,
+          carePlan:
+            edit === "unchanged"
+              ? visit.documentation.carePlan
+              : dependent
+                ? "Review this treatment again"
+                : "Independent plan",
+          ...(edit === "recited" ? { carePlanSourceVersionIds: [source.versionId] } : {}),
+          ...(edit === "cleared" ? { carePlanSourceVersionIds: [] } : {}),
+          sections: visit.documentation.sections.map((section) => ({ ...section, text: "Edited note" })),
+        },
       },
     });
     const signed = await physician().sign({ params, payload: { expectedRevision: edited.revision } });
@@ -941,7 +957,7 @@ describe("encounters", () => {
         .filter((v) => withdrawn.has(v.header.body.recordId))
         .map((v) => v.header.body.category)
         .sort(),
-    ).toEqual(["care-plan", "encounters"]);
+    ).toEqual(dependent ? ["care-plan", "encounters"] : []);
     expect(summary.problems.map((p) => p.title)).toContain("Acute bronchitis");
   });
   it("refuses a newly copied withdrawn source unsaved and resets with the visit's template", async () => {

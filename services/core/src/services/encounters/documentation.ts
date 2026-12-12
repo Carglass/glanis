@@ -170,27 +170,21 @@ export const saveDocumentation = (
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
-        const carePlanSourceVersionIds = input.documentation.carePlan.trim()
-          ? [
-              ...new Set([
-                ...(row.documentation.carePlanSourceVersionIds ?? []),
-                ...(input.documentation.carePlanSourceVersionIds ?? []),
-              ]),
-            ]
+        // Plan citations describe the current text. Note-only saves omit the hidden citations.
+        const plan = input.documentation.carePlan.trim();
+        const retained = plan === row.documentation.carePlan.trim() ? row.documentation.carePlanSourceVersionIds : [];
+        const carePlanSourceVersionIds = plan
+          ? [...new Set(input.documentation.carePlanSourceVersionIds ?? retained)]
           : [];
-        // The note renders the plan too, so validate and label both with the same source checks.
         const sourceVersionIds = [
-          ...new Set([
-            ...(row.documentation.sourceVersionIds ?? []),
-            ...(input.documentation.sourceVersionIds ?? []),
-            ...carePlanSourceVersionIds,
-          ]),
+          ...new Set([...(row.documentation.sourceVersionIds ?? []), ...(input.documentation.sourceVersionIds ?? [])]),
         ];
         // Newly cited versions are checked too, so a citation withdrawn since it was copied is refused unsaved.
         const currentSources = yield* checkDraftSources({
           ...row,
           documentation: {
             ...row.documentation,
+            carePlanSourceVersionIds,
             sourceVersionIds,
             problemUpdates: input.documentation.problemUpdates,
             medicationChanges: input.documentation.medicationChanges,
