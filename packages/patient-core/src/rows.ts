@@ -20,6 +20,7 @@ import {
   RequestDecline,
   Revocation,
   Signed,
+  StatusAssertion,
   Subject,
   VersionId,
 } from "@glanis/domain";
@@ -183,6 +184,7 @@ const ConnectionSchema = Schema.Struct({
   ),
   revokedOrgKeys: Schema.optionalKey(Schema.Array(KeyId)),
   orgKeysEtag: Schema.optionalKey(Schema.String),
+  notices: Schema.optionalKey(Schema.Array(Signed(StatusAssertion))),
 });
 
 const OrgKeyRowSchema = Schema.Struct({

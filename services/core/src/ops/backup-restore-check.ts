@@ -125,6 +125,7 @@ const TENANT_TABLES = [
   "access_requests",
   "grants",
   "received_versions",
+  "received_status_notices",
   "disclosures",
   "received_attachments",
   "clinician_sessions",
@@ -252,6 +253,14 @@ async function main() {
       opened.version.content.title === "Penicillin allergy",
       "the source serves a delivered record across organizations",
     );
+    const withdrawn = wallet.records().find((r) => r.version.header.body.versionId === versions[1])?.version
+      .header.body;
+    if (!withdrawn) throw new Error("Missing second allergy");
+    await harbor.encounters.retractRecord({
+      params: { recordId: withdrawn.recordId },
+      payload: { status: "entered-in-error", versionId: withdrawn.versionId, reason: "Backup check" },
+    });
+    await wallet.sync();
     const session = await source.runEffect(
       createSession(
         {
@@ -269,6 +278,10 @@ async function main() {
       harbor: await harbor.clinician.chart({ params: { subject: a.subject } }),
       northside: await northside.clinician.chart({ params: { subject: b.subject } }),
     };
+    check(
+      sourceCharts.northside.received.length === 1 && sourceCharts.northside.received[0]?.versionId === versions[0],
+      "the receiving clinic applied the signed withdrawal",
+    );
     const sourcePrint = await fingerprint(source);
     const populated = Object.entries(sourcePrint).filter(([, v]) => !v.startsWith("0:"));
     check(populated.length >= 20, `the source holds data in ${populated.length} organization tables`);
@@ -316,7 +329,9 @@ async function main() {
         "web sessions are left out of the backup: the restored clinician_sessions table is empty",
       );
       for (const org of ORGS) {
-        const report = await restored.runEffect(verifyStoredIntegrity(OrganizationId.make(org)));
+        const report = await restored.runEffect(
+          verifyStoredIntegrity(OrganizationId.make(org), org === "org-harbor" ? a.subject : b.subject),
+        );
         const clean =
           report.auditChainBreakIndex === -1 &&
           report.invalidRecordVersions.length === 0 &&

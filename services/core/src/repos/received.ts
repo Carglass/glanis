@@ -4,6 +4,7 @@ import {
   type DeliveryBinding,
   type DeliveryBundle,
   type Digest,
+  disclosureKeys,
   type KeyId,
   type LabelAssertion,
   type LinkStatement,
@@ -14,8 +15,10 @@ import {
   type RecordId,
   type RecordVersionHeader,
   type Signed,
+  type StatusAssertion,
   type Subject,
   signingInput,
+  statusKey,
   type VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -281,16 +284,39 @@ export const deleteReceived = (
 export const insertDisclosure = (
   organizationId: string,
   grantId: string,
-  versionId: string,
+  header: RecordVersionHeader,
   at: string,
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      INSERT INTO disclosures (organization_id, grant_id, version_id, disclosed_at)
-      VALUES (${organizationId}, ${grantId}, ${versionId}, ${at}::timestamptz)
+      INSERT INTO disclosures (organization_id, grant_id, version_id, disclosed_at, status_keys)
+      VALUES (${organizationId}, ${grantId}, ${header.versionId}, ${at}::timestamptz, ${disclosureKeys(header)}::text[])
       ON CONFLICT DO NOTHING
     `),
   );
+
+export const receivedStatusKeys = (org: string, subject: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ status_key: string }>`SELECT status_key FROM received_status_notices
+      WHERE organization_id = ${org} AND subject = ${subject}`;
+    return new Set(rows.map((r) => r.status_key));
+  });
+
+export const storeReceivedStatus = (org: string, subject: string, assertion: Signed<StatusAssertion>, at: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const key = statusKey(assertion.body);
+    const disclosed = yield* sql`SELECT 1 FROM disclosures d JOIN grants g
+      ON d.organization_id = g.organization_id AND d.grant_id = g.id
+      WHERE d.organization_id = ${org} AND g.subject = ${subject} AND ${key} = ANY(d.status_keys) LIMIT 1`;
+    if (!disclosed.length) return "unknown" as const;
+    const rows = yield* sql`INSERT INTO received_status_notices
+      (organization_id, subject, status_key, signed_bytes, signatures, received_at)
+      VALUES (${org}, ${subject}, ${key}, ${signingInput(assertion.body)}, ${json(assertion.signatures)}::jsonb, ${at}::timestamptz)
+      ON CONFLICT DO NOTHING RETURNING status_key`;
+    return rows.length ? ("stored" as const) : ("duplicate" as const);
+  });
 
 export const disclosureStats = (
   organizationId: string,

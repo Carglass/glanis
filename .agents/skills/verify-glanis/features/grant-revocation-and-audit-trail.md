@@ -4,6 +4,7 @@ Grant revocation and audit trail let a patient revoke an active sharing grant fr
 
 ## Sub-features
 
+- `status-after-revocation` applies a signed withdrawal to a former recipient independently of grant status.
 - `grant-revoke` revokes an active grant from the Patient App `Sharing` tab via `Stop sharing`.
 - `retention-seal-and-delete` reports sealed (previously opened) vs. deleted (never opened) counts on the revoked grant card.
 - `clinic-access-blocked` removes revoked records from the clinic's `Received records` list and returns HTTP `404` on `/v1/received/:versionId`.
@@ -34,6 +35,8 @@ Preconditions:
   Assert HTTP `404` with body `{"_tag":"NotFound","code":"not_found","message":"Received record not found"}`.
 - **Verify patient audit activity feed.** On `patientTabId`, take a fresh snapshot, `click` button `"Sync now"`, then `click` tab `"Activity"`, and `preview_wait_for` `text: "Your revocation took effect"`. Verify the feed shows `Northside Hospital: signed audit checkpoint #<N> kept on this device` (plus a `Harbor Family Clinic` checkpoint line) and events including `A clinician viewed your record at this clinic` (one per chart view), `A clinician opened a record you shared`, `Your revocation took effect`, `A record was sealed (kept only for legal retention)`, and `A record was deleted`.
 - **Proof.** Save `sharing-revoked.png` + `sharing-revoked.aria.txt`, `activity-audit.png` + `activity-audit.aria.txt` (from `patientTabId`), `clinician-revoked.png` + `clinician-revoked.aria.txt` (from `clinicianTabId`), and `api-404.txt` under `.verify-artifacts/grant-revocation-and-audit-trail/<run-id>/`.
+
+- **After revocation.** On a separate run, retract the previously opened allergy at the issuing clinic, then sync the wallet twice. In Activity, expect one recipient event reading `A clinic received a correction to a shared record`. Share allergies again and refresh the receiving chart. The withdrawn allergy stays absent. Run `pnpm test services/core/src/test/core.test.ts -t "signed status notices"` for expired grants, forged submissions and replay.
 
 ## Gotchas
 

@@ -991,6 +991,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         "access_requests",
         "grants",
         "received_versions",
+        "received_status_notices",
         "disclosures",
         "received_attachments",
         "clinician_sessions",

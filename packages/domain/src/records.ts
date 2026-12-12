@@ -133,6 +133,15 @@ export const StatusAssertion = Schema.Union([
 ]);
 export type StatusAssertion = typeof StatusAssertion.Type;
 
+/** A wrong-patient notice covers a chain, an error notice only one version. */
+export const statusKey = (s: StatusAssertion) =>
+  JSON.stringify([s.organizationId, s.recordId, s.status === "entered-in-error" ? s.versionId : null]);
+
+export const disclosureKeys = (h: RecordVersionHeader) => [
+  JSON.stringify([h.organizationId, h.recordId, null]),
+  JSON.stringify([h.organizationId, h.recordId, h.versionId]),
+];
+
 /** A clinician label added after sign-off, without amending the content. */
 export const LabelAssertion = Schema.Struct({
   type: Schema.Literal("label-assertion"),

@@ -5,7 +5,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as consent from "../services/consent";
-import { ingestDelivery } from "../services/delivery";
+import { ingestDelivery, receiveStatus } from "../services/delivery";
 import { pullFeed } from "../services/feed";
 import { asDevice } from "./handler";
 
@@ -32,6 +32,7 @@ export const deviceHandlers = HttpApiBuilder.group(GlanisApi, "device", (h) =>
     submitGrant: ({ payload }) => asDevice((d) => consent.applyGrant(d, payload.grant)),
     submitRevocation: ({ payload }) => asDevice((d) => consent.revokeGrant(d, payload.revocation)),
     submitDecline: ({ payload }) => asDevice((d) => consent.declineRequest(d, payload.decline)),
+    receiveStatus: ({ payload }) => asDevice((d) => receiveStatus(d, payload)),
     deliver: ({ payload }) => asDevice((d) => ingestDelivery(d, payload.grantId, payload.proofs, payload.bundles)),
   }),
 );

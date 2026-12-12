@@ -342,7 +342,7 @@ export const openReceived = (
           return { kind: "denied" as const };
         }
         yield* markAccessed(c.organizationId, versionId, at);
-        yield* insertDisclosure(c.organizationId, grant.grant.body.id, versionId, at);
+        yield* insertDisclosure(c.organizationId, grant.grant.body.id, r.bundle.version.header.body, at);
         yield* appendAudit(c.organizationId, {
           type: "record-accessed",
           at,

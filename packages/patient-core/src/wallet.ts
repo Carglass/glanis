@@ -45,6 +45,7 @@ import {
   type RequestId,
   type Revocation,
   type Signed,
+  statusKey,
   TAXONOMY_VERSION,
   type Typed,
   utf8Encode,
@@ -1482,6 +1483,29 @@ export class PatientWallet {
         .filter((conn) => conn.status === "active")
         .map((conn) => attempt(() => this.refreshManifest(conn.organizationId))),
     ]);
+    // Recipient audit events survive a lost delivery response, a re-link and grant expiry.
+    // Only relay a signed notice to a clinic that already knows its exact identifiers.
+    const notices = this.connections().flatMap((source) => source.notices ?? []);
+    if (notices.length) {
+      for (const target of refreshed) {
+        const disclosed = new Set<string>();
+        const acknowledged = new Set<string>();
+        for (const event of this.activityLog(target.organizationId)) {
+          if (event.type === "records-delivered" && Array.isArray(event.details.statusKeys)) {
+            for (const key of event.details.statusKeys) if (typeof key === "string") disclosed.add(key);
+          }
+          if (event.type === "record-status-received" && typeof event.details.statusKey === "string")
+            acknowledged.add(event.details.statusKey);
+        }
+        for (const notice of notices) {
+          const key = statusKey(notice.body);
+          if (!disclosed.has(key) || acknowledged.has(key)) continue;
+          await attempt(async () => {
+            await this.asDevice(target, () => this.deviceClient(target).device.receiveStatus({ payload: notice }));
+          });
+        }
+      }
+    }
     // Serialize deliveries per recipient organization so overlapping active grants to the same
     // clinic do not upload the same version concurrently; keep distinct recipients parallel.
     const grantsByRecipient = new Map<string, ReturnType<PatientWallet["grants"]>>();
@@ -1651,6 +1675,12 @@ export class PatientWallet {
       }
       case "status-assertion": {
         const status = entry.payload.body;
+        conn.notices ??= [];
+        const notices = conn.notices;
+        if (!notices.some((n) => statusKey(n.body) === statusKey(status))) {
+          notices.push(entry.payload);
+          this.touch("connections", conn.organizationId);
+        }
         for (const r of Object.values(this.state.records)) {
           const h = r.version.header.body;
           if (h.organizationId !== conn.organizationId || h.subject !== conn.subject || h.recordId !== status.recordId)

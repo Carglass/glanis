@@ -16,6 +16,7 @@ import type {
   RequestDecline,
   Revocation,
   Signed,
+  StatusAssertion,
   Subject,
 } from "@glanis/domain";
 
@@ -54,6 +55,8 @@ export interface Connection {
   revokedOrgKeys?: KeyId[];
   /** Last observed `ETag` of `GET /v1/organizations/:id/keys`, for `304` revalidation across unlocks. */
   orgKeysEtag?: string | undefined;
+  /** Content-free notices retained for prior holders that sync later. */
+  notices?: Signed<StatusAssertion>[];
 }
 
 /** Feed position per organization. */

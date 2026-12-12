@@ -25,6 +25,7 @@ export const AUDIT_EVENT_TYPES = [
   "grant-expired",
   "grant-replaced",
   "records-delivered",
+  "record-status-received",
   "delivery-rejected",
   "record-sealed",
   "record-deleted",

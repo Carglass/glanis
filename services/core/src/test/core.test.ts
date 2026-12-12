@@ -163,6 +163,88 @@ describe("ingest re-checks everything", () => {
   });
 });
 
+describe("signed status notices", () => {
+  it("does not relay or accept a notice for an undisclosed record", async () => {
+    const { wallet, device, versions } = await sharedPatient();
+    const medication = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin);
+    if (!medication) throw new Error("Missing medication");
+    const { recordId } = medication.version.header.body;
+    await harbor().encounters.retractRecord({
+      params: { recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Private" },
+    });
+    await wallet.sync();
+    const notice = wallet.snapshot.connections["org-harbor"]?.notices?.[0];
+    if (!notice) throw new Error("Missing notice");
+    await expect(device.device.receiveStatus({ payload: notice })).rejects.toMatchObject({ status: 404 });
+    expect((await auditLog("org-northside")).some((e) => e.type === "record-status-received")).toBe(false);
+  });
+
+  it.each(["active", "revoked", "expired"])(
+    "withdraws a disclosed version under an %s grant and refuses replay",
+    async (state) => {
+      const { wallet, b, versions, grantId, device } = await sharedPatient({ durationDays: 1 });
+      const version = wallet
+        .records()
+        .find((r) => r.version.header.body.versionId === versions["Latex allergy"])?.version;
+      if (!version) throw new Error("Missing version");
+      const { recordId, versionId } = version.header.body;
+      const open = () => northside().clinician.openReceived({ params: { versionId } });
+      await open();
+      if (state === "revoked") await wallet.revoke(grantId);
+      if (state === "expired") {
+        t.clock.advance(DAY_MS + 1000);
+        await t.node.sweep();
+      }
+      const status = state === "active" ? "entered-in-error" : "retracted-wrong-patient";
+      await harbor().encounters.retractRecord({
+        params: { recordId },
+        payload: { status, versionId, reason: "Private reason" },
+      });
+      await wallet.sync();
+      await wallet.sync();
+      await expect(open()).rejects.toMatchObject({ status: 404 });
+      const received = (await auditLog("org-northside")).filter((e) => e.type === "record-status-received");
+      expect(received).toHaveLength(1);
+      expect(received[0]?.details.status).toBe(status);
+      expect(JSON.stringify(received)).not.toMatch(/Private reason|Latex/);
+      const source = wallet.connections().find((c) => c.organizationId === "org-harbor");
+      const notice = source?.notices?.[0];
+      if (!source || !notice) throw new Error("Missing signed notice");
+      await device.device.receiveStatus({ payload: notice });
+      await expect(
+        device.device.receiveStatus({
+          payload: { ...notice, body: { ...notice.body, issuedAt: "2020-05-01T00:00:00.000Z" } },
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+      expect((await auditLog("org-northside")).filter((e) => e.type === "record-status-received")).toHaveLength(1);
+      const activeId =
+        state === "active"
+          ? grantId
+          : await wallet.share(
+              "org-northside",
+              { categories: ["allergies"], includeSensitive: [], durationDays: 3 },
+              { code: "continuity-of-care", text: "New grant" },
+            );
+      const replay = await device.device.deliver({
+        payload: {
+          grantId: activeId,
+          proofs: [
+            {
+              sourceLink: source.linkStatement,
+              binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+            },
+          ],
+          bundles: [{ version, proofIndex: 0 }],
+        },
+      });
+      expect(replay.rejected).toEqual([{ versionId, reasons: ["record-retracted"] }]);
+      const chart = await northside().clinician.chart({ params: { subject: b.subject } });
+      expect(chart.received.map((r) => r.versionId)).toEqual([versions["Peanut allergy"]]);
+    },
+  );
+});
+
 describe("retention", () => {
   it("expiry is processed by the sweeper at expiry time", async () => {
     const { b, versions } = await sharedPatient({ durationDays: 1 });
