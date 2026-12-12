@@ -67,10 +67,15 @@ const httpLayer = (options: ClientOptions) => {
   let layer = FetchHttpClient.layer;
   if (options.fetch !== undefined)
     layer = layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch)));
-  if (options.credentials !== undefined) {
-    layer = layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { credentials: options.credentials })));
-  }
-  return layer;
+  // A 307/308 must never forward a note, a link code or session headers to a redirect target.
+  return layer.pipe(
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.RequestInit, {
+        redirect: "error",
+        credentials: options.credentials ?? "omit",
+      }),
+    ),
+  );
 };
 
 /** Builds the generated client for one node and credential. */

@@ -102,13 +102,14 @@ export const checkOrigin = (p: BrowserPolicy) =>
   Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
     isTrustedOrigin(p, request)
       ? Effect.succeed(true)
-      : Effect.as(
-          Effect.logWarning(
-            `refused a cookie-authenticated ${request.method} ${request.url}: untrusted Origin ${JSON.stringify(request.headers.origin ?? null)}`,
-          ),
-          false,
-        ),
+      : Effect.as(Effect.logWarning(`refused a cookie-authenticated ${request.method} with untrusted Origin`), false),
   );
+
+// Match the whole authority, including the Host retained by the Vite proxy. Arbitrary
+// names resolving to a loopback address must not authorize access to the seeded node.
+const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/i;
+const localOrigin = (origin: string) =>
+  /^https?:\/\//i.test(origin) && localHost.test(origin.slice(origin.indexOf("//") + 2));
 
 const ALLOWED_METHODS = "GET, POST, PUT, PATCH, OPTIONS";
 const ALLOWED_HEADERS = `authorization,content-type,${SESSION_BINDING_HEADER}`;
@@ -130,11 +131,16 @@ export const corsMiddleware =
       if (p.webOrigins.includes(origin)) {
         return { "access-control-allow-origin": origin, "access-control-allow-credentials": "true", vary: "Origin" };
       }
-      if (any) return { "access-control-allow-origin": "*" };
+      if (any && !p.dev) return { "access-control-allow-origin": "*" };
+      if (any && localOrigin(origin)) return { "access-control-allow-origin": origin, vary: "Origin" };
       if (origins.includes(origin)) return { "access-control-allow-origin": origin, vary: "Origin" };
       return { vary: "Origin" };
     };
     return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+      // In-process Fetch requests may omit Host. The HTTP listener requires it for HTTP/1.1.
+      if (p.dev && request.headers.host !== undefined && !localHost.test(request.headers.host)) {
+        return Effect.succeed(HttpServerResponse.empty({ status: 403 }));
+      }
       const origin = request.headers.origin;
       const allow = allowFor(origin);
       if (request.method === "OPTIONS" && request.headers["access-control-request-method"] !== undefined) {

@@ -5,6 +5,8 @@ import { base64urlEncode, bytesEqual } from "./encoding";
 import { Digest, IsoDateTime, OrganizationId, type PublicKey, Subject } from "./primitives";
 
 export const AUDIT_EVENT_TYPES = [
+  "clinician-signed-in",
+  "clinician-session-revoked",
   "patient-registered",
   "link-code-issued",
   "patient-linked",
@@ -37,7 +39,13 @@ export type AuditEventType = typeof AuditEventType.Type;
 /** Events the patient sees in their app (ADR-0003 §8). Sync pulls and org admin events stay on the node. */
 export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
   AUDIT_EVENT_TYPES.filter(
-    (t) => t !== "feed-pulled" && t !== "patient-registered" && t !== "org-key-rotated" && t !== "org-key-revoked",
+    (t) =>
+      t !== "clinician-signed-in" &&
+      t !== "clinician-session-revoked" &&
+      t !== "feed-pulled" &&
+      t !== "patient-registered" &&
+      t !== "org-key-rotated" &&
+      t !== "org-key-revoked",
   ),
 );
 

@@ -93,6 +93,11 @@ export class WorkspaceStore {
     return results.every(Boolean);
   }
 
+  /** The session is ending: no draft's pending sign-off may go out, while their saves continue. */
+  cancelSignOffs(): void {
+    for (const { autosaver } of this.drafts.values()) autosaver.cancelSignOff();
+  }
+
   retryAll(): void {
     for (const { autosaver } of this.drafts.values()) autosaver.retryNow();
   }

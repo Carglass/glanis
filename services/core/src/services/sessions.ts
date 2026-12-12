@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { unauthorized } from "../errors";
+import { appendAudit } from "../repos/audit";
 import { listOrganizations } from "../repos/organizations";
 import {
   type ClinicianAccount,
@@ -18,7 +19,7 @@ import {
   touchSession,
 } from "../repos/sessions";
 import { hashSecret, randomToken } from "../tokens";
-import { type ClinicianPrincipal, nowMillis, setOrgContext } from "./context";
+import { type ClinicianPrincipal, nowMillis, orgTransaction, setOrgContext } from "./context";
 
 /** Session lifetimes (ADR-0008 §5). The web app's idle lock is shorter than the idle timeout. */
 export interface SessionPolicy {
@@ -68,16 +69,25 @@ export const createSession = (
     const now = yield* nowMillis;
     const id = newId();
     const expiresAt = iso(now + policy.ttlMs);
-    yield* inOrg(
+    yield* orgTransaction(
       account.organizationId,
-      insertSession({
-        id,
-        tokenHash: hashSecret(crypto, token),
-        organizationId: account.organizationId,
-        clinicianId: account.id,
-        method,
-        createdAt: iso(now),
-        expiresAt,
+      Effect.gen(function* () {
+        yield* insertSession({
+          id,
+          tokenHash: hashSecret(crypto, token),
+          organizationId: account.organizationId,
+          clinicianId: account.id,
+          method,
+          createdAt: iso(now),
+          expiresAt,
+        });
+        yield* appendAudit(account.organizationId, {
+          type: "clinician-signed-in",
+          at: iso(now),
+          actor: { kind: "clinician", id: account.id },
+          subject: null,
+          details: { method },
+        });
       }),
     );
     return {
@@ -168,7 +178,7 @@ export const revokeSessionToken = (
 export const revokeSessionHash = (
   tokenHash: string,
   onlySessionId?: string,
-): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     // No idle check here: a session that just went idle is still marked revoked, so an activity
     // write already under way for it cannot bring it back.
@@ -176,8 +186,21 @@ export const revokeSessionHash = (
     const row = yield* sessionByTokenHash(tokenHash, iso(now));
     if (!row) return false;
     if (onlySessionId !== undefined && row.sessionId !== onlySessionId) return false;
-    yield* inOrg(row.organizationId, revokeSession(row.sessionId, iso(now)));
-    return true;
+    return yield* orgTransaction(
+      row.organizationId,
+      Effect.gen(function* () {
+        const revoked = yield* revokeSession(row.sessionId, iso(now));
+        if (revoked)
+          yield* appendAudit(row.organizationId, {
+            type: "clinician-session-revoked",
+            at: iso(now),
+            actor: { kind: "clinician", id: row.clinicianId },
+            subject: null,
+            details: { method: row.method },
+          });
+        return revoked;
+      }),
+    );
   });
 
 /**

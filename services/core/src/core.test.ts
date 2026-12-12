@@ -51,9 +51,11 @@ async function sharedPatient(opts: { requesterOnly?: boolean; durationDays?: num
   ] as const) {
     const d = await harbor().clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category, labels: [], content: { title } },
+      payload: { clientDraftId: globalThis.crypto.randomUUID(), category, labels: [], content: { title } },
     });
-    versions[title] = (await harbor().clinician.signOffDraft({ params: { draftId: d.id } })).header.body.versionId;
+    versions[title] = (
+      await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } })
+    ).header.body.versionId;
   }
   const b = await northside().clinician.registerPatient({
     payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
@@ -584,9 +586,14 @@ describe("patient app resilience", () => {
     await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject: a.subject } })).code);
     const d = await harbor().clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "allergies", labels: [], content: { title: "Latex" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Latex" },
+      },
     });
-    await harbor().clinician.signOffDraft({ params: { draftId: d.id } });
+    await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     const b = await northside().clinician.registerPatient({ payload: { displayName: "Ana", birthDate: "1980-01-01" } });
     await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
     const r = await northside().clinician.createAccessRequest({
@@ -679,18 +686,69 @@ describe("patient app resilience", () => {
 });
 
 describe("concurrency", () => {
+  it("deduplicates concurrent draft creates and refuses stale edits, sign-off and resurrection", async () => {
+    const api = northside().clinician;
+    const { subject } = await api.registerPatient({ payload: { displayName: "Draft test", birthDate: "1980-01-01" } });
+    const fields = {
+      category: "conditions",
+      labels: [],
+      content: { title: "Reviewed", clinicalStatus: "active" },
+    } as const;
+    const create = () => api.createDraft({ params: { subject }, payload: { ...fields, clientDraftId: "one-note" } });
+    const [first, retry] = await Promise.all([create(), create()]);
+    expect(retry).toEqual(first);
+    const params = { draftId: first.id };
+    const update = (title: string) =>
+      nurse().clinician.updateDraft({
+        params,
+        payload: {
+          ...fields,
+          expectedRevision: first.revision,
+          content: { ...fields.content, title },
+        },
+      });
+    const changed = await update("New text");
+    expect(changed.updatedAt).toBe(first.updatedAt); // same clock tick
+    expect(changed.revision).not.toBe(first.revision);
+    expect(await update("New text")).toEqual(changed);
+    await expect(update("Stale edit")).rejects.toMatchObject({ status: 409 });
+    await expect(create()).rejects.toMatchObject({ status: 409 });
+    await expect(api.signOffDraft({ params, payload: { expectedRevision: first.revision } })).rejects.toMatchObject({
+      status: 409,
+    });
+    const chart = await api.chart({ params: { subject } });
+    expect(chart.records).toHaveLength(0);
+    expect(chart.drafts).toEqual([changed]);
+    const signed = await api.signOffDraft({ params, payload: { expectedRevision: changed.revision } });
+    expect(signed.content).toEqual(changed.content);
+    expect(signed.header.body.recordId).toBe(first.id);
+    await expect(create()).rejects.toMatchObject({ status: 409 });
+    expect((await api.chart({ params: { subject } })).drafts).toHaveLength(0);
+    // Another author can independently use the same client key.
+    const other = await nurse().clinician.createDraft({
+      params: { subject },
+      payload: { ...fields, clientDraftId: "one-note" },
+    });
+    expect(other.id).not.toBe(first.id);
+  });
+
   it("reads, sign-offs and a revocation running together all complete", async () => {
     const { wallet, a, b, versions, grantId } = await sharedPatient();
     const draft = await harbor().clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "vitals", labels: [], content: { title: "BP 120/80" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "vitals",
+        labels: [],
+        content: { title: "BP 120/80" },
+      },
     });
     const results = await Promise.allSettled([
       ...Array.from({ length: 4 }, () =>
         northside().clinician.openReceived({ params: { versionId: versions["Latex allergy"] as VersionId } }),
       ),
       ...Array.from({ length: 3 }, () => northside().clinician.chart({ params: { subject: b.subject } })),
-      harbor().clinician.signOffDraft({ params: { draftId: draft.id } }),
+      harbor().clinician.signOffDraft({ params: { draftId: draft.id }, payload: { expectedRevision: draft.revision } }),
       wallet.revoke(grantId),
     ]);
     // Reads racing the revocation may legitimately find the record gone (404); nothing may fail otherwise.
@@ -766,9 +824,14 @@ describe("council review fixes", () => {
     );
     const d = await harbor().clinician.createDraft({
       params: { subject: a.subject },
-      payload: { category: "allergies", labels: [], content: { title: "Bee sting allergy" } },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Bee sting allergy" },
+      },
     });
-    await harbor().clinician.signOffDraft({ params: { draftId: d.id } });
+    await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     await wallet.sync();
     const chart = await northside().clinician.chart({ params: { subject: b.subject } });
     expect(chart.grants.find((g) => g.id === second)?.deliveredCount).toBe(3);
@@ -877,7 +940,7 @@ describe("HTTP API contract invariants (ADR-0008 §4)", () => {
     const preflight = await t.fetch(`${t.url}/v1/patients`, {
       method: "OPTIONS",
       headers: {
-        origin: "https://app.example",
+        origin: "http://localhost:8081",
         "access-control-request-method": "POST",
         "access-control-request-headers": sentHeaders.join(", "),
       },

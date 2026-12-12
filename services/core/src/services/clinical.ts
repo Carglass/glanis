@@ -1,8 +1,11 @@
-import type { DraftInput, Forbidden, NotFound } from "@glanis/api-contract";
+import type { Conflict, DraftInput, Forbidden, NotFound } from "@glanis/api-contract";
 import {
   Crypto,
+  type CryptoShape,
   canReadVerified,
   contentHash,
+  type Digest,
+  hashCanonical,
   labelsAtSignOff,
   newId,
   RecordId,
@@ -16,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
-import { forbidden, notFound } from "../errors";
+import { conflict, forbidden, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
@@ -32,13 +35,28 @@ import {
   listDrafts,
   listVersions,
   updateDraft,
+  wasSignedOff,
 } from "../repos/records";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, setOrgContext } from "./context";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 
 const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
-const draftView = (d: Draft) => ({
+// Bind the full reviewed note to its patient and draft, even for edits in the same millisecond.
+const revision = (crypto: CryptoShape, d: Draft) =>
+  hashCanonical(crypto, {
+    type: "draft-revision",
+    id: d.id,
+    subject: d.subject,
+    category: d.category,
+    labels: d.labels,
+    content: d.content,
+  });
+
+const staleDraft = () => conflict("This note changed. Review the latest saved draft before signing or editing it.");
+
+const draftView = (crypto: CryptoShape, d: Draft) => ({
+  revision: revision(crypto, d),
   id: d.id,
   subject: d.subject,
   category: d.category,
@@ -50,8 +68,8 @@ const draftView = (d: Draft) => ({
 export const createDraft = (
   c: ClinicianPrincipal,
   subject: string,
-  input: DraftInput,
-): Effect.Effect<ReturnType<typeof draftView>, NotFound | SqlError, SqlClient.SqlClient> =>
+  { clientDraftId, ...input }: DraftInput & { readonly clientDraftId: string },
+): Effect.Effect<ReturnType<typeof draftView>, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -59,8 +77,18 @@ export const createDraft = (
         const patient = yield* getPatient(c.organizationId, subject);
         if (!patient) return yield* notFound("Patient");
         const at = yield* nowIso;
+        const crypto = yield* Crypto;
+        // An idempotency key is local to this author and patient. A caller cannot choose a record id.
         const draft: Draft = {
-          id: RecordId.make(newId()),
+          id: RecordId.make(
+            hashCanonical(crypto, {
+              type: "draft-id",
+              organizationId: c.organizationId,
+              subject,
+              authorId: c.clinicianId,
+              clientDraftId,
+            }),
+          ),
           organizationId: c.organizationId,
           subject: patient.subject,
           authorId: c.clinicianId,
@@ -68,8 +96,15 @@ export const createDraft = (
           createdAt: at,
           updatedAt: at,
         };
-        yield* insertDraft(draft);
-        return draftView(draft);
+        if (!(yield* insertDraft(draft))) {
+          const existing = yield* getDraft(c.organizationId, draft.id, { lock: true });
+          if (!existing || revision(crypto, existing) !== revision(crypto, draft)) return yield* staleDraft();
+          return draftView(crypto, existing);
+        }
+        // Check after claiming the primary key. A concurrent sign-off deleting that key has
+        // committed its immutable version by the time INSERT can succeed. Roll back a late retry.
+        if (yield* wasSignedOff(draft)) return yield* conflict("This note was already signed off.");
+        return draftView(crypto, draft);
       }),
     ),
   );
@@ -77,18 +112,22 @@ export const createDraft = (
 export const editDraft = (
   c: ClinicianPrincipal,
   draftId: string,
-  input: DraftInput,
-): Effect.Effect<ReturnType<typeof draftView>, NotFound | SqlError, SqlClient.SqlClient> =>
+  { expectedRevision, ...input }: DraftInput & { readonly expectedRevision: Digest },
+): Effect.Effect<ReturnType<typeof draftView>, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(
       Effect.gen(function* () {
         yield* setOrgContext(c.organizationId);
         const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
         if (!draft) return yield* notFound("Draft");
-        const at = yield* nowIso;
-        const updated = { ...draft, ...input, updatedAt: at };
+        const crypto = yield* Crypto;
+        const updated = { ...draft, ...input, updatedAt: yield* nowIso };
+        const current = revision(crypto, draft);
+        // A lost response to an already committed PUT is safe to acknowledge.
+        if (revision(crypto, updated) === current) return draftView(crypto, draft);
+        if (expectedRevision !== current) return yield* staleDraft();
         yield* updateDraft(updated);
-        return draftView(updated);
+        return draftView(crypto, updated);
       }),
     ),
   );
@@ -100,9 +139,10 @@ export const editDraft = (
 export const signOff = (
   c: ClinicianPrincipal,
   draftId: string,
+  expectedRevision: Digest,
 ): Effect.Effect<
   RecordVersion,
-  NotFound | SqlError | OrgSignerError,
+  NotFound | Conflict | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
 > =>
   orgTransaction(
@@ -112,11 +152,12 @@ export const signOff = (
       const { nodeId } = yield* NodeIdentity;
       const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
       if (!draft) return yield* notFound("Draft");
+      if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const org = yield* getHostedOrganization(c.organizationId);
       const at = yield* nowIso;
       const headerBody: RecordVersionHeader = {
         type: "record-version",
-        recordId: RecordId.make(newId()),
+        recordId: draft.id,
         versionId: VersionId.make(newId()),
         previousVersionId: null,
         organizationId: org.id,
@@ -165,6 +206,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       if (!patient) return yield* notFound("Patient");
       const records = yield* listVersions(org, subject);
       const drafts = yield* listDrafts(org, subject);
+      const crypto = yield* Crypto;
       const held = yield* listReceived(org, subject);
       const received = held.filter((r) => r.state === "active");
       const manifest = yield* getManifest(org, subject);
@@ -200,7 +242,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       return {
         patient,
         records,
-        drafts: drafts.map(draftView),
+        drafts: drafts.map((d) => draftView(crypto, d)),
         received: readable.map((r) => ({
           versionId: r.versionId,
           recordId: r.recordId,

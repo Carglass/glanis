@@ -136,6 +136,7 @@ const en = {
   "grants.awaiting": "awaiting delivery from the patient's device",
 
   "compose.heading": "Note",
+  "compose.saveCopy": "Save my edits as a separate draft",
   "compose.new": "New draft",
   "compose.category": "Category",
   "compose.title": "Title",

@@ -7,6 +7,7 @@ import {
   ClinicianLabel,
   DeliveryBundle,
   DeviceRevocation,
+  Digest,
   DiscoveryManifest,
   Grant,
   GrantId,
@@ -122,6 +123,7 @@ export const Patient = Schema.Struct({
 export type Patient = typeof Patient.Type;
 
 export const Draft = Schema.Struct({
+  revision: Digest,
   id: Identifier,
   subject: Subject,
   category: CategoryId,

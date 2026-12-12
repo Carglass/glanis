@@ -40,6 +40,7 @@ import * as Effect from "effect/Effect";
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
+import { type GenerationPointer, publishGeneration, UncertainPublication } from "./generationPointer";
 import {
   type BackupByteSource,
   DmkInvalidatedError,
@@ -86,11 +87,6 @@ function runSerialized<A>(fn: () => Promise<A>): Promise<A> {
   return next;
 }
 
-interface GenerationPointer {
-  readonly seq: number;
-  readonly generationId: string;
-}
-
 function rootDir(): Directory {
   const dir = new Directory(Paths.document, "glanis-wallet");
   dir.create({ idempotent: true, intermediates: true });
@@ -115,22 +111,24 @@ function dmkKeyFor(generationId: string): string {
 
 /**
  * Reads both A/B generation pointer slots and returns the highest valid `seq`, plus whether
- * either existing slot failed to read or parse (so pruning is skipped when a slot is unreadable).
+ * either slot contains malformed data. I/O errors propagate: an unreadable slot might be newer.
  */
 async function readActivePointer(): Promise<{
-  readonly pointer: (GenerationPointer & { readonly slotIndex: 0 | 1 }) | null;
+  readonly pointer: GenerationPointer | null;
   readonly hadReadError: boolean;
+  readonly malformedSlots: readonly (0 | 1)[];
 }> {
-  let best: (GenerationPointer & { readonly slotIndex: 0 | 1 }) | null = null;
-  let hadReadError = false;
+  let best: GenerationPointer | null = null;
+  const malformedSlots: (0 | 1)[] = [];
   for (const [idx, name] of POINTER_SLOTS.entries()) {
     const f = new File(rootDir(), name);
     if (!f.exists) continue;
+    const text = await f.text();
     try {
-      const parsed = JSON.parse(await f.text()) as Partial<GenerationPointer>;
+      const parsed = JSON.parse(text) as Partial<GenerationPointer>;
       if (
         typeof parsed.seq === "number" &&
-        Number.isInteger(parsed.seq) &&
+        Number.isSafeInteger(parsed.seq) &&
         parsed.seq >= 1 &&
         typeof parsed.generationId === "string" &&
         /^[0-9a-f]{16}$/.test(parsed.generationId)
@@ -139,39 +137,35 @@ async function readActivePointer(): Promise<{
           best = { seq: parsed.seq, generationId: parsed.generationId, slotIndex: idx as 0 | 1 };
         }
       } else {
-        hadReadError = true;
+        malformedSlots.push(idx as 0 | 1);
       }
     } catch {
-      hadReadError = true;
+      malformedSlots.push(idx as 0 | 1);
     }
   }
-  return { pointer: best, hadReadError };
+  return { pointer: best, hadReadError: malformedSlots.length > 0, malformedSlots };
 }
 
-async function commitActiveGeneration(generationId: string): Promise<void> {
-  const { pointer: current } = await readActivePointer();
-  const nextSeq = (current?.seq ?? 0) + 1;
-  const targetSlot = POINTER_SLOTS[current?.slotIndex === 0 ? 1 : 0];
-  const tmp = new File(rootDir(), `${targetSlot}.tmp`);
-  const target = new File(rootDir(), targetSlot);
-  const payload = JSON.stringify({ seq: nextSeq, generationId } satisfies GenerationPointer);
-  await tmp.write(payload);
-  try {
-    await tmp.move(target, { overwrite: true });
-  } catch (e) {
-    // Android's move fallback can copy to `target` then throw while deleting `tmp`.
-    // Re-read the pointer: if `target` already carries our commit, clean up `tmp` and succeed.
-    const { pointer: verified } = await readActivePointer();
-    if (verified?.seq === nextSeq && verified.generationId === generationId) {
-      if (tmp.exists) {
-        try {
-          tmp.delete();
-        } catch {}
-      }
-      return;
-    }
-    throw e;
-  }
+function commitActiveGeneration(generationId: string, previousId?: string): Promise<void> {
+  return publishGeneration(
+    {
+      read: readActivePointer,
+      stage: async ({ slotIndex, ...pointer }) => {
+        const slot = POINTER_SLOTS[slotIndex];
+        const tmp = new File(rootDir(), `${slot}.tmp`);
+        await tmp.write(JSON.stringify(pointer));
+        return async () => {
+          await tmp.move(new File(rootDir(), slot), { overwrite: true });
+        };
+      },
+      clear: async (slotIndex) => {
+        const f = new File(rootDir(), POINTER_SLOTS[slotIndex]);
+        if (f.exists) f.delete();
+      },
+    },
+    generationId,
+    previousId,
+  );
 }
 
 async function moveChecked(tmp: File, dest: File, expectedBytes: Uint8Array): Promise<void> {
@@ -530,6 +524,9 @@ async function deleteDmkQuietly(generationId: string): Promise<void> {
 async function readOrCreateActiveGeneration(): Promise<{ generationId: string; dmk: Uint8Array }> {
   const { pointer: active, hadReadError } = await readActivePointer();
   if (active) {
+    if (hadReadError && !generationDbFile(active.generationId).exists) {
+      throw new Error("The wallet database could not be found. Restore from an encrypted backup.");
+    }
     const existing = await SecureStore.getItemAsync(dmkKeyFor(active.generationId), DMK_STORE_OPTIONS);
     if (existing !== null) {
       const bytes = base64urlDecode(existing);
@@ -560,8 +557,10 @@ async function readOrCreateActiveGeneration(): Promise<{ generationId: string; d
     return { generationId, dmk: freshDmk };
   } catch (e) {
     freshDmk.fill(0);
-    removeDirectoryQuietly(generationDir(generationId));
-    await deleteDmkQuietly(generationId);
+    if (!(e instanceof UncertainPublication)) {
+      removeDirectoryQuietly(generationDir(generationId));
+      await deleteDmkQuietly(generationId);
+    }
     throw e;
   } finally {
     inFlightGenerations.delete(generationId);
@@ -588,7 +587,7 @@ async function restoreIntoNewGeneration(
   const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
   const stageKeys = deriveDeviceKeys(crypto, freshDmk);
   let dmkStored = false;
-  let pointerPublicationAttempted = false;
+  let preserveGeneration = false;
   let openedReplacement: OpenedWalletSession | undefined;
 
   const target: StagedWalletTarget = {
@@ -620,7 +619,6 @@ async function restoreIntoNewGeneration(
       return {
         services: { repo: stageSql.repo, vault: stageVault, attachments: stageAttachments },
         promote: async () => {
-          const preRestorePtr = await readActivePointer();
           // 1. Seal the new generation's first local DMK envelope (`envelope-1.glns`) + MAC using
           //    `rec.createdAt` so its header and integrity tag match `vault_recovery` immediately.
           const rec = await Effect.runPromise(stageVault.recovery);
@@ -642,25 +640,26 @@ async function restoreIntoNewGeneration(
           // 3. Store new DMK under its own generation key (previous generation's DMK is untouched).
           await storeDmk(nextGenId, freshDmk);
           dmkStored = true;
-          // 4. Write inactive A/B pointer slot with `seq + 1` (previous slot untouched).
-          //    Once attempted, never discard `nextGenId` on uncertain outcome (prune cleans up on next unlock if uncommitted).
-          pointerPublicationAttempted = true;
-          await commitActiveGeneration(nextGenId);
-          // 5. Post-commit cleanup is strictly best-effort: never throw after pointer publication
-          //    has committed, and skip pruning unknown generations if the pre-restore pointer state
-          //    had a read error.
+          // 4. An uncertain move must pause the old session too. Otherwise sync and edits
+          // could continue on a generation the next unlock would discard.
+          try {
+            await commitActiveGeneration(nextGenId, previous?.generationId);
+          } catch (error) {
+            if (error instanceof UncertainPublication) {
+              preserveGeneration = true;
+              await previous?.lock().catch(() => undefined);
+            }
+            throw error;
+          }
+          preserveGeneration = true;
+          // 5. Only a verified switch permits deleting the old database and biometric key.
           try {
             if (previous) {
               await previous.lock().catch(() => undefined);
               removeDirectoryQuietly(generationDir(previous.generationId));
               await deleteDmkQuietly(previous.generationId);
             }
-            if (!preRestorePtr.hadReadError) {
-              const ptrCheck = await readActivePointer();
-              if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === nextGenId) {
-                pruneInactiveGenerations(nextGenId);
-              }
-            }
+            pruneInactiveGenerations(nextGenId);
           } catch {
             // Committed restore must return its validated session even if cleanup/pruning fails.
           }
@@ -669,9 +668,9 @@ async function restoreIntoNewGeneration(
           await openedReplacement?.lock().catch(() => undefined);
           openedReplacement = undefined;
           await closeStage().catch(() => undefined);
-          // Preserve the generation whenever pointer publication was attempted (uncertain outcome)
+          // Preserve the generation whenever pointer publication was uncertain
           // or already committed; an uncommitted orphan will be pruned on the next clean unlock.
-          if (pointerPublicationAttempted) return;
+          if (preserveGeneration) return;
           const current = await readActivePointer().catch(() => ({ pointer: null, hadReadError: true }));
           if (current.hadReadError || current.pointer?.generationId === nextGenId) return;
           removeDirectoryQuietly(nextDir);
@@ -720,26 +719,24 @@ async function openSessionWithDmk(
     throw e;
   }
   deviceKeys.sqlcipher.fill(0);
-  // Skip pruning if requested (pre-promotion validation) or if either pointer slot had a read/parse error.
-  if (!options.skipPrune) {
-    const ptrCheck = await readActivePointer();
-    if (!ptrCheck.hadReadError && ptrCheck.pointer?.generationId === generationId) {
-      pruneInactiveGenerations(generationId);
-    }
-  }
-
   const vault = makeKeyVault(sqlDb.vaultStore, deviceKeys.keyVault, crypto);
   deviceKeys.keyVault.fill(0);
-  const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
   let wallet: PatientWallet | undefined;
   let recoveryEnvelopeNeedsRepair = false;
+  let recoveryActivated = false;
   try {
+    const attachments = makeAttachmentStore(fileBlobStore(generationAttachmentsDir(generationId)), crypto);
     wallet = await PatientWallet.open({ repo: sqlDb.repo, vault, attachments }, { crypto });
     // Reconcile any interrupted recovery-code install (e.g. process terminated after vault commit
     // but before the new envelope moved into place): vault_recovery is ACID-committed inside
     // SQLCipher, so re-sealing from `(dmk, rec)` restores a matching monotonic envelope on unlock.
     recoveryEnvelopeNeedsRepair = !(await reconcileRecoveryEnvelope(genDir, dmk, vault));
-    await noteCommittedRecoveryCode(wallet, { crypto }).catch(() => undefined);
+    recoveryActivated = await noteCommittedRecoveryCode(wallet, { crypto }).catch(() => false);
+    // Never prune a possible fallback before the selected database and wallet have opened.
+    if (!options.skipPrune) {
+      const check = await readActivePointer();
+      if (!check.hadReadError && check.pointer?.generationId === generationId) pruneInactiveGenerations(generationId);
+    }
   } catch (e) {
     dmk.fill(0);
     vault.wipe();
@@ -766,14 +763,18 @@ async function openSessionWithDmk(
     activeSecrets.clear();
     dmk.fill(0);
     vault.wipe();
-    await wallet.close();
-    await sqlDb.close();
+    try {
+      await wallet.close();
+    } finally {
+      await sqlDb.close();
+    }
   };
 
   return {
     wallet,
     encrypted: true,
     recoveryEnvelopeNeedsRepair,
+    recoveryActivated,
     hasRecoveryCode: async () => {
       // Presence only: wipe the decrypted PSK copy at once.
       const rec = await Effect.runPromise(vault.recovery);
@@ -914,10 +915,14 @@ async function openSessionWithDmk(
           { crypto, recordBackupMeta: false },
         );
         handle.close();
+        if (locked) throw new Error("The wallet locked during backup export");
         await tmp.move(target, { overwrite: true });
+        if (locked) throw new Error("The wallet locked during backup export");
         await wallet
           .updateMeta({ lastBackupAt: summary.createdAt, lastBackupRecoveryCodeId: summary.recoveryCodeId })
           .catch(() => undefined);
+        // A lock during the metadata write (whose failure is swallowed) still interrupts the export.
+        if (locked) throw new Error("The wallet locked during backup export");
         return { uri: target.uri, fileName, createdAt: summary.createdAt };
       } catch (e) {
         try {

@@ -12,7 +12,7 @@ import {
   onUnauthenticated,
   probe,
 } from "../api/runtime";
-import { DraftAutosaver, type DraftFields } from "../drafts/autosaver";
+import { type AutosaverOptions, DraftAutosaver } from "../drafts/autosaver";
 import { WorkspaceStore } from "../workspace/store";
 import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordination";
 
@@ -68,18 +68,26 @@ const newQueryClient = () =>
     },
   });
 
-const saveDraft = (subject: Subject) => (draftId: string | null, fields: DraftFields) => {
-  const payload = {
-    category: fields.category,
-    labels: fields.labels,
-    content: { title: fields.title.trim(), ...(fields.text ? { text: fields.text } : {}) },
+const saveDraft =
+  (subject: Subject): AutosaverOptions["save"] =>
+  (target, fields) => {
+    const payload = {
+      category: fields.category,
+      labels: fields.labels,
+      content: { ...fields.structured, title: fields.title.trim(), ...(fields.text ? { text: fields.text } : {}) },
+    };
+    return call((api) =>
+      "clientDraftId" in target
+        ? api.clinician.createDraft({
+            params: { subject },
+            payload: { ...payload, clientDraftId: target.clientDraftId },
+          })
+        : api.clinician.updateDraft({
+            params: { draftId: target.id },
+            payload: { ...payload, expectedRevision: target.revision },
+          }),
+    );
   };
-  return call((api) =>
-    draftId === null
-      ? api.clinician.createDraft({ params: { subject }, payload })
-      : api.clinician.updateDraft({ params: { draftId }, payload }),
-  );
-};
 
 /**
  * Revokes the session the pending logout is for, bound to its id so a session begun since (in any
@@ -138,7 +146,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const previous = stateRef.current;
       bindSession(session.sessionId);
       // Every entry, OIDC callbacks included: the other tabs check whether their session survived.
-      channel.current.post({ type: "signed-in", clinicianId: session.clinician.id });
+      channel.current.post({ type: "signed-in" });
       workspace.bind(session.clinician.id);
       // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
       const queries =
@@ -187,6 +195,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Unmount every PHI view first; saving and revoking happen behind the lock screen.
       if (current.status === "signed-in") current.queries.clear();
       workspace.clearOpened();
+      // A sign-off waiting on a save must not go out once the lock screen shows; the saves still do.
+      workspace.cancelSignOffs();
       setState(next);
       if (opts.revoke) {
         // Owed until the node confirms it: a reload, or another tab, revokes it before resuming.

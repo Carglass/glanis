@@ -153,6 +153,7 @@ const assertIsolatedRuntimeRole = Effect.gen(function* () {
     resolved: boolean;
     owned: number;
     lookup: boolean;
+    unprotected: string | null;
   }>`
     SELECT r.rolname AS name, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
            to_regclass('organizations') IS NOT NULL AS resolved,
@@ -160,9 +161,21 @@ const assertIsolatedRuntimeRole = Effect.gen(function* () {
              WHERE c.relkind IN ('r', 'p')
                AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('organizations'))
                AND pg_has_role(current_user, c.relowner, 'USAGE')) AS owned,
+           (SELECT c.relname FROM pg_class c
+             WHERE c.relkind IN ('r','p')
+               AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('organizations'))
+               AND (c.relname = 'organizations' OR EXISTS (
+                 SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped))
+               AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
+             LIMIT 1) AS unprotected,
            EXISTS (SELECT 1 FROM pg_roles l
                     WHERE l.rolname = 'glanis_lookup' AND pg_has_role(current_user, l.oid, 'MEMBER')) AS lookup
       FROM pg_roles r WHERE r.rolname = current_user`;
+  if (role?.unprotected) {
+    return yield* Effect.die(
+      new Error(`Tenant table ${role.unprotected} requires ENABLE and FORCE ROW LEVEL SECURITY`),
+    );
+  }
   if (!role || role.superuser || role.bypassrls || !role.resolved || role.owned > 0 || role.lookup) {
     return yield* Effect.die(
       new Error(

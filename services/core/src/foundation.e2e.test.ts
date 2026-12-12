@@ -47,9 +47,17 @@ describe("Foundation demonstration (ADR-0003 §9)", () => {
     const capture = async (category: string, title: string, labels: string[] = []) => {
       const d = await harbor().clinician.createDraft({
         params: { subject: p.subject },
-        payload: { category: category as never, labels: labels as never, content: { title } },
+        payload: {
+          clientDraftId: globalThis.crypto.randomUUID(),
+          category: category as never,
+          labels: labels as never,
+          content: { title },
+        },
       });
-      const v = await harbor().clinician.signOffDraft({ params: { draftId: d.id } });
+      const v = await harbor().clinician.signOffDraft({
+        params: { draftId: d.id },
+        payload: { expectedRevision: d.revision },
+      });
       ids.versions[category] = v.header.body.versionId;
       return v;
     };

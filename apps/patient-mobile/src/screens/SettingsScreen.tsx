@@ -172,7 +172,7 @@ export function SettingsScreen() {
                     if (exported) {
                       setFreshBackup(exported);
                       setBackupNotice(
-                        `Recovery code rotated and fresh encrypted backup created (${exported.fileName}). Older backups still open only with the old code.`,
+                        `Recovery code rotated and fresh encrypted backup prepared for sharing (${exported.fileName}). Older backups still open only with the old code.`,
                       );
                     } else {
                       setShareError(
@@ -222,7 +222,12 @@ export function SettingsScreen() {
         <Muted>
           Backups are end-to-end encrypted (ML-KEM-1024 + AES-256-GCM) and excluded from iCloud and Android Auto Backup.
         </Muted>
-        {wallet.meta.lastBackupAt && <Muted>Last backup {formatDateTime(wallet.meta.lastBackupAt)}</Muted>}
+        {wallet.meta.lastBackupAt && (
+          <Muted>
+            Last backup created {formatDateTime(wallet.meta.lastBackupAt)}. Glanis cannot confirm an external save. Keep
+            a copy outside this device.
+          </Muted>
+        )}
         {wallet.meta.restoredAt && <Muted>Last restored {formatDateTime(wallet.meta.restoredAt)}</Muted>}
         {backupNotice && (
           <View style={s.notice}>
@@ -242,7 +247,7 @@ export function SettingsScreen() {
             void exportBackup().then(async (exported) => {
               if (!exported) return;
               // File is completely written and encrypted BEFORE opening the share sheet (ADR-0010 §2).
-              setBackupNotice(`Encrypted backup written (${exported.fileName}).`);
+              setBackupNotice(`Encrypted backup prepared for sharing (${exported.fileName}).`);
               await shareFile(exported);
             })
           }
@@ -279,6 +284,7 @@ export function SettingsScreen() {
             />
             <TextInput
               style={s.input}
+              secureTextEntry
               value={restoreCode}
               onChangeText={setRestoreCode}
               placeholder="Recovery code (XXXX-XXXX-…)"

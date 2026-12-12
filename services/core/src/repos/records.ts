@@ -52,14 +52,31 @@ const toDraft = (r: {
   updatedAt: iso(r.updatedAt),
 });
 
-export const insertDraft = (d: Draft): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+export const insertDraft = (d: Draft): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.asVoid(sql`
+    Effect.map(
+      sql`
       INSERT INTO drafts (id, organization_id, subject, author_id, category, labels, content, created_at, updated_at)
       VALUES (${d.id}, ${d.organizationId}, ${d.subject}, ${d.authorId}, ${d.category},
               ${json(d.labels)}::jsonb, ${json(d.content)}::jsonb,
               ${d.createdAt}::timestamptz, ${d.updatedAt}::timestamptz)
-    `),
+      ON CONFLICT (id) DO NOTHING RETURNING id
+    `,
+      (rows) => rows.length === 1,
+    ),
+  );
+
+/** The immutable record keeps the id reserved after sign-off deletes the draft. */
+export const wasSignedOff = (d: Draft) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(
+      sql`
+      SELECT 1 FROM record_versions
+       WHERE organization_id = ${d.organizationId} AND subject = ${d.subject} AND record_id = ${d.id}
+       LIMIT 1
+    `,
+      (rows) => rows.length > 0,
+    ),
   );
 
 export const getDraft = (

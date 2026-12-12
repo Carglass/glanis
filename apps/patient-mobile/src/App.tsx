@@ -1,3 +1,4 @@
+import { recoveryBackupRequired } from "@glanis/patient-core";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -105,6 +106,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
             </Muted>
             <TextInput
               style={s.input}
+              secureTextEntry
               value={recoveryCode}
               onChangeText={setRecoveryCode}
               placeholder="XXXX-XXXX-XXXX-…"
@@ -118,11 +120,24 @@ function LockGate({ gate }: { gate: LockGateState }) {
               disabled={recoveryCode.trim().length < 20}
               onPress={() => {
                 setLocalError(null);
+                setRecoveryCode("");
                 void gate.unlockWithRecoveryCode(recoveryCode);
               }}
             />
-            <Button label="Restore from encrypted backup" onPress={() => setMode("restore")} />
-            <Button label="Back" onPress={() => setMode("main")} />
+            <Button
+              label="Restore from encrypted backup"
+              onPress={() => {
+                setRecoveryCode("");
+                setMode("restore");
+              }}
+            />
+            <Button
+              label="Back"
+              onPress={() => {
+                setRecoveryCode("");
+                setMode("main");
+              }}
+            />
           </Card>
         )}
 
@@ -147,6 +162,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
             />
             <TextInput
               style={s.input}
+              secureTextEntry
               value={recoveryCode}
               onChangeText={setRecoveryCode}
               placeholder="Recovery code (XXXX-XXXX-…)"
@@ -161,12 +177,14 @@ function LockGate({ gate }: { gate: LockGateState }) {
               onPress={() => {
                 if (!pickedBackup) return;
                 setLocalError(null);
+                setRecoveryCode("");
                 void gate.restoreWhileLocked(pickedBackup.openSource(), recoveryCode);
               }}
             />
             <Button
               label="Back"
               onPress={() => {
+                setRecoveryCode("");
                 gate.setPendingRestoreFile(null);
                 setMode("main");
               }}
@@ -184,6 +202,7 @@ function Shell() {
     encrypted,
     hasRecoveryCode,
     recoveryEnvelopeNeedsRepair,
+    recoveryActivated,
     syncing,
     error,
     sync,
@@ -222,6 +241,14 @@ function Shell() {
       {error && (
         <View style={st.error}>
           <Text style={st.errorText}>{error}</Text>
+        </View>
+      )}
+      {recoveryActivated && recoveryBackupRequired(wallet.meta) && (
+        <View style={st.warnBanner}>
+          <Text style={st.warnText}>
+            Your new recovery code is active. Keep the code you just saved and export a fresh backup in Settings. Older
+            backups still need their original code.
+          </Text>
         </View>
       )}
       {recoveryEnvelopeNeedsRepair && (

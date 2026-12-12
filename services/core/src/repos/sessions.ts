@@ -128,11 +128,15 @@ export const touchSession = (sessionId: string, at: string): Effect.Effect<void,
   );
 
 /** Revokes a session. Requires the organization's RLS context. */
-export const revokeSession = (sessionId: string, at: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+export const revokeSession = (sessionId: string, at: string): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.asVoid(sql`
+    Effect.map(
+      sql`
       UPDATE clinician_sessions SET revoked_at = ${at}::timestamptz WHERE id = ${sessionId} AND revoked_at IS NULL
-    `),
+      RETURNING id
+    `,
+      (rows) => rows.length === 1,
+    ),
   );
 
 /** Deletes sessions that ended before `before`. Requires the organization's RLS context. */

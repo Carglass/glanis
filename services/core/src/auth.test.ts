@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeOidcClient } from "./auth/oidc";
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
+import { listAudit } from "./repos/audit";
 import { createClinician } from "./repos/organizations";
 import { setClinicianOidcIdentity } from "./repos/sessions";
 import { orgRead, setOrgContext } from "./services/context";
@@ -97,6 +98,42 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(patients.headers.get("cache-control")).toBe("no-store");
     expect((await call(t, "/v1/patients", { origin: null })).headers.get("cache-control")).toBe("no-store");
     expect((await call(t, "/v1/no-such-route", { origin: null })).headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("requires the matching session for audited reads even with no Fetch Metadata", async () => {
+    const login = await devLogin("clin-okafor");
+    const cookie = `glanis_session=${setCookie(login, "glanis_session")?.value}`;
+    const { sessionId } = (await login.json()) as { sessionId: string };
+    const { subject } = await t
+      .clinician("dev-okafor")
+      .clinician.registerPatient({ payload: { displayName: "Test", birthDate: "1980-01-01" } });
+    const path = `/v1/patients/${subject}/chart`;
+    for (const url of [path, "/v1/received/missing"]) {
+      expect((await call(t, url, { cookie, origin: null })).status).toBe(403);
+      expect((await call(t, url, { cookie, headers: { "x-glanis-session": "stale" } })).status).toBe(401);
+    }
+    const events = () => t.node.runEffect(orgRead("org-harbor", listAudit("org-harbor")));
+    expect((await events()).some((e) => e.type === "chart-viewed")).toBe(false);
+    expect((await call(t, path, { cookie, origin: null, headers: { "x-glanis-session": sessionId } })).status).toBe(
+      200,
+    );
+    expect((await events()).filter((e) => e.type === "chart-viewed")).toHaveLength(1);
+  });
+
+  it("audits session creation and concurrent revocation exactly once without credentials or patient data", async () => {
+    const login = await devLogin("clin-okafor");
+    const cookie = `glanis_session=${setCookie(login, "glanis_session")?.value}`;
+    const logout = () => call(t, "/v1/auth/logout", { method: "POST", cookie });
+    const results = await Promise.all([logout(), logout()]);
+    expect(results.map((r) => r.status)).toEqual([204, 204]);
+    const events = await t.node.runEffect(orgRead("org-harbor", listAudit("org-harbor")));
+    const auth = events.filter((e) => e.type.startsWith("clinician-"));
+    expect(auth.map((e) => e.type)).toEqual(["clinician-signed-in", "clinician-session-revoked"]);
+    for (const e of auth) {
+      expect(e.subject).toBeNull();
+      expect(e.details).toEqual({ method: "dev" });
+      expect(e.actor).toEqual({ kind: "clinician", id: "clin-okafor" });
+    }
   });
 
   it("requires an exact trusted Origin on cookie-authenticated state changes (CSRF)", async () => {
@@ -292,6 +329,16 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect((await call(t, "/v1/auth/session", { cookie: first })).status).toBe(401);
   });
 
+  it("confines development requests to loopback hosts, including via the Vite proxy", async () => {
+    const accounts = (host: string) => call(t, "/v1/dev/clinicians", { headers: { host }, origin: null });
+    for (const host of ["localhost:5173", "127.0.0.1:4000", "[::1]:8080"]) {
+      expect((await accounts(host)).status, host).toBe(200);
+    }
+    for (const host of ["example.org", "localhost.example:5173", "127.0.0.1.example", "192.168.0.1:4000"]) {
+      expect((await accounts(host)).status, host).toBe(403);
+    }
+  });
+
   it("gives credentialed CORS only to trusted web origins, never with a wildcard", async () => {
     const preflight = (origin: string) =>
       t.fetch(`${t.url}/v1/patients`, {
@@ -302,10 +349,13 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(trusted.status).toBe(204);
     expect(trusted.headers.get("access-control-allow-origin")).toBe(WEB);
     expect(trusted.headers.get("access-control-allow-credentials")).toBe("true");
-    // The development node's `*` serves bearer callers (the patient app), without credentials.
-    const other = await preflight("https://elsewhere.example");
-    expect(other.headers.get("access-control-allow-origin")).toBe("*");
-    expect(other.headers.get("access-control-allow-credentials")).toBeNull();
+    // The local Expo web app can make bearer calls without credentials.
+    const local = await preflight("http://localhost:8081");
+    expect(local.headers.get("access-control-allow-origin")).toBe("http://localhost:8081");
+    expect(local.headers.get("access-control-allow-credentials")).toBeNull();
+    for (const origin of ["https://elsewhere.example", "https://localhost.example", "null", "file://localhost"]) {
+      expect((await preflight(origin)).headers.get("access-control-allow-origin"), origin).toBeNull();
+    }
     const simple = await t.fetch(`${t.url}/v1/health`, { headers: { origin: WEB } });
     expect(simple.headers.get("access-control-allow-credentials")).toBe("true");
     expect(simple.headers.get("access-control-allow-origin")).toBe(WEB);

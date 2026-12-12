@@ -95,7 +95,7 @@ export function makeKeyVault(
   now: () => Date = () => new Date(),
 ): KeyVaultShape & { readonly wipe: () => void } {
   if (vaultKey.length !== AES_256_GCM.keyLength) throw new Error("The vault key is 32 bytes");
-  const key = vaultKey.slice();
+  const key = new Uint8Array(vaultKey);
   let disposed = false;
   let keyMutationQueue: Promise<void> = Promise.resolve();
   const assertActive = (): void => {
@@ -277,14 +277,19 @@ export function makeKeyVault(
         try: () =>
           all
             .filter((k) => k.status !== "pending")
-            .map(
-              (k): ExportedSeed => ({
-                organizationId: k.organizationId as OrganizationId,
-                keyId: k.keyId as KeyId,
-                status: k.status,
-                seed: base64urlEncode(open(k)) as SigningSeed,
-              }),
-            ),
+            .map((k): ExportedSeed => {
+              const seed = open(k);
+              try {
+                return {
+                  organizationId: k.organizationId as OrganizationId,
+                  keyId: k.keyId as KeyId,
+                  status: k.status,
+                  seed: base64urlEncode(seed) as SigningSeed,
+                };
+              } finally {
+                seed.fill(0);
+              }
+            }),
         catch: (e) => e as KeyVaultError,
       });
     }),

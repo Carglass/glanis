@@ -2076,8 +2076,12 @@ export class PatientWallet {
   }
 
   /** The services, for the backup writer in this package. */
-  get internals(): { readonly services: WalletServices; readonly state: Readonly<WalletState> } {
-    return { services: this.services, state: this.state };
+  get internals(): {
+    readonly services: WalletServices;
+    readonly state: Readonly<WalletState>;
+    readonly lockSignal: AbortSignal;
+  } {
+    return { services: this.services, state: this.state, lockSignal: this.aborter.signal };
   }
 
   // ── Internals ─────────────────────────────────────────────────────────
