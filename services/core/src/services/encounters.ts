@@ -273,7 +273,7 @@ const encounterView = (row: EncounterRow) =>
     const org = row.organizationId;
     const patient = yield* getPatient(org, row.subject);
     if (!patient) return yield* Effect.die(new Error(`encounter ${row.id} has no patient`));
-    const addenda = yield* listAddenda(org, row.id);
+    const addenda = yield* listAddenda(org, { encounterId: row.id });
     const staff = yield* getStaff(
       org,
       [row.clinicianId, row.signedBy, row.cancelledBy, ...addenda.map((a) => a.authorId)].filter(
@@ -1120,11 +1120,20 @@ export const addAddendum = (
         if (!row) return yield* notFound("Encounter");
         if (row.status !== "signed")
           return yield* conflict("Only a signed encounter takes addenda; edit the note instead");
-        const existing = (yield* encounterView(row)).addenda.find((a) => a.id === id);
+        const [existing] = yield* listAddenda(c.organizationId, { id });
         if (existing) {
-          if (existing.author.clinicianId !== c.clinicianId || existing.text !== text)
+          if (existing.encounterId !== row.id || existing.authorId !== c.clinicianId || existing.text !== text)
             return yield* conflict("Submission ID already used for another addendum.");
-          return existing;
+          const { recordId, versionId, createdAt } = existing;
+          return {
+            id,
+            encounterId,
+            text,
+            recordId,
+            versionId,
+            createdAt,
+            author: { clinicianId: c.clinicianId, displayName: c.displayName, role: existing.authorRole },
+          };
         }
         const at = yield* nowIso;
         const version = yield* publish(

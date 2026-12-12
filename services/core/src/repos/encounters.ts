@@ -230,7 +230,7 @@ export const insertAddendum = (a: AddendumRow): Effect.Effect<void, SqlError, Sq
 
 export const listAddenda = (
   organizationId: string,
-  encounterId: string,
+  filter: { encounterId: string } | { id: string },
 ): Effect.Effect<AddendumRow[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -239,7 +239,8 @@ export const listAddenda = (
              author_id AS "authorId", author_role AS "authorRole", text, record_id AS "recordId",
              version_id AS "versionId", created_at AS "createdAt"
         FROM encounter_addenda
-       WHERE organization_id = ${organizationId} AND encounter_id = ${encounterId}
+       WHERE organization_id = ${organizationId}
+         AND ${"id" in filter ? sql`id = ${filter.id}` : sql`encounter_id = ${filter.encounterId}`}
        ORDER BY created_at, id
     `;
     return rows.map((r) => ({ ...r, createdAt: iso(r.createdAt) }));

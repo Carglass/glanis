@@ -292,6 +292,17 @@ describe("encounters", () => {
     for (const type of ["encounter-opened", "encounter-roomed", "encounter-signed", "encounter-addendum-added"]) {
       expect(types.filter((x) => x === type)).toHaveLength(1);
     }
+
+    const second = await checkIn(subject, { appointmentId: "another", reason: "Follow-up" });
+    const params = { encounterId: second.encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    await physician().sign({ params, payload: { expectedRevision: visit.revision } });
+    await expect(physician().addAddendum({ params, payload })).rejects.toMatchObject({ status: 409 });
+    expect((await physician().get({ params })).addenda).toHaveLength(0);
   });
 
   it("cancels an abandoned encounter with an attributed reason, within each role's bounds", async () => {

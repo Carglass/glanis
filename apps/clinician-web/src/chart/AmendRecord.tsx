@@ -13,17 +13,24 @@ export function AmendRecord({ record }: { record: RecordVersion }) {
   const [action, setAction] = useState<Action>("correct");
   const [title, setTitle] = useState(record.content.title);
   const [text, setText] = useState(record.content.text ?? "");
+  const [stopReason, setStopReason] = useState(record.content.stopReason ?? "");
+  const stopped = h.category === "medications" && record.content.clinicalStatus === "inactive";
   const [reason, setReason] = useState("");
   const save = useMutation({
     mutationFn: async () => {
       const params = { recordId: h.recordId };
       if (action === "correct") {
+        const content = { ...record.content, title, text };
+        if (stopped) {
+          if (stopReason.trim()) content.stopReason = stopReason.trim();
+          else delete content.stopReason;
+        }
         await call((api) =>
           api.encounters.correctRecord({
             params,
             payload: {
               expectedVersionId: h.versionId,
-              content: { ...record.content, title, text },
+              content,
               labels: h.labels,
               reason,
             },
@@ -80,6 +87,12 @@ export function AmendRecord({ record }: { record: RecordVersion }) {
               Details
               <textarea value={text} onChange={(e) => setText(e.target.value)} />
             </label>
+            {stopped && (
+              <label>
+                Medication stop reason
+                <textarea value={stopReason} maxLength={5000} onChange={(e) => setStopReason(e.target.value)} />
+              </label>
+            )}
           </>
         )}
         <label>
