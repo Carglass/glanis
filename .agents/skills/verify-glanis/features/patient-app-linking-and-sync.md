@@ -4,6 +4,7 @@ Patient app linking and sync let a clinician issue a one-time link code for a re
 
 ## Sub-features
 
+- `unverified-status` stops a feed page when an issuer’s withdrawal fails signature verification.
 - `link-code-issue` generates a one-time link code with expiry in the `Patient app` card of the chart's `Access & link` section.
 - `link-recovery-setup` makes a new wallet set up its recovery code (`Set up your recovery code`) before the Patient App shows its tab bar.
 - `link-redeem` links the clinic in the Patient App `Settings` tab using the code and node URL.
@@ -31,6 +32,8 @@ Preconditions:
 - **Confirm records synced to the patient wallet.** On `patientTabId`, take a fresh snapshot, `click` tab `"Records"`, and `preview_wait_for` `text: "Penicillin — anaphylaxis"` (if `No records yet` appears initially, `click` button `"Sync now"` in the header and wait for `Penicillin — anaphylaxis`). Confirm all 5 signed-off records from `Harbor Family Clinic` appear grouped under their category headings (DOM text uses mixed case such as `Allergies and intolerances`, styled uppercase via CSS).
 - **Confirm header and sidebar link status in Clinician Workspace.** On `clinicianTabId`, take a fresh snapshot and `click` button `"Refresh"`. `preview_wait_for` `text: "Patient app linked"`. Take a fresh snapshot and verify the identity banner badge `Patient app linked`, Maya's sidebar row updated to `<birth date> · MRN <mrn> · app linked`, and in the `Access & link` section: `Request access` now shows the discovery form instead of the unlinked message, and the `Patient app` card shows `Patient app linked` with `Issue re-link code` and `Revoke lost device` instead of `Issue link code`. `text: "Patient app linked"` matches both the banner and the card.
 - **Proof.** Capture `preview_snapshot` (`.aria.txt`) and `preview_snapshot` with `save: true` (`.png`) on `clinicianTabId` (`clinician-linked.png` + `clinician-linked.aria.txt`) and on `patientTabId` (`patient-records.png` + `patient-records.aria.txt`) under `.verify-artifacts/patient-app-linking-and-sync/<run-id>/`.
+
+- **Feed integrity.** Run `pnpm test services/core/src/test/feed-retraction.test.ts`. The tampered feed test keeps the checkpoint valid, verifies a fresh key read and checks the cursor remains unchanged. Approval and sync must withhold both records until the authentic feed returns. The concurrent delivery test checks approval independently of sync.
 
 ## Gotchas
 

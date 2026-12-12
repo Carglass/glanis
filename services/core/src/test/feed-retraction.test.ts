@@ -167,46 +167,67 @@ describe("wallet sync and delivery races", () => {
     expect(wallet.snapshot.cursors[HARBOR]?.cursor).toBeGreaterThanOrEqual(retractedThrough);
   });
 
-  it("defers approval and sync deliveries when the source feed is unavailable", async () => {
-    const { subject, records } = await harborPatient(["Latex", "Peanut"]);
-    let failedToken = "";
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const req = new Request(input, init);
-      if (
-        failedToken &&
-        req.headers.get("authorization") === `Bearer ${failedToken}` &&
-        new URL(req.url).pathname.endsWith("/feed")
-      )
-        return new Response(null, { status: 503 });
-      return t.fetch(input, init);
-    };
-    const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch });
-    const source = await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
-    const b = await northside().clinician.registerPatient({
-      payload: { displayName: "Test Patient", birthDate: "1980-01-05" },
-    });
-    await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
-    const request = await northside().clinician.createAccessRequest({
-      params: { subject: b.subject },
-      payload: {
+  it.each(["offline", "tampered"])(
+    "defers approval and sync deliveries when the source feed is %s",
+    async (failure) => {
+      const { subject, records } = await harborPatient(["Latex", "Peanut"]);
+      let failedToken = "";
+      let keyReads = 0;
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        const req = new Request(input, init);
+        if (
+          failedToken &&
+          req.headers.get("authorization") === `Bearer ${failedToken}` &&
+          new URL(req.url).pathname.endsWith("/feed")
+        ) {
+          if (failure === "offline") return new Response(null, { status: 503 });
+          const res = await t.fetch(input, init);
+          const page = (await res.json()) as { entries: FeedEntry[] };
+          const forged = page.entries.map((entry) =>
+            entry.kind === "status-assertion"
+              ? { ...entry, payload: { ...entry.payload, body: { ...entry.payload.body, recordId: "forged" } } }
+              : entry,
+          );
+          return Response.json({ ...page, entries: forged });
+        }
+        if (failedToken && new URL(req.url).pathname.endsWith("/org-harbor/keys")) keyReads++;
+        return t.fetch(input, init);
+      };
+      const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch });
+      const source = await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
+      const b = await northside().clinician.registerPatient({
+        payload: { displayName: "Test Patient", birthDate: "1980-01-05" },
+      });
+      await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
+      const request = await northside().clinician.createAccessRequest({
+        params: { subject: b.subject },
+        payload: {
+          categories: ["allergies"],
+          sensitivityScopes: [],
+          purpose: { code: "continuity-of-care", text: "Follow up" },
+          requestedDurationDays: 30,
+        },
+      });
+      await wallet.sync();
+      await retractWrongPatient(records.Latex?.recordId as RecordId);
+      if (!source.deviceToken) throw new Error("Missing test credential");
+      const cursor = wallet.snapshot.cursors[HARBOR]?.cursor;
+      failedToken = source.deviceToken;
+      const id = await wallet.approve(request.id, {
         categories: ["allergies"],
-        sensitivityScopes: [],
-        purpose: { code: "continuity-of-care", text: "Follow up" },
-        requestedDurationDays: 30,
-      },
-    });
-    await wallet.sync();
-    await retractWrongPatient(records.Latex?.recordId as RecordId);
-    if (!source.deviceToken) throw new Error("Missing test credential");
-    failedToken = source.deviceToken;
-    const id = await wallet.approve(request.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
-    expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);
-    await expect(wallet.sync()).rejects.toThrow();
-    expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);
-    failedToken = "";
-    await wallet.sync();
-    expect(wallet.snapshot.grants[id]?.delivered).toEqual([records.Peanut?.versionId]);
-  });
+        includeSensitive: [],
+        durationDays: 30,
+      });
+      expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);
+      await expect(wallet.sync()).rejects.toThrow(failure === "tampered" ? /Status assertion/ : undefined);
+      if (failure === "tampered") expect(keyReads).toBe(2);
+      expect(wallet.snapshot.cursors[HARBOR]?.cursor).toBe(cursor);
+      expect(wallet.snapshot.grants[id]?.delivered).toEqual([]);
+      failedToken = "";
+      await wallet.sync();
+      expect(wallet.snapshot.grants[id]?.delivered).toEqual([records.Peanut?.versionId]);
+    },
+  );
 
   it("drops a version retracted between selection and sending from the delivery", async () => {
     const backend = makeMemoryWalletBackend();
@@ -227,16 +248,35 @@ describe("wallet sync and delivery races", () => {
           () => backend.repo.commit(changes),
         ),
     };
+    // Hold sync's recipient pull so it cannot deliver on approval's behalf.
+    let recipientToken: string | undefined;
+    let releaseSync!: () => void;
+    const syncGate = new Promise<void>((resolve) => {
+      releaseSync = resolve;
+    });
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (
+        recipientToken &&
+        request.headers.get("authorization") === `Bearer ${recipientToken}` &&
+        new URL(request.url).pathname.endsWith("/feed")
+      )
+        await syncGate;
+      return t.fetch(input, init);
+    };
     const wallet = await PatientWallet.open(
       { repo, vault: backend.vault, attachments: backend.attachments },
-      { now: () => t.clock.now(), fetch: t.fetch },
+      { now: () => t.clock.now(), fetch },
     );
     const { subject, records } = await harborPatient(["Latex", "Peanut"]);
     await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject } })).code);
     const b = await northside().clinician.registerPatient({
       payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
     });
-    await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code);
+    const recipient = await wallet.link(
+      t.url,
+      (await northside().clinician.issueLinkCode({ params: { subject: b.subject } })).code,
+    );
     const r = await northside().clinician.createAccessRequest({
       params: { subject: b.subject },
       payload: {
@@ -258,17 +298,22 @@ describe("wallet sync and delivery races", () => {
       resume = r;
     });
     const approving = wallet.approve(r.id, { categories: ["allergies"], includeSensitive: [], durationDays: 30 });
-    await paused;
-    await retractWrongPatient(records.Latex?.recordId as RecordId);
-    // A concurrent sync applies the retraction in memory, then waits on the paused write.
-    const syncing = wallet.sync().catch(() => undefined);
-    for (let i = 0; i < 200 && wallet.records().length !== 1; i++) await new Promise((r) => setTimeout(r, 10));
-    expect(wallet.records().map((x) => x.version.header.body.recordId)).toEqual([records.Peanut?.recordId]);
-    resume();
-    const grantId = await approving;
-    await syncing;
-    const delivered = wallet.snapshot.grants[grantId]?.delivered ?? [];
-    expect(delivered).toContain(records.Peanut?.versionId);
-    expect(delivered).not.toContain(records.Latex?.versionId);
+    let syncing: Promise<void> | undefined;
+    try {
+      await paused;
+      await retractWrongPatient(records.Latex?.recordId as RecordId);
+      if (!recipient.deviceToken) throw new Error("Missing test credential");
+      recipientToken = recipient.deviceToken;
+      syncing = wallet.sync();
+      for (let i = 0; i < 200 && wallet.records().length !== 1; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(wallet.records().map((x) => x.version.header.body.recordId)).toEqual([records.Peanut?.recordId]);
+      resume();
+      const grantId = await approving;
+      expect(wallet.snapshot.grants[grantId]?.delivered).toEqual([records.Peanut?.versionId]);
+    } finally {
+      resume();
+      releaseSync();
+      await Promise.all([approving, syncing]);
+    }
   });
 });

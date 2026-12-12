@@ -1530,11 +1530,14 @@ export class PatientWallet {
     return false;
   }
 
+  private feedCacheKey(conn: Connection, cursor: number): string {
+    return `${conn.deviceToken}\u0000${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
+  }
+
   /** Pre-seeds the conditional-GET cache for an idle feed poll from the last verified checkpoint. */
   private seedIdleFeedCache(conn: Connection, cursor: number, checkpoint: Signed<AuditCheckpoint>): void {
     if (!conn.deviceToken) return;
-    const url = `${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
-    const key = `${conn.deviceToken}\u0000${url}`;
+    const key = this.feedCacheKey(conn, cursor);
     const etag = `W/"${checkpoint.body.seq}:${checkpoint.body.head}"`;
     if (this.conditionalCache.get(key)?.etag === etag) return;
     this.conditionalCache.set(key, {
@@ -1576,6 +1579,23 @@ export class PatientWallet {
       // A checkpoint by a key this wallet has not seen yet: follow the rotation chain, then check again.
       if (!checkpointOk()) await this.refreshOrgKeys(conn, true);
       if (!checkpointOk()) throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+      // Verify withdrawals before applying any of the page. A bad assertion must leave the
+      // cursor retryable and the issuer out of this delivery pass.
+      const assertions = res.entries.filter((entry) => entry.kind === "status-assertion");
+      const statusesValid = () =>
+        assertions.every(
+          ({ payload }) =>
+            payload.body.organizationId === conn.organizationId && this.signedByOrg(conn.organizationId, payload),
+        );
+      if (!statusesValid()) {
+        this.conditionalCache.delete(this.feedCacheKey(conn, cursor.cursor));
+        await this.refreshOrgKeys(conn, true);
+        if (!checkpointOk() || !statusesValid())
+          throw new Error(`Status assertion from ${conn.organizationName} does not verify`);
+      }
+      if (this.state.connections[conn.organizationId] !== conn)
+        throw new Error(`${conn.organizationName} changed during sync`);
+      if (this.state.cursors[conn.organizationId] !== stored) continue;
       for (const [i, entry] of res.entries.entries()) {
         this.apply(conn, entry);
         // ML-DSA-87 verification is synchronous and slow on Hermes: let the UI run between chunks.
@@ -1630,9 +1650,7 @@ export class PatientWallet {
         return;
       }
       case "status-assertion": {
-        const assertion = entry.payload;
-        const status = assertion.body;
-        if (status.organizationId !== conn.organizationId || !this.signedByOrg(conn.organizationId, assertion)) return;
+        const status = entry.payload.body;
         for (const r of Object.values(this.state.records)) {
           const h = r.version.header.body;
           if (h.organizationId !== conn.organizationId || h.subject !== conn.subject || h.recordId !== status.recordId)
