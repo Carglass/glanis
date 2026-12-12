@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAudit } from "./repos/audit";
 import { readFeed } from "./repos/feed";
 import { nowIso, orgRead, orgTransaction } from "./services/context";
-import { openEncounterAtCheckIn } from "./services/encounters";
+import { openEncounterAtCheckIn, retractRecord, signEncounter } from "./services/encounters";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
@@ -99,6 +99,19 @@ const documentation = (overrides: Partial<DocumentationInput> = {}): Documentati
 });
 
 describe("encounters", () => {
+  it("rechecks the authenticated role inside the sign and retraction transactions", async () => {
+    const stale = {
+      kind: "clinician" as const,
+      organizationId: ORG,
+      clinicianId: ClinicianId.make("clin-desk"),
+      displayName: "Desk",
+      role: "physician",
+    };
+    await expect(t.node.runEffect(signEncounter(stale, "missing", 1))).rejects.toThrow(/Staff authorization changed/);
+    await expect(
+      t.node.runEffect(retractRecord(stale, "missing", { status: "retracted-wrong-patient", reason: "test" })),
+    ).rejects.toThrow(/Staff authorization changed/);
+  });
   it("rolls back publication when the final encounter update fails", async () => {
     const { subject } = await patientWithHistory();
     const { encounterId } = await checkIn(subject, { reason: "Test" });
@@ -148,6 +161,14 @@ describe("encounters", () => {
     let e = await nurse().get({ params: { encounterId } });
     expect(e).toMatchObject({ status: "arrived", revision: 1, rooming: { chiefComplaint: "Cough" } });
 
+    const reviewed = await physician().clinicalSummary({ params: { subject } });
+    const version = (title: string) => {
+      const entry = [...reviewed.allergies, ...reviewed.problems, ...reviewed.medications].find(
+        (r) => r.title === title,
+      );
+      if (!entry) throw Error("Missing chart entry");
+      return entry.versionId;
+    };
     // Rooming: structured vitals with a computed BMI, med reconciliation and allergy review.
     const rooming: RoomingInput = {
       chiefComplaint: "Cough for 3 days",
@@ -160,9 +181,15 @@ describe("encounters", () => {
         weightKg: 72,
       },
       medicationReconciliation: [
-        { recordId: records["Lisinopril 10 mg"] as never, title: "Lisinopril 10 mg", status: "taking" },
+        {
+          recordId: records["Lisinopril 10 mg"] as never,
+          versionId: version("Lisinopril 10 mg"),
+          title: "Lisinopril 10 mg",
+          status: "taking",
+        },
         {
           recordId: records["Atorvastatin 20 mg"] as never,
+          versionId: version("Atorvastatin 20 mg"),
           title: "Atorvastatin 20 mg",
           status: "stopped",
           note: "muscle aches",
@@ -170,7 +197,14 @@ describe("encounters", () => {
       ],
       allergyReview: {
         state: "reviewed",
-        items: [{ recordId: records.Penicillin as never, title: "Penicillin", status: "confirmed" }],
+        items: [
+          {
+            recordId: records.Penicillin as never,
+            versionId: version("Penicillin"),
+            title: "Penicillin",
+            status: "confirmed",
+          },
+        ],
         added: [{ title: "Latex", reaction: "Rash", severity: "mild" }],
       },
     };
@@ -220,7 +254,12 @@ describe("encounters", () => {
         expectedRevision: e.revision,
         documentation: documentation({
           problemUpdates: [
-            { recordId: records.Hypertension as never, clinicalStatus: "resolved", note: "Controlled off meds" },
+            {
+              recordId: records.Hypertension as never,
+              versionId: version("Hypertension"),
+              clinicalStatus: "resolved",
+              note: "Controlled off meds",
+            },
           ],
         }),
       },
@@ -228,7 +267,6 @@ describe("encounters", () => {
     expect(e.status).toBe("in_progress");
     expect((await physician().validate({ params: { encounterId } })).ok).toBe(true);
 
-    const reviewed = await physician().clinicalSummary({ params: { subject } });
     const reviewedVersions = [...reviewed.allergies, ...reviewed.problems, ...reviewed.medications].map(
       (r) => r.versionId,
     );
@@ -238,6 +276,24 @@ describe("encounters", () => {
         payload: { expectedRevision: e.revision, reviewedVersions: reviewedVersions.slice(1) },
       }),
     ).rejects.toMatchObject({ status: 409 });
+    const saved = e.documentation;
+    e = await physician().saveDocumentation({
+      params: { encounterId },
+      payload: {
+        expectedRevision: e.revision,
+        documentation: {
+          ...saved,
+          problemUpdates: saved.problemUpdates.map((p) => ({ ...p, versionId: version("Penicillin") })),
+        },
+      },
+    });
+    await expect(
+      physician().sign({ params: { encounterId }, payload: { expectedRevision: e.revision, reviewedVersions } }),
+    ).rejects.toMatchObject({ status: 409 });
+    e = await physician().saveDocumentation({
+      params: { encounterId },
+      payload: { expectedRevision: e.revision, documentation: saved },
+    });
     const signed = await physician().sign({
       params: { encounterId },
       payload: { expectedRevision: e.revision, reviewedVersions },
@@ -370,6 +426,12 @@ describe("encounters", () => {
     await expect(
       physician().addAddendum({ params: { encounterId }, payload: { ...payload, submissionId: crypto.randomUUID() } }),
     ).rejects.toMatchObject({ status: 409 });
+    const freshFeed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
+    expect(freshFeed.filter((f) => f.kind === "record-version")).toHaveLength(2);
+    const remaining = await physician().clinicalSummary({ params: { subject } });
+    expect(remaining.medications.map((m) => m.title)).toEqual(["Lisinopril 10 mg"]);
+    expect(remaining.problems).toEqual([]);
+    expect(remaining.allergies.map((a) => a.title)).toEqual(["Penicillin"]);
     const second = await checkIn(subject, { appointmentId: "another", reason: "Follow-up" });
     const params = { encounterId: second.encounterId };
     const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });

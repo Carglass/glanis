@@ -65,7 +65,7 @@ const en = {
   "save.retry": "Retry now",
   "save.theirs": "Use their version",
   "save.mine": "Keep mine",
-  "save.copyHint": "Your unsaved text, to copy into an addendum:",
+  "save.copyHint": "Retained edits — copy any details needed for an addendum.",
   "save.copyDiscard": "Discard my unsaved copy",
   "save.conflictBanner": {
     one: "{count} encounter has edits that conflict or could not be saved. Open it to resolve:",
@@ -158,7 +158,8 @@ const en = {
   "doc.meds.stop": "Stop",
   "doc.meds.stopped": "To stop",
   "doc.meds.undo": "Undo",
-  "doc.staleEntry": "No longer on the chart",
+  "review.changed": "Remove changed entries in Rooming or Documentation and review their replacements before signing.",
+  "doc.staleEntry": "Chart entry changed or removed",
   "doc.meds.starting": "To start",
   "doc.procedures": "Procedures",
   "doc.procedures.add": "Add procedure",

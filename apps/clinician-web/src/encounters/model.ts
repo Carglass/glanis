@@ -7,6 +7,7 @@ import type {
   Diagnosis,
   DocumentationInput,
   EncounterStatus,
+  MedicationReconciliationItem,
   MedicationReconciliationStatus,
   NoteTemplate,
   RoomingInput,
@@ -177,6 +178,15 @@ export function summarizeVitals(v: Vitals): string {
 
 // ---- Rooming -------------------------------------------------------------------------------------
 
+// The wire schema accepts an absent note, but rejects an explicit undefined.
+export function reconciliationItem(
+  { recordId, versionId, title }: Pick<ActiveRecord, "recordId" | "versionId" | "title">,
+  status: MedicationReconciliationStatus,
+  note?: string,
+): MedicationReconciliationItem {
+  return { recordId, versionId, title, status, ...(note ? { note } : {}) };
+}
+
 export const MED_STATUSES = [
   "taking",
   "stopped",
@@ -229,18 +239,28 @@ export function allergyReviewConsistent(review: AllergyReview): boolean {
 export function setNoKnownAllergies(
   review: AllergyReview,
   nka: boolean,
-  chartAllergies: readonly Pick<ActiveRecord, "recordId" | "title">[],
+  chartAllergies: readonly Pick<ActiveRecord, "recordId" | "versionId" | "title">[],
 ): AllergyReview {
   if (nka) {
     return {
       state: "no-known-allergies",
-      items: chartAllergies.map((a) => ({ recordId: a.recordId, title: a.title, status: "resolved" as const })),
+      items: chartAllergies.map((a) => ({
+        recordId: a.recordId,
+        versionId: a.versionId,
+        title: a.title,
+        status: "resolved" as const,
+      })),
       added: [],
     };
   }
   return {
     state: "reviewed",
-    items: chartAllergies.map((a) => ({ recordId: a.recordId, title: a.title, status: "confirmed" as const })),
+    items: chartAllergies.map((a) => ({
+      recordId: a.recordId,
+      versionId: a.versionId,
+      title: a.title,
+      status: "confirmed" as const,
+    })),
     added: review.added,
   };
 }
@@ -248,13 +268,13 @@ export function setNoKnownAllergies(
 /** Marks one chart allergy confirmed or resolved; the review becomes `reviewed`. */
 export function reviewAllergy(
   review: AllergyReview,
-  chart: Pick<ActiveRecord, "recordId" | "title">,
+  chart: Pick<ActiveRecord, "recordId" | "versionId" | "title">,
   status: "confirmed" | "resolved",
 ): AllergyReview {
   const items = review.items.filter((i) => i.recordId !== chart.recordId);
   return {
     state: "reviewed",
-    items: [...items, { recordId: chart.recordId, title: chart.title, status }],
+    items: [...items, { recordId: chart.recordId, versionId: chart.versionId, title: chart.title, status }],
     added: review.state === "no-known-allergies" ? [] : review.added,
   };
 }
@@ -360,27 +380,31 @@ export function pendingOutputs(
   doc: DocumentationInput,
   summary: ClinicalSummary | undefined,
 ): readonly PendingOutput[] {
-  const title = (id: string, list: ClinicalSummary["problems"] | undefined) =>
-    list?.find((r) => r.recordId === id)?.title ?? id;
+  const title = (ref: { recordId: string; versionId: string }, list: ClinicalSummary["problems"] | undefined) => {
+    const current = list?.find((r) => r.recordId === ref.recordId && r.versionId === ref.versionId);
+    return current ? [current.title, current.text].filter(Boolean).join(" — ") : ref.recordId;
+  };
   const out: PendingOutput[] = [{ category: "encounters", display: "Visit note" }];
   const v = summarizeVitals(rooming.vitals);
   if (v) out.push({ category: "vitals", display: v });
   for (const d of doc.diagnoses)
     if (d.addToProblemList) out.push({ category: "conditions", display: `New problem: ${d.title}` });
   for (const p of doc.problemUpdates)
-    out.push({ category: "conditions", display: `${title(p.recordId, summary?.problems)} → ${p.clinicalStatus}` });
+    out.push({ category: "conditions", display: `${title(p, summary?.problems)} → ${p.clinicalStatus}` });
   for (const m of rooming.medicationReconciliation)
-    if (m.status === "stopped") out.push({ category: "medications", display: `Stopped: ${m.title}` });
+    if (m.status === "stopped")
+      out.push({ category: "medications", display: `Stopped: ${title(m, summary?.medications)}` });
   for (const m of doc.medicationChanges) {
     out.push({
       category: "medications",
-      display: m.action === "start" ? `Start: ${m.title}` : `Stop: ${title(m.recordId, summary?.medications)}`,
+      display: m.action === "start" ? `Start: ${m.title}` : `Stop: ${title(m, summary?.medications)}`,
     });
   }
   const a = rooming.allergyReview;
   if (a.state === "no-known-allergies") out.push({ category: "allergies", display: "No Known Allergies" });
   for (const i of a.items)
-    if (i.status === "resolved") out.push({ category: "allergies", display: `Resolved: ${i.title}` });
+    if (i.status === "resolved")
+      out.push({ category: "allergies", display: `Resolved: ${title(i, summary?.allergies)}` });
   for (const i of a.added) out.push({ category: "allergies", display: `New allergy: ${i.title}` });
   for (const order of doc.orders ?? [])
     out.push({

@@ -1,4 +1,6 @@
-import { RecordId, Subject } from "@glanis/domain";
+import { MedicationReconciliationItem } from "@glanis/api-contract";
+import { RecordId, Subject, VersionId } from "@glanis/domain";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import {
   addDiagnosis,
@@ -17,6 +19,7 @@ import {
   missingForSign,
   parseVital,
   pendingOutputs,
+  reconciliationItem,
   removeDiagnosis,
   reviewAllergy,
   roomingGaps,
@@ -109,12 +112,21 @@ describe("vitals", () => {
 });
 
 describe("rooming", () => {
+  it("encodes a new reconciliation and one whose optional note was cleared", () => {
+    const med = { recordId: rid("m1"), versionId: VersionId.make("v1"), title: "Medication" };
+    const encode = Schema.encodeSync(MedicationReconciliationItem);
+    const item = reconciliationItem(med, "stopped", "Stopped yesterday");
+    expect(encode(reconciliationItem(med, "taking"))).toEqual({ ...med, status: "taking" });
+    expect(encode(reconciliationItem(item, item.status, ""))).toEqual({ ...med, status: "stopped" });
+  });
   it("lists gaps: chief complaint, vitals, unreconciled medications, allergy review", () => {
     expect(roomingGaps(rooming, [])).toEqual([]);
     const bare: RoomingInput = {
       chiefComplaint: " ",
       vitals: { spo2Pct: 120 },
-      medicationReconciliation: [{ recordId: rid("m1"), title: "Metformin", status: "taking" }],
+      medicationReconciliation: [
+        { recordId: rid("m1"), versionId: VersionId.make("v1"), title: "Metformin", status: "taking" },
+      ],
       allergyReview: { state: "not-reviewed", items: [], added: [] },
     };
     expect(roomingGaps(bare, ["m1", "m2"])).toEqual([
@@ -127,11 +139,11 @@ describe("rooming", () => {
   });
 
   it("makes No Known Allergies exclusive with listed allergies", () => {
-    const chart = [{ recordId: rid("a1"), title: "Latex" }];
+    const chart = [{ recordId: rid("a1"), versionId: VersionId.make("v2"), title: "Latex" }];
     const nka = setNoKnownAllergies(rooming.allergyReview, true, chart);
     expect(nka).toEqual({
       state: "no-known-allergies",
-      items: [{ recordId: "a1", title: "Latex", status: "resolved" }],
+      items: [{ recordId: "a1", versionId: "v2", title: "Latex", status: "resolved" }],
       added: [],
     });
     expect(allergyReviewConsistent(nka)).toBe(true);

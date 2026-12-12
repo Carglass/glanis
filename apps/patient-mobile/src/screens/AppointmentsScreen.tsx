@@ -283,6 +283,7 @@ function Booking(props: {
   const [clinicianId, setClinicianId] = useState<string | null>(reschedule?.clinicianId ?? null);
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [origin] = useState(Date.now);
   const [offset, setOffset] = useState(0);
   const [day, setDay] = useState<string | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
@@ -294,7 +295,7 @@ function Booking(props: {
     setSlots(null);
     setSlot(null);
     setError(null);
-    const from = new Date(Date.now() + offset * DAY_MS);
+    const from = new Date(origin + offset * DAY_MS);
     const days = Math.min(overview.bookingHorizonDays - offset, 28);
     api
       .slots({
@@ -309,7 +310,7 @@ function Booking(props: {
     return () => {
       live = false;
     };
-  }, [api, typeId, clinicianId, overview.bookingHorizonDays, offset, reschedule]);
+  }, [api, typeId, clinicianId, overview.bookingHorizonDays, origin, offset, reschedule]);
 
   const days = slots ? slotsByDay(slots, tz) : [];
   const shownDay = days.find((d) => d.day === day) ?? days[0];
@@ -420,8 +421,9 @@ function CheckIn(props: {
   const { appointment: a, overview } = props;
   const [code, setCode] = useState("");
   const [reason, setReason] = useState(a.reasonForVisit ?? "");
-  const [phone, setPhone] = useState(overview.contact.phone);
-  const [email, setEmail] = useState(overview.contact.email);
+  const [original] = useState(overview.contact);
+  const [phone, setPhone] = useState(original.phone);
+  const [email, setEmail] = useState(original.email);
   const [review, setReview] = useState<string | null>(null);
   if (review && props.pendingConsent.some((r) => r.id === review))
     return <Approval key={review} requestId={review} onDone={() => setReview(null)} />;
@@ -490,8 +492,8 @@ function CheckIn(props: {
             props.onConfirm({
               ...(a.checkInCodeRequired ? { checkInCode: code.trim() } : {}),
               reasonForVisit: reason.trim(),
-              ...(phone.trim() !== overview.contact.phone || email.trim() !== overview.contact.email
-                ? { contact: { phone: phone.trim(), email: email.trim(), expectedRevision: overview.contact.revision } }
+              ...(phone.trim() !== original.phone || email.trim() !== original.email
+                ? { contact: { phone: phone.trim(), email: email.trim(), expectedRevision: original.revision } }
                 : {}),
             })
           }

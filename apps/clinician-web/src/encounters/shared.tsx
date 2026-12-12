@@ -183,3 +183,17 @@ export function occurrenceKeys<T>(items: readonly T[], keyOf: (item: T) => strin
     return `${base}#${n}`;
   });
 }
+
+/** A staged change whose chart entry is gone: it can only be removed. */
+export function StaleLine({ title, onRemove }: { title: string; onRemove: () => void }) {
+  const { et } = useEncounterText();
+  return (
+    <li>
+      <span className="enc-line-title">{title}</span>
+      <span className="badge warn">{et("doc.staleEntry")}</span>
+      <button type="button" className="small" onClick={onRemove}>
+        {et("doc.dx.remove")}
+      </button>
+    </li>
+  );
+}

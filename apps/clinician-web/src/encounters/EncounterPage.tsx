@@ -118,7 +118,7 @@ function Loaded({
   const [cancelling, setCancelling] = useState(false);
   // Typed vitals live here, not in the rooming tab, so unparsed text survives switching tabs.
   const [rawVitals, setRawVitals] = useState<RawVitals>({});
-  const unparsed = open && unparsedVitals(rawVitals).length > 0;
+  const unparsed = unparsedVitals(rawVitals).length > 0;
 
   useUnloadGuard(docs.hasUnsaved(id) || unparsed);
 
@@ -221,8 +221,9 @@ function Loaded({
     onError: onConflict,
   });
 
+  const signKey = [...actionKey, "sign"];
   const sign = useMutation({
-    mutationKey: actionKey,
+    mutationKey: signKey,
     mutationFn: async () => {
       const chart = summary.data;
       const reviewedVersions = chart
@@ -259,14 +260,26 @@ function Loaded({
   const actions = availableActions(encounter.status, caps);
   // Signing freezes editing from the first flush until the node answers: an edit made meanwhile
   // would be dropped when the signed encounter closes the parts. A refused sign unfreezes, edits kept.
-  const frozen = sign.isPending;
+  const frozen = useIsMutating({ mutationKey: signKey }) > 0;
   const roomingDoc: RoomingInput | null = roomingState.doc;
   const docDoc: DocumentationInput | null = docState.doc;
   const template = docDoc ? templates.data?.find((t) => t.id === docDoc.templateId) : undefined;
+  const chart = summary.data;
+  const current = new Map(
+    chart ? [...chart.medications, ...chart.allergies, ...chart.problems].map((r) => [r.recordId, r.versionId]) : [],
+  );
   const missing =
     roomingDoc && docDoc
       ? [
           ...missingForSign(roomingDoc, docDoc, template),
+          ...([
+            ...roomingDoc.medicationReconciliation,
+            ...roomingDoc.allergyReview.items,
+            ...docDoc.problemUpdates,
+            ...docDoc.medicationChanges.filter((m) => m.action === "stop"),
+          ].some((r) => current.get(r.recordId) !== r.versionId)
+            ? [et("review.changed")]
+            : []),
           ...(template ? [] : ["template"]),
           // The node signs only a roomed visit whose note was started.
           ...(encounter.roomedAt ? [] : ["rooming"]),
@@ -331,6 +344,7 @@ function Loaded({
   if (!open) {
     // Someone else signed or cancelled under unsaved edits: keep them readable until dismissed.
     const retained =
+      unparsed ||
       (roomingState.status === "closed" && rooming.hasUnsavedChanges) ||
       (docState.status === "closed" && documentation.hasUnsavedChanges);
     return (
@@ -340,14 +354,19 @@ function Loaded({
           <div className="stack">
             <p className="notice">{et("save.closed")}</p>
             {documentation.hasUnsavedChanges && docDoc && <UnsavedCopy doc={docDoc} />}
-            {rooming.hasUnsavedChanges && roomingDoc?.chiefComplaint.trim() && (
-              <div className="notice stack">
-                <span>{et("room.cc")}</span>
-                <textarea readOnly rows={2} value={roomingDoc.chiefComplaint} />
-              </div>
+            {rooming.hasUnsavedChanges && roomingDoc && <UnsavedCopy doc={roomingDoc} />}
+            {unparsed && (
+              <textarea readOnly aria-label={et("vital.unparsed")} value={JSON.stringify(rawVitals, null, 2)} />
             )}
             <div className="row-actions">
-              <button type="button" className="small" onClick={() => docs.close(id)}>
+              <button
+                type="button"
+                className="small"
+                onClick={() => {
+                  setRawVitals({});
+                  docs.close(id);
+                }}
+              >
                 {et("save.copyDiscard")}
               </button>
             </div>
@@ -441,7 +460,7 @@ function Loaded({
             template={template}
             canSign={actions.includes("sign")}
             busy={busy}
-            signing={sign.isPending}
+            signing={frozen}
             onSign={() => sign.mutate()}
           />
         )}

@@ -94,6 +94,7 @@ export type MedicationReconciliationStatus = typeof MedicationReconciliationStat
 /** One active medication confirmed during rooming. `recordId` is the medication's longitudinal record. */
 export const MedicationReconciliationItem = Schema.Struct({
   recordId: RecordId,
+  versionId: VersionId,
   title: NonEmpty(500),
   status: MedicationReconciliationStatus,
   note: Schema.optionalKey(Text(2000)),
@@ -116,6 +117,7 @@ export const AllergyReview = Schema.Struct({
   items: defaultEmpty(
     Schema.Struct({
       recordId: RecordId,
+      versionId: VersionId,
       title: NonEmpty(500),
       status: Schema.Literals(["confirmed", "resolved"]),
     }),
@@ -172,6 +174,7 @@ export type Diagnosis = typeof Diagnosis.Type;
 /** A status change to an existing problem: published as its next version at sign-off. */
 export const ProblemUpdate = Schema.Struct({
   recordId: RecordId,
+  versionId: VersionId,
   clinicalStatus: Schema.Literals(["active", "resolved", "inactive"]),
   note: Schema.optionalKey(Text(2000)),
 });
@@ -184,7 +187,12 @@ export const MedicationChange = Schema.Union([
     code: Schema.optionalKey(Coding),
     instructions: Schema.optionalKey(Text(2000)),
   }),
-  Schema.Struct({ action: Schema.Literal("stop"), recordId: RecordId, reason: Schema.optionalKey(Text(2000)) }),
+  Schema.Struct({
+    action: Schema.Literal("stop"),
+    recordId: RecordId,
+    versionId: VersionId,
+    reason: Schema.optionalKey(Text(2000)),
+  }),
 ]);
 export type MedicationChange = typeof MedicationChange.Type;
 

@@ -68,6 +68,12 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
             <option value="retracted-wrong-patient">Wrong patient · retract all versions</option>
           </select>
         </label>
+        {action === "retracted-wrong-patient" && h.category === "encounters" && record.content.encounterId && (
+          <p className="notice">
+            Retracting the original visit note hides every record created or updated during the visit, including earlier
+            versions and addenda. Review any pre-existing records that need re-entry.
+          </p>
+        )}
         {action === "correct" && (
           <>
             <label>

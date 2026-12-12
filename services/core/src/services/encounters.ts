@@ -107,6 +107,13 @@ const requireRole = (c: ClinicianPrincipal, allowed: readonly StaffRole[]): Effe
     ? Effect.void
     : Effect.fail(forbidden(`The ${c.role} role may not do this`, { allowedRoles: allowed }));
 
+// Authentication may precede a role change or suspension while waiting for the organization lock.
+const requireCurrentActor = (c: ClinicianPrincipal) =>
+  Effect.gen(function* () {
+    const actor = (yield* getStaff(c.organizationId, [c.clinicianId])).get(c.clinicianId);
+    if (!actor?.active || actor.role !== c.role) return yield* forbidden("Staff authorization changed. Sign in again.");
+  });
+
 const actorOf = (c: ClinicianPrincipal): AuditActor => ({ kind: "clinician", id: c.clinicianId });
 
 // ── Check-in (called by scheduling inside its own orgTransaction) ───────
@@ -241,6 +248,7 @@ export const putNoteTemplate = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const at = yield* nowIso;
         const ok = yield* upsertTemplate({
           organizationId: c.organizationId,
@@ -384,6 +392,7 @@ export const getEncounterView = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* getEncounter(c.organizationId, encounterId);
         if (!row) return yield* notFound("Encounter");
         yield* appendAudit(c.organizationId, {
@@ -426,6 +435,7 @@ export const saveRooming = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         // A retried save of what is already stored is acknowledged.
         if (sameJson(row.rooming, input.rooming)) return yield* encounterView(row);
@@ -453,6 +463,7 @@ export const completeRooming = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status !== "arrived") return yield* encounterView(row);
         if (row.revision !== expectedRevision) return yield* stale();
@@ -518,6 +529,7 @@ export const saveDocumentation = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
         const documentation: DocumentationView = {
@@ -558,6 +570,7 @@ export const cancelEncounter = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* getEncounter(c.organizationId, encounterId, { lock: true });
         if (!row) return yield* notFound("Encounter");
         if (!input.reason.trim()) return yield* conflict("Enter a cancellation reason.");
@@ -739,6 +752,7 @@ export const clinicalSummary = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const patient = yield* getPatient(c.organizationId, subject);
         if (!patient) return yield* notFound("Patient");
         const state = yield* recordState(c.organizationId, subject);
@@ -1047,6 +1061,19 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
   return { missing: [...new Set(missing)], pubs };
 };
 
+// Reconciliations without a successor still depend on the reviewed chart version.
+const chartReferences = (row: EncounterRow) => [
+  ...row.rooming.medicationReconciliation,
+  ...row.rooming.allergyReview.items,
+  ...row.documentation.problemUpdates,
+  ...row.documentation.medicationChanges.filter((m) => m.action === "stop"),
+];
+const changedReferences = (row: EncounterRow, state: RecordState) =>
+  chartReferences(row).filter(({ recordId, versionId }) => {
+    const current = state.active.get(recordId);
+    return !current || !isActiveStatus(current) || current.header.body.versionId !== versionId;
+  });
+
 export const validateEncounter = (
   c: ClinicianPrincipal,
   encounterId: string,
@@ -1058,11 +1085,9 @@ export const validateEncounter = (
       Effect.gen(function* () {
         const row = yield* getEncounter(c.organizationId, encounterId);
         if (!row) return yield* notFound("Encounter");
-        const { missing } = planSignOff(
-          row,
-          yield* resolveTemplate(row),
-          yield* recordState(row.organizationId, row.subject),
-        );
+        const state = yield* recordState(row.organizationId, row.subject);
+        const { missing } = planSignOff(row, yield* resolveTemplate(row), state);
+        for (const ref of changedReferences(row, state)) missing.push(`chart:${ref.recordId}`);
         return { ok: missing.length === 0, missing };
       }),
     );
@@ -1087,29 +1112,21 @@ export const signEncounter = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* getEncounter(c.organizationId, encounterId, { lock: true });
         if (!row) return yield* notFound("Encounter");
         if (row.status === "signed") return yield* conflict("This encounter is already signed");
         if (!isOpen(row)) return yield* conflict(`This encounter is ${row.status} and cannot be signed`);
         if (row.revision !== expectedRevision) return yield* stale();
         const state = yield* recordState(row.organizationId, row.subject);
+        if (changedReferences(row, state).length)
+          return yield* conflict("Chart entry changed. Refresh and review the visit before signing.");
         const { missing, pubs } = planSignOff(row, yield* resolveTemplate(row), state);
         if (missing.length > 0) return yield* invalid("This encounter is not ready to sign", { missing });
         const at = yield* nowIso;
-        // Sign only against the versions the clinician saw, including reconciled items
-        // which do not themselves produce a successor.
         const reviewed = new Set(reviewedVersions);
-        const references = [
-          ...row.rooming.medicationReconciliation,
-          ...row.rooming.allergyReview.items,
-          ...row.documentation.problemUpdates,
-          ...row.documentation.medicationChanges.filter((m) => m.action === "stop"),
-        ];
-        for (const { recordId } of references) {
-          const current = state.active.get(recordId);
-          if (!current || !reviewed.has(current.header.body.versionId))
-            return yield* conflict("Chart entry changed. Refresh and review the visit before signing.");
-        }
+        if (chartReferences(row).some((r) => !reviewed.has(r.versionId)))
+          return yield* conflict("Review the current chart entries before signing.");
         const published: RecordVersion[] = [];
         for (const p of pubs) published.push(yield* publish(c, row.subject, p, row.startedAt ?? row.arrivedAt, at));
         const next: EncounterRow = {
@@ -1150,6 +1167,7 @@ export const addAddendum = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const row = yield* getEncounter(c.organizationId, encounterId, { lock: true });
         if (!row) return yield* notFound("Encounter");
         if (row.status !== "signed")
@@ -1238,6 +1256,7 @@ export const correctRecord = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const { head, assertions } = yield* loadRecord(c, recordId);
         const h = head.header.body;
         if (h.category === "vitals" && !Schema.is(Vitals)(vitalsFromComponents(input.content.components ?? [])))
@@ -1289,6 +1308,7 @@ export const retractRecord = (
     return yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const { versions, head, assertions } = yield* loadRecord(c, recordId);
         const h = head.header.body;
         const at = yield* nowIso;
@@ -1320,31 +1340,58 @@ export const retractRecord = (
             issuedAt: at,
           };
         }
-        const assertion = yield* signAsOrganization(h.organizationId, body);
-        const id = newId();
-        yield* insertStatusAssertion({
-          id,
-          assertion,
-          subject: h.subject,
-          reason: input.reason,
-          actorId: c.clinicianId,
-        });
-        yield* appendFeed(h.organizationId, h.subject, "status-assertion", assertion, at, {
-          signedBytes: signingInput(body),
-          signatures: assertion.signatures,
-        });
-        yield* appendAudit(c.organizationId, {
-          type: "record-retracted",
-          at,
-          actor: actorOf(c),
-          subject: h.subject,
-          details: {
-            recordId: h.recordId,
-            status: body.status,
-            versionId: input.versionId ?? null,
-          },
-        });
-        return retractionView({ id, assertion, signedBytes: signingInput(body), reason: input.reason });
+        if (body.status === "retracted-wrong-patient" && h.category === "encounters" && head.content.encounterId) {
+          const visit = yield* getEncounter(c.organizationId, head.content.encounterId);
+          if (visit && visit.subject === h.subject && visit.publishedVersionIds[0] === h.versionId) {
+            // The signed manifest includes successors to existing records. Contain their
+            // entire chains too, since subsequent corrections may copy misfiled content.
+            const ids = new Set(visit.publishedVersionIds);
+            for (const a of yield* listAddenda(c.organizationId, { encounterId: visit.id })) ids.add(a.versionId);
+            const already = new Set(
+              (yield* listStatusAssertions(c.organizationId, h.subject))
+                .filter((a) => a.assertion.body.status === "retracted-wrong-patient")
+                .map((a) => a.assertion.body.recordId),
+            );
+            already.add(h.recordId);
+            for (const v of yield* listVersions(c.organizationId, h.subject)) {
+              const target = v.header.body;
+              if (!ids.has(target.versionId) || already.has(target.recordId)) continue;
+              yield* publishRetraction(c, { ...body, recordId: target.recordId }, h.subject, input.reason);
+              already.add(target.recordId);
+            }
+          }
+        }
+        return yield* publishRetraction(c, body, h.subject, input.reason);
       }),
     );
+  });
+
+const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject: Subject, reason: string) =>
+  Effect.gen(function* () {
+    const at = body.issuedAt;
+    const assertion = yield* signAsOrganization(body.organizationId, body);
+    const id = newId();
+    yield* insertStatusAssertion({
+      id,
+      assertion,
+      subject: subject,
+      reason: reason,
+      actorId: c.clinicianId,
+    });
+    yield* appendFeed(body.organizationId, subject, "status-assertion", assertion, at, {
+      signedBytes: signingInput(body),
+      signatures: assertion.signatures,
+    });
+    yield* appendAudit(c.organizationId, {
+      type: "record-retracted",
+      at,
+      actor: actorOf(c),
+      subject: subject,
+      details: {
+        recordId: body.recordId,
+        status: body.status,
+        versionId: body.status === "entered-in-error" ? body.versionId : null,
+      },
+    });
+    return retractionView({ id, assertion, signedBytes: signingInput(body), reason: reason });
   });

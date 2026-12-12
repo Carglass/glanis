@@ -8909,6 +8909,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "title": {
                                 "type": "string",
                                 "minLength": 1,
@@ -8929,6 +8934,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "title",
                               "status"
                             ],
@@ -8956,6 +8962,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
@@ -8971,6 +8982,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "title",
                                   "status"
                                 ],
@@ -9160,6 +9172,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "clinicalStatus": {
                                 "type": "string",
                                 "enum": [
@@ -9175,6 +9192,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "clinicalStatus"
                             ],
                             "additionalProperties": false
@@ -9279,6 +9297,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "reason": {
                                     "type": "string",
                                     "maxLength": 2000
@@ -9286,7 +9309,8 @@
                                 },
                                 "required": [
                                   "action",
-                                  "recordId"
+                                  "recordId",
+                                  "versionId"
                                 ],
                                 "additionalProperties": false
                               }
@@ -9895,6 +9919,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "title": {
                                 "type": "string",
                                 "minLength": 1,
@@ -9915,6 +9944,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "title",
                               "status"
                             ],
@@ -9942,6 +9972,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
@@ -9957,6 +9992,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "title",
                                   "status"
                                 ],
@@ -10146,6 +10182,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "clinicalStatus": {
                                 "type": "string",
                                 "enum": [
@@ -10161,6 +10202,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "clinicalStatus"
                             ],
                             "additionalProperties": false
@@ -10265,6 +10307,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "reason": {
                                     "type": "string",
                                     "maxLength": 2000
@@ -10272,7 +10319,8 @@
                                 },
                                 "required": [
                                   "action",
-                                  "recordId"
+                                  "recordId",
+                                  "versionId"
                                 ],
                                 "additionalProperties": false
                               }
@@ -10739,6 +10787,11 @@
                               "minLength": 1,
                               "maxLength": 200
                             },
+                            "versionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
                             "title": {
                               "type": "string",
                               "minLength": 1,
@@ -10759,6 +10812,7 @@
                           },
                           "required": [
                             "recordId",
+                            "versionId",
                             "title",
                             "status"
                           ],
@@ -10787,6 +10841,11 @@
                                   "minLength": 1,
                                   "maxLength": 200
                                 },
+                                "versionId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
                                 "title": {
                                   "type": "string",
                                   "minLength": 1,
@@ -10802,6 +10861,7 @@
                               },
                               "required": [
                                 "recordId",
+                                "versionId",
                                 "title",
                                 "status"
                               ],
@@ -11102,6 +11162,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "title": {
                                 "type": "string",
                                 "minLength": 1,
@@ -11122,6 +11187,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "title",
                               "status"
                             ],
@@ -11149,6 +11215,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
@@ -11164,6 +11235,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "title",
                                   "status"
                                 ],
@@ -11353,6 +11425,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "clinicalStatus": {
                                 "type": "string",
                                 "enum": [
@@ -11368,6 +11445,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "clinicalStatus"
                             ],
                             "additionalProperties": false
@@ -11472,6 +11550,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "reason": {
                                     "type": "string",
                                     "maxLength": 2000
@@ -11479,7 +11562,8 @@
                                 },
                                 "required": [
                                   "action",
-                                  "recordId"
+                                  "recordId",
+                                  "versionId"
                                 ],
                                 "additionalProperties": false
                               }
@@ -12109,6 +12193,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "title": {
                                 "type": "string",
                                 "minLength": 1,
@@ -12129,6 +12218,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "title",
                               "status"
                             ],
@@ -12156,6 +12246,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
@@ -12171,6 +12266,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "title",
                                   "status"
                                 ],
@@ -12360,6 +12456,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "clinicalStatus": {
                                 "type": "string",
                                 "enum": [
@@ -12375,6 +12476,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "clinicalStatus"
                             ],
                             "additionalProperties": false
@@ -12479,6 +12581,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "reason": {
                                     "type": "string",
                                     "maxLength": 2000
@@ -12486,7 +12593,8 @@
                                 },
                                 "required": [
                                   "action",
-                                  "recordId"
+                                  "recordId",
+                                  "versionId"
                                 ],
                                 "additionalProperties": false
                               }
@@ -13007,6 +13115,11 @@
                               "minLength": 1,
                               "maxLength": 200
                             },
+                            "versionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
                             "clinicalStatus": {
                               "type": "string",
                               "enum": [
@@ -13022,6 +13135,7 @@
                           },
                           "required": [
                             "recordId",
+                            "versionId",
                             "clinicalStatus"
                           ],
                           "additionalProperties": false
@@ -13127,6 +13241,11 @@
                                   "minLength": 1,
                                   "maxLength": 200
                                 },
+                                "versionId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
                                 "reason": {
                                   "type": "string",
                                   "maxLength": 2000
@@ -13134,7 +13253,8 @@
                               },
                               "required": [
                                 "action",
-                                "recordId"
+                                "recordId",
+                                "versionId"
                               ],
                               "additionalProperties": false
                             }
@@ -13577,6 +13697,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
@@ -13597,6 +13722,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "title",
                                   "status"
                                 ],
@@ -13624,6 +13750,11 @@
                                         "minLength": 1,
                                         "maxLength": 200
                                       },
+                                      "versionId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
                                       "title": {
                                         "type": "string",
                                         "minLength": 1,
@@ -13639,6 +13770,7 @@
                                     },
                                     "required": [
                                       "recordId",
+                                      "versionId",
                                       "title",
                                       "status"
                                     ],
@@ -13828,6 +13960,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "clinicalStatus": {
                                     "type": "string",
                                     "enum": [
@@ -13843,6 +13980,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "clinicalStatus"
                                 ],
                                 "additionalProperties": false
@@ -13947,6 +14085,11 @@
                                         "minLength": 1,
                                         "maxLength": 200
                                       },
+                                      "versionId": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
                                       "reason": {
                                         "type": "string",
                                         "maxLength": 2000
@@ -13954,7 +14097,8 @@
                                     },
                                     "required": [
                                       "action",
-                                      "recordId"
+                                      "recordId",
+                                      "versionId"
                                     ],
                                     "additionalProperties": false
                                   }
@@ -14930,6 +15074,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "title": {
                                 "type": "string",
                                 "minLength": 1,
@@ -14950,6 +15099,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "title",
                               "status"
                             ],
@@ -14977,6 +15127,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
@@ -14992,6 +15147,7 @@
                                 },
                                 "required": [
                                   "recordId",
+                                  "versionId",
                                   "title",
                                   "status"
                                 ],
@@ -15181,6 +15337,11 @@
                                 "minLength": 1,
                                 "maxLength": 200
                               },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
                               "clinicalStatus": {
                                 "type": "string",
                                 "enum": [
@@ -15196,6 +15357,7 @@
                             },
                             "required": [
                               "recordId",
+                              "versionId",
                               "clinicalStatus"
                             ],
                             "additionalProperties": false
@@ -15300,6 +15462,11 @@
                                     "minLength": 1,
                                     "maxLength": 200
                                   },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
                                   "reason": {
                                     "type": "string",
                                     "maxLength": 2000
@@ -15307,7 +15474,8 @@
                                 },
                                 "required": [
                                   "action",
-                                  "recordId"
+                                  "recordId",
+                                  "versionId"
                                 ],
                                 "additionalProperties": false
                               }

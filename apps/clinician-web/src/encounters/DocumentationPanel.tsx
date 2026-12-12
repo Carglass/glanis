@@ -4,7 +4,7 @@ import { LabelPicker } from "../chart/NotesSection";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import { addDiagnosis, MAX_SECTIONS, makePrimary, removeDiagnosis, setSectionText, templateFits } from "./model";
-import { Field, occurrenceKeys, SaveIndicator } from "./shared";
+import { Field, occurrenceKeys, SaveIndicator, StaleLine } from "./shared";
 import { BUILTIN_TOKENS, expandAt, expansionFor, insertAt, type SmartSource, smartTemplate } from "./smart-text";
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, ProblemUpdate, RoomingInput } from "./wire";
 
@@ -315,7 +315,9 @@ function ProblemsCard({
   const { et } = useEncounterText();
   const problems = summary?.problems ?? [];
   // Staged updates for entries the chart no longer lists (retracted meanwhile): signing refuses them.
-  const stale = summary ? doc.problemUpdates.filter((u) => !problems.some((p) => p.recordId === u.recordId)) : [];
+  const stale = summary
+    ? doc.problemUpdates.filter((u) => !problems.some((p) => p.recordId === u.recordId && p.versionId === u.versionId))
+    : [];
   return (
     <section className="card">
       <h3>{et("doc.problems")}</h3>
@@ -325,7 +327,7 @@ function ProblemsCard({
         <ul className="enc-lines">
           {stale.map((u) => (
             <StaleLine
-              key={u.recordId}
+              key={u.versionId}
               title={`${u.recordId} → ${et(`doc.problems.${u.clinicalStatus}`)}`}
               onRemove={() =>
                 set((d) => ({ ...d, problemUpdates: d.problemUpdates.filter((x) => x.recordId !== u.recordId) }))
@@ -333,7 +335,7 @@ function ProblemsCard({
             />
           ))}
           {problems.map((p) => {
-            const update = doc.problemUpdates.find((u) => u.recordId === p.recordId);
+            const update = doc.problemUpdates.find((u) => u.recordId === p.recordId && u.versionId === p.versionId);
             return (
               <li key={p.recordId}>
                 <span className="enc-line-title">{p.title}</span>
@@ -346,7 +348,7 @@ function ProblemsCard({
                       ...d,
                       problemUpdates: [
                         ...d.problemUpdates.filter((u) => u.recordId !== p.recordId),
-                        ...(value ? [{ recordId: p.recordId, clinicalStatus: value }] : []),
+                        ...(value ? [{ recordId: p.recordId, versionId: p.versionId, clinicalStatus: value }] : []),
                       ],
                     }));
                   }}
@@ -383,7 +385,13 @@ function MedicationChangesCard({
   const meds = summary?.medications ?? [];
   const changeKeys = occurrenceKeys(doc.medicationChanges, (c) => (c.action === "start" ? c.title : c.recordId));
   const stopping = new Set<string>(doc.medicationChanges.flatMap((m) => (m.action === "stop" ? [m.recordId] : [])));
-  const stale = summary ? [...stopping].filter((id) => !meds.some((m) => m.recordId === id)) : [];
+  const stale = summary
+    ? doc.medicationChanges.flatMap((c) =>
+        c.action === "stop" && !meds.some((m) => m.recordId === c.recordId && m.versionId === c.versionId)
+          ? [c.recordId]
+          : [],
+      )
+    : [];
   const start = () => {
     const title = draft.title.trim();
     if (!title) return;
@@ -403,7 +411,7 @@ function MedicationChangesCard({
       <ul className="enc-lines">
         {stale.map((id) => (
           <StaleLine
-            key={id}
+            key={`stale-${id}`}
             title={`${et("doc.meds.stopped")}: ${id}`}
             onRemove={() =>
               set((d) => ({
@@ -425,7 +433,10 @@ function MedicationChangesCard({
                   ...d,
                   medicationChanges: stopping.has(m.recordId)
                     ? d.medicationChanges.filter((c) => !(c.action === "stop" && c.recordId === m.recordId))
-                    : [...d.medicationChanges, { action: "stop" as const, recordId: RecordId.make(m.recordId) }],
+                    : [
+                        ...d.medicationChanges,
+                        { action: "stop" as const, recordId: RecordId.make(m.recordId), versionId: m.versionId },
+                      ],
                 }))
               }
             >
@@ -608,32 +619,26 @@ function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
   );
 }
 
-/** A staged change whose chart entry is gone: it can only be removed. */
-function StaleLine({ title, onRemove }: { title: string; onRemove: () => void }) {
-  const { et } = useEncounterText();
-  return (
-    <li>
-      <span className="enc-line-title">{title}</span>
-      <span className="badge warn">{et("doc.staleEntry")}</span>
-      <button type="button" className="small" onClick={onRemove}>
-        {et("doc.dx.remove")}
-      </button>
-    </li>
-  );
-}
-
 /** The encounter closed under unsaved edits: show them so they can go into an addendum. */
-export function UnsavedCopy({ doc }: { doc: DocumentationInput }) {
+export function UnsavedCopy({ doc }: { doc: DocumentationInput | RoomingInput }) {
   const { et } = useEncounterText();
-  const text = doc.sections
-    .filter((s) => s.text.trim())
-    .map((s) => `${s.title}\n${s.text}`)
-    .join("\n\n");
-  if (!text) return null;
+  const text =
+    "sections" in doc
+      ? doc.sections
+          .filter((s) => s.text.trim())
+          .map((s) => `${s.title}\n${s.text}`)
+          .join("\n\n")
+      : doc.chiefComplaint;
+  const structured = "sections" in doc ? { ...doc, sections: undefined } : { ...doc, chiefComplaint: undefined };
   return (
     <div className="notice stack">
       <span>{et("save.copyHint")}</span>
-      <textarea readOnly rows={6} value={text} />
+      <textarea
+        aria-label={"sections" in doc ? et("enc.tab.documentation") : et("enc.tab.rooming")}
+        readOnly
+        rows={10}
+        value={[text, JSON.stringify(structured, null, 2)].filter(Boolean).join("\n\n")}
+      />
     </div>
   );
 }

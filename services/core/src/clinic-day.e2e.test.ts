@@ -106,12 +106,18 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     expect(wallet.records().some((r) => r.version.header.body.recordId === recordId)).toBe(false);
     const note = signed.published.find((v) => v.header.body.category === "encounters");
     if (!note) throw Error("Missing visit note");
+    await doctor.encounters.addAddendum({
+      params,
+      payload: { submissionId: crypto.randomUUID(), text: "Additional details" },
+    });
+    await wallet.sync();
+    expect(wallet.records().some((r) => r.version.content.text === "Additional details")).toBe(true);
     await doctor.encounters.retractRecord({
       params: { recordId: note.header.body.recordId },
       payload: { status: "retracted-wrong-patient", reason: "Misfiled" },
     });
     await wallet.sync();
-    expect(wallet.records().some((r) => r.version.header.body.recordId === note.header.body.recordId)).toBe(false);
+    expect(wallet.records()).toEqual([]);
   } finally {
     await t.close();
   }

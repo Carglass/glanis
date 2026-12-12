@@ -6,6 +6,7 @@ import {
   bmi,
   MED_STATUSES,
   parseVital,
+  reconciliationItem,
   reviewAllergy,
   setNoKnownAllergies,
   setVital,
@@ -14,7 +15,7 @@ import {
   type VitalKey,
   vitalIssues,
 } from "./model";
-import { Field, occurrenceKeys, SaveIndicator, Segmented } from "./shared";
+import { Field, occurrenceKeys, SaveIndicator, Segmented, StaleLine } from "./shared";
 import type { ClinicalSummary, MedicationReconciliationItem, NewAllergy, RoomingInput } from "./wire";
 
 /**
@@ -182,7 +183,7 @@ function MedicationsCard({
   const meds = summary?.medications ?? [];
   // Lines already reconciled for medications no longer on the chart stay visible.
   const extra = items.filter((i) => !meds.some((m) => m.recordId === i.recordId));
-  const rows = [...meds.map((m) => ({ recordId: m.recordId, title: m.title })), ...extra];
+  const rows = [...meds, ...extra];
   const put = (line: MedicationReconciliationItem) =>
     onChange([...items.filter((i) => i.recordId !== line.recordId), line]);
   return (
@@ -194,6 +195,14 @@ function MedicationsCard({
         <ul className="enc-lines">
           {rows.map((m) => {
             const line = items.find((i) => i.recordId === m.recordId);
+            if (line && summary && (extra.includes(line) || line.versionId !== m.versionId))
+              return (
+                <StaleLine
+                  key={line.recordId}
+                  title={line.title}
+                  onRemove={() => onChange(items.filter((i) => i.recordId !== line.recordId))}
+                />
+              );
             return (
               <li key={m.recordId}>
                 <span className="enc-line-title">{m.title}</span>
@@ -201,7 +210,7 @@ function MedicationsCard({
                   label={m.title}
                   value={line?.status}
                   options={MED_STATUSES.map((v) => ({ value: v, label: et(`med.${v}`) }))}
-                  onChange={(status) => put({ recordId: m.recordId, title: m.title, status, note: line?.note })}
+                  onChange={(status) => put(reconciliationItem(m, status, line?.note))}
                 />
                 {line && line.status !== "taking" && (
                   <input
@@ -212,7 +221,7 @@ function MedicationsCard({
                     value={line.note ?? ""}
                     onChange={(e) => {
                       const note = e.target.value;
-                      put({ ...line, ...(note ? { note } : { note: undefined }) });
+                      put(reconciliationItem(line, line.status, note));
                     }}
                   />
                 )}
@@ -273,8 +282,24 @@ function AllergiesCard({
       <p className="muted small-text">{et("room.nkaHint")}</p>
       {chart.length === 0 && review.added.length === 0 && !nka && <p className="muted">{et("room.allergiesNone")}</p>}
       <ul className="enc-lines">
+        {summary &&
+          review.items
+            .filter((i) => !chart.some((a) => a.recordId === i.recordId && a.versionId === i.versionId))
+            .map((i) => (
+              <StaleLine
+                key={i.versionId}
+                title={i.title}
+                onRemove={() =>
+                  onChange({
+                    ...review,
+                    state: "not-reviewed",
+                    items: review.items.filter((x) => x.recordId !== i.recordId),
+                  })
+                }
+              />
+            ))}
         {chart.map((a) => {
-          const item = review.items.find((i) => i.recordId === a.recordId);
+          const item = review.items.find((i) => i.recordId === a.recordId && i.versionId === a.versionId);
           return (
             <li key={a.recordId}>
               <span className="enc-line-title">{a.title}</span>
