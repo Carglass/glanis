@@ -92,6 +92,7 @@ import { getPatient } from "../repos/patients";
 import { chainHeads, insertVersion, listRecordVersions, listVersions } from "../repos/records";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, nowMillis, orgRead, orgTransaction } from "./context";
 import { signAsOrganization } from "./org-keys";
+import { requireCurrentActor } from "./staff-authority";
 
 type Services = SqlClient.SqlClient | Crypto;
 type SigningServices = Services | OrgSigner | NodeIdentity;
@@ -106,13 +107,6 @@ const requireRole = (c: ClinicianPrincipal, allowed: readonly StaffRole[]): Effe
   (allowed as readonly string[]).includes(c.role)
     ? Effect.void
     : Effect.fail(forbidden(`The ${c.role} role may not do this`, { allowedRoles: allowed }));
-
-// Authentication may precede a role change or suspension while waiting for the organization lock.
-const requireCurrentActor = (c: ClinicianPrincipal) =>
-  Effect.gen(function* () {
-    const actor = (yield* getStaff(c.organizationId, [c.clinicianId])).get(c.clinicianId);
-    if (!actor?.active || actor.role !== c.role) return yield* forbidden("Staff authorization changed. Sign in again.");
-  });
 
 const actorOf = (c: ClinicianPrincipal): AuditActor => ({ kind: "clinician", id: c.clinicianId });
 
@@ -309,7 +303,9 @@ const encounterView = (row: EncounterRow) =>
       revision: row.revision,
       clinician: staffRef(staff, row.clinicianId),
       rooming: { ...rooming, vitals: vitalsView(rooming.vitals) },
-      documentation: blocked ? emptyDocumentation(BUILTIN_SOAP_TEMPLATE) : documentation,
+      documentation: blocked
+        ? emptyDocumentation((yield* resolveTemplate(row)) ?? BUILTIN_SOAP_TEMPLATE)
+        : documentation,
       ...(blocked ? { requiresNoteReset: true } : {}),
       arrivedAt: row.arrivedAt,
       roomedAt: row.roomedAt,
@@ -568,10 +564,15 @@ export const saveDocumentation = (
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         if (row.status === "arrived") return yield* conflict("Complete rooming before documentation.");
+        const sourceVersionIds = [
+          ...new Set([...(row.documentation.sourceVersionIds ?? []), ...(input.documentation.sourceVersionIds ?? [])]),
+        ];
+        // Newly cited versions are checked too, so a citation withdrawn since it was copied is refused unsaved.
         const currentSources = yield* checkDraftSources({
           ...row,
           documentation: {
             ...row.documentation,
+            sourceVersionIds,
             problemUpdates: input.documentation.problemUpdates,
             medicationChanges: input.documentation.medicationChanges,
           },
@@ -581,15 +582,11 @@ export const saveDocumentation = (
           input.documentation.medicationChanges.some((m) => m.action === "stop" && currentSources.wrong.has(m.recordId))
         )
           return yield* conflict("A chart entry was withdrawn. Review the visit again.");
-        if (currentSources.blocked) return yield* conflict("A copied chart source was withdrawn. Start a clean note.");
+        if (currentSources.blocked)
+          return yield* conflict("A copied chart source was withdrawn. Discard the copied text or start a clean note.");
         const documentation: DocumentationView = {
           ...input.documentation,
-          sourceVersionIds: [
-            ...new Set([
-              ...(row.documentation.sourceVersionIds ?? []),
-              ...(input.documentation.sourceVersionIds ?? []),
-            ]),
-          ],
+          sourceVersionIds,
           sourceLabels: [
             ...new Set([...(row.documentation.sourceLabels ?? []), ...(input.documentation.sourceLabels ?? [])]),
           ],
@@ -631,9 +628,9 @@ export const resetDocumentation = (c: ClinicianPrincipal, encounterId: string, e
         const next: EncounterRow = {
           ...row,
           rooming: withoutWrongPatientItems(row.rooming, sources.wrong),
-          documentation: emptyDocumentation(BUILTIN_SOAP_TEMPLATE),
+          documentation: emptyDocumentation((yield* resolveTemplate(row)) ?? BUILTIN_SOAP_TEMPLATE),
           status: "in_progress",
-          clinicianId: c.clinicianId,
+          clinicianId: row.clinicianId ?? c.clinicianId,
           startedAt: row.startedAt ?? at,
           revision: row.revision + 1,
           updatedAt: at,
@@ -1198,7 +1195,14 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
     );
   }
   if (d.carePlan.trim()) {
-    pubs.push(newRecord("care-plan", labels, { title: "Care plan", text: d.carePlan.trim(), ...base }));
+    // Source provenance is kept per visit, so a care plan is labelled as if it holds cited text.
+    pubs.push(
+      newRecord("care-plan", [...labels, ...sources.labels, ...(d.sourceLabels ?? [])], {
+        title: "Care plan",
+        text: d.carePlan.trim(),
+        ...base,
+      }),
+    );
   }
   if (new Set(pubs.map((p) => p.recordId)).size !== pubs.length) missing.push("duplicate-record-update");
   return { missing: [...new Set(missing)], pubs };
@@ -1582,6 +1586,17 @@ const containMisfiledSources = (
       const primary = primaryByVisit.get(v.content.encounterId);
       const note = primary && byVersion.get(primary);
       if (note && note !== h.recordId) edge(note, h.recordId);
+    }
+    // Records the visit created and renderNote copies (a diagnosis added to the problem list,
+    // vitals, an order, the care plan): misfiling one withdraws the note too.
+    const rendered = new Set<CategoryId>(["conditions", "vitals", "care-plan"]);
+    for (const v of versions) {
+      const h = v.header.body;
+      if (h.previousVersionId !== null || !v.content.encounterId) continue;
+      if (!rendered.has(h.category) && !v.content.order) continue;
+      const primary = primaryByVisit.get(v.content.encounterId);
+      const note = primary && byVersion.get(primary);
+      if (note) edge(h.recordId, note);
     }
     // Set iteration visits newly added records and terminates even on cycles.
     for (const source of affected) for (const target of dependents.get(source) ?? []) affected.add(target);

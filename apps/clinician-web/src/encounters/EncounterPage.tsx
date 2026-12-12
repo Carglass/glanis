@@ -71,7 +71,14 @@ export function EncounterPage({
     () =>
       docs.onObserve((e) => {
         if (e.id !== encounterId) return;
-        qc.setQueryData<Encounter>(encounterKey(encounterId), (old) => (old && old.revision >= e.revision ? old : e));
+        // Withdrawing a cited source blocks the note without a new revision: that view still applies.
+        qc.setQueryData<Encounter>(encounterKey(encounterId), (old) =>
+          !old ||
+          e.revision > old.revision ||
+          (e.revision === old.revision && e.requiresNoteReset && !old.requiresNoteReset)
+            ? e
+            : old,
+        );
       }),
     [docs, qc, encounterId],
   );

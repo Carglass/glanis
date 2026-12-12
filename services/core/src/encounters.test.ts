@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAudit } from "./repos/audit";
 import { readFeed } from "./repos/feed";
+import { signOff } from "./services/clinical";
 import { nowIso, orgRead, orgTransaction } from "./services/context";
 import { openEncounterAtCheckIn, retractRecord, signEncounter } from "./services/encounters";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
@@ -108,6 +109,9 @@ describe("encounters", () => {
       role: "physician",
     };
     await expect(t.node.runEffect(signEncounter(stale, "missing", 1))).rejects.toThrow(/Staff authorization changed/);
+    await expect(t.node.runEffect(signOff(stale, "missing", "rev" as never))).rejects.toThrow(
+      /Staff authorization changed/,
+    );
     await expect(
       t.node.runEffect(retractRecord(stale, "missing", { status: "retracted-wrong-patient", reason: "test" })),
     ).rejects.toThrow(/Staff authorization changed/);
@@ -805,6 +809,92 @@ describe("encounters", () => {
     });
     const result = await physician().sign({ params, payload: { expectedRevision: next.revision } });
     expect(result.published[0]?.header.body.labels).toContain("mental-health");
+    const carePlan = result.published.find((v) => v.header.body.category === "care-plan");
+    expect(carePlan?.header.body.labels).toContain("mental-health");
+  });
+  it("refuses a newly copied withdrawn source unsaved and resets with the visit's template", async () => {
+    await admin().putTemplate({
+      params: { templateId: "fu" },
+      payload: {
+        name: "Follow-up",
+        visitType: "follow-up",
+        sections: [{ key: "interval", title: "Interval history", required: true, defaultText: "" }],
+        phrases: [],
+      },
+    });
+    const { subject } = await patientWithHistory();
+    const [source, other] = (await physician().clinicalSummary({ params: { subject } })).medications;
+    if (!source || !other) throw Error("No sources");
+    const { encounterId } = await checkIn(subject, { visitType: "follow-up", reason: "Review" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const fu = (sourceVersionIds: string[], text: string) =>
+      documentation({
+        templateId: "fu",
+        sections: [{ key: "interval", title: "Interval history", text }],
+        sourceVersionIds: sourceVersionIds as never,
+      });
+    const saved = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: fu([other.versionId], other.title) },
+    });
+    await physician().retractRecord({
+      params: { recordId: source.recordId },
+      payload: { status: "entered-in-error", versionId: source.versionId, reason: "Incorrect" },
+    });
+    // Copied before the withdrawal, saved after it: refused without touching the stored note.
+    await expect(
+      physician().saveDocumentation({
+        params,
+        payload: { expectedRevision: saved.revision, documentation: fu([source.versionId], source.title) },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    const after = await physician().get({ params });
+    expect(after.revision).toBe(saved.revision);
+    expect(after.requiresNoteReset).toBeUndefined();
+    expect(after.documentation.sections[0]?.text).toBe(other.title);
+
+    await physician().retractRecord({
+      params: { recordId: other.recordId },
+      payload: { status: "entered-in-error", versionId: other.versionId, reason: "Incorrect" },
+    });
+    const blocked = await physician().get({ params });
+    expect(blocked.requiresNoteReset).toBe(true);
+    expect(blocked.documentation.templateId).toBe("fu");
+    const clean = await physician().resetDocumentation({ params, payload: { expectedRevision: blocked.revision } });
+    expect(clean.documentation).toMatchObject({ templateId: "fu", sections: [{ key: "interval", text: "" }] });
+    expect(clean.clinician?.clinicianId).toBe("clin-brandt");
+  });
+  it("withdraws the visit note and its addenda, not other outputs, when its problem-list diagnosis is misfiled", async () => {
+    const { subject } = await patientWithHistory();
+    const { encounterId } = await checkIn(subject, { reason: "Cough" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const visit = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    const signed = await physician().sign({ params, payload: { expectedRevision: visit.revision } });
+    await physician().addAddendum({
+      params,
+      payload: { submissionId: crypto.randomUUID(), text: "Follow-up call done" },
+    });
+    const recordOf = (cat: string) =>
+      signed.published.find((v) => v.header.body.category === cat)?.header.body.recordId;
+    const condition = recordOf("conditions");
+    if (!condition) throw Error("No diagnosis record");
+    await physician().retractRecord({
+      params: { recordId: condition },
+      payload: { status: "retracted-wrong-patient", reason: "Diagnosis belongs to another patient" },
+    });
+    const retracted = new Set(
+      (await physician().clinicalSummary({ params: { subject } })).retractions.map((r) => r.recordId as string),
+    );
+    expect(retracted.has(condition)).toBe(true);
+    expect(retracted.has(recordOf("encounters") as string)).toBe(true);
+    expect(retracted.has(recordOf("care-plan") as string)).toBe(false);
+    // The diagnosis, the note and the addendum.
+    expect(retracted.size).toBe(3);
   });
   it("syncs labelled outputs and removes wrong-patient records from a linked wallet", async () => {
     const c = t.clinician("dev-brandt").clinician;

@@ -25,6 +25,15 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "relink-code-issued": "A clinician issued a re-link code for you",
   "patient-key-rotated": "A new device took over your link (your previous device can no longer act for you)",
   "device-revoked": "A device's access was revoked",
+  "patient-updated": "The clinic updated your registration details",
+  "encounter-opened": "A visit was opened",
+  "encounter-roomed": "Rooming for a visit was completed",
+  "encounter-documentation-reset": "An unsigned visit note was cleared",
+  "encounter-signed": "A visit note was signed",
+  "encounter-cancelled": "A visit was cancelled",
+  "encounter-addendum-added": "An addendum was added to a visit note",
+  "record-corrected": "A record was corrected",
+  "record-retracted": "A record was withdrawn",
 };
 
 export function ActivityScreen() {

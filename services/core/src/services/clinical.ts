@@ -41,6 +41,7 @@ import {
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, setOrgContext } from "./context";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
+import { requireCurrentActor } from "./staff-authority";
 
 const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 // Bind the full reviewed note to its patient and draft, even for edits in the same millisecond.
@@ -143,12 +144,13 @@ export const signOff = (
   expectedRevision: Digest,
 ): Effect.Effect<
   RecordVersion,
-  NotFound | Conflict | SqlError | OrgSignerError,
+  Forbidden | NotFound | Conflict | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
 > =>
   orgTransaction(
     c.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(c);
       const crypto = yield* Crypto;
       const { nodeId } = yield* NodeIdentity;
       const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
