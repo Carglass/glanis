@@ -205,3 +205,39 @@ export const listStoredVersions = (
       };
     });
   });
+
+/** Every stored version of one record, reconstructed from exact stored bytes. */
+export const listRecordVersions = (
+  organizationId: string,
+  recordId: string,
+): Effect.Effect<RecordVersion[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      header_signed_bytes: Uint8Array;
+      header_signatures: RecordVersion["header"]["signatures"];
+      content_canonical_bytes: Uint8Array;
+    }>`
+      SELECT header_signed_bytes, header_signatures, content_canonical_bytes
+        FROM record_versions
+       WHERE organization_id = ${organizationId} AND record_id = ${recordId}
+       ORDER BY signed_off_at, version_id
+    `;
+    return rows.map((r) => ({
+      header: fromSignedBytes<RecordVersionHeader>(r.header_signed_bytes, r.header_signatures, "record-version"),
+      content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
+    }));
+  });
+
+/**
+ * The head of each record's version chain: the version no other version names as its previous one.
+ * Corrections and encounter updates always extend the current head, so each record has one.
+ */
+export const chainHeads = (versions: readonly RecordVersion[]): RecordVersion[] => {
+  const superseded = new Set<string>();
+  for (const v of versions) {
+    const prev = v.header.body.previousVersionId;
+    if (prev !== null) superseded.add(`${v.header.body.recordId}\u0000${prev}`);
+  }
+  return versions.filter((v) => !superseded.has(`${v.header.body.recordId}\u0000${v.header.body.versionId}`));
+};

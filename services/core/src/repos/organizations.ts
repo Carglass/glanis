@@ -411,7 +411,7 @@ export const careTeam = (organizationId: string): Effect.Effect<ClinicianId[], S
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ id: ClinicianId }>`
-      SELECT id FROM clinicians WHERE organization_id = ${organizationId} AND active
+      SELECT id FROM clinicians WHERE organization_id = ${organizationId} AND active AND role IN ('physician', 'nurse')
     `;
     return rows.map((r) => r.id);
   });

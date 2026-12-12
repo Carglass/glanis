@@ -64,6 +64,7 @@ import {
   type WalletChange,
   type WalletTable,
 } from "./rows";
+import { makePatientScheduling, type PatientScheduling } from "./scheduling";
 import {
   AttachmentStore,
   type AttachmentStoreShape,
@@ -206,6 +207,8 @@ export class PatientWallet {
   private readonly latestCheckpoint = new Map<string, Signed<AuditCheckpoint>>();
   private readonly polledAt = new Map<string, string>();
   private readonly orgKeysCheckedAt = new Map<string, number>();
+  /** Keep publication in issue order, independently of feed reads and other clinics. */
+  private readonly manifestLocks = new Map<string, Promise<unknown>>();
   private readonly manifestLastIssuedMs = new Map<string, number>();
   private readonly requestLocks = new Map<string, Promise<void>>();
   /** Deduplicates concurrent `relink()` calls for the same `(nodeUrl, code)` so only one POST runs. */
@@ -214,6 +217,8 @@ export class PatientWallet {
   private readonly inflightProofs = new Set<string>();
   /** Serializes same-clinic consent signing/queueing with re-link adoption (`vault.activate` + commit). */
   private readonly orgMutationLocks = new Map<string, Promise<void>>();
+  /** One feed pull per organization at a time: a stale page must never land after a newer one. */
+  private readonly pullLocks = new Map<string, Promise<unknown>>();
   /** Organizations whose `vault.activate` succeeded but whose local adoption commit failed (must retry re-link). */
   private readonly failedAdoptionOrgs = new Set<string>();
   private readonly aborter = new AbortController();
@@ -291,6 +296,18 @@ export class PatientWallet {
     return Object.values(this.state.connections);
   }
 
+  /**
+   * Booking and self-check-in at a linked clinic, with this device's credential. A refused
+   * credential marks the connection `device-revoked`, as for every other device call.
+   */
+  scheduling(organizationId: string): PatientScheduling {
+    // Async, so an unlinked or revoked connection rejects instead of throwing synchronously.
+    return makePatientScheduling(async (call) => {
+      const conn = this.activeConnection(organizationId);
+      return this.asDevice(conn, () => call(this.deviceClient(conn).patientScheduling));
+    });
+  }
+
   /** The last time this organization's feed was read, news or not. */
   lastSyncedAt(organizationId: string): string | null {
     return this.polledAt.get(organizationId) ?? this.state.connections[organizationId]?.lastSyncedAt ?? null;
@@ -309,9 +326,24 @@ export class PatientWallet {
   }
 
   records() {
-    return Object.values(this.state.records).sort((a, b) =>
-      b.version.header.body.signedOffAt.localeCompare(a.version.header.body.signedOffAt),
-    );
+    // Keep the signed chain for provenance. Only current, valid versions are visible,
+    // discoverable and eligible for delivery. A retraction never revives an older version.
+    const records = Object.values(this.state.records);
+    const superseded = new Set<string>();
+    for (const r of records) {
+      const h = r.version.header.body;
+      const previous = h.previousVersionId && this.state.records[h.previousVersionId]?.version.header.body;
+      if (
+        previous &&
+        previous.organizationId === h.organizationId &&
+        previous.recordId === h.recordId &&
+        previous.subject === h.subject
+      )
+        superseded.add(previous.versionId);
+    }
+    return records
+      .filter((r) => !r.enteredInError && !superseded.has(r.version.header.body.versionId))
+      .sort((a, b) => b.version.header.body.signedOffAt.localeCompare(a.version.header.body.signedOffAt));
   }
 
   pendingRequests() {
@@ -1378,10 +1410,12 @@ export class PatientWallet {
     }
     // Per organization: the node's signed time at which its whole feed was read.
     const readAt = new Map<string, string>();
+    const refreshed = new Set<Connection>();
     for (const conn of this.connections()) {
       if (conn.status !== "active") continue;
       await attempt(async () => {
         readAt.set(conn.organizationId, await this.pull(conn));
+        refreshed.add(conn);
       });
     }
     for (const g of Object.values(this.state.grants)) {
@@ -1420,19 +1454,47 @@ export class PatientWallet {
     }
     for (const g of this.grants()) {
       if (g.status === "active" && active(g.grant.body.grantee.organizationId)) {
-        await attempt(() => this.deliver(g.grant.body.id));
+        await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
       }
     }
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }
 
-  /** Reads the whole feed; returns the node's signed time for the final page. */
-  private async pull(conn: Connection): Promise<string> {
+  /**
+   * Reads the whole feed; returns the node's signed time for the final page. Pulls of one organization
+   * run one at a time, so an older response can never re-insert a record a newer page retracted.
+   */
+  private pull(conn: Connection): Promise<string> {
+    return this.inOrder(this.pullLocks, conn.organizationId, () => this.pullLocked(conn));
+  }
+
+  /** Each caller sees its own error. A failed request cannot stall the next one. */
+  private inOrder<T>(locks: Map<string, Promise<unknown>>, org: string, work: () => Promise<T>): Promise<T> {
+    const prev = locks.get(org) ?? Promise.resolve();
+    const run = prev.then(work);
+    const tail = run.catch(() => undefined);
+    locks.set(org, tail);
+    void tail.then(() => {
+      if (locks.get(org) === tail) locks.delete(org);
+    });
+    return run;
+  }
+
+  private async pullLocked(conn: Connection): Promise<string> {
+    this.assertOpen();
     const client = this.deviceClient(conn);
     await this.refreshOrgKeys(conn).catch(() => undefined);
     for (;;) {
-      const cursor = this.state.cursors[conn.organizationId] ?? { cursor: 0, lastNewsSeq: null };
+      if (this.state.connections[conn.organizationId] !== conn)
+        throw new Error(`${conn.organizationName} changed during sync`);
+      const stored = this.state.cursors[conn.organizationId];
+      const cursor = stored ?? { cursor: 0, lastNewsSeq: null };
       const res = await this.asDevice(conn, () => client.device.feed({ query: { after: cursor.cursor } }));
+      // A re-link may have replaced the connection or reset its cursor meanwhile: never apply this page
+      // over it, nor move the cursor back.
+      if (this.state.connections[conn.organizationId] !== conn)
+        throw new Error(`${conn.organizationName} changed during sync`);
+      if (this.state.cursors[conn.organizationId] !== stored) continue;
       const checkpointOk = () =>
         res.checkpoint.body.organizationId === conn.organizationId &&
         this.signedByOrg(conn.organizationId, res.checkpoint);
@@ -1458,7 +1520,7 @@ export class PatientWallet {
         this.state.checkpoints[conn.organizationId] = kept.slice(-MAX_CHECKPOINTS);
         this.touch("checkpoints", cpKey);
         this.state.cursors[conn.organizationId] = {
-          cursor: res.entries.at(-1)?.seq ?? cursor.cursor,
+          cursor: Math.max(cursor.cursor, res.entries.at(-1)?.seq ?? cursor.cursor),
           lastNewsSeq: res.checkpoint.body.seq,
         };
         this.touch("cursors", conn.organizationId);
@@ -1484,9 +1546,28 @@ export class PatientWallet {
         if (!this.trustedKeys(conn.organizationId).some((k) => verifyRecordVersion(this.crypto, v, k))) return;
         // Version IDs are unique per author: another organization can never replace this one's record.
         const held = this.state.records[h.versionId];
-        if (held && held.version.header.body.organizationId !== h.organizationId) return;
+        if (held) return;
         this.state.records[h.versionId] = { version: v, sourceOrganizationId: conn.organizationId };
         this.touch("records", h.versionId);
+        return;
+      }
+      case "status-assertion": {
+        const assertion = entry.payload;
+        const status = assertion.body;
+        if (status.organizationId !== conn.organizationId || !this.signedByOrg(conn.organizationId, assertion)) return;
+        for (const r of Object.values(this.state.records)) {
+          const h = r.version.header.body;
+          if (h.organizationId !== conn.organizationId || h.subject !== conn.subject || h.recordId !== status.recordId)
+            continue;
+          if (status.status === "entered-in-error") {
+            if (h.versionId !== status.versionId) continue;
+            r.enteredInError = true;
+          } else {
+            // Wrong-patient content must leave the wallet, including earlier versions.
+            delete this.state.records[h.versionId];
+          }
+          this.touch("records", h.versionId);
+        }
         return;
       }
       case "access-request": {
@@ -1565,7 +1646,12 @@ export class PatientWallet {
   }
 
   /** Publishes the manifest if its categories changed. */
-  private async refreshManifest(organizationId: string, force = false): Promise<void> {
+  private refreshManifest(organizationId: string, force = false): Promise<void> {
+    return this.inOrder(this.manifestLocks, organizationId, () => this.refreshManifestLocked(organizationId, force));
+  }
+
+  private async refreshManifestLocked(organizationId: string, force: boolean): Promise<void> {
+    this.assertOpen();
     const conn = this.connection(organizationId);
     if (conn.status !== "active") return;
     const categories = manifestCategories(this.heldSummaries(), conn.organizationId, conn.discovery);
@@ -1574,8 +1660,7 @@ export class PatientWallet {
       conn.manifest.categories.length === categories.length &&
       conn.manifest.categories.every((c, i) => c === categories[i]);
     if (same && !force) return;
-    // Strictly increasing per organization: reserve before awaiting signAs so overlapping
-    // refreshes never share an issuedAt and a stale response cannot acknowledge a newer manifest.
+    // Keep issue times strictly increasing even if the device clock stands still or moves back.
     const previous = Math.max(
       conn.manifest ? Date.parse(conn.manifest.issuedAt) : 0,
       this.manifestLastIssuedMs.get(organizationId) ?? 0,
@@ -1985,6 +2070,30 @@ export class PatientWallet {
     grantId: string,
   ): Promise<{ accepted: string[]; rejected: { versionId: string; reasons: string[] }[] }> {
     this.assertOpen();
+    // Approval and explicit delivery run outside sync. Refresh each issuing clinic
+    // before allowing its cached content to leave this device.
+    const grant = this.grant(grantId);
+    const recipient = grant.grant.body.grantee.organizationId;
+    if (this.grantStatus(grant) !== "active" || this.connection(recipient).status !== "active")
+      return { accepted: [], rejected: [] };
+    const refreshed = new Set<Connection>();
+    const issuers = new Set(this.records().map((r) => r.version.header.body.organizationId));
+    for (const source of this.connections()) {
+      if (source.status !== "active" || source.organizationId === recipient || !issuers.has(source.organizationId))
+        continue;
+      try {
+        await this.pull(source);
+        refreshed.add(source);
+      } catch (error) {
+        if (error instanceof WalletLockedError || this.closed) throw new WalletLockedError();
+        // Leave this source pending for sync. Other issuers can still deliver.
+      }
+    }
+    return this.deliverFrom(grantId, refreshed);
+  }
+
+  private async deliverFrom(grantId: string, refreshed: ReadonlySet<Connection>) {
+    this.assertOpen();
     const g = this.grant(grantId);
     if (this.grantStatus(g) !== "active") return { accepted: [], rejected: [] };
     const target = this.connection(g.grant.body.grantee.organizationId);
@@ -1996,7 +2105,13 @@ export class PatientWallet {
       const h = r.version.header.body;
       if (g.delivered.includes(h.versionId) || holdings[h.versionId] === "held") continue;
       const source = this.state.connections[h.organizationId];
-      if (!source || source.organizationId === target.organizationId || source.status !== "active") continue;
+      if (
+        !source ||
+        !refreshed.has(source) ||
+        source.organizationId === target.organizationId ||
+        source.status !== "active"
+      )
+        continue;
       const verified = {
         version: r.version,
         recordVerified: true,
@@ -2016,9 +2131,18 @@ export class PatientWallet {
     const result = { accepted: [] as string[], rejected: [] as { versionId: string; reasons: string[] }[] };
     if (bundles.length === 0) return result;
     await this.flush();
-    for (const batch of deliveryBatches(bundles)) {
-      // Re-check right before sending: a revocation may have been signed meanwhile.
-      if (this.grantStatus(g) !== "active") break;
+    for (const selected of deliveryBatches(bundles)) {
+      // Re-check right before sending: a revocation may have been signed, or a sync may have
+      // retracted, corrected or removed a selected version meanwhile.
+      if (this.grantStatus(g) !== "active" || this.state.connections[target.organizationId] !== target) break;
+      if (target.status !== "active") break;
+      const current = new Set(this.records().map((r) => r.version.header.body.versionId as string));
+      const batch = selected.filter((b) => {
+        const h = b.version.header.body;
+        const source = this.state.connections[h.organizationId];
+        return source?.status === "active" && refreshed.has(source) && current.has(h.versionId);
+      });
+      if (batch.length === 0) continue;
       const res = await this.asDevice(target, () =>
         this.deviceClient(target).device.deliver({ payload: { grantId: g.grant.body.id, bundles: batch } }),
       );

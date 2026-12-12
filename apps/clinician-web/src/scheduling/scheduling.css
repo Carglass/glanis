@@ -1,0 +1,246 @@
+.sched {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.sched-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.sched-toolbar h1 {
+  margin-right: 8px;
+}
+.sched-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sched-nav button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.sched-toggle,
+.sched-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.sched-code {
+  padding: 4px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+.sched-code strong {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  font-size: 15px;
+}
+.sched-summary {
+  font-size: 13px;
+}
+.sched-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 0;
+}
+.sched-grid {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 52px repeat(var(--cols), minmax(140px, 1fr));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: auto;
+  max-height: calc(100vh - 190px);
+  position: relative;
+}
+.sched-corner,
+.sched-colhead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sched-hours {
+  position: relative;
+  border-right: 1px solid var(--border);
+}
+.sched-hours span {
+  position: absolute;
+  right: 6px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.sched-hours span:first-child {
+  transform: none;
+}
+.sched-col {
+  position: relative;
+  border-right: 1px solid var(--border);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(72px - 1px),
+    var(--border) calc(72px - 1px),
+    var(--border) 72px
+  );
+}
+.sched-appt {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  display: block;
+  overflow: hidden;
+  padding: 3px 6px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.3;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  border-left-width: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  cursor: pointer;
+}
+.sched-appt.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sched-appt-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.sched-appt-meta {
+  display: block;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sched-appt.status-checked_in {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.sched-appt.status-checked_in .sched-appt-time,
+.sched-appt.status-checked_in .sched-appt-meta {
+  color: var(--accent-ink);
+}
+.sched-appt.status-cancelled,
+.sched-appt.status-no_show {
+  border-color: var(--off);
+  background: var(--off-soft);
+  color: var(--off);
+  text-decoration: line-through;
+}
+.sched-appt.status-no_show {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.sched-status {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  margin-top: 6px;
+}
+.sched-status.status-cancelled {
+  background: var(--off-soft);
+  color: var(--off);
+}
+.sched-status.status-no_show {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.sched-empty {
+  grid-column: 1 / -1;
+  padding: 16px;
+}
+.sched-panel {
+  width: 360px;
+  flex-shrink: 0;
+  position: relative;
+  max-height: calc(100vh - 190px);
+  overflow: auto;
+}
+.sched-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.sched-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.sched-field > span {
+  color: var(--muted);
+}
+.sched-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sched-slots .chip.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.sched-history {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sched-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 14px;
+  align-items: end;
+  padding: 10px 0;
+}
+.sched-form > .row-actions,
+.sched-form > [role="alert"] {
+  grid-column: 1 / -1;
+}
+.sched-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.sched-row > strong {
+  min-width: 120px;
+}
+@media (max-width: 900px) {
+  .sched-body {
+    flex-direction: column;
+  }
+  .sched-panel {
+    width: 100%;
+  }
+}

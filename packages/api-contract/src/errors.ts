@@ -38,7 +38,7 @@ export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", fields(
 }) {}
 
 /** The request conflicts with the current state, such as an already-linked patient. */
-export class Conflict extends Schema.TaggedError<Conflict>()("Conflict", fields("conflict"), {
+export class Conflict extends Schema.TaggedError<Conflict>()("Conflict", fields("conflict", "possible_duplicate"), {
   httpApiStatus: 409,
 }) {}
 

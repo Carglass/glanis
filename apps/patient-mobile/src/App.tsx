@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { pickBackupFile } from "./backupFileIo";
 import { ActivityScreen } from "./screens/ActivityScreen";
+import { AppointmentsScreen } from "./screens/AppointmentsScreen";
 import { RecordsScreen } from "./screens/RecordsScreen";
 import { RequestsScreen } from "./screens/RequestsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
@@ -15,6 +16,7 @@ import type { PendingRecovery } from "./walletCustody";
 
 const TABS = [
   { id: "records", label: "Records" },
+  { id: "visits", label: "Visits" },
   { id: "requests", label: "Requests" },
   { id: "sharing", label: "Sharing" },
   { id: "activity", label: "Activity" },
@@ -315,6 +317,7 @@ function Shell() {
         <>
           <ScrollView contentContainerStyle={st.content}>
             {tab === "records" && <RecordsScreen />}
+            {tab === "visits" && <AppointmentsScreen />}
             {tab === "requests" && <RequestsScreen />}
             {tab === "sharing" && <SharingScreen />}
             {tab === "activity" && <ActivityScreen />}

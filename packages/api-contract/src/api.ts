@@ -17,7 +17,10 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import { EncountersApi } from "./encounters";
 import { BadRequest, DomainErrors, Forbidden, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
+import { PracticeApi } from "./practice";
+import { PatientSchedulingApi, SchedulingApi } from "./scheduling";
 import {
   AccessRequestInput,
   Applied,
@@ -34,6 +37,7 @@ import {
   DevLoginInput,
   Draft,
   DraftInput,
+  EditPatientInput,
   Feed,
   LinkCode,
   LinkInput,
@@ -62,7 +66,7 @@ import {
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "2.0.1";
+export const CONTRACT_VERSION = "3.0.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 
@@ -253,6 +257,14 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
     }),
   )
   .add(
+    HttpApiEndpoint.put("editPatient", "/patients/:subject", {
+      params: subjectParam,
+      payload: EditPatientInput,
+      success: Patient,
+      error: DomainErrors,
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("issueLinkCode", "/patients/:subject/link-codes", {
       params: subjectParam,
       success: LinkCode,
@@ -386,14 +398,19 @@ export class DeviceApi extends HttpApiGroup.make("device")
   )
   .middleware(DeviceAuth) {}
 
-/** Request bodies the node accepts, by path: deliveries carry records, everything else is small. */
+/** Request body limits by path. Documentation can contain 30 sections and new source references. */
 export const DELIVERY_BODY_LIMIT = 32 * 1024 * 1024;
+export const DOCUMENTATION_BODY_LIMIT = 8 * 1024 * 1024;
 export const DEFAULT_BODY_LIMIT = 256 * 1024;
 
 export class GlanisApi extends HttpApi.make("glanis")
   .add(PublicApi)
   .add(AuthApi)
   .add(ClinicianApi)
+  .add(PracticeApi.middleware(ClinicianAuth))
+  .add(EncountersApi.middleware(ClinicianAuth))
+  .add(SchedulingApi.middleware(ClinicianAuth))
+  .add(PatientSchedulingApi.middleware(DeviceAuth))
   .add(DeviceApi)
   .prefix("/v1")
   .middleware(RequestGate)

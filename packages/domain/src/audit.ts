@@ -8,6 +8,9 @@ export const AUDIT_EVENT_TYPES = [
   "clinician-signed-in",
   "clinician-session-revoked",
   "patient-registered",
+  "patient-updated",
+  "staff-updated",
+  "audit-exported",
   "link-code-issued",
   "patient-linked",
   "record-signed-off",
@@ -32,6 +35,16 @@ export const AUDIT_EVENT_TYPES = [
   "relink-code-issued",
   "patient-key-rotated",
   "device-revoked",
+  // Clinic day & encounters.
+  "encounter-opened",
+  "encounter-roomed",
+  "encounter-documentation-reset",
+  "encounter-signed",
+  "encounter-cancelled",
+  "encounter-addendum-added",
+  "record-corrected",
+  "record-retracted",
+  "note-template-updated",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;
@@ -43,9 +56,12 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "clinician-signed-in" &&
       t !== "clinician-session-revoked" &&
       t !== "feed-pulled" &&
+      t !== "staff-updated" &&
+      t !== "audit-exported" &&
       t !== "patient-registered" &&
       t !== "org-key-rotated" &&
-      t !== "org-key-revoked",
+      t !== "org-key-revoked" &&
+      t !== "note-template-updated",
   ),
 );
 

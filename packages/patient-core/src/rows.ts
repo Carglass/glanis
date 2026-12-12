@@ -205,6 +205,7 @@ const CheckpointRowSchema = Schema.Struct({
 });
 
 const StoredRecordSchema = Schema.Struct({
+  enteredInError: Schema.optionalKey(Schema.Boolean),
   version: RecordVersion,
   sourceOrganizationId: OrganizationId,
 });

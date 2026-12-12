@@ -1,0 +1,666 @@
+import {
+  ClinicianId,
+  ClinicianLabel,
+  Coding,
+  Identifier,
+  IsoDate,
+  IsoDateTime,
+  RecordContent,
+  RecordId,
+  RecordVersion,
+  Subject,
+  VersionId,
+  VisitOrder,
+} from "@glanis/domain";
+import * as Effect from "effect/Effect";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as Schema from "effect/Schema";
+import { DomainErrors } from "./errors";
+import { CheckInSource } from "./scheduling";
+
+/**
+ * Clinic day & encounters (docs/intent/clinic-day-and-encounters.md §3–5): rooming, visit
+ * documentation, atomic sign-off into longitudinal records, addenda, record corrections and
+ * retractions, and the unsigned-encounter tracker.
+ *
+ * The group carries no middleware here (no import cycle with `api.ts`): `GlanisApi` adds it with
+ * `ClinicianAuth`.
+ */
+
+// ── Roles ───────────────────────────────────────────────────────────────
+
+export const STAFF_ROLES = ["receptionist", "nurse", "physician", "admin"] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+// ── Small building blocks ───────────────────────────────────────────────
+
+const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+const NonEmpty = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
+const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+const defaultEmpty = <S extends Schema.Top>(item: S, max: number) =>
+  Schema.Array(item)
+    .check(Schema.isMaxLength(max))
+    .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+
+export const EncounterStatus = Schema.Literals(["arrived", "roomed", "in_progress", "signed", "cancelled"]);
+export type EncounterStatus = typeof EncounterStatus.Type;
+
+/** Encounters still waiting for sign-off. */
+export const OPEN_ENCOUNTER_STATUSES: readonly EncounterStatus[] = ["arrived", "roomed", "in_progress"];
+
+/** A staff member as shown on an encounter. */
+export const StaffRef = Schema.Struct({
+  clinicianId: ClinicianId,
+  displayName: Schema.String,
+  role: Schema.String,
+});
+export type StaffRef = typeof StaffRef.Type;
+
+// ── Rooming ─────────────────────────────────────────────────────────────
+
+const measure = (minimum: number, maximum: number) =>
+  Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum, maximum })));
+
+/** Vital signs. Every value is optional; out-of-range values are refused as typos. */
+export const Vitals = Schema.Struct({
+  systolicMmHg: measure(40, 300),
+  diastolicMmHg: measure(20, 200),
+  heartRateBpm: measure(20, 300),
+  temperatureC: measure(25, 45),
+  respiratoryRate: measure(2, 80),
+  spo2Pct: measure(50, 100),
+  heightCm: measure(20, 260),
+  weightKg: measure(0.5, 500),
+});
+export type Vitals = typeof Vitals.Type;
+
+/** Vitals as served: BMI is always computed by the node from height and weight. */
+export const VitalsView = Schema.Struct({ ...Vitals.fields, bmi: Schema.NullOr(Schema.Finite) });
+export type VitalsView = typeof VitalsView.Type;
+
+/** Body-mass index (kg/m²), rounded to one decimal, or null without both height and weight. */
+export function computeBmi(heightCm: number | undefined, weightKg: number | undefined): number | null {
+  if (heightCm === undefined || weightKg === undefined || heightCm <= 0) return null;
+  const m = heightCm / 100;
+  return Math.round((weightKg / (m * m)) * 10) / 10;
+}
+
+export const vitalsView = (v: Vitals): VitalsView => ({ ...v, bmi: computeBmi(v.heightCm, v.weightKg) });
+
+export const MedicationReconciliationStatus = Schema.Literals(["taking", "stopped", "not-taking-as-prescribed"]);
+export type MedicationReconciliationStatus = typeof MedicationReconciliationStatus.Type;
+
+/** One active medication confirmed during rooming. `recordId` is the medication's longitudinal record. */
+export const MedicationReconciliationItem = Schema.Struct({
+  recordId: RecordId,
+  versionId: VersionId,
+  title: NonEmpty(500),
+  status: MedicationReconciliationStatus,
+  note: Schema.optionalKey(Text(2000)),
+});
+export type MedicationReconciliationItem = typeof MedicationReconciliationItem.Type;
+
+export const AllergySeverity = Schema.Literals(["mild", "moderate", "severe"]);
+
+export const NewAllergy = Schema.Struct({
+  title: NonEmpty(500),
+  code: Schema.optionalKey(Coding),
+  reaction: Schema.optionalKey(Text(1000)),
+  severity: Schema.optionalKey(AllergySeverity),
+});
+export type NewAllergy = typeof NewAllergy.Type;
+
+export const AllergyReview = Schema.Struct({
+  /** `no-known-allergies` is an explicit, recorded statement, not the absence of data. */
+  state: Schema.Literals(["not-reviewed", "reviewed", "no-known-allergies"]),
+  items: defaultEmpty(
+    Schema.Struct({
+      recordId: RecordId,
+      versionId: VersionId,
+      title: NonEmpty(500),
+      status: Schema.Literals(["confirmed", "resolved"]),
+    }),
+    200,
+  ),
+  added: defaultEmpty(NewAllergy, 50),
+});
+export type AllergyReview = typeof AllergyReview.Type;
+
+export const RoomingInput = Schema.Struct({
+  chiefComplaint: Text(2000),
+  vitals: Vitals,
+  medicationReconciliation: defaultEmpty(MedicationReconciliationItem, 200),
+  allergyReview: AllergyReview,
+});
+export type RoomingInput = typeof RoomingInput.Type;
+
+export const RoomingView = Schema.Struct({
+  ...RoomingInput.fields,
+  medicationReconciliation: Schema.Array(MedicationReconciliationItem),
+  vitals: VitalsView,
+});
+export type RoomingView = typeof RoomingView.Type;
+
+export const EMPTY_ROOMING: RoomingInput = {
+  chiefComplaint: "",
+  vitals: {},
+  medicationReconciliation: [],
+  allergyReview: { state: "not-reviewed", items: [], added: [] },
+};
+
+// ── Documentation ───────────────────────────────────────────────────────
+
+const matching = (pattern: RegExp) =>
+  Schema.String.check(
+    Schema.makeFilter((value: string) => pattern.test(value), {
+      toJsonSchema: () => ({ pattern: pattern.source }),
+    }),
+  );
+const SectionKey = matching(/^[a-z][a-z0-9-]{0,39}$/);
+
+export const NoteSection = Schema.Struct({ key: SectionKey, title: NonEmpty(200), text: Text(20_000) });
+export type NoteSection = typeof NoteSection.Type;
+
+export const Diagnosis = Schema.Struct({
+  code: Coding,
+  title: NonEmpty(500),
+  primary: Schema.Boolean,
+  /** Publish as a new active problem (`conditions`) at sign-off. */
+  addToProblemList: Schema.Boolean,
+});
+export type Diagnosis = typeof Diagnosis.Type;
+
+/** A status change to an existing problem: published as its next version at sign-off. */
+export const ProblemUpdate = Schema.Struct({
+  recordId: RecordId,
+  versionId: VersionId,
+  clinicalStatus: Schema.Literals(["active", "resolved", "inactive"]),
+  note: Schema.optionalKey(Text(2000)),
+});
+export type ProblemUpdate = typeof ProblemUpdate.Type;
+
+export const MedicationChange = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("start"),
+    title: NonEmpty(500),
+    code: Schema.optionalKey(Coding),
+    instructions: Schema.optionalKey(Text(2000)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("stop"),
+    recordId: RecordId,
+    versionId: VersionId,
+    reason: Schema.optionalKey(Text(2000)),
+  }),
+]);
+export type MedicationChange = typeof MedicationChange.Type;
+
+export const Procedure = Schema.Struct({
+  title: NonEmpty(500),
+  code: Schema.optionalKey(Coding),
+  performedAt: Schema.optionalKey(Text(40)),
+});
+export type Procedure = typeof Procedure.Type;
+
+export const DocumentationInput = Schema.Struct({
+  /** Only newly copied versions are submitted. The node retains existing provenance. */
+  sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),
+  sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
+  templateId: Schema.NullOr(Identifier),
+  sections: defaultEmpty(NoteSection, 30),
+  diagnoses: defaultEmpty(Diagnosis, 50),
+  problemUpdates: defaultEmpty(ProblemUpdate, 100),
+  orders: Schema.optionalKey(Schema.Array(VisitOrder).check(Schema.isMaxLength(50))),
+  medicationChanges: defaultEmpty(MedicationChange, 100),
+  procedures: defaultEmpty(Procedure, 50),
+  carePlan: Text(20_000).pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+  /** Visit-wide sensitivity labels. Each published record also retains category and prior labels. */
+  labels: defaultEmpty(ClinicianLabel, 10),
+});
+export type DocumentationInput = typeof DocumentationInput.Type;
+
+export const DocumentationView = Schema.Struct({
+  sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId)),
+  sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
+  templateId: Schema.NullOr(Identifier),
+  sections: Schema.Array(NoteSection),
+  diagnoses: Schema.Array(Diagnosis),
+  problemUpdates: Schema.Array(ProblemUpdate),
+  orders: Schema.optionalKey(Schema.Array(VisitOrder).check(Schema.isMaxLength(50))),
+  medicationChanges: Schema.Array(MedicationChange),
+  procedures: Schema.Array(Procedure),
+  carePlan: Schema.String,
+  labels: Schema.Array(ClinicianLabel),
+});
+export type DocumentationView = typeof DocumentationView.Type;
+
+// ── Templates & smart text ──────────────────────────────────────────────
+
+export const TemplateSection = Schema.Struct({
+  key: SectionKey,
+  title: NonEmpty(200),
+  /** Sign-off is blocked while a required section is blank. */
+  required: Schema.Boolean,
+  /** Initial text, may contain smart-text tokens such as `.vitals`. */
+  defaultText: Text(5000).pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+});
+export type TemplateSection = typeof TemplateSection.Type;
+
+/** A reusable clinical phrase: typing `trigger` (e.g. `.normalexam`) inserts `text`. */
+export const Phrase = Schema.Struct({
+  trigger: matching(/^\.[a-z][a-z0-9-]{0,39}$/),
+  text: NonEmpty(5000),
+});
+export type Phrase = typeof Phrase.Type;
+
+export const NoteTemplateInput = Schema.Struct({
+  name: NonEmpty(200),
+  /** Appointment type name this template is the default for; null for none. Unique per clinic. */
+  visitType: Schema.NullOr(NonEmpty(200)),
+  sections: Schema.Array(TemplateSection).check(Schema.isMinLength(1), Schema.isMaxLength(30)),
+  phrases: defaultEmpty(Phrase, 200),
+});
+export type NoteTemplateInput = typeof NoteTemplateInput.Type;
+
+export const NoteTemplate = Schema.Struct({
+  id: Identifier,
+  name: Schema.String,
+  visitType: Schema.NullOr(Schema.String),
+  sections: Schema.Array(TemplateSection),
+  phrases: Schema.Array(Phrase),
+  builtin: Schema.Boolean,
+  updatedAt: Schema.NullOr(IsoDateTime),
+});
+export type NoteTemplate = typeof NoteTemplate.Type;
+
+export const BUILTIN_SOAP_TEMPLATE_ID = "builtin-soap";
+
+/** Always available; a clinic template with the same id overrides it. */
+export const BUILTIN_SOAP_TEMPLATE: NoteTemplate = {
+  id: BUILTIN_SOAP_TEMPLATE_ID,
+  name: "SOAP note",
+  visitType: null,
+  sections: [
+    { key: "subjective", title: "Subjective", required: true, defaultText: ".cc" },
+    { key: "objective", title: "Objective", required: false, defaultText: ".vitals" },
+    { key: "assessment", title: "Assessment", required: true, defaultText: "" },
+    { key: "plan", title: "Plan", required: true, defaultText: "" },
+  ],
+  phrases: [
+    {
+      trigger: ".normalexam",
+      text: "General: well-appearing, in no acute distress. Heart: regular rate and rhythm. Lungs: clear to auscultation bilaterally.",
+    },
+    { trigger: ".rtc", text: "Return to clinic if symptoms worsen or fail to improve." },
+  ],
+  builtin: true,
+  updatedAt: null,
+};
+
+// ── Views ───────────────────────────────────────────────────────────────
+
+export const PatientRef = Schema.Struct({ subject: Subject, displayName: Schema.String, birthDate: IsoDate });
+
+export const Addendum = Schema.Struct({
+  id: Identifier,
+  encounterId: Identifier,
+  text: Schema.String,
+  author: StaffRef,
+  createdAt: IsoDateTime,
+  recordId: RecordId,
+  versionId: VersionId,
+});
+export type Addendum = typeof Addendum.Type;
+
+export const Encounter = Schema.Struct({
+  id: Identifier,
+  subject: Subject,
+  patient: PatientRef,
+  appointmentId: Schema.NullOr(Schema.String),
+  visitType: Schema.NullOr(Schema.String),
+  source: CheckInSource,
+  status: EncounterStatus,
+  revision: Revision,
+  clinician: Schema.NullOr(StaffRef),
+  requiresNoteReset: Schema.optionalKey(Schema.Boolean),
+  rooming: RoomingView,
+  documentation: DocumentationView,
+  arrivedAt: IsoDateTime,
+  roomedAt: Schema.NullOr(IsoDateTime),
+  startedAt: Schema.NullOr(IsoDateTime),
+  signedAt: Schema.NullOr(IsoDateTime),
+  signedBy: Schema.NullOr(StaffRef),
+  cancelledAt: Schema.NullOr(IsoDateTime),
+  cancelledBy: Schema.NullOr(StaffRef),
+  cancelReason: Schema.NullOr(Schema.String),
+  publishedVersionIds: Schema.Array(VersionId),
+  addenda: Schema.Array(Addendum),
+  updatedAt: IsoDateTime,
+});
+export type Encounter = typeof Encounter.Type;
+
+/** One encounter in a list: no clinical content. */
+export const EncounterSummary = Schema.Struct({
+  misfiled: Schema.optionalKey(Schema.Boolean),
+  id: Identifier,
+  subject: Subject,
+  patientName: Schema.String,
+  status: EncounterStatus,
+  clinician: Schema.NullOr(StaffRef),
+  visitType: Schema.NullOr(Schema.String),
+  appointmentId: Schema.NullOr(Schema.String),
+  arrivedAt: IsoDateTime,
+  signedAt: Schema.NullOr(IsoDateTime),
+  cancelledAt: Schema.NullOr(IsoDateTime),
+});
+export type EncounterSummary = typeof EncounterSummary.Type;
+
+/** An open, unsigned encounter, oldest first. Carries no clinical content (admins see the tracker). */
+export const TrackerRow = Schema.Struct({
+  ...EncounterSummary.fields,
+  ageSeconds: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type TrackerRow = typeof TrackerRow.Type;
+
+export const SignedEncounter = Schema.Struct({ encounter: Encounter, published: Schema.Array(RecordVersion) });
+export type SignedEncounter = typeof SignedEncounter.Type;
+
+export const SignValidation = Schema.Struct({ ok: Schema.Boolean, missing: Schema.Array(Schema.String) });
+export type SignValidation = typeof SignValidation.Type;
+
+/** The current version of one longitudinal record that is neither superseded nor retracted. */
+export const ActiveRecord = Schema.Struct({
+  recordId: RecordId,
+  versionId: VersionId,
+  category: Schema.String,
+  title: Schema.String,
+  code: Schema.optionalKey(Coding),
+  clinicalStatus: Schema.optionalKey(Schema.Literals(["active", "resolved", "inactive"])),
+  text: Schema.optionalKey(Schema.String),
+  effectiveAt: Schema.optionalKey(Schema.String),
+  signedOffAt: IsoDateTime,
+});
+export type ActiveRecord = typeof ActiveRecord.Type;
+
+export const RecordRetraction = Schema.Struct({
+  id: Identifier,
+  recordId: RecordId,
+  versionId: Schema.NullOr(VersionId),
+  status: Schema.Literals(["entered-in-error", "retracted-wrong-patient"]),
+  reason: Schema.String,
+  issuedAt: IsoDateTime,
+});
+export type RecordRetraction = typeof RecordRetraction.Type;
+
+export const ClinicalSummary = Schema.Struct({
+  smartVersions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(VersionId))),
+  smartLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(ClinicianLabel))),
+  subject: Subject,
+  /** Active problems (`conditions`). */
+  problems: Schema.Array(ActiveRecord),
+  /** Active medications. */
+  medications: Schema.Array(ActiveRecord),
+  /** Active allergies, excluding the No Known Allergies statement. */
+  allergies: Schema.Array(ActiveRecord),
+  /** The latest allergy statement is No Known Allergies and no allergy is active. */
+  noKnownAllergies: Schema.Boolean,
+  latestVitals: Schema.NullOr(Schema.Struct({ vitals: VitalsView, recordedAt: IsoDateTime })),
+  /** The most recent results, newest first (at most 10). */
+  recentResults: Schema.Array(ActiveRecord),
+  /** Every entered-in-error and wrong-patient retraction of this patient's records, oldest first. */
+  retractions: Schema.Array(RecordRetraction),
+});
+export type ClinicalSummary = typeof ClinicalSummary.Type;
+
+// ── Inputs ──────────────────────────────────────────────────────────────
+
+export const SaveRoomingInput = Schema.Struct({ expectedRevision: Revision, rooming: RoomingInput });
+export const SaveDocumentationInput = Schema.Struct({
+  expectedRevision: Revision,
+  documentation: DocumentationInput,
+});
+export const RevisionInput = Schema.Struct({ expectedRevision: Revision });
+export const CancelEncounterInput = Schema.Struct({ expectedRevision: Revision, reason: NonEmpty(1000) });
+export type CancelEncounterInput = typeof CancelEncounterInput.Type;
+export const AddendumInput = Schema.Struct({
+  submissionId: Schema.String.check(Schema.isUUID()),
+  text: NonEmpty(20_000),
+});
+export const RecordCorrectionInput = Schema.Struct({
+  /** The record's current version; anything else is a stale correction (409). */
+  expectedVersionId: VersionId,
+  content: RecordContent,
+  labels: defaultEmpty(ClinicianLabel, 10),
+  reason: NonEmpty(1000),
+});
+export type RecordCorrectionInput = typeof RecordCorrectionInput.Type;
+export const RecordRetractionInput = Schema.Struct({
+  status: Schema.Literals(["entered-in-error", "retracted-wrong-patient"]),
+  /** Required for `entered-in-error` (the version in error); ignored for a wrong-patient retraction. */
+  versionId: Schema.optionalKey(VersionId),
+  reason: NonEmpty(1000),
+});
+export type RecordRetractionInput = typeof RecordRetractionInput.Type;
+
+// ── Pure helpers shared by the node and the web app ─────────────────────
+
+const fmt = (n: number | undefined, unit: string) => (n === undefined ? null : `${n} ${unit}`);
+
+export function formatVitals(v: VitalsView): string {
+  const parts = [
+    v.systolicMmHg !== undefined && v.diastolicMmHg !== undefined
+      ? `BP ${v.systolicMmHg}/${v.diastolicMmHg} mmHg`
+      : v.systolicMmHg !== undefined
+        ? `Systolic ${v.systolicMmHg} mmHg`
+        : v.diastolicMmHg !== undefined
+          ? `Diastolic ${v.diastolicMmHg} mmHg`
+          : null,
+    v.heartRateBpm !== undefined ? `HR ${v.heartRateBpm} bpm` : null,
+    v.temperatureC !== undefined ? `Temp ${v.temperatureC} °C` : null,
+    v.respiratoryRate !== undefined ? `RR ${v.respiratoryRate}/min` : null,
+    v.spo2Pct !== undefined ? `SpO2 ${v.spo2Pct}%` : null,
+    fmt(v.heightCm, "cm") && `Height ${v.heightCm} cm`,
+    fmt(v.weightKg, "kg") && `Weight ${v.weightKg} kg`,
+    v.bmi !== null ? `BMI ${v.bmi}` : null,
+  ];
+  return parts.filter((p): p is string => typeof p === "string").join(", ");
+}
+
+const listOf = (records: readonly ActiveRecord[], none: string) =>
+  records.length === 0 ? none : records.map((r) => `- ${r.title}`).join("\n");
+
+/**
+ * Expands smart-text tokens with live patient data: `.cc` (chief complaint), `.vitals`
+ * (this visit's vitals, else the latest recorded), `.problems`, `.meds`, `.allergies`, and the
+ * template's phrases. Unknown tokens are left as typed.
+ */
+export function expandSmartText(
+  text: string,
+  data: {
+    readonly summary: ClinicalSummary;
+    readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
+    readonly rooming?: RoomingView;
+    readonly phrases?: readonly Phrase[];
+  },
+): string {
+  const { summary, rooming } = data;
+  const visitVitals = rooming && Object.keys(rooming.vitals).some((k) => k !== "bmi") ? rooming.vitals : null;
+  const vitals = visitVitals ?? summary.latestVitals?.vitals ?? null;
+  const tokens: Record<string, () => string> = {
+    ".cc": () => rooming?.chiefComplaint ?? "",
+    ".vitals": () => (vitals ? formatVitals(vitals) : "No vitals recorded."),
+    ".results": () => listOf(summary.recentResults, "No recent results."),
+    ".problems": () => listOf(summary.problems, "No active problems."),
+    ".meds": () => listOf(summary.medications, "No active medications."),
+    ".allergies": () =>
+      summary.allergies.length > 0
+        ? listOf(summary.allergies, "")
+        : summary.noKnownAllergies
+          ? "No known allergies."
+          : "Allergies not documented.",
+  };
+  for (const p of data.phrases ?? []) tokens[p.trigger] ??= () => p.text;
+  return text.replace(/\.[a-z][a-z0-9-]*/g, (token, offset: number, whole: string) => {
+    const before = offset > 0 ? whole[offset - 1] : "";
+    if (before && /[A-Za-z0-9]/.test(before)) return token;
+    const expand = tokens[token];
+    if (!expand) return token;
+    const labels = summary.smartLabels?.[token];
+    const versions = summary.smartVersions?.[token];
+    if ((labels?.length || versions?.length) && !(token === ".vitals" && visitVitals))
+      data.inherit?.(labels ?? [], versions ?? []);
+    return expand();
+  });
+}
+
+/**
+ * What still blocks sign-off: `chief-complaint`, `diagnosis` (at least one coded diagnosis), and
+ * `section:<key>` for each blank required template section.
+ */
+export function signOffBlockers(
+  rooming: Pick<RoomingInput, "chiefComplaint">,
+  documentation: Pick<DocumentationView, "sections" | "diagnoses">,
+  template: Pick<NoteTemplate, "sections"> | null,
+): string[] {
+  const missing: string[] = [];
+  if (rooming.chiefComplaint.trim() === "") missing.push("chief-complaint");
+  if (!documentation.diagnoses.some((d) => d.code.code.trim() !== "" && d.code.system.trim() !== "")) {
+    missing.push("diagnosis");
+  }
+  for (const s of template?.sections ?? []) {
+    if (!s.required) continue;
+    const written = documentation.sections.find((x) => x.key === s.key);
+    if (!written || written.text.trim() === "") missing.push(`section:${s.key}`);
+  }
+  return missing;
+}
+
+// ── Endpoints ───────────────────────────────────────────────────────────
+
+const encounterParam = { encounterId: Identifier };
+
+export class EncountersApi extends HttpApiGroup.make("encounters")
+  .add(
+    HttpApiEndpoint.get("tracker", "/encounters/unsigned", {
+      success: Schema.Struct({ encounters: Schema.Array(TrackerRow) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listForPatient", "/patients/:subject/encounters", {
+      params: { subject: Subject },
+      success: Schema.Struct({ encounters: Schema.Array(EncounterSummary) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("get", "/encounters/:encounterId", {
+      params: encounterParam,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.put("saveRooming", "/encounters/:encounterId/rooming", {
+      params: encounterParam,
+      payload: SaveRoomingInput,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("completeRooming", "/encounters/:encounterId/rooming/complete", {
+      params: encounterParam,
+      payload: RevisionInput,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.put("saveDocumentation", "/encounters/:encounterId/documentation", {
+      params: encounterParam,
+      payload: SaveDocumentationInput,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("resetDocumentation", "/encounters/:encounterId/documentation/reset", {
+      params: encounterParam,
+      payload: RevisionInput,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("validate", "/encounters/:encounterId/validation", {
+      params: encounterParam,
+      success: SignValidation,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("sign", "/encounters/:encounterId/sign", {
+      params: encounterParam,
+      payload: Schema.Struct({
+        expectedRevision: Revision,
+        reviewedVersions: Schema.optionalKey(Schema.Array(VersionId)),
+      }),
+      success: SignedEncounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("cancel", "/encounters/:encounterId/cancel", {
+      params: encounterParam,
+      payload: CancelEncounterInput,
+      success: Encounter,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("addAddendum", "/encounters/:encounterId/addenda", {
+      params: encounterParam,
+      payload: AddendumInput,
+      success: Addendum,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("clinicalSummary", "/patients/:subject/clinical-summary", {
+      params: { subject: Subject },
+      success: ClinicalSummary,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listTemplates", "/note-templates", {
+      success: Schema.Struct({ templates: Schema.Array(NoteTemplate) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.put("putTemplate", "/note-templates/:templateId", {
+      params: { templateId: Identifier },
+      payload: NoteTemplateInput,
+      success: NoteTemplate,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("correctRecord", "/records/:recordId/corrections", {
+      params: { recordId: RecordId },
+      payload: RecordCorrectionInput,
+      success: RecordVersion,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("retractRecord", "/records/:recordId/retractions", {
+      params: { recordId: RecordId },
+      payload: RecordRetractionInput,
+      success: RecordRetraction,
+      error: DomainErrors,
+    }),
+  ) {}

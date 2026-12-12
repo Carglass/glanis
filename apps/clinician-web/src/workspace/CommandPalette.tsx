@@ -19,7 +19,7 @@ const focusSoon = (id: string) =>
  */
 export function CommandPalette(props: { open: boolean; onOpenChange: (open: boolean) => void; onSignOut: () => void }) {
   const { t } = useI18n();
-  const { workspace, lock } = useSignedIn();
+  const { workspace, lock, session } = useSignedIn();
   useSyncExternalStore(workspace.subscribe, workspace.snapshot);
   const patients = usePatients();
   const navigate = useNavigate();
@@ -50,7 +50,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
       <Command.Input placeholder={t("palette.placeholder")} />
       <Command.List>
         <Command.Empty>{t("palette.empty")}</Command.Empty>
-        {current && (
+        {current && ["nurse", "physician"].includes(session.clinician.role) && (
           <Command.Group heading={t("palette.sections")}>
             {SECTIONS.map((section) => (
               <Command.Item
@@ -77,13 +77,15 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
             >
               {t("palette.newDraft")}
             </Command.Item>
-            <Command.Item
-              value="action new-request"
-              keywords={[t("palette.newRequest")]}
-              onSelect={() => run(() => void goToSection("access").then(() => focusSoon("access-purpose")))}
-            >
-              {t("palette.newRequest")}
-            </Command.Item>
+            {session.clinician.role === "physician" && (
+              <Command.Item
+                value="action new-request"
+                keywords={[t("palette.newRequest")]}
+                onSelect={() => run(() => void goToSection("access").then(() => focusSoon("access-purpose")))}
+              >
+                {t("palette.newRequest")}
+              </Command.Item>
+            )}
           </Command.Group>
         )}
         {workspace.openTabs().length > 0 && (
@@ -105,7 +107,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
             <Command.Item
               key={p.subject}
               value={`patient ${p.subject}`}
-              keywords={[p.displayName, p.birthDate]}
+              keywords={[p.displayName, p.birthDate, p.mrn, p.phone, p.email]}
               onSelect={() => run(() => void openChart(p.subject))}
             >
               {p.displayName}

@@ -29,7 +29,7 @@ export function Shell() {
   );
 
   const confirmSignOut = useCallback(() => {
-    const unsaved = workspace.unsavedDrafts().length;
+    const unsaved = workspace.unsavedCount();
     // Signing out wipes the workspace: say so when that would drop edits the server does not hold.
     if (unsaved > 0 && !window.confirm(t("shell.signOutUnsaved", { count: unsaved }))) return;
     void signOut();
@@ -49,10 +49,15 @@ export function Shell() {
       }
     };
     // Connectivity is back: retry unsaved drafts at once instead of waiting for the backoff.
+    const warnOnExit = (event: BeforeUnloadEvent) => {
+      if (workspace.unsavedCount() > 0) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnOnExit);
     const onOnline = () => workspace.retryAll();
     window.addEventListener("keydown", onKey);
     window.addEventListener("online", onOnline);
     return () => {
+      window.removeEventListener("beforeunload", warnOnExit);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("online", onOnline);
     };

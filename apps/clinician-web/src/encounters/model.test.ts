@@ -1,0 +1,327 @@
+import { MedicationReconciliationItem } from "@glanis/api-contract";
+import { RecordId, Subject, VersionId } from "@glanis/domain";
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vitest";
+import {
+  addDiagnosis,
+  ageBand,
+  allergyReviewConsistent,
+  applyTemplate,
+  availableActions,
+  bmi,
+  capabilitiesFor,
+  defaultTemplate,
+  documentationEditable,
+  EMPTY_DOCUMENTATION,
+  formatAge,
+  isStopping,
+  MAX_SECTIONS,
+  makePrimary,
+  missingForSign,
+  parseVital,
+  pendingOutputs,
+  reconciliationItem,
+  removeDiagnosis,
+  reviewAllergy,
+  roomingGaps,
+  sameJson,
+  setNoKnownAllergies,
+  setVital,
+  templateFits,
+  toggleStop,
+  unsignedByAge,
+  vitalInput,
+  vitalIssues,
+} from "./model";
+import type { NoteTemplate, RoomingInput, TrackerRow } from "./wire";
+
+const rid = (id: string) => RecordId.make(id);
+
+const soap: NoteTemplate = {
+  id: "builtin-soap",
+  name: "SOAP",
+  visitType: null,
+  sections: [
+    { key: "subjective", title: "Subjective", required: true, defaultText: "" },
+    { key: "objective", title: "Objective", required: false, defaultText: ".vitals" },
+    { key: "assessment", title: "Assessment", required: true, defaultText: "" },
+    { key: "plan", title: "Plan", required: false, defaultText: "" },
+  ],
+  phrases: [],
+  builtin: true,
+  updatedAt: null,
+};
+
+const rooming: RoomingInput = {
+  chiefComplaint: "Cough",
+  vitals: { systolicMmHg: 120, diastolicMmHg: 80, heartRateBpm: 70 },
+  medicationReconciliation: [],
+  allergyReview: { state: "reviewed", items: [], added: [{ title: "Penicillin" }] },
+};
+
+const icd = (code: string, title = code) => ({
+  code: { system: "http://hl7.org/fhir/sid/icd-10", code, display: title },
+  title,
+  addToProblemList: false,
+});
+
+describe("roles and lifecycle", () => {
+  it("follows the contract's role table", () => {
+    expect(capabilitiesFor("receptionist")).toMatchObject({ viewTracker: false, viewEncounter: false });
+    expect(capabilitiesFor("admin")).toMatchObject({ viewTracker: true, viewEncounter: false, sign: false });
+    expect(capabilitiesFor("nurse")).toMatchObject({ room: true, document: false, sign: false });
+    expect(capabilitiesFor("physician")).toMatchObject({ room: true, document: true, sign: true, addendum: true });
+    expect(capabilitiesFor("billing")).toMatchObject({ role: null, viewTracker: false, cancelIn: [] });
+  });
+
+  it("offers each action only in its status and to its roles", () => {
+    const nurse = capabilitiesFor("nurse");
+    const doc = capabilitiesFor("physician");
+    expect(availableActions("arrived", nurse)).toEqual(["completeRooming", "cancel"]);
+    expect(availableActions("roomed", nurse)).toEqual(["cancel"]);
+    expect(availableActions("in_progress", nurse)).toEqual([]);
+    expect(availableActions("roomed", doc)).toEqual(["startVisit", "cancel"]);
+    expect(availableActions("in_progress", doc)).toEqual(["sign", "cancel"]);
+    expect(availableActions("signed", doc)).toEqual(["addendum"]);
+    expect(availableActions("cancelled", doc)).toEqual([]);
+    expect(documentationEditable("signed", doc)).toBe(false);
+  });
+});
+
+describe("vitals", () => {
+  it("holds each invalid prefix locally until it can be encoded", () => {
+    expect(["1", "12", "12.", "120", ""].map((text) => vitalInput("systolicMmHg", text))).toEqual([
+      "range",
+      "range",
+      "invalid",
+      120,
+      undefined,
+    ]);
+  });
+  it("computes BMI to one decimal only with height and weight", () => {
+    expect(bmi({ heightCm: 180, weightKg: 81 })).toBe(25);
+    expect(bmi({ heightCm: 165, weightKg: 70 })).toBe(25.7);
+    expect(bmi({ heightCm: 165 })).toBeNull();
+  });
+
+  it("flags implausible values and an inverted blood pressure", () => {
+    expect(vitalIssues({ systolicMmHg: 120, diastolicMmHg: 80, spo2Pct: 98 })).toEqual([]);
+    expect(vitalIssues({ spo2Pct: 101, temperatureC: 98.6 })).toEqual([
+      { key: "temperatureC", problem: "range" },
+      { key: "spo2Pct", problem: "range" },
+    ]);
+    expect(vitalIssues({ systolicMmHg: 80, diastolicMmHg: 90 })).toEqual([
+      { key: "diastolicMmHg", problem: "bp-order" },
+    ]);
+  });
+
+  it("parses inputs and clears keys instead of storing undefined", () => {
+    expect(parseVital(" 37,5 ")).toBe(37.5);
+    expect(parseVital("")).toBeUndefined();
+    expect(parseVital("12a")).toBe("invalid");
+    expect(Object.keys(setVital({ heightCm: 170, weightKg: 60 }, "weightKg", undefined))).toEqual(["heightCm"]);
+  });
+});
+
+describe("rooming", () => {
+  it("encodes a new reconciliation and one whose optional note was cleared", () => {
+    const med = { recordId: rid("m1"), versionId: VersionId.make("v1"), title: "Medication" };
+    const encode = Schema.encodeSync(MedicationReconciliationItem);
+    const item = reconciliationItem(med, "stopped", "Stopped yesterday");
+    expect(encode(reconciliationItem(med, "taking"))).toEqual({ ...med, status: "taking" });
+    expect(encode(reconciliationItem(item, item.status, ""))).toEqual({ ...med, status: "stopped" });
+  });
+  it("lists gaps: chief complaint, vitals, unreconciled medications, allergy review", () => {
+    expect(roomingGaps(rooming, [])).toEqual([]);
+    const bare: RoomingInput = {
+      chiefComplaint: " ",
+      vitals: { spo2Pct: 120 },
+      medicationReconciliation: [
+        { recordId: rid("m1"), versionId: VersionId.make("v1"), title: "Metformin", status: "taking" },
+      ],
+      allergyReview: { state: "not-reviewed", items: [], added: [] },
+    };
+    expect(roomingGaps(bare, ["m1", "m2"])).toEqual([
+      "chiefComplaint",
+      "vitalsInvalid",
+      "vitalsMissing",
+      "medications",
+      "allergies",
+    ]);
+  });
+
+  it("makes No Known Allergies exclusive with listed allergies", () => {
+    const chart = [{ recordId: rid("a1"), versionId: VersionId.make("v2"), title: "Latex" }];
+    const nka = setNoKnownAllergies(rooming.allergyReview, true, chart);
+    expect(nka).toEqual({
+      state: "no-known-allergies",
+      items: [{ recordId: "a1", versionId: "v2", title: "Latex", status: "resolved" }],
+      added: [],
+    });
+    expect(allergyReviewConsistent(nka)).toBe(true);
+    expect(allergyReviewConsistent({ ...nka, added: [{ title: "Peanut" }] })).toBe(false);
+    const confirmed = reviewAllergy(nka, chart[0] as (typeof chart)[0], "confirmed");
+    expect(confirmed.state).toBe("reviewed");
+    expect(setNoKnownAllergies(nka, false, chart).items[0]?.status).toBe("confirmed");
+  });
+});
+
+describe("documentation", () => {
+  it("picks the visit type's template, falling back to the built-in SOAP", () => {
+    const annual: NoteTemplate = { ...soap, id: "annual", builtin: false, visitType: "physical" };
+    expect(defaultTemplate([annual, soap], "physical")?.id).toBe("annual");
+    expect(defaultTemplate([annual, soap], "acute")?.id).toBe("builtin-soap");
+  });
+
+  it("applies a template without dropping text", () => {
+    const doc = {
+      ...EMPTY_DOCUMENTATION,
+      sections: [
+        { key: "subjective", title: "S", text: "Cough for 3 days" },
+        { key: "hpi", title: "HPI", text: "Started after travel" },
+        { key: "empty", title: "Empty", text: "" },
+      ],
+    };
+    const applied = applyTemplate(doc, soap);
+    expect(applied.templateId).toBe("builtin-soap");
+    expect(applied.sections.map((s) => s.key)).toEqual(["subjective", "objective", "assessment", "plan", "hpi"]);
+    expect(applied.sections[0]?.text).toBe("Cough for 3 days");
+  });
+
+  it("refuses a template switch that would push written sections past the limit", () => {
+    const full = {
+      ...EMPTY_DOCUMENTATION,
+      sections: Array.from({ length: MAX_SECTIONS }, (_, i) => ({ key: `k${i}`, title: `K${i}`, text: "x" })),
+    };
+    const one: NoteTemplate = {
+      ...soap,
+      id: "one",
+      sections: [{ key: "other", title: "Other", required: false, defaultText: "" }],
+    };
+    expect(templateFits(full, one)).toBe(false);
+    expect(
+      templateFits(full, { ...one, sections: [{ key: "k0", title: "K0", required: false, defaultText: "" }] }),
+    ).toBe(true);
+  });
+
+  it("lays out a note rooming already seeded, keeping the seed and expanding the defaults", () => {
+    const seeded = {
+      ...EMPTY_DOCUMENTATION,
+      templateId: "builtin-soap",
+      sections: [{ key: "subjective", title: "Subjective", text: "Cough" }],
+    };
+    const applied = applyTemplate(seeded, soap, (t) => t.replace(".vitals", "BP 120/80 mmHg"));
+    expect(applied.sections).toEqual([
+      { key: "subjective", title: "Subjective", text: "Cough" },
+      { key: "objective", title: "Objective", text: "BP 120/80 mmHg" },
+      { key: "assessment", title: "Assessment", text: "" },
+      { key: "plan", title: "Plan", text: "" },
+    ]);
+    expect(missingForSign(rooming, applied, soap)).toEqual(["diagnosis", "section:assessment"]);
+  });
+
+  it("keeps exactly one primary diagnosis", () => {
+    let doc = addDiagnosis(EMPTY_DOCUMENTATION, icd("J20.9"));
+    doc = addDiagnosis(doc, icd("R05"));
+    doc = addDiagnosis(doc, icd("R05"));
+    expect(doc.diagnoses.map((d) => d.primary)).toEqual([true, false]);
+    doc = makePrimary(doc, 1);
+    expect(doc.diagnoses.map((d) => d.primary)).toEqual([false, true]);
+    doc = removeDiagnosis(doc, 1);
+    expect(doc.diagnoses.map((d) => [d.code.code, d.primary])).toEqual([["J20.9", true]]);
+  });
+
+  it("computes the node's pre-sign missing keys", () => {
+    const empty = applyTemplate(EMPTY_DOCUMENTATION, soap);
+    expect(missingForSign({ ...rooming, chiefComplaint: "" }, empty, soap)).toEqual([
+      "chief-complaint",
+      "diagnosis",
+      "section:subjective",
+      "section:assessment",
+    ]);
+    const done = addDiagnosis(
+      {
+        ...empty,
+        sections: empty.sections.map((s) => ({ ...s, text: ["subjective", "assessment"].includes(s.key) ? "x" : "" })),
+      },
+      icd("J20.9"),
+    );
+    expect(missingForSign(rooming, done, soap)).toEqual([]);
+    const uncoded = addDiagnosis(done, { ...icd(""), code: { system: "", code: "" } });
+    expect(missingForSign(rooming, { ...uncoded, diagnoses: uncoded.diagnoses.slice(1) }, soap)).toEqual(["diagnosis"]);
+  });
+
+  it("previews what signing publishes", () => {
+    const doc = {
+      ...addDiagnosis(EMPTY_DOCUMENTATION, { ...icd("E11", "Type 2 diabetes"), addToProblemList: true }),
+      medicationChanges: [{ action: "start" as const, title: "Metformin 500 mg" }],
+      carePlan: "Recheck in 3 months",
+      orders: [{ kind: "lab" as const, title: "Test order", instructions: "Once" }],
+    };
+    const out = pendingOutputs(rooming, doc, undefined).map((o) => `${o.category}: ${o.display}`);
+    expect(out).toEqual([
+      "encounters: Visit note",
+      "vitals: BP 120/80 mmHg, HR 70/min",
+      "conditions: New problem: Type 2 diabetes",
+      "medications: Start: Metformin 500 mg",
+      "allergies: New allergy: Penicillin",
+      "care-plan: lab: Test order — Once",
+      "care-plan: Care plan",
+    ]);
+  });
+});
+
+describe("tracker", () => {
+  const row = (id: string, arrivedAt: string, status: TrackerRow["status"] = "in_progress"): TrackerRow => ({
+    id,
+    subject: Subject.make(`s-${id}`),
+    patientName: id,
+    status,
+    clinician: null,
+    visitType: null,
+    appointmentId: null,
+    arrivedAt,
+    signedAt: null,
+    cancelledAt: null,
+    ageSeconds: 0,
+  });
+
+  it("lists open encounters oldest first", () => {
+    const rows = [
+      row("b", "2026-12-10T09:00:00Z"),
+      row("a", "2026-12-08T09:00:00Z"),
+      row("c", "2026-12-01T09:00:00Z", "signed"),
+    ];
+    expect(unsignedByAge(rows).map((r) => r.id)).toEqual(["a", "b"]);
+  });
+
+  it("bands and formats ages", () => {
+    expect(ageBand(3600)).toBe("today");
+    expect(ageBand(2 * 86_400)).toBe("overdue");
+    expect(ageBand(4 * 86_400)).toBe("stale");
+    expect(formatAge(12 * 60)).toBe("12m");
+    expect(formatAge(65 * 60)).toBe("1h 05m");
+    expect(formatAge(3 * 86_400 + 2 * 3600)).toBe("3d 2h");
+  });
+
+  it("compares JSON structurally, ignoring key order and undefined", () => {
+    expect(sameJson({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1, d: undefined })).toBe(true);
+    expect(sameJson({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+  });
+});
+
+it("replaces a stale medication stop only after reviewing the new version", () => {
+  const med = {
+    recordId: rid("m"),
+    versionId: VersionId.make("v1"),
+    category: "medications" as const,
+    title: "Example",
+  };
+  const updated = { ...med, versionId: VersionId.make("v2") };
+  const staged = toggleStop(EMPTY_DOCUMENTATION, med);
+  expect(isStopping(staged, updated)).toBe(false);
+  const replaced = toggleStop(staged, updated);
+  expect(isStopping(replaced, updated)).toBe(true);
+  expect(replaced.medicationChanges).toHaveLength(1);
+  expect(toggleStop(replaced, updated).medicationChanges).toEqual([]);
+});

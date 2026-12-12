@@ -1,4 +1,5 @@
 import type { Clinician, ClinicianSession, SessionMethod } from "@glanis/api-contract";
+import { createClient } from "@glanis/api-contract";
 import type { ClinicianId, Subject } from "@glanis/domain";
 import { QueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +14,7 @@ import {
   probe,
 } from "../api/runtime";
 import { type AutosaverOptions, DraftAutosaver } from "../drafts/autosaver";
+import { createEncounterDocs } from "../encounters/client";
 import { WorkspaceStore } from "../workspace/store";
 import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordination";
 
@@ -50,6 +52,7 @@ export interface SessionApi {
    * revoked (the node is unreachable).
    */
   readonly oidcSignIn: () => Promise<void>;
+  readonly resumeOidc: () => Promise<void>;
   readonly lock: (reason: LockReason) => void;
   readonly signOut: () => Promise<void>;
 }
@@ -134,6 +137,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             isTransient,
             describe: (e) => classify(e).message,
           }),
+        createEncounterDocs(),
       ),
     [],
   );
@@ -141,6 +145,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const ending = useRef<Promise<void>>(Promise.resolve());
   const channel = useRef<{ post: (event: SessionEvent) => void }>({ post: () => undefined });
 
+  const lockedSessionId = useRef<string | null>(null);
   const enter = useCallback(
     (session: ClinicianSession) => {
       const previous = stateRef.current;
@@ -223,6 +228,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (reason: LockReason) => {
       const current = stateRef.current;
       if (current.status !== "signed-in") return;
+      lockedSessionId.current = current.session.sessionId;
       leave(
         { status: "locked", clinician: current.session.clinician, method: current.session.method, reason },
         { revoke: reason !== "expired", wipe: false },
@@ -261,8 +267,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const failed = await revokeServerSession();
       if (failed) throw failed.failure;
     }
-    window.location.assign(`${nodeBaseUrl.replace(/\/$/, "")}/v1/auth/oidc/start`);
-  }, []);
+    const url = `${nodeBaseUrl.replace(/\/$/, "")}/v1/auth/oidc/start`;
+    if (stateRef.current.status === "locked" && workspace.unsavedCount() > 0) window.open(url, "_blank", "noopener");
+    else window.location.assign(url);
+  }, [workspace]);
+
+  // A fresh login in another tab preserves this tab's in-memory edits. Probe without the
+  // expired binding, and never hand those edits to another identity or the old cookie.
+  const resumeOidc = useCallback(async () => {
+    await ending.current;
+    const current = stateRef.current;
+    if (current.status !== "locked" || current.method !== "oidc" || pendingLogout.pending) return;
+    const next = await createClient({ baseUrl: nodeBaseUrl, credentials: "include" }).clinician.session();
+    if (stateRef.current !== current) return;
+    if (
+      next.method !== "oidc" ||
+      next.sessionId === lockedSessionId.current ||
+      next.clinician.id !== current.clinician.id ||
+      next.clinician.role !== current.clinician.role ||
+      next.clinician.organization.id !== current.clinician.organization.id
+    )
+      throw Error("Sign in again with the same account to resume.");
+    enter(next);
+  }, [enter]);
 
   // Any 401 while signed in means the server ended the session (idle, expiry, revoked elsewhere).
   useEffect(() => onUnauthenticated(() => lock("expired")), [lock]);
@@ -299,8 +326,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [lock]);
 
   const api = useMemo<SessionApi>(
-    () => ({ state, workspace, refresh, devSignIn, oidcSignIn, lock, signOut }),
-    [state, workspace, refresh, devSignIn, oidcSignIn, lock, signOut],
+    () => ({ state, workspace, refresh, devSignIn, oidcSignIn, resumeOidc, lock, signOut }),
+    [state, workspace, refresh, devSignIn, oidcSignIn, resumeOidc, lock, signOut],
   );
   return <SessionContext.Provider value={api}>{children}</SessionContext.Provider>;
 }

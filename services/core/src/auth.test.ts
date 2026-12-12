@@ -62,7 +62,13 @@ describe("clinician BFF sessions (development sign-in)", () => {
     const providers = await (await call(t, "/v1/auth/providers")).json();
     expect(providers).toEqual({ devLogin: true, oidc: false });
     const accounts = await t.client().public.devClinicians();
-    expect(accounts.clinicians.map((c) => c.id).sort()).toEqual(["clin-brandt", "clin-moreau", "clin-okafor"]);
+    expect(accounts.clinicians.map((c) => c.id).sort()).toEqual([
+      "clin-admin",
+      "clin-brandt",
+      "clin-desk",
+      "clin-moreau",
+      "clin-okafor",
+    ]);
     expect(JSON.stringify(accounts)).not.toContain("dev-okafor");
 
     const res = await devLogin("clin-okafor");

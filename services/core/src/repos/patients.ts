@@ -17,6 +17,10 @@ export interface Patient {
   readonly subject: Subject;
   readonly displayName: string;
   readonly birthDate: string;
+  readonly mrn: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly revision: number;
   readonly linked: boolean;
   readonly linkGeneration: number | null;
   readonly deviceRevokedAt: string | null;
@@ -54,13 +58,16 @@ export const insertPatient = (p: {
   readonly subject: string;
   readonly displayName: string;
   readonly birthDate: string;
+  readonly mrn: string;
+  readonly phone: string;
+  readonly email: string;
   readonly createdAt: string;
 }): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
-      INSERT INTO patients (organization_id, subject, display_name, birth_date, created_at)
-      VALUES (${p.organizationId}, ${p.subject}, ${p.displayName}, ${p.birthDate}::date, ${p.createdAt}::timestamptz)
+      INSERT INTO patients (organization_id, subject, display_name, birth_date, mrn, phone, email, created_at)
+      VALUES (${p.organizationId}, ${p.subject}, ${p.displayName}, ${p.birthDate}::date, ${p.mrn}, ${p.phone}, ${p.email}, ${p.createdAt}::timestamptz)
     `;
     yield* initFeedHead(p.organizationId, p.subject);
   });
@@ -69,6 +76,10 @@ interface PatientRow {
   subject: Subject;
   displayName: string;
   birthDate: string;
+  mrn: string;
+  phone: string;
+  email: string;
+  revision: number;
   linked: boolean;
   linkGeneration: number | null;
   deviceRevokedAt: Date | string | null;
@@ -79,6 +90,10 @@ const toPatient = (r: PatientRow): Patient => ({
   subject: r.subject,
   displayName: r.displayName,
   birthDate: r.birthDate,
+  mrn: r.mrn,
+  phone: r.phone,
+  email: r.email,
+  revision: r.revision,
   linked: r.linked,
   linkGeneration: r.linkGeneration === null ? null : Number(r.linkGeneration),
   deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
@@ -89,7 +104,7 @@ export const listPatients = (organizationId: string): Effect.Effect<Patient[], S
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<PatientRow>`
-      SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
+      SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
              (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
              l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p
@@ -107,7 +122,7 @@ export const getPatient = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<PatientRow>`
-      SELECT p.subject, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
+      SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
              (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
              l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p

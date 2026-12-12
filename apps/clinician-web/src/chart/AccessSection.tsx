@@ -4,19 +4,28 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
+import { useSignedIn } from "../session/session";
 import { useRefreshChart } from "../workspace/queries";
+import { PatientDetails } from "../workspace/Registration";
 import { LabelPicker } from "./NotesSection";
 
 export function AccessSection({ subject, chart }: { subject: Subject; chart: Chart }) {
+  const { session } = useSignedIn();
+  if (session.clinician.role !== "physician")
+    return <p>Contact the clinician for access requests or device changes.</p>;
   return (
     <div className="columns">
       <Discovery subject={subject} chart={chart} />
-      <LinkStatus subject={subject} patient={chart.patient} />
+      <div className="stack">
+        <PatientDetails patient={chart.patient} />
+        <LinkStatus subject={subject} patient={chart.patient} />
+      </div>
     </div>
   );
 }
 
-function LinkStatus({ subject, patient }: { subject: Subject; patient: Chart["patient"] }) {
+export function LinkStatus({ subject, patient }: { subject: Subject; patient: Chart["patient"] }) {
+  const { session } = useSignedIn();
   const { t, dateTime } = useI18n();
   const refresh = useRefreshChart(subject);
   const issue = useMutation({ mutationFn: () => call((api) => api.clinician.issueLinkCode({ params: { subject } })) });
@@ -48,21 +57,23 @@ function LinkStatus({ subject, patient }: { subject: Subject; patient: Chart["pa
               <code className="code">{relink.data.code}</code>
             </>
           )}
-          <div className="row-actions">
-            <button type="button" className="small" onClick={() => relink.mutate()} disabled={relink.isPending}>
-              {relink.isPending ? t("link.issuing") : relink.data ? t("link.issueNewRelink") : t("link.issueRelink")}
-            </button>
-            {!patient.deviceRevokedAt && (
-              <button
-                type="button"
-                className="small danger"
-                onClick={() => revoke.mutate()}
-                disabled={revoke.isPending}
-              >
-                {revoke.isPending ? t("link.revoking") : t("link.revoke")}
+          {session.clinician.role === "physician" && (
+            <div className="row-actions">
+              <button type="button" className="small" onClick={() => relink.mutate()} disabled={relink.isPending}>
+                {relink.isPending ? t("link.issuing") : relink.data ? t("link.issueNewRelink") : t("link.issueRelink")}
               </button>
-            )}
-          </div>
+              {!patient.deviceRevokedAt && (
+                <button
+                  type="button"
+                  className="small danger"
+                  onClick={() => revoke.mutate()}
+                  disabled={revoke.isPending}
+                >
+                  {revoke.isPending ? t("link.revoking") : t("link.revoke")}
+                </button>
+              )}
+            </div>
+          )}
           {relink.error && <p className="error">{classify(relink.error).message}</p>}
           {revoke.error && <p className="error">{classify(revoke.error).message}</p>}
         </div>

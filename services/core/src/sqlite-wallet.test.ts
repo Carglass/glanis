@@ -73,6 +73,21 @@ describe("SQLCipher / SQLite wallet adapter", () => {
     return join(dir, name);
   };
 
+  it("upgrades v1 wallet rows without marking existing records in error", async () => {
+    const { driver, raw } = makeNodeSqliteDriver(tempDb());
+    raw.exec(`CREATE TABLE wallet_records(version_id TEXT PRIMARY KEY,source_organization_id TEXT,header_body_json TEXT,header_sigs BLOB,content_json TEXT);
+ INSERT INTO wallet_records VALUES('v1','clinic','{}',X'00','{}');
+ PRAGMA user_version=1;`);
+    const db = await openSqliteWalletDatabase(driver, deriveDeviceKeys(crypto, crypto.randomBytes(32)).sqlcipher);
+    try {
+      expect(raw.prepare("SELECT version_id,entered_in_error FROM wallet_records").all()).toEqual([
+        { version_id: "v1", entered_in_error: 0 },
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
+
   it("keys SQLCipher with PRAGMA key BEFORE any schema read or migration and stores PQC keys/sigs as BLOBs", async () => {
     const dbPath = tempDb();
     const dmk = crypto.randomBytes(32);

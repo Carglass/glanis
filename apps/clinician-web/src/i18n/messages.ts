@@ -45,13 +45,8 @@ const en = {
     other: "{count} unsaved drafts are kept and saved after you unlock.",
   },
   "lock.unsavedOidc": {
-    one: "{count} draft is not saved yet. Unlocking through your identity provider reloads the workspace, so it will be lost.",
-    other:
-      "{count} drafts are not saved yet. Unlocking through your identity provider reloads the workspace, so they will be lost.",
-  },
-  "lock.unlockUnsaved": {
-    one: "{count} draft is not saved yet and will be lost when the workspace reloads. Unlock anyway?",
-    other: "{count} drafts are not saved yet and will be lost when the workspace reloads. Unlock anyway?",
+    one: "{count} draft is held here. Unlock in a new tab, then return here and choose Resume after sign-in.",
+    other: "{count} drafts are held here. Unlock in a new tab, then return here and choose Resume after sign-in.",
   },
 
   "shell.lock": "Lock",
@@ -90,6 +85,7 @@ const en = {
   "banner.refreshing": "Refreshing…",
 
   "section.record": "Record",
+  "section.visits": "Visits",
   "section.notes": "Notes",
   "section.shared": "Shared with us",
   "section.access": "Access & link",

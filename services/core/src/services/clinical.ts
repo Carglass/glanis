@@ -22,6 +22,7 @@ import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, forbidden, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
+import { listStatusAssertions } from "../repos/encounters";
 import { appendFeed } from "../repos/feed";
 import { careTeam, getHostedOrganization, getOrganizationPublic, listOrganizations } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
@@ -40,6 +41,7 @@ import {
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, setOrgContext } from "./context";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
+import { requireCurrentActor } from "./staff-authority";
 
 const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 // Bind the full reviewed note to its patient and draft, even for edits in the same millisecond.
@@ -142,12 +144,13 @@ export const signOff = (
   expectedRevision: Digest,
 ): Effect.Effect<
   RecordVersion,
-  NotFound | Conflict | SqlError | OrgSignerError,
+  Forbidden | NotFound | Conflict | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
 > =>
   orgTransaction(
     c.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(c);
       const crypto = yield* Crypto;
       const { nodeId } = yield* NodeIdentity;
       const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
@@ -204,7 +207,11 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       const at = yield* nowIso;
       const patient = yield* getPatient(org, subject);
       if (!patient) return yield* notFound("Patient");
-      const records = yield* listVersions(org, subject);
+      const recordStatuses = (yield* listStatusAssertions(org, subject)).map((r) => r.assertion.body);
+      const wrongPatient = new Set(
+        recordStatuses.filter((s) => s.status === "retracted-wrong-patient").map((s) => s.recordId),
+      );
+      const records = (yield* listVersions(org, subject)).filter((r) => !wrongPatient.has(r.header.body.recordId));
       const drafts = yield* listDrafts(org, subject);
       const crypto = yield* Crypto;
       const held = yield* listReceived(org, subject);
@@ -242,6 +249,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       return {
         patient,
         records,
+        recordStatuses,
         drafts: drafts.map((d) => draftView(crypto, d)),
         received: readable.map((r) => ({
           versionId: r.versionId,

@@ -90,7 +90,9 @@ async function installFailingRotationCommit(t: TestNode) {
 /** Registers a patient at Harbor and signs off one record for them. */
 async function signOffNewRecord(t: TestNode) {
   const okafor = t.clinician("dev-okafor");
-  const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
+  const p = await okafor.clinician.registerPatient({
+    payload: { displayName: "Ada Hart", confirmDistinct: true, birthDate: "1990-01-02" },
+  });
   const d = await okafor.clinician.createDraft({
     params: { subject: p.subject },
     payload: {

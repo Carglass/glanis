@@ -28,6 +28,7 @@ export function RecordsScreen() {
                 <Card key={h.versionId}>
                   <Text style={s.title}>{r.version.content.title}</Text>
                   {r.version.content.text ? <Text style={s.body}>{r.version.content.text}</Text> : null}
+                  {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}
                   <Muted>
                     {orgName[h.organizationId] ?? h.organizationId} · {formatDate(h.signedOffAt)}
                   </Muted>

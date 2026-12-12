@@ -20,9 +20,27 @@ export const Coding = Schema.Struct({
 });
 export type Coding = typeof Coding.Type;
 
+/** One coded, quantified measurement, such as a blood pressure component. */
+export const ObservationComponent = Schema.Struct({
+  code: Coding,
+  value: Schema.Finite,
+  unit: Schema.String.check(Schema.isMaxLength(50)),
+});
+export type ObservationComponent = typeof ObservationComponent.Type;
+
+/** Local order signed with a visit. Delivery and results belong to the orders workflow. */
+export const VisitOrder = Schema.Struct({
+  kind: Schema.Literals(["lab", "imaging", "referral", "prescription"]),
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  instructions: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
+});
+export type VisitOrder = typeof VisitOrder.Type;
+
 /** Clinical content of one record version. Hashed, never edited once signed off. */
 export const RecordContent = Schema.Struct({
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  order: Schema.optionalKey(VisitOrder),
+  stopReason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(5000))),
   /** Free-text body. */
   text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(50_000))),
   code: Schema.optionalKey(Coding),
@@ -30,6 +48,10 @@ export const RecordContent = Schema.Struct({
   clinicalStatus: Schema.optionalKey(Schema.Literals(["active", "resolved", "inactive"])),
   /** Effective date of the clinical fact (ISO date or date-time). */
   effectiveAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(40))),
+  /** Structured measurements, e.g. the vital signs of one rooming (`vitals`). */
+  components: Schema.optionalKey(Schema.Array(ObservationComponent).check(Schema.isMaxLength(50))),
+  /** The encounter this record was signed in, for records published at encounter sign-off. */
+  encounterId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
 });
 export type RecordContent = typeof RecordContent.Type;
 

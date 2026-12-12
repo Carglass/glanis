@@ -29,6 +29,7 @@ import {
   RequestDecline,
   Revocation,
   Signed,
+  StatusAssertion,
   Subject,
   VersionId,
 } from "@glanis/domain";
@@ -50,6 +51,7 @@ export const SignedAuditCheckpoint = Signed(AuditCheckpoint);
 export const SignedOrgKeyRotation = Signed(OrgKeyRotation);
 export const SignedPatientKeyRotation = Signed(PatientKeyRotation);
 export const SignedDeviceRevocation = Signed(DeviceRevocation);
+export const SignedStatusAssertion = Signed(StatusAssertion);
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
@@ -113,6 +115,10 @@ export const Patient = Schema.Struct({
   subject: Subject,
   displayName: Schema.String,
   birthDate: IsoDate,
+  mrn: Name,
+  phone: Schema.String,
+  email: Schema.String,
+  revision: Schema.Int,
   linked: Schema.Boolean,
   /** Current link generation when linked, or `null` before first link. */
   linkGeneration: Schema.NullOr(LinkGeneration),
@@ -183,6 +189,7 @@ export type RequestSummary = typeof RequestSummary.Type;
 export const Chart = Schema.Struct({
   patient: Patient,
   records: Schema.Array(RecordVersion),
+  recordStatuses: Schema.Array(StatusAssertion),
   drafts: Schema.Array(Draft),
   received: Schema.Array(ReceivedSummary),
   grants: Schema.Array(GrantSummary),
@@ -191,7 +198,18 @@ export const Chart = Schema.Struct({
 });
 export type Chart = typeof Chart.Type;
 
-export const RegisterPatientInput = Schema.Struct({ displayName: Name, birthDate: IsoDate });
+const demographics = {
+  displayName: Name,
+  birthDate: IsoDate,
+  mrn: Schema.optionalKey(Name),
+  phone: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(40))),
+  email: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(254))),
+};
+export const RegisterPatientInput = Schema.Struct({
+  ...demographics,
+  confirmDistinct: Schema.optionalKey(Schema.Boolean),
+});
+export const EditPatientInput = Schema.Struct({ ...demographics, expectedRevision: Schema.Int });
 
 export const AccessRequestInput = Schema.Struct({
   categories: Schema.Array(CategoryId),
@@ -310,6 +328,8 @@ export const FeedEntry = Schema.Union([
   Schema.Struct({ seq: Seq, kind: Schema.Literal("access-request"), payload: SignedAccessRequest }),
   Schema.Struct({ seq: Seq, kind: Schema.Literal("consent-ack"), payload: ConsentAck }),
   Schema.Struct({ seq: Seq, kind: Schema.Literal("audit-event"), payload: AuditEvent }),
+  // An entered-in-error or wrong-patient retraction of one of this organization's records.
+  Schema.Struct({ seq: Seq, kind: Schema.Literal("status-assertion"), payload: SignedStatusAssertion }),
 ]);
 export type FeedEntry = typeof FeedEntry.Type;
 

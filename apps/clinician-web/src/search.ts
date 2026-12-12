@@ -2,7 +2,7 @@ import { CategoryId } from "@glanis/domain";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const SECTIONS = ["record", "notes", "shared", "access"] as const;
+export const SECTIONS = ["record", "visits", "notes", "shared", "access"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const SORTS = ["newest", "oldest", "category", "title"] as const;
 export type Sort = (typeof SORTS)[number];

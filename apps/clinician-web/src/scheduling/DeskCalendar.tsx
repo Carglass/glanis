@@ -1,0 +1,807 @@
+import type { Appointment, AppointmentStatus, Provider } from "@glanis/api-contract";
+import type { Subject } from "@glanis/domain";
+import { useMutation } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { call, classify } from "../api/runtime";
+import { useSignedIn } from "../session/session";
+import { usePatients } from "../workspace/queries";
+import {
+  useAppointments,
+  useAppointmentTypes,
+  useCheckInCode,
+  useHistory,
+  useInvalidateScheduling,
+  useProviders,
+  useSchedulingSettings,
+  useSlots,
+} from "./queries";
+import { addDays, dateTimeLabel, dayLabel, dayOf, dayRange, minuteOf, timeLabel, weekStart } from "./time";
+import "./scheduling.css";
+
+const DESK_ROLES = ["receptionist", "physician"];
+const CALENDAR_ROLES = ["receptionist", "physician", "nurse"];
+const PX_PER_MINUTE = 1.2;
+
+const STATUS_LABEL: Record<AppointmentStatus, string> = {
+  scheduled: "Scheduled",
+  checked_in: "Checked in",
+  cancelled: "Cancelled",
+  no_show: "No-show",
+};
+
+type Panel = { kind: "appointment"; id: string } | { kind: "book" } | { kind: "walk-in" } | null;
+
+/** The front desk's day: provider columns for one day, or one provider's week. */
+export function DeskCalendar() {
+  const { session } = useSignedIn();
+  const role = session.clinician.role;
+  const settings = useSchedulingSettings();
+  const providers = useProviders();
+  const timeZone = settings.data?.timeZone ?? "UTC";
+  const [day, setDay] = useState<string | null>(null);
+  const [view, setView] = useState<"day" | "provider">("day");
+  const [providerId, setProviderId] = useState<string>("");
+  const [panel, setPanel] = useState<Panel>(null);
+  const [showClosed, setShowClosed] = useState(true);
+  const [now, setNow] = useState(Date.now);
+  const today = dayOf(now, timeZone);
+  useEffect(() => {
+    const tomorrow = Date.parse(dayRange(today, 1, timeZone).to);
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, tomorrow - Date.now()));
+    return () => clearTimeout(timer);
+  }, [today, timeZone]);
+  const shownDay = day ?? today;
+  const provider = providerId || providers.data?.[0]?.id || "";
+  const firstDay = view === "day" ? shownDay : weekStart(shownDay);
+  const days = view === "day" ? 1 : 7;
+  const range = settings.data ? dayRange(firstDay, days, timeZone) : null;
+  const appointments = useAppointments(range, view === "provider" ? provider : undefined);
+  const showAppointment = (a: Appointment) => {
+    setDay(dayOf(Date.parse(a.start), timeZone));
+    setProviderId(a.clinicianId);
+    setPanel({ kind: "appointment", id: a.id });
+  };
+  const canEdit = DESK_ROLES.includes(role);
+  const code = useCheckInCode(CALENDAR_ROLES.includes(role), today);
+
+  if (!CALENDAR_ROLES.includes(role)) return <p>The calendar is available to the front desk and the care team.</p>;
+  const error = settings.error ?? providers.error ?? appointments.error;
+
+  const list = (appointments.data ?? []).filter(
+    (a) => showClosed || a.status === "scheduled" || a.status === "checked_in",
+  );
+  const displayed = new Map((providers.data ?? []).map((p) => [p.id, p.displayName]));
+  for (const a of list) if (!displayed.has(a.clinicianId)) displayed.set(a.clinicianId, a.clinicianName);
+  const columns: { key: string; title: string; items: readonly Appointment[] }[] =
+    view === "day"
+      ? [...displayed].map(([key, title]) => ({
+          key,
+          title,
+          items: list.filter((a) => a.clinicianId === key),
+        }))
+      : Array.from({ length: 7 }, (_, i) => {
+          const d = addDays(firstDay, i);
+          return {
+            key: d,
+            title: dayLabel(d),
+            items: list.filter((a) => dayOf(Date.parse(a.start), timeZone) === d),
+          };
+        });
+  const minutes = list.map((a) => minuteOf(Date.parse(a.start), timeZone));
+  const startHour = Math.min(7, ...minutes.map((m) => Math.floor(m / 60)));
+  const endHour = Math.max(19, ...list.map((a) => Math.ceil(minuteOf(Date.parse(a.end), timeZone) / 60)));
+  const selected = panel?.kind === "appointment" ? appointments.data?.find((a) => a.id === panel.id) : undefined;
+  const counts = countByStatus(appointments.data ?? []);
+
+  return (
+    <div className="sched">
+      <header className="sched-toolbar">
+        <h1>Schedule</h1>
+        <fieldset className="bare sched-nav" aria-label="Day">
+          <button type="button" className="small" onClick={() => setDay(addDays(shownDay, view === "day" ? -1 : -7))}>
+            ←
+          </button>
+          <button type="button" className="small" onClick={() => setDay(null)} disabled={shownDay === today}>
+            Today
+          </button>
+          <button type="button" className="small" onClick={() => setDay(addDays(shownDay, view === "day" ? 1 : 7))}>
+            →
+          </button>
+          <input
+            type="date"
+            aria-label="Go to date"
+            value={shownDay}
+            onChange={(e) => e.target.value && setDay(e.target.value)}
+          />
+        </fieldset>
+        <fieldset className="bare sched-nav" aria-label="View">
+          <button type="button" className="small" aria-pressed={view === "day"} onClick={() => setView("day")}>
+            Day
+          </button>
+          <button
+            type="button"
+            className="small"
+            aria-pressed={view === "provider"}
+            onClick={() => setView("provider")}
+          >
+            Provider week
+          </button>
+          {view === "provider" && (
+            <select aria-label="Provider" value={provider} onChange={(e) => setProviderId(e.target.value)}>
+              {providers.data?.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.displayName}
+                </option>
+              ))}
+            </select>
+          )}
+        </fieldset>
+        <label className="sched-toggle">
+          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show
+          cancelled &amp; no-shows
+        </label>
+        <div className="grow" />
+        {code.data && code.data.date === today && (
+          <span className="sched-code" title={`Patient App check-in code for ${code.data.date}`}>
+            Check-in code <strong>{code.data.code}</strong>
+            {!code.data.required && <span className="muted"> (optional)</span>}
+          </span>
+        )}
+        {canEdit && (
+          <>
+            <button type="button" onClick={() => setPanel({ kind: "walk-in" })}>
+              Walk-in
+            </button>
+            <button type="button" className="primary" onClick={() => setPanel({ kind: "book" })}>
+              Book
+            </button>
+          </>
+        )}
+      </header>
+      <p className="muted sched-summary">
+        {view === "day" ? dayLabel(shownDay) : `Week of ${dayLabel(firstDay)}`} · {timeZone} · {counts.scheduled}{" "}
+        scheduled · {counts.checked_in} checked in · {counts.no_show} no-show · {counts.cancelled} cancelled
+      </p>
+      {error && (
+        <p role="alert" className="error">
+          {classify(error).message}
+        </p>
+      )}
+      <div className="sched-body">
+        <div className="sched-grid" style={{ ["--cols" as string]: Math.max(columns.length, 1) }}>
+          <div className="sched-corner" />
+          {columns.map((c) => (
+            <div key={c.key} className="sched-colhead">
+              {c.title}
+            </div>
+          ))}
+          <div className="sched-hours" style={{ height: (endHour - startHour) * 60 * PX_PER_MINUTE }}>
+            {Array.from({ length: endHour - startHour }, (_, i) => startHour + i).map((hour) => (
+              <span key={hour} style={{ top: (hour - startHour) * 60 * PX_PER_MINUTE }}>
+                {String(hour).padStart(2, "0")}:00
+              </span>
+            ))}
+          </div>
+          {columns.map((c) => (
+            <div key={c.key} className="sched-col" style={{ height: (endHour - startHour) * 60 * PX_PER_MINUTE }}>
+              {c.items.map((a) => {
+                const top = (minuteOf(Date.parse(a.start), timeZone) - startHour * 60) * PX_PER_MINUTE;
+                const height = Math.max(((Date.parse(a.end) - Date.parse(a.start)) / 60_000) * PX_PER_MINUTE, 22);
+                return (
+                  <button
+                    type="button"
+                    key={a.id}
+                    className={`sched-appt status-${a.status}${selected?.id === a.id ? " selected" : ""}`}
+                    style={{ top, height }}
+                    onClick={() => setPanel({ kind: "appointment", id: a.id })}
+                    title={`${a.patientName} · ${a.appointmentTypeName} · ${STATUS_LABEL[a.status]}`}
+                  >
+                    <span className="sched-appt-time">{timeLabel(a.start, timeZone)}</span>{" "}
+                    <strong>{a.patientName}</strong>
+                    <span className="sched-appt-meta">
+                      {a.appointmentTypeName}
+                      {a.walkIn ? " · walk-in" : ""}
+                      {" · "}
+                      {STATUS_LABEL[a.status]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+          {columns.length === 0 && !providers.isPending && (
+            <p className="muted sched-empty">No providers yet. A practice administrator adds provider schedules.</p>
+          )}
+        </div>
+        {panel && (
+          <aside className="sched-panel card" aria-label="Details">
+            <button type="button" className="small sched-close" onClick={() => setPanel(null)} aria-label="Close">
+              ×
+            </button>
+            {panel.kind === "appointment" && selected && (
+              <AppointmentPanel
+                key={`${selected.id}:${selected.revision}`}
+                a={selected}
+                timeZone={timeZone}
+                canEdit={canEdit}
+                today={today}
+                onMove={showAppointment}
+              />
+            )}
+            {panel.kind === "appointment" && !selected && <p className="muted">This appointment is not in view.</p>}
+            {panel.kind === "book" && (
+              <BookingPanel
+                providers={providers.data ?? []}
+                timeZone={timeZone}
+                day={shownDay < today ? today : shownDay}
+                defaultProvider={view === "provider" ? provider : ""}
+                onDone={showAppointment}
+              />
+            )}
+            {panel.kind === "walk-in" && <WalkInPanel providers={providers.data ?? []} onDone={showAppointment} />}
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const countByStatus = (list: readonly Appointment[]) => {
+  const out: Record<AppointmentStatus, number> = { scheduled: 0, checked_in: 0, cancelled: 0, no_show: 0 };
+  for (const a of list) out[a.status]++;
+  return out;
+};
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as `children`.
+    <label className="sched-field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function ErrorLine({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="error">
+      {classify(error).message}
+    </p>
+  );
+}
+
+function AppointmentPanel({
+  a,
+  timeZone,
+  canEdit,
+  today,
+  onMove,
+}: {
+  onMove: (a: Appointment) => void;
+  a: Appointment;
+  timeZone: string;
+  canEdit: boolean;
+  today: string;
+}) {
+  const invalidate = useInvalidateScheduling();
+  const { session } = useSignedIn();
+  const clinical = session.clinician.role !== "receptionist";
+  const history = useHistory(a.id);
+  const [mode, setMode] = useState<"none" | "check-in" | "cancel" | "reschedule">("none");
+  const [reason, setReason] = useState("");
+  const [cancelReason, setCancelReason] = useState("");
+  const [encounterId, setEncounterId] = useState<string | null>(a.encounterId);
+  const visit = encounterId ?? a.encounterId;
+  const done = () => {
+    setMode("none");
+    void invalidate();
+  };
+  const checkIn = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.scheduling.checkIn({
+          params: { appointmentId: a.id },
+          payload: { expectedRevision: a.revision, ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}) },
+        }),
+      ),
+    onSuccess: (r) => {
+      setEncounterId(r.encounterId);
+      done();
+    },
+  });
+  const cancel = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.scheduling.cancel({
+          params: { appointmentId: a.id },
+          payload: { reason: cancelReason.trim(), expectedRevision: a.revision },
+        }),
+      ),
+    onSuccess: done,
+  });
+  const noShow = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.scheduling.markNoShow({ params: { appointmentId: a.id }, payload: { expectedRevision: a.revision } }),
+      ),
+    onSuccess: done,
+  });
+  const isToday = dayOf(Date.parse(a.start), timeZone) === today;
+  const started = Date.parse(a.start) <= Date.now();
+  const open = a.status === "scheduled";
+
+  return (
+    <div className="stack">
+      <div>
+        <h2>{a.patientName}</h2>
+        <p className="muted">
+          {dateTimeLabel(a.start, timeZone)}–{timeLabel(a.end, timeZone)} · {a.clinicianName}
+        </p>
+        <p>
+          {a.appointmentTypeName}
+          {a.walkIn && " · walk-in"} · booked by {a.bookedBy === "patient" ? "the patient (app)" : "staff"}
+        </p>
+        <p className={`sched-status status-${a.status}`}>{STATUS_LABEL[a.status]}</p>
+        {a.reasonForVisit && <p>Reason for visit: {a.reasonForVisit}</p>}
+        {a.cancelReason && <p className="muted">Cancelled: {a.cancelReason}</p>}
+        {a.checkedInAt && (
+          <p className="muted">
+            Checked in {timeLabel(a.checkedInAt, timeZone)} via{" "}
+            {a.checkInSource === "patient-app" ? "Patient App" : "front desk"}
+          </p>
+        )}
+        <div className="clinic-links">
+          <Link to="/patients/$subject" params={{ subject: a.subject }}>
+            {clinical ? "Open chart" : "Registration & app link"}
+          </Link>
+          {visit && clinical && (
+            <Link to="/encounters/$encounterId" params={{ encounterId: visit }}>
+              Open visit
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {canEdit && open && (
+        <div className="row-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={!isToday}
+            title={isToday ? undefined : "Only today's appointments can be checked in"}
+            onClick={() => setMode("check-in")}
+          >
+            Check in
+          </button>
+          <button type="button" onClick={() => setMode("reschedule")}>
+            Reschedule
+          </button>
+          <button type="button" onClick={() => setMode("cancel")}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!started || noShow.isPending}
+            title={started ? undefined : "Available once the appointment starts"}
+            onClick={() => noShow.mutate()}
+          >
+            No-show
+          </button>
+        </div>
+      )}
+      <ErrorLine error={noShow.error} />
+
+      {mode === "check-in" && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            checkIn.mutate();
+          }}
+        >
+          <Field label="Reason for visit (optional)">
+            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <p className="muted small-text">
+            Check-in opens the visit's encounter and lets the care team room the patient.
+          </p>
+          <button type="submit" className="primary" disabled={checkIn.isPending}>
+            Confirm check-in
+          </button>
+          <ErrorLine error={checkIn.error} />
+        </form>
+      )}
+      {mode === "cancel" && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            cancel.mutate();
+          }}
+        >
+          <Field label="Reason">
+            <input value={cancelReason} required maxLength={500} onChange={(e) => setCancelReason(e.target.value)} />
+          </Field>
+          <button type="submit" disabled={cancel.isPending || !cancelReason.trim()}>
+            Cancel appointment
+          </button>
+          <ErrorLine error={cancel.error} />
+        </form>
+      )}
+      {mode === "reschedule" && (
+        <ReschedulePanel
+          a={a}
+          timeZone={timeZone}
+          onDone={(a) => {
+            done();
+            onMove(a);
+          }}
+        />
+      )}
+
+      <section>
+        <h3>Status history</h3>
+        <ErrorLine error={history.error} />
+        <ol className="sched-history">
+          {history.data?.map((e) => (
+            <li key={e.seq}>
+              <strong>{e.action.replace("_", "-")}</strong> · {dateTimeLabel(e.at, timeZone)} · {e.actor.displayName}
+              {e.actor.kind === "patient" && " (Patient App)"}
+              {e.previousStart && (
+                <span className="muted">
+                  {" "}
+                  — from {dateTimeLabel(e.previousStart, timeZone)} to {dateTimeLabel(e.start, timeZone)}
+                </span>
+              )}
+              {e.reason && <span className="muted"> — {e.reason}</span>}
+            </li>
+          ))}
+        </ol>
+      </section>
+    </div>
+  );
+}
+
+function SlotPicker({
+  movingId,
+  appointmentTypeId,
+  clinicianId,
+  day,
+  timeZone,
+  value,
+  onChange,
+}: {
+  appointmentTypeId: string;
+  movingId?: string;
+  clinicianId: string;
+  day: string;
+  timeZone: string;
+  value: { start: string; clinicianId: string } | null;
+  onChange: (v: { start: string; clinicianId: string }) => void;
+}) {
+  const slots = useSlots(
+    appointmentTypeId
+      ? {
+          ...dayRange(day, 1, timeZone),
+          appointmentTypeId,
+          ...(movingId ? { movingId } : {}),
+          ...(clinicianId ? { clinicianId } : {}),
+        }
+      : null,
+  );
+  if (!appointmentTypeId) return <p className="muted">Choose an appointment type to see open times.</p>;
+  if (slots.isPending) return <p className="muted">Loading open times…</p>;
+  if (slots.error) return <ErrorLine error={slots.error} />;
+  if (!slots.data?.length) return <p className="muted">No open times on {dayLabel(day)}.</p>;
+  return (
+    <div className="sched-slots" role="listbox" aria-label="Open times">
+      {slots.data.map((s) => {
+        const chosen = value?.start === s.start && value.clinicianId === s.clinicianId;
+        return (
+          <button
+            type="button"
+            role="option"
+            aria-selected={chosen}
+            key={`${s.clinicianId}@${s.start}`}
+            className={chosen ? "chip active" : "chip"}
+            onClick={() => onChange({ start: s.start, clinicianId: s.clinicianId })}
+          >
+            {timeLabel(s.start, timeZone)}
+            {clinicianId ? "" : ` · ${s.clinicianName}`}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s: Subject | "") => void }) {
+  const patients = usePatients();
+  const [filter, setFilter] = useState("");
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const all = patients.data?.patients ?? [];
+    return (q ? all.filter((p) => `${p.displayName} ${p.mrn} ${p.birthDate}`.toLowerCase().includes(q)) : all).slice(
+      0,
+      50,
+    );
+  }, [patients.data, filter]);
+  return (
+    <div className="stack">
+      <Field label="Find patient">
+        <input value={filter} placeholder="Name, MRN or date of birth" onChange={(e) => setFilter(e.target.value)} />
+      </Field>
+      <Field label="Patient">
+        <select required value={value} onChange={(e) => onChange(e.target.value as Subject | "")}>
+          <option value="">Select…</option>
+          {shown.map((p) => (
+            <option key={p.subject} value={p.subject}>
+              {p.displayName} · {p.birthDate} · MRN {p.mrn}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <ErrorLine error={patients.error} />
+    </div>
+  );
+}
+
+function TypeSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const types = useAppointmentTypes();
+  return (
+    <Field label="Appointment type">
+      <select required value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Select…</option>
+        {types.data
+          ?.filter((t) => t.active)
+          .map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name} ({t.durationMinutes} min)
+            </option>
+          ))}
+      </select>
+    </Field>
+  );
+}
+
+function ProviderSelect({
+  providers,
+  value,
+  onChange,
+  anyLabel,
+}: {
+  providers: readonly Provider[];
+  value: string;
+  onChange: (id: string) => void;
+  anyLabel?: string;
+}) {
+  return (
+    <Field label="Provider">
+      <select required={!anyLabel} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{anyLabel ?? "Select…"}</option>
+        {providers.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.displayName}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+function BookingPanel({
+  providers,
+  timeZone,
+  day: initialDay,
+  defaultProvider,
+  onDone,
+}: {
+  providers: readonly Provider[];
+  timeZone: string;
+  day: string;
+  defaultProvider: string;
+  onDone: (a: Appointment) => void;
+}) {
+  const invalidate = useInvalidateScheduling();
+  const [subject, setSubject] = useState<Subject | "">("");
+  const [typeId, setTypeId] = useState("");
+  const [clinicianId, setClinicianId] = useState(defaultProvider);
+  const [day, setDay] = useState(initialDay);
+  const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
+  const [reason, setReason] = useState("");
+  const book = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.scheduling.book({
+          payload: {
+            subject: subject as Subject,
+            appointmentTypeId: typeId,
+            clinicianId: slot!.clinicianId as never,
+            start: slot!.start,
+            ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
+          },
+        }),
+      ),
+    onSuccess: (a) => {
+      void invalidate();
+      onDone(a);
+    },
+  });
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (slot && subject) book.mutate();
+      }}
+    >
+      <h2>Book appointment</h2>
+      <PatientPicker value={subject} onChange={setSubject} />
+      <TypeSelect
+        value={typeId}
+        onChange={(id) => {
+          setTypeId(id);
+          setSlot(null);
+        }}
+      />
+      <ProviderSelect
+        providers={providers}
+        value={clinicianId}
+        anyLabel="Any provider"
+        onChange={(id) => {
+          setClinicianId(id);
+          setSlot(null);
+        }}
+      />
+      <Field label="Day">
+        <input
+          type="date"
+          value={day}
+          onChange={(e) => {
+            if (!e.target.value) return;
+            setDay(e.target.value);
+            setSlot(null);
+          }}
+        />
+      </Field>
+      <SlotPicker
+        appointmentTypeId={typeId}
+        clinicianId={clinicianId}
+        day={day}
+        timeZone={timeZone}
+        value={slot}
+        onChange={setSlot}
+      />
+      <Field label="Reason for visit (optional)">
+        <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      </Field>
+      <button type="submit" className="primary" disabled={!slot || !subject || book.isPending}>
+        Book
+      </button>
+      <ErrorLine error={book.error} />
+    </form>
+  );
+}
+
+function ReschedulePanel({
+  a,
+  timeZone,
+  onDone,
+}: {
+  a: Appointment;
+  timeZone: string;
+  onDone: (a: Appointment) => void;
+}) {
+  const providers = useProviders();
+  const [day, setDay] = useState(dayOf(Date.parse(a.start), timeZone));
+  const [clinicianId, setClinicianId] = useState<string>(a.clinicianId);
+  const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
+  const move = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.scheduling.reschedule({
+          params: { appointmentId: a.id },
+          payload: {
+            start: slot!.start,
+            expectedRevision: a.revision,
+            ...(slot!.clinicianId !== a.clinicianId ? { clinicianId: slot!.clinicianId as never } : {}),
+          },
+        }),
+      ),
+    onSuccess: onDone,
+  });
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (slot) move.mutate();
+      }}
+    >
+      <ProviderSelect
+        providers={providers.data ?? []}
+        value={clinicianId}
+        onChange={(id) => {
+          setClinicianId(id);
+          setSlot(null);
+        }}
+      />
+      <Field label="Day">
+        <input
+          type="date"
+          value={day}
+          onChange={(e) => {
+            if (!e.target.value) return;
+            setDay(e.target.value);
+            setSlot(null);
+          }}
+        />
+      </Field>
+      <SlotPicker
+        movingId={a.id}
+        appointmentTypeId={a.appointmentTypeId}
+        clinicianId={clinicianId}
+        day={day}
+        timeZone={timeZone}
+        value={slot}
+        onChange={setSlot}
+      />
+      <button type="submit" className="primary" disabled={!slot || move.isPending}>
+        Move appointment
+      </button>
+      <ErrorLine error={move.error} />
+    </form>
+  );
+}
+
+function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; onDone: (a: Appointment) => void }) {
+  const invalidate = useInvalidateScheduling();
+  const [subject, setSubject] = useState<Subject | "">("");
+  const [typeId, setTypeId] = useState("");
+  const [clinicianId, setClinicianId] = useState("");
+  const [reason, setReason] = useState("");
+  const walkIn = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.scheduling.walkIn({
+          payload: {
+            subject: subject as Subject,
+            appointmentTypeId: typeId,
+            clinicianId: clinicianId as never,
+            ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
+          },
+        }),
+      ),
+    onSuccess: (r) => {
+      void invalidate();
+      onDone(r.appointment);
+    },
+  });
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        walkIn.mutate();
+      }}
+    >
+      <h2>Walk-in</h2>
+      <p className="muted small-text">
+        Checks the patient in now and opens the encounter. Not registered yet? Register them from the patient list
+        first.
+      </p>
+      <PatientPicker value={subject} onChange={setSubject} />
+      <TypeSelect value={typeId} onChange={setTypeId} />
+      <ProviderSelect providers={providers} value={clinicianId} onChange={setClinicianId} />
+      <Field label="Reason for visit (optional)">
+        <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      </Field>
+      <button type="submit" className="primary" disabled={!subject || !typeId || !clinicianId || walkIn.isPending}>
+        Check in walk-in
+      </button>
+      <ErrorLine error={walkIn.error} />
+    </form>
+  );
+}
