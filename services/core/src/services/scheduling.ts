@@ -125,7 +125,7 @@ const requireProvider = (organizationId: string, clinicianId: string) =>
   Effect.gen(function* () {
     const staff = yield* repo.listStaff(organizationId);
     const provider = staff.find((s) => s.id === clinicianId);
-    if (!provider || !provider.active || provider.role !== PROVIDER_ROLE) {
+    if (!provider?.active || provider.role !== PROVIDER_ROLE) {
       return yield* invalid("Choose an active physician as the provider.");
     }
     return provider;
@@ -134,7 +134,7 @@ const requireProvider = (organizationId: string, clinicianId: string) =>
 const requireType = (organizationId: string, id: string, forPatient = false) =>
   Effect.gen(function* () {
     const type = yield* repo.appointmentTypeById(organizationId, id);
-    if (!type || !type.active || (forPatient && !type.patientBookable)) return yield* notFound("Appointment type");
+    if (!type?.active || (forPatient && !type.patientBookable)) return yield* notFound("Appointment type");
     return type;
   });
 

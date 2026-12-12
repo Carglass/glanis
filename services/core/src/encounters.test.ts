@@ -200,7 +200,7 @@ describe("encounters", () => {
       const entry = [...reviewed.allergies, ...reviewed.problems, ...reviewed.medications].find(
         (r) => r.title === title,
       );
-      if (!entry) throw Error("Missing chart entry");
+      if (!entry) throw new Error("Missing chart entry");
       return entry.versionId;
     };
     // Rooming: structured vitals with a computed BMI, med reconciliation and allergy review.
@@ -384,7 +384,7 @@ describe("encounters", () => {
     expect(summary.latestVitals?.vitals).toMatchObject({ systolicMmHg: 128, bmi: 24.9 });
     expect(summary.latestVitals?.recordedAt).toBe(e.arrivedAt);
     const measurement = byCategory("vitals")[0];
-    if (!measurement) throw Error("missing vitals");
+    if (!measurement) throw new Error("missing vitals");
     await expect(
       physician().correctRecord({
         params: { recordId: measurement.header.body.recordId },
@@ -472,7 +472,7 @@ describe("encounters", () => {
       status: 409,
     });
     const note = signed.published[0];
-    if (!note) throw Error("missing note");
+    if (!note) throw new Error("missing note");
     await physician().retractRecord({
       params: { recordId: note.header.body.recordId },
       payload: { status: "retracted-wrong-patient", reason: "misfiled" },
@@ -733,7 +733,7 @@ describe("encounters", () => {
     async (status) => {
       const { subject } = await patientWithHistory();
       const [source] = (await physician().clinicalSummary({ params: { subject } })).problems;
-      if (!source) throw Error("No source");
+      if (!source) throw new Error("No source");
       const prepare = async (appointmentId: string) => {
         const { encounterId } = await checkIn(subject, { appointmentId, reason: "Review" });
         const params = { encounterId };
@@ -784,7 +784,7 @@ describe("encounters", () => {
   it("keeps a signed note and its addendum when an unquoted taking entry was misfiled", async () => {
     const { subject } = await patientWithHistory();
     const [m] = (await physician().clinicalSummary({ params: { subject } })).medications;
-    if (!m) throw Error("No medication");
+    if (!m) throw new Error("No medication");
     const { encounterId } = await checkIn(subject, { reason: "Visit" });
     const params = { encounterId };
     const before = await nurse().get({ params });
@@ -821,7 +821,7 @@ describe("encounters", () => {
     const med = (await physician().clinicalSummary({ params: { subject } })).medications.find((m) =>
       m.title.startsWith("Atorvastatin"),
     );
-    if (!med) throw Error("Missing medication");
+    if (!med) throw new Error("Missing medication");
     const { encounterId } = await checkIn(subject, { reason: "Visit" });
     const params = { encounterId };
     const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
@@ -854,7 +854,7 @@ describe("encounters", () => {
     });
     const { subject } = await patientWithHistory();
     const [source, other] = (await physician().clinicalSummary({ params: { subject } })).medications;
-    if (!source || !other) throw Error("No sources");
+    if (!source || !other) throw new Error("No sources");
     const { encounterId } = await checkIn(subject, { visitType: "follow-up", reason: "Review" });
     const params = { encounterId };
     const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
@@ -932,7 +932,7 @@ describe("encounters", () => {
     const recordOf = (cat: string) =>
       signed.published.find((v) => v.header.body.category === cat)?.header.body.recordId;
     const condition = recordOf("conditions");
-    if (!condition) throw Error("No diagnosis record");
+    if (!condition) throw new Error("No diagnosis record");
     await physician().retractRecord({
       params: { recordId: condition },
       payload: { status: "retracted-wrong-patient", reason: "Diagnosis belongs to another patient" },

@@ -53,7 +53,14 @@ export const weekStart = (day: string): string => addDays(day, 1 - weekdayOf(day
 
 const offsetAt = (ms: number, timeZone: string): number => {
   const p = parts(ms, timeZone);
-  const asUtc = Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!, +p.second!);
+  const asUtc = Date.UTC(
+    Number(p.year),
+    Number(p.month) - 1,
+    Number(p.day),
+    Number(p.hour),
+    Number(p.minute),
+    Number(p.second),
+  );
   return asUtc - (ms - (((ms % 1000) + 1000) % 1000));
 };
 

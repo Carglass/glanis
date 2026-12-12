@@ -49,8 +49,8 @@ const IOS_EXCLUDE_SWIFT = `
  * - iOS: marks `Documents/SQLite` and `Documents/glanis-wallet` with `isExcludedFromBackup = true`
  *   in AppDelegate at launch so iCloud / device backups never copy the SQLCipher DB or key files.
  */
-function withNoPlatformBackup(config) {
-  config = withAndroidManifest(config, (cfg) => {
+function withNoPlatformBackup(initialConfig) {
+  let config = withAndroidManifest(initialConfig, (cfg) => {
     const app = cfg.modResults.manifest.application?.[0];
     if (app) {
       app.$["android:allowBackup"] = "false";
@@ -82,7 +82,7 @@ function withNoPlatformBackup(config) {
           const insertPos = methodEnd + "\n  }".length;
           cfg.modResults.contents =
             cfg.modResults.contents.slice(0, markerIndex) +
-            `excludeGlanisWalletFromBackup()\n    ` +
+            "excludeGlanisWalletFromBackup()\n    " +
             cfg.modResults.contents.slice(markerIndex, insertPos) +
             `\n${IOS_EXCLUDE_SWIFT}` +
             cfg.modResults.contents.slice(insertPos);

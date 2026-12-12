@@ -287,7 +287,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       next.clinician.role !== current.clinician.role ||
       next.clinician.organization.id !== current.clinician.organization.id
     )
-      throw Error("Sign in again with the same account to resume.");
+      throw new Error("Sign in again with the same account to resume.");
     enter(next);
   }, [enter]);
 

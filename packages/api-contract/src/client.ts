@@ -63,7 +63,7 @@ export class ConditionalGetCache {
 export interface ClientOptions {
   baseUrl: string;
   /** A clinician or device bearer token. */
-  token?: string;
+  token?: string | undefined;
   fetch?: typeof fetch;
   /**
    * The fetch `credentials` mode. The clinician web app uses `"include"`, so the browser sends its
@@ -145,7 +145,7 @@ async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
   const chunks: Uint8Array[] = [];
   const reader = stream.readable.getReader();
   let total = 0;
-  for (;;) {
+  while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);

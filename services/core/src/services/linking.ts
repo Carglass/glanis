@@ -126,7 +126,7 @@ const savePatient = (
         at,
         actor: clinicianActor(p),
         subject,
-        details: { duplicateAcknowledged: !!match && !edit },
+        details: { duplicateAcknowledged: Boolean(match) && !edit },
       });
       return (yield* getPatient(organizationId, subject)) as Patient;
     }),

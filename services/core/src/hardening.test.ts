@@ -189,7 +189,10 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
 
     // 2. Every jsonb projection canonicalizes byte-for-byte to the stored BYTEA written with it.
     //    Read with direct SQL: the repositories rebuild objects from the bytes and never return the projection.
-    type ProjectionRow = { projection: unknown; bytes: Uint8Array };
+    interface ProjectionRow {
+      projection: unknown;
+      bytes: Uint8Array;
+    }
     const projections: { org: string; kind: "signed" | "canonical" | "audit"; select: string }[] = [
       {
         org: "org-harbor",
@@ -1102,7 +1105,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         }).then(
           async (n) => {
             await n.close();
-            return undefined;
+            return;
           },
           (e: unknown) => e,
         );

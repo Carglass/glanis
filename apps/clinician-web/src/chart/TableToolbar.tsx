@@ -44,10 +44,8 @@ export function TableToolbar(props: { filter: string; onFilter: (value: string) 
   const setSearch = (patch: { cat?: CategoryId | undefined; sort?: Sort | undefined }) =>
     void navigate({
       search: (prev) => {
-        const next = { ...prev, ...patch };
-        if (next.cat === undefined) delete next.cat;
-        if (next.sort === undefined) delete next.sort;
-        return next;
+        const { cat, sort, ...rest } = { ...prev, ...patch };
+        return { ...rest, ...(cat === undefined ? {} : { cat }), ...(sort === undefined ? {} : { sort }) };
       },
       replace: true,
     });

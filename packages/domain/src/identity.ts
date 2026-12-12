@@ -84,8 +84,8 @@ export function followOrgKeyChain(
     { keyId: crypto.keyIdOf(pinned), publicKey: pinned, rotation: null },
   ];
   const seen = new Set<string>([chain[0]?.keyId as string]);
-  for (;;) {
-    const current = chain[chain.length - 1] as (typeof chain)[number];
+  while (true) {
+    const current = chain.at(-1) as (typeof chain)[number];
     if (revokedKeyIds.has(current.keyId)) break;
     const successors = new Map<string, Signed<OrgKeyRotation>>();
     for (const r of rotations) {

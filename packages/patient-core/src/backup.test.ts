@@ -475,7 +475,7 @@ describe("streaming glanis-backup/v1 export and atomic staged restore", () => {
     const rest = chunks.slice(2);
 
     const tamperedChunk = c1.slice();
-    tamperedChunk[tamperedChunk.length - 1] = (tamperedChunk[tamperedChunk.length - 1] ?? 0) ^ 0xff;
+    tamperedChunk[tamperedChunk.length - 1] = (tamperedChunk.at(-1) ?? 0) ^ 0xff;
 
     const badCases: [string, Uint8Array, string][] = [
       ["missing final chunk", concatBytes(prefix, ...chunks.slice(0, -1)), "missing-final"],

@@ -79,7 +79,7 @@ export function verifyExternalSignerOnboarding(
     }
 
     const tampered = probeMessage.slice();
-    tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 0x01;
+    tampered[tampered.length - 1] = (tampered.at(-1) ?? 0) ^ 0x01;
     if (crypto.verifyMessage(created.publicKey, tampered, sig)) {
       return yield* new OrgSignerError({
         reason: "onboarding-failed",

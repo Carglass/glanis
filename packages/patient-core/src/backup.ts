@@ -849,7 +849,7 @@ export async function restoreBackup(
   };
 
   const drainStream = async () => {
-    for (;;) {
+    while (true) {
       if (pendingAttachment) {
         if (stream.length < pendingAttachment.size) return;
         const bytes = stream.take(pendingAttachment.size);

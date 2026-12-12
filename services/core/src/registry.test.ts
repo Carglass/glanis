@@ -68,12 +68,12 @@ it("restricts staff changes and audit metadata to local administrators", async (
     const staff = await admin.staff();
     expect(staff.map((s) => s.id)).not.toContain("clin-okafor");
     const target = staff.find((s) => s.role === "receptionist");
-    if (!target) throw Error("missing desk");
+    if (!target) throw new Error("missing desk");
     const p = await desk.clinician.registerPatient({ payload: { displayName: "Private", birthDate: "1984-09-01" } });
     const payload = { role: "nurse", active: false, previousRole: "receptionist", previousActive: true } as const;
     await expect(admin.updateStaff({ params: { id: target.id }, payload })).resolves.toMatchObject({ active: false });
     const currentAdmin = staff.find((s) => s.role === "admin");
-    if (!currentAdmin) throw Error("missing admin");
+    if (!currentAdmin) throw new Error("missing admin");
     // The request was authenticated as an admin before the organization lock was acquired.
     await expect(
       t.node.runEffect(

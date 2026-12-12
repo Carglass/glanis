@@ -19,7 +19,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 export interface BrowserPolicy {
   readonly secure: boolean;
   /** Origins trusted for credentialed CORS and for cookie-authenticated state changes. */
-  readonly webOrigins: ReadonlyArray<string>;
+  readonly webOrigins: readonly string[];
   /** Development nodes also trust an `Origin` that equals the request's own host (same-origin via a dev proxy). */
   readonly dev: boolean;
 }
@@ -121,7 +121,7 @@ const ALLOWED_HEADERS = `authorization,content-type,content-encoding,if-none-mat
  *   bearer calls) get plain CORS without credentials. `*` is never combined with credentials.
  */
 export const corsMiddleware =
-  (p: BrowserPolicy, corsOrigin: string | ReadonlyArray<string>) =>
+  (p: BrowserPolicy, corsOrigin: string | readonly string[]) =>
   <E, R>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => {
     const origins = typeof corsOrigin === "string" ? [corsOrigin] : corsOrigin;
     const any = origins.includes("*");

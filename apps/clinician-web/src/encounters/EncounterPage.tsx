@@ -207,7 +207,10 @@ function Loaded({
   const [rawVitals, setRawVitals] = useState<RawVitals>(() => docs.incompleteVitals(id));
   useLayoutEffect(() => {
     const pending: RawVitals = {};
-    for (const k of unparsedVitals(rawVitals)) pending[k] = rawVitals[k];
+    for (const k of unparsedVitals(rawVitals)) {
+      const value = rawVitals[k];
+      if (value !== undefined) pending[k] = value;
+    }
     docs.keepIncompleteVitals(id, pending);
   }, [docs, id, rawVitals]);
   const unparsed = unparsedVitals(rawVitals).length > 0;

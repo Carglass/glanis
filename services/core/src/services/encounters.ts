@@ -1024,7 +1024,7 @@ const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: Re
     const v = state.active.get(recordId);
     if (!v || v.header.body.category !== category) {
       missing.push(`${what}:${recordId}`);
-      return undefined;
+      return;
     }
     return v;
   };

@@ -134,7 +134,7 @@ export function Approval({ requestId, onDone }: { requestId: string; onDone: () 
           />
           <Chip
             label={`Only ${r.requester.displayName}`}
-            on={!!choices.requesterOnly}
+            on={Boolean(choices.requesterOnly)}
             onPress={() => setChoices({ ...choices, requesterOnly: true })}
           />
         </View>

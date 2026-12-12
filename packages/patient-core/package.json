@@ -13,5 +13,8 @@
     "@glanis/api-contract": "workspace:*",
     "@glanis/domain": "workspace:*",
     "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
   }
 }

@@ -53,7 +53,7 @@ export interface Connection {
   /** Monotonic set of organization key IDs observed as revoked (never un-revoked by stale responses). */
   revokedOrgKeys?: KeyId[];
   /** Last observed `ETag` of `GET /v1/organizations/:id/keys`, for `304` revalidation across unlocks. */
-  orgKeysEtag?: string;
+  orgKeysEtag?: string | undefined;
 }
 
 /** Feed position per organization. */

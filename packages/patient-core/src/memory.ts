@@ -89,7 +89,7 @@ export interface MemoryWalletBackend {
 }
 
 export function makeMemoryWalletBackend(
-  options: { crypto?: CryptoShape; vaultKey?: Uint8Array; now?: () => Date } = {},
+  options: { crypto?: CryptoShape | undefined; vaultKey?: Uint8Array; now?: () => Date } = {},
 ): MemoryWalletBackend {
   const crypto = options.crypto ?? makeCryptoNoble();
   const vaultKey = (options.vaultKey ?? crypto.randomBytes(32)).slice();

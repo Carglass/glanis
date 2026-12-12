@@ -44,7 +44,9 @@ export const pendingLogout = {
 };
 
 /** No clinician, patient or session identifiers are needed to signal a change. */
-export type SessionEvent = { readonly type: "signed-in" | "ended" };
+export interface SessionEvent {
+  readonly type: "signed-in" | "ended";
+}
 const CHANNEL = "glanis.session";
 
 export function openSessionChannel(onEvent: (event: SessionEvent) => void): {

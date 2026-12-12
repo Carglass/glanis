@@ -100,7 +100,7 @@ export interface ApprovalChoices {
   includeSensitive: ClinicianLabel[];
   durationDays: number;
   /** Narrow the grant to the requesting clinician instead of the whole care team. */
-  requesterOnly?: boolean;
+  requesterOnly?: boolean | undefined;
 }
 
 export interface WalletOptions {
@@ -930,7 +930,9 @@ export class PatientWallet {
             const stagedConn: Connection = {
               ...conn,
               discovery: draft.connections[org.id]?.discovery ?? conn.discovery,
-              ...(stagedRevoked.size > 0 ? { revokedOrgKeys: [...stagedRevoked] as Connection["revokedOrgKeys"] } : {}),
+              ...(stagedRevoked.size > 0
+                ? { revokedOrgKeys: [...stagedRevoked] as NonNullable<Connection["revokedOrgKeys"]> }
+                : {}),
             };
             if (existing && candidateOrgKeys) {
               // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
@@ -972,7 +974,7 @@ export class PatientWallet {
                 ...stagedConn,
                 ...(discoveryChangedConcurrently ? { discovery: structuredClone(liveDiscovery) } : {}),
                 ...(mergedAcceptedRevoked.size > 0
-                  ? { revokedOrgKeys: [...mergedAcceptedRevoked] as Connection["revokedOrgKeys"] }
+                  ? { revokedOrgKeys: [...mergedAcceptedRevoked] as NonNullable<Connection["revokedOrgKeys"]> }
                   : {}),
               };
               this.state.connections[org.id] = resultConn;
@@ -1059,7 +1061,7 @@ export class PatientWallet {
     let currentPublicKey = anchorPublicKey;
     let firstRotation: Signed<OrgKeyRotation> | null = null;
 
-    for (;;) {
+    while (true) {
       const incoming = directory.rotations.filter(
         (r) =>
           r.body.organizationId === organizationId &&
@@ -1083,7 +1085,7 @@ export class PatientWallet {
       if (predecessorsReversed.length === 0) {
         firstRotation = matchedPrev.rotation;
       } else {
-        const last = predecessorsReversed[predecessorsReversed.length - 1] as ChainedOrgKey;
+        const last = predecessorsReversed.at(-1) as ChainedOrgKey;
         predecessorsReversed[predecessorsReversed.length - 1] = { ...last, rotation: matchedPrev.rotation };
       }
       seen.add(matchedPrev.keyId);
@@ -1439,7 +1441,7 @@ export class PatientWallet {
       }
     }
     if (added) {
-      conn.revokedOrgKeys = [...persisted] as Connection["revokedOrgKeys"];
+      conn.revokedOrgKeys = [...persisted] as NonNullable<Connection["revokedOrgKeys"]>;
       this.touch("connections", conn.organizationId);
       // Persist newly observed revocations immediately, before chain follow or checkpoint validation
       // can fail and exit `pull()`, so revocations survive close/reopen even on rejected syncs.
@@ -1634,7 +1636,7 @@ export class PatientWallet {
     // Overlap periodic/cold org-key refresh with the first feed fetch, but await it BEFORE
     // verifying the checkpoint or applying any entry so newly revoked org keys always take effect first.
     let keysRefresh: Promise<void> | null = this.refreshOrgKeys(conn).catch(() => undefined);
-    for (;;) {
+    while (true) {
       if (this.state.connections[conn.organizationId] !== conn)
         throw new Error(`${conn.organizationName} changed during sync`);
       const stored = this.state.cursors[conn.organizationId];
