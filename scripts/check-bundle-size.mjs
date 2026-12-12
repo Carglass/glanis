@@ -1,8 +1,7 @@
 // Fails when a patient app bundle grows past its budget. Usage: node scripts/check-bundle-size.mjs <export-dir>...
 //
-// The budget sits above today's ~4.4 MB Hermes bundles and far below the
-// ~21 MB a single Effect barrel import produces, so it catches that regression without
-// tripping on ordinary growth. Raise it deliberately, with the reason in the commit.
+// The budget sits above today's Hermes bundles and far below what a single Effect barrel
+// import produces, so it catches that regression without tripping on ordinary growth. Raise it deliberately, with the reason in the commit.
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 

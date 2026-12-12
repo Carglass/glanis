@@ -11,14 +11,14 @@ An open-source, decentralized, patient-centered Electronic Health Record (EHR) s
 
 | Path | What it is |
 | ---- | ---------- |
-| [`packages/domain`](packages/domain) | Record, taxonomy, identity and consent model; `grantCovers` / `canRead`; canonical JSON, signatures and the audit chain. No I/O. |
+| [`packages/domain`](packages/domain) | Record, taxonomy, identity and consent model; consent evaluation; canonical JSON, signatures and the audit chain. No I/O. |
 | [`packages/api-contract`](packages/api-contract) | Zod wire schemas, the route table and a typed client derived from it. |
 | [`packages/patient-core`](packages/patient-core) | The patient wallet engine: linking, verified sync, consent decisions, deliveries, encrypted storage format. |
 | [`services/core`](services/core) | The provider node (Medical Data Core): PostgreSQL persistence, feeds, consent enforcement, retention, audit. |
 | [`apps/clinician-web`](apps/clinician-web) | Clinician workspace (React + Vite). |
 | [`apps/patient-mobile`](apps/patient-mobile) | Patient app (Expo / React Native). |
 
-The domain signs with ML-DSA-87 over strict RFC 8785 JSON through an Effect `Crypto` service, checked against golden vectors on Node and Hermes. Glanis is pre-production: patient linking and organization key trust use interim stand-ins that are not production-ready.
+Glanis is pre-production: patient linking and organization key trust use interim stand-ins that are not production-ready.
 
 ## Development
 
@@ -46,9 +46,9 @@ pnpm db:up           # PostgreSQL 19 on localhost:55432 via podman or docker
 pnpm test:postgres
 ```
 
-A development database written before ML-DSA-87 is refused at startup: delete `services/core/.data` and start again. Patient apps reset their wallet the same way. To regenerate the conformance vectors after a deliberate format change, run `pnpm --filter @glanis/core vectors`: keys and expected results are fixed, but signatures and KEM ciphertexts are made by Node's OpenSSL with fresh randomness (ML-DSA-87 signing is hedged), so those values change on every run.
+A development database written before ML-DSA-87 is refused at startup: delete `services/core/.data` and start again. Patient apps reset their wallet the same way. To regenerate the conformance vectors after a deliberate format change, run `pnpm --filter @glanis/core vectors`.
 
-`pnpm dev:core` runs the node with `GLANIS_DEV=1`. Without it (in production) the node requires `DATABASE_URL=postgres://…`, never seeds development accounts and does not expose the development endpoints.
+`pnpm dev:core` runs the node with `GLANIS_DEV=1`. For production, see the [deployment guide](docs/deployment.md).
 
 ## License
 
