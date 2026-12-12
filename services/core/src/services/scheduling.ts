@@ -565,6 +565,8 @@ export const reschedule = (p: ClinicianPrincipal, id: string, input: RescheduleI
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        // The desk account may have been suspended while this request waited for the lock.
+        yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "rescheduled");
@@ -617,6 +619,8 @@ export const cancel = (p: ClinicianPrincipal, id: string, input: CancelInput) =>
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        // The desk account may have been suspended while this request waited for the lock.
+        yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "cancelled");
@@ -633,6 +637,8 @@ export const markNoShow = (p: ClinicianPrincipal, id: string, input: NoShowInput
     const row = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        // The desk account may have been suspended while this request waited for the lock.
+        yield* requireCurrentActor(p);
         const a = yield* requireAppointment(p.organizationId, id);
         yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "marked as a no-show");

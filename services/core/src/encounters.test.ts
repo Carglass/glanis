@@ -8,7 +8,13 @@ import { readFeed } from "./repos/feed";
 import { signOff } from "./services/clinical";
 import { nowIso, orgRead, orgTransaction } from "./services/context";
 import { openEncounterAtCheckIn, retractRecord, signEncounter } from "./services/encounters";
-import { checkIn as checkInAppointment, walkIn } from "./services/scheduling";
+import {
+  cancel as cancelAppointment,
+  checkIn as checkInAppointment,
+  markNoShow,
+  reschedule,
+  walkIn,
+} from "./services/scheduling";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
@@ -127,6 +133,15 @@ describe("encounters", () => {
     await expect(
       t.node.runEffect(checkInAppointment(desk, "missing", { expectedRevision: 1 } as never, null as never)),
     ).rejects.toThrow(/Staff authorization changed/);
+    for (const write of [
+      reschedule(desk, "missing", {
+        expectedRevision: 1,
+        start: new Date(Date.now() + 3_600_000).toISOString(),
+      } as never),
+      cancelAppointment(desk, "missing", { expectedRevision: 1, reason: "x" } as never),
+      markNoShow(desk, "missing", { expectedRevision: 1 } as never),
+    ])
+      await expect(t.node.runEffect(write)).rejects.toThrow(/Staff authorization changed/);
     await expect(
       t.node.runEffect(retractRecord(stale, "missing", { status: "retracted-wrong-patient", reason: "test" })),
     ).rejects.toThrow(/Staff authorization changed/);
