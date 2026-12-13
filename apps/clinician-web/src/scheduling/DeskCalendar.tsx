@@ -287,7 +287,7 @@ function AppointmentPanel({
   today: string;
 }) {
   const invalidate = useInvalidateScheduling();
-  const { session } = useSignedIn();
+  const { session, workspace } = useSignedIn();
   const clinical = session.clinician.role !== "receptionist";
   const history = useHistory(a.id);
   const [mode, setMode] = useState<"none" | "check-in" | "cancel" | "reschedule">("none");
@@ -354,7 +354,7 @@ function AppointmentPanel({
           </p>
         )}
         <div className="clinic-links">
-          <Link to="/patients/$subject" params={{ subject: a.subject }}>
+          <Link to="/patients/$subject" params={{ subject: a.subject }} search={workspace.tabView(a.subject)}>
             {clinical ? "Open chart" : "Registration & app link"}
           </Link>
           {visit && clinical && (

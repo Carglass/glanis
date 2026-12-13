@@ -815,6 +815,7 @@ describe("encounters", () => {
       for (const { params } of [visit, cancelled]) {
         const view = await nurse().get({ params });
         expect(view.requiresNoteReset).toBe(true);
+        expect(view.withdrawnRecordIds).toEqual(status === "retracted-wrong-patient" ? [source.recordId] : []);
         expect(JSON.stringify(view)).not.toContain(source.title);
       }
       await expect(physician().sign(visit)).rejects.toMatchObject({

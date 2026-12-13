@@ -3,6 +3,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { Link } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
+import { useSignedIn } from "../session/session";
 import { chartKey, patientsKey } from "../workspace/queries";
 import {
   cancelEncounter,
@@ -111,8 +112,8 @@ function BlockedNote({
   const { id, revision } = encounter;
   const closed = encounter.status === "cancelled";
   useLayoutEffect(() => {
-    docs.blockDocumentation(id, revision);
-  }, [docs, id, revision]);
+    docs.blockDocumentation(encounter);
+  }, [docs, encounter]);
   const reset = useMutation({
     mutationFn: (planOnly: boolean) =>
       call((api) =>
@@ -198,6 +199,7 @@ function Loaded({
   const qc = useQueryClient();
   const id = encounter.id;
   const subject = encounter.subject as Subject;
+  const { workspace } = useSignedIn();
   const open = encounter.status !== "signed" && encounter.status !== "cancelled";
   // Re-render when parts are dropped (signed, cancelled, or a retained copy discarded).
   useSyncExternalStore(docs.subscribe, docs.snapshot);
@@ -441,7 +443,7 @@ function Loaded({
           })}
           {encounter.clinician && ` · ${et("enc.with", { name: encounter.clinician.displayName })}`}
           {" · "}
-          <Link to="/patients/$subject" params={{ subject }}>
+          <Link to="/patients/$subject" params={{ subject }} search={workspace.tabView(subject)}>
             {et("enc.openChart")}
           </Link>
         </p>

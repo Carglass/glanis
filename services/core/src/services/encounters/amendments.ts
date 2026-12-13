@@ -8,6 +8,7 @@ import type {
   RecordRetraction,
   RecordRetractionInput,
 } from "@glanis/api-contract";
+import { withoutWrongPatientItems } from "@glanis/api-contract";
 import {
   type CategoryId,
   newId,
@@ -42,7 +43,7 @@ import { requireCurrentActor } from "../staff-authority";
 import { retractionView, validVitalCorrection } from "./chart";
 import { actorOf, isOpen, PHYSICIAN, requireRole, type SigningServices } from "./context";
 import { newRecord, publish } from "./publication";
-import { chartReferences, withoutWrongPatientItems, withoutWrongPatientUpdates } from "./sources";
+import { chartReferences, withoutWrongPatientUpdates } from "./sources";
 
 /** Appends an attributed, timestamped addendum to a signed note; the signed note stays intact. */
 export const addAddendum = (

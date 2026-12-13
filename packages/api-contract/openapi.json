@@ -8839,6 +8839,14 @@
                     "requiresNoteReset": {
                       "type": "boolean"
                     },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
                     "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
@@ -9862,6 +9870,14 @@
                     },
                     "requiresNoteReset": {
                       "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
                     },
                     "canRemoveWithdrawnPlan": {
                       "type": "boolean"
@@ -11120,6 +11136,14 @@
                     "requiresNoteReset": {
                       "type": "boolean"
                     },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
                     "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
@@ -12164,6 +12188,14 @@
                     },
                     "requiresNoteReset": {
                       "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
                     },
                     "canRemoveWithdrawnPlan": {
                       "type": "boolean"
@@ -13562,6 +13594,14 @@
                     "requiresNoteReset": {
                       "type": "boolean"
                     },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
                     "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
@@ -14748,6 +14788,14 @@
                         },
                         "requiresNoteReset": {
                           "type": "boolean"
+                        },
+                        "withdrawnRecordIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
                         },
                         "canRemoveWithdrawnPlan": {
                           "type": "boolean"
@@ -16139,6 +16187,14 @@
                     },
                     "requiresNoteReset": {
                       "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
                     },
                     "canRemoveWithdrawnPlan": {
                       "type": "boolean"
@@ -25408,6 +25464,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "checkInCode": {
                     "type": "string",
                     "maxLength": 32
@@ -25448,6 +25509,9 @@
                     "additionalProperties": false
                   }
                 },
+                "required": [
+                  "expectedRevision"
+                ],
                 "additionalProperties": false
               }
             }

@@ -84,8 +84,10 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
       const [o, list] = await Promise.all([api.overview(), api.appointments()]);
       setOverview(o);
       setAppointments(list);
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     }
   }, [api]);
 
@@ -102,15 +104,10 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
       setMode({ kind: "list" });
       await load();
     } catch (e) {
-      if (
-        typeof e === "object" &&
-        e !== null &&
-        "status" in e &&
-        e.status === 409 &&
-        (mode.kind === "reschedule" || mode.kind === "list")
-      ) {
+      if (typeof e === "object" && e !== null && "status" in e && e.status === 409 && mode.kind !== "book") {
         setMode({ kind: "list" });
-        await load();
+        setAppointments(null);
+        if (!(await load())) return;
       }
       setError(errorText(e));
     } finally {
@@ -194,7 +191,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
           }}
           onConfirm={(input) =>
             void act(
-              () => api.checkIn(mode.appointment.id, input),
+              () => api.checkIn(mode.appointment.id, { ...input, expectedRevision: mode.appointment.revision }),
               "You're checked in. Take a seat; the care team will call you.",
             )
           }

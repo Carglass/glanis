@@ -1,3 +1,4 @@
+import { withoutWrongPatientItems } from "@glanis/api-contract";
 import type { DocAutosaver, Snapshot } from "./doc-autosaver";
 import { isOpen, roomingInput, type VitalKey } from "./model";
 import type { DocumentationInput, Encounter, RoomingInput } from "./wire";
@@ -75,7 +76,7 @@ export class EncounterDocs {
   /** Feeds a node response to the open parts of that encounter, then to `onObserve` listeners. */
   observe(encounter: Encounter): void {
     // Neither redacted placeholder represents the clinician's edits.
-    if (encounter.requiresNoteReset) this.blockDocumentation(encounter.id, encounter.revision);
+    if (encounter.requiresNoteReset) this.blockDocumentation(encounter);
     else {
       for (const kind of ["rooming", "documentation"] as const) {
         const entry = this.docs.get(`${encounter.id}/${kind}`);
@@ -98,10 +99,21 @@ export class EncounterDocs {
     }
   }
 
-  blockDocumentation(encounterId: string, revision: number): void {
+  blockDocumentation({ id: encounterId, revision, withdrawnRecordIds }: Encounter): void {
+    const rooming = this.docs.get(`${encounterId}/rooming`)?.saver as DocAutosaver<RoomingInput> | undefined;
+    if (rooming?.hasUnsavedChanges && withdrawnRecordIds?.length) {
+      const wrong = new Set<string>(withdrawnRecordIds);
+      rooming.update((doc) =>
+        [...doc.medicationReconciliation, ...doc.allergyReview.items].some((i) => wrong.has(i.recordId))
+          ? withoutWrongPatientItems(doc, wrong)
+          : doc,
+      );
+    }
     const key = `${encounterId}/documentation`;
     const entry = this.docs.get(key);
-    if (!entry || (entry.saver.getState().revision ?? 0) > revision) return;
+    if (!entry) return;
+    const state = entry.saver.getState();
+    if (Math.max(state.revision ?? 0, state.theirs?.revision ?? 0) > revision) return;
     this.drop(key);
     this.changed();
   }

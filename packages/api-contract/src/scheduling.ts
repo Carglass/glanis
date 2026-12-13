@@ -387,6 +387,7 @@ export const PatientCancelInput = Schema.Struct({
 export type PatientCancelInput = typeof PatientCancelInput.Type;
 
 export const PatientCheckInInput = Schema.Struct({
+  ...Revision,
   checkInCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
   reasonForVisit: ReasonForVisit,
   /** The patient confirms (or corrects) the clinic's contact details for them. */

@@ -10,6 +10,7 @@ import {
   type NotFound,
   type RoomingInput,
   vitalsView,
+  withoutWrongPatientItems,
 } from "@glanis/api-contract";
 import { bytesEqual, type ClinicianLabel, canonicalBytes, type RecordId, type VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,7 @@ import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { recordState, summarize } from "./chart";
 import { actorOf, CLINICAL, isOpen, PHYSICIAN, requireRole, type Services, stale } from "./context";
-import { checkDraftSources, inspectSources, withoutWrongPatientItems, withoutWrongPatientUpdates } from "./sources";
+import { checkDraftSources, inspectSources, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate, templateById } from "./templates";
 import { encounterView } from "./views";
 

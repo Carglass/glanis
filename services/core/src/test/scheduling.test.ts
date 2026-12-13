@@ -486,21 +486,28 @@ describe("scheduling & check-in", () => {
       await expect(app.cancel(mine.id, moved.revision)).rejects.toMatchObject({ status: 409 });
       expect((await app.appointments())[0]?.changeableUntil).toBeNull();
       // Check-in opens an hour before the start, needs the desk's code once the clinic asks for it.
-      await expect(app.checkIn(mine.id, {})).rejects.toMatchObject({ status: 409 });
+      await expect(app.checkIn(mine.id, { expectedRevision: moved.revision })).rejects.toMatchObject({ status: 409 });
       t.clock.set(new Date(Date.parse(moved.start) - 30 * 60_000));
       const current = await admin.scheduling.settings();
       await admin.scheduling.updateSettings({ payload: { ...current, selfCheckInRequiresCode: true } });
       const { code, required, date } = await desk.scheduling.checkInCode();
+      await expect(app.checkIn(mine.id, { expectedRevision: mine.revision, checkInCode: code })).rejects.toMatchObject({
+        status: 409,
+      });
       expect({ required, date, code: code.length }).toEqual({ required: true, date: "2026-06-04", code: 6 });
       expect((await desk.scheduling.checkInCode()).code).toBe(code);
-      await expect(app.checkIn(mine.id, { checkInCode: "nope" })).rejects.toMatchObject({ status: 403 });
+      await expect(
+        app.checkIn(mine.id, { expectedRevision: moved.revision, checkInCode: "nope" }),
+      ).rejects.toMatchObject({ status: 403 });
       await expect(
         app.checkIn(mine.id, {
+          expectedRevision: moved.revision,
           checkInCode: code,
           contact: { phone: "555", email: "", expectedRevision: overview.contact.revision + 1 },
         }),
       ).rejects.toMatchObject({ status: 409 });
       const done = await app.checkIn(mine.id, {
+        expectedRevision: moved.revision,
         checkInCode: code,
         reasonForVisit: "BP check and refill",
         contact: { phone: "+33 6 12 34 56 78", email: "eli@example.org", expectedRevision: overview.contact.revision },

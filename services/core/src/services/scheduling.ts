@@ -1067,6 +1067,7 @@ export const patientCheckIn = (
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
+        yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "checked in");
         const startMs = Date.parse(a.start);
         if (now < startMs - s.selfCheckInOpensMinutesBefore * MINUTE_MS) {

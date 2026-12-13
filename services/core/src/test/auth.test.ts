@@ -10,6 +10,7 @@ import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
 import { setClinicianOidcIdentity } from "../repos/sessions";
+import { createDraft } from "../services/clinical";
 import { orgRead, orgTransaction, setOrgContext } from "../services/context";
 import { authenticateSession, CurrentClinicianSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
 import { requireCurrentActor } from "../services/staff-authority";
@@ -103,6 +104,16 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(logout.ok).toBe(true);
     expect((await devLogin("clin-okafor")).ok).toBe(true);
     await expect(check()).rejects.toThrow(/Staff session ended/);
+    await expect(
+      t.node.runEffect(
+        createDraft(principal, "patient", {
+          clientDraftId: crypto.randomUUID(),
+          category: "allergies",
+          labels: [],
+          content: { title: "Latex" },
+        }).pipe(Effect.provideService(CurrentClinicianSession, info)),
+      ),
+    ).rejects.toThrow(/Staff session ended/);
   });
 
   it("signs in with an HttpOnly SameSite=Strict cookie and never returns a token", async () => {

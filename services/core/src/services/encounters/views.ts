@@ -9,6 +9,7 @@ import {
   type StaffRef,
   type TrackerRow,
   vitalsView,
+  withoutWrongPatientItems,
 } from "@glanis/api-contract";
 import type { ClinicianId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,7 @@ import { getPatient } from "../../repos/patients";
 import { type ClinicianPrincipal, nowIso, nowMillis, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "./context";
-import { checkDraftSources, withoutWrongPatientItems, withoutWrongPatientUpdates } from "./sources";
+import { checkDraftSources, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
 const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string | null): StaffRef | null => {
@@ -71,7 +72,7 @@ export const encounterView = (row: EncounterRow) =>
       documentation: blocked
         ? emptyDocumentation((yield* resolveTemplate(row)) ?? BUILTIN_SOAP_TEMPLATE)
         : documentation,
-      ...(blocked ? { requiresNoteReset: true } : {}),
+      ...(blocked ? { requiresNoteReset: true, withdrawnRecordIds: [...sources.wrong] } : {}),
       ...(blocked && sources.planOnly && isOpen(row) ? { canRemoveWithdrawnPlan: true } : {}),
       arrivedAt: row.arrivedAt,
       roomedAt: row.roomedAt,

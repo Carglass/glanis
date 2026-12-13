@@ -12,6 +12,7 @@ import {
   canonicalBytes,
   type DeliveryBundle,
   type Digest,
+  deliveryReceipt,
   digest,
   disclosureKeys,
   evaluateVerifiedGrant,
@@ -426,7 +427,7 @@ export const ingestDelivery = (
         );
 
         const withdrawn = yield* receivedStatusKeys(device.organizationId, device.subject);
-        const statusKeys = new Set<string>();
+        const receipts: string[] = [];
         const accepted: string[] = [];
         const rejected: { versionId: string; reasons: string[] }[] = [];
         const existingStates = yield* getReceivedStates(
@@ -472,7 +473,7 @@ export const ingestDelivery = (
             rejected.push({ versionId, reasons: ["record-retracted"] });
             continue;
           }
-          for (const key of keys) statusKeys.add(key);
+          receipts.push(deliveryReceipt(crypto, grantId, pb.raw.version.header));
           if (!existing) {
             const cleanBundle: DeliveryBundle = {
               version: pb.raw.version,
@@ -502,7 +503,7 @@ export const ingestDelivery = (
             at,
             actor,
             subject: device.subject,
-            details: { grantId, versionIds: accepted, statusKeys: [...statusKeys] },
+            details: { grantId, versionIds: accepted, receipts },
           });
         }
         if (rejected.length) {

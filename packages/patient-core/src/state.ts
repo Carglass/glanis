@@ -57,6 +57,8 @@ export interface Connection {
   orgKeysEtag?: string | undefined;
   /** Content-free notices retained for prior holders that sync later. */
   notices?: Signed<StatusAssertion>[];
+  /** Expected signed-header digest per grant and version, mapped to local disclosure keys. */
+  expectedReceipts?: Record<string, string[]>;
 }
 
 /** Feed position per organization. */

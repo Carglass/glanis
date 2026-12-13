@@ -43,7 +43,33 @@ Preconditions:
 - **Verify the chart over the API.** `curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients/<subject>/chart"` returns `200` with 6 `records` (categories `encounters`, `vitals`, `conditions`, `allergies` and 2× `care-plan`).
 - **Proof.** Save `rooming.png` + `.aria.txt`, `review.png` + `.aria.txt`, `signed.png` + `.aria.txt`, `wallet-records.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/encounter-rooming-documentation-and-signing/<run-id>/`.
 
-- **Blocked draft.** Use a separate unsigned visit. Save a note with a diagnosis, order and plan. Through the documentation API, submit the same saved documentation with `carePlanSourceVersionIds` naming a current chart version and the current `expectedRevision`. Leave a height of `12.` in the rooming editor. Withdraw that source in a second tab and reopen the encounter in the first. Verify the text is hidden. Decline `Start a clean note`, then confirm `Remove withdrawn care plan`. Expect the unfinished height, note sections, diagnosis and order to remain. A fresh API read should show a blank plan. The partial action must be unavailable for a blocked note-level citation.
+- **Blocked draft.** In a separate run stop before signing, after saving the diagnosis, order and plan. Set `ENCOUNTER_ID` from the visit URL. Create an independent Northside source and cite it only in the plan. These commands use Bash and jq.
+
+  ```bash
+  base="http://127.0.0.1:$CORE_PORT/v1"
+  visit="$base/encounters/$ENCOUNTER_ID"
+  doctor() { curl -fsS -H 'Authorization: Bearer dev-brandt' -H 'Content-Type: application/json' "$@"; }
+  current=$(doctor "$visit")
+  subject=$(jq -er .subject <<<"$current")
+  draft=$(doctor "$base/patients/$subject/drafts" -d '{"clientDraftId":"plan-source","category":"conditions","labels":[],"content":{"title":"Test condition"}}')
+  source=$(doctor "$base/drafts/$(jq -er .id <<<"$draft")/sign-off" -d "$(jq -c '{expectedRevision:.revision}' <<<"$draft")")
+  version=$(jq -er .header.body.versionId <<<"$source")
+  record=$(jq -er .header.body.recordId <<<"$source")
+  doctor -X PUT "$visit/documentation" -d "$(jq -c --arg v "$version" '{expectedRevision:.revision,documentation:(.documentation + {carePlanSourceVersionIds:[$v]})}' <<<"$current")" | jq -e '.revision'
+  ```
+
+  On `clinicianTabId`, `click` tab `Rooming` and `type` `12.` with `clear: true` in textbox `Height (cm)`. Run the following withdrawal.
+
+  ```bash
+  doctor "$base/records/$record/retractions" -d '{"status":"retracted-wrong-patient","reason":"Test correction"}'
+  doctor "$visit" | jq -e '.requiresNoteReset and .canRemoveWithdrawnPlan and (.documentation.carePlan == "")'
+  ```
+
+  `click` link `Unsigned encounters`, then `Open` for this visit. Wait for `Note unavailable`. Use `preview_evaluate` with `window.savedConfirm = window.confirm; window.confirm = () => false`, `click` `Start a clean note` and verify the blocked screen remains. Use `preview_evaluate` with `window.confirm = () => true`, `click` `Remove withdrawn care plan` and restore `window.confirm = window.savedConfirm`. Click `Rooming` and verify height still reads `12.`. Check the saved fields with a fresh read.
+
+  ```bash
+  doctor "$visit" | jq -e --argjson before "$current" '(.requiresNoteReset != true) and (.documentation == ($before.documentation + {carePlan:""}))'
+  ```
 
 ## Gotchas
 
