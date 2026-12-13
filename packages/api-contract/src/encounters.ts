@@ -1,5 +1,6 @@
 import {
   AllergyDetails,
+  ClinicalDate,
   ClinicianId,
   ClinicianLabel,
   Coding,
@@ -111,8 +112,6 @@ export const AllergySeverity = AllergyDetails.fields.severity.schema;
 
 /** Item sensitivity labels: each published record carries its own, plus the visit-wide ones. */
 const ItemLabels = Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10)));
-/** An ISO date (or date-time) a clinician entered. */
-const ClinicalDate = Text(40);
 
 /** A newly recorded allergy or intolerance. Without `code`, it is recorded as uncoded. */
 export const NewAllergy = Schema.Struct({

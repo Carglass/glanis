@@ -287,6 +287,24 @@ describe("documentation", () => {
       "care-plan: Care plan",
     ]);
   });
+
+  it("labels each published item and gives the note the union of item labels", () => {
+    const doc = {
+      ...addDiagnosis(EMPTY_DOCUMENTATION, {
+        ...icd("F41.1", "Generalized anxiety disorder"),
+        addToProblemList: true,
+        labels: ["mental-health" as const],
+      }),
+      medicationChanges: [{ action: "start" as const, title: "Naltrexone", labels: ["substance-use" as const] }],
+    };
+    const labels = Object.fromEntries(
+      pendingOutputs(rooming, doc, undefined).map((o) => [`${o.category}: ${o.display}`, o.labels]),
+    );
+    expect(labels["encounters: Visit note"]).toEqual(["mental-health", "substance-use"]);
+    expect(labels["conditions: New problem: Generalized anxiety disorder"]).toEqual(["mental-health"]);
+    expect(labels["medications: Start: Naltrexone"]).toEqual(["substance-use"]);
+    expect(labels["vitals: BP 120/80 mmHg, HR 70 bpm"]).toBeUndefined();
+  });
 });
 
 describe("tracker", () => {

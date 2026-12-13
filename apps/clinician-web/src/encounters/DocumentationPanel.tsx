@@ -10,6 +10,7 @@ import {
 import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
 import { CodePicker, codingOf } from "../clinical/CodePicker";
+import { DateInput } from "../clinical/DateInput";
 import { ItemLabels, LabelSuggestions } from "../clinical/ItemLabels";
 import { CodeTag } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
@@ -302,11 +303,9 @@ function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
               {d.addToProblemList && (
                 <label className="enc-inline">
                   {et("doc.dx.onset")}
-                  <input
-                    type="date"
-                    value={d.onsetAt ?? ""}
-                    onChange={(e) => {
-                      const onsetAt = e.target.value;
+                  <DateInput
+                    value={d.onsetAt}
+                    onChange={(onsetAt) => {
                       set((x) => ({
                         ...x,
                         diagnoses: x.diagnoses.map((y, j) => {
@@ -448,12 +447,11 @@ function ProblemsCard({
                 {update?.clinicalStatus === "resolved" && (
                   <label className="enc-inline">
                     {et("doc.problems.resolvedOn")}
-                    <input
-                      type="date"
-                      value={update.resolvedAt ?? ""}
-                      onChange={(e) => {
+                    <DateInput
+                      value={update.resolvedAt}
+                      onChange={(resolvedAt) => {
                         const { resolvedAt: _, ...rest } = update;
-                        setUpdate(p, e.target.value ? { ...rest, resolvedAt: e.target.value } : rest);
+                        setUpdate(p, resolvedAt ? { ...rest, resolvedAt } : rest);
                       }}
                     />
                   </label>
@@ -860,11 +858,7 @@ function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
           </p>
           <div className="enc-add-row">
             <Field label={et("doc.procedures.date")} hint={et("doc.procedures.dateHint")}>
-              <input
-                type="date"
-                value={draft.performedAt}
-                onChange={(e) => setDraft({ ...draft, performedAt: e.target.value })}
-              />
+              <DateInput value={draft.performedAt} onChange={(performedAt) => setDraft({ ...draft, performedAt })} />
             </Field>
             <Field label={et("doc.procedures.performer")} hint={et("doc.procedures.performerHint")}>
               <input

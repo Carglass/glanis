@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import {
+  ClinicalDate,
   CODE_SYSTEMS,
   contentIssues,
   describeDosage,
@@ -107,6 +108,18 @@ describe("structured record content", () => {
     expect(describeDosage(med)).toBe("500 mg");
     expect(medicationStatus({ clinicalStatus: "inactive" })).toBe("stopped");
     expect(medicationStatus(med)).toBe("active");
+  });
+
+  it("accepts clinical dates only as ISO dates or date-times", () => {
+    const valid = Schema.is(ClinicalDate);
+    expect(valid("2026-09-01")).toBe(true);
+    expect(valid("2026-09-01T08:30:00.000Z")).toBe(true);
+    // A mistyped year in a browser date field, an impossible day, and free text are refused.
+    expect(valid("60901-02-02")).toBe(false);
+    expect(valid("2026-02-30")).toBe(false);
+    expect(valid("last spring")).toBe(false);
+    expect(Schema.is(RecordContent)({ title: "Asthma", onsetAt: "2026-09-01" })).toBe(true);
+    expect(Schema.is(RecordContent)({ title: "Asthma", onsetAt: "60901-02-02" })).toBe(false);
   });
 
   it("marks coded-category entries without a code as uncoded", () => {

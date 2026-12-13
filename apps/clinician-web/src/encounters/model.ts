@@ -477,7 +477,17 @@ export function pendingOutputs(
     const current = list?.find((r) => r.recordId === ref.recordId && r.versionId === ref.versionId);
     return current ? [current.title, current.text].filter(Boolean).join(" — ") : ref.recordId;
   };
-  const out: PendingOutput[] = [{ category: "encounters", display: "Visit note" }];
+  const a = rooming.allergyReview;
+  // The note cites every item, so it carries the union of their labels.
+  const itemLabels = [
+    ...new Set([
+      ...doc.diagnoses.flatMap((d) => d.labels ?? []),
+      ...doc.medicationChanges.flatMap((m) => (m.action === "start" ? (m.labels ?? []) : [])),
+      ...doc.procedures.flatMap((p) => p.labels ?? []),
+      ...(a.state === "no-known-allergies" ? [] : a.added.flatMap((i) => i.labels ?? [])),
+    ]),
+  ];
+  const out: PendingOutput[] = [{ category: "encounters", display: "Visit note", ...labelsOf(itemLabels) }];
   const v = summarizeVitals(rooming.vitals, units);
   if (v) out.push({ category: "vitals", display: v });
   for (const d of doc.diagnoses)
@@ -495,7 +505,6 @@ export function pendingOutputs(
         : { category: "medications", display: `Stop: ${title(m, summary?.medications)}` },
     );
   }
-  const a = rooming.allergyReview;
   if (a.state === "no-known-allergies") out.push({ category: "allergies", display: "No Known Allergies" });
   for (const i of a.items)
     if (i.status === "resolved")

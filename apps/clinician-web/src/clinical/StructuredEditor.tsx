@@ -14,6 +14,7 @@ import {
 } from "@glanis/domain";
 import type { ReactNode } from "react";
 import { CodePicker, codingOf } from "./CodePicker";
+import { DateInput } from "./DateInput";
 import { CodeTag, RecordDetails } from "./RecordDetails";
 
 export type Structured = Omit<RecordContent, "title" | "text">;
@@ -140,7 +141,7 @@ function DateField({
 }) {
   return (
     <Labeled label={label}>
-      <input type="date" value={value?.slice(0, 10) ?? ""} onChange={(e) => onChange(e.target.value)} />
+      <DateInput value={value} onChange={onChange} />
     </Labeled>
   );
 }

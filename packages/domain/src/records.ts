@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { type CryptoShape, hashCanonical, isSignedBy, Signed } from "./crypto";
 import {
+  ClinicalDate,
   ClinicianId,
   Digest,
   IsoDateTime,
@@ -15,8 +16,6 @@ import { CategoryId, ClinicianLabel, TaxonomyVersion } from "./taxonomy";
 import { Coding } from "./terminology";
 
 const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
-/** An ISO date or date-time, as entered. */
-const ClinicalDate = Text(40);
 
 /** One coded, quantified measurement, such as a blood pressure component. */
 export const ObservationComponent = Schema.Struct({

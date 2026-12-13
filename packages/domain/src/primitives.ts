@@ -111,6 +111,14 @@ export const IsoDate = Schema.String.check(
   }),
 );
 
+/** A clinical date as entered: an RFC 3339 `full-date`, or a date-time when the time matters. */
+export const ClinicalDate = Schema.String.check(
+  Schema.makeFilter(
+    (s: string) => isIsoDate(s) || isIsoDateTime(s) || "expected a date (YYYY-MM-DD) or an RFC 3339 date-time",
+    { toJsonSchema: () => ({ pattern: `^\\d{4}-\\d{2}-\\d{2}$|${ISO_DATE_TIME_PATTERN}` }) },
+  ),
+);
+
 /** Raw FIPS 204 ML-DSA-87 public key (2592 bytes), base64url. */
 export const PublicKey = base64url(3456).pipe(Schema.brand("PublicKey"));
 export type PublicKey = typeof PublicKey.Type;

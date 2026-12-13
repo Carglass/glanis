@@ -68,6 +68,9 @@
         "noNamespace": "error",
         "useEnumInitializers": "error"
       },
+      "a11y": {
+        "noLabelWithoutControl": { "level": "error", "options": { "inputComponents": ["DateInput"] } }
+      },
       "complexity": {
         "noUselessUndefined": "error",
         "useOptionalChain": "error",
