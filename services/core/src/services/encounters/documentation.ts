@@ -21,7 +21,7 @@ import { getClinicalSettings } from "../../repos/clinical-settings";
 import { type EncounterRow, getEncounter, updateEncounter } from "../../repos/encounters";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
-import { recordState, summarize } from "./chart";
+import { heldResults, recordState, summarize } from "./chart";
 import { actorOf, CLINICAL, isOpen, PHYSICIAN, requireRole, type Services, stale } from "./context";
 import { checkDraftSources, inspectSources, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate, templateById } from "./templates";
@@ -114,7 +114,7 @@ export const completeRooming = (
         const at = yield* nowIso;
         const template = yield* resolveTemplate(row);
         const state = yield* recordState(row.organizationId, row.subject);
-        const summary = summarize(state, row.subject);
+        const summary = summarize(state, row.subject, yield* heldResults(row.organizationId, row.subject));
         const { unitSystem: units } = yield* getClinicalSettings(row.organizationId);
         const rooming = { ...row.rooming, vitals: vitalsView(row.rooming.vitals) };
         const sourceLabels = new Set(row.documentation.sourceLabels);

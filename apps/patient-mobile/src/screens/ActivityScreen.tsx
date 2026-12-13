@@ -36,6 +36,7 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "encounter-addendum-added": "An addendum was added to a visit note",
   "record-corrected": "A record was corrected",
   "record-retracted": "A record was withdrawn",
+  "result-released": "A result your clinic held for review was released to you",
 };
 
 export function ActivityScreen() {

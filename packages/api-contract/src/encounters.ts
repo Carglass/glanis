@@ -431,6 +431,11 @@ export const ActiveRecord = Schema.Struct({
   imaging: content.imaging,
   /** A result with an observation flagged outside normal. */
   abnormal: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A result held for review: it reaches the patient at their first sync from this time, unless a physician
+   * releases it sooner.
+   */
+  releaseAt: Schema.optionalKey(IsoDateTime),
   labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,
 });
@@ -562,7 +567,12 @@ export function expandSmartText(
   const tokens: Record<string, () => string> = {
     ".cc": () => rooming?.chiefComplaint ?? "",
     ".vitals": () => (vitals ? formatVitals(vitals, data.units) : "No vitals recorded."),
-    ".results": () => listOf(summary.recentResults, "No recent results."),
+    // A result still held for review stays out of the note, which reaches the patient at once.
+    ".results": () =>
+      listOf(
+        summary.recentResults.filter((r) => !r.releaseAt),
+        "No recent results.",
+      ),
     ".problems": () => listOf(summary.problems, "No active problems."),
     ".meds": () => listOf(summary.medications, "No active medications."),
     ".allergies": () =>
@@ -733,6 +743,16 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
       params: { recordId: RecordId },
       payload: RecordRetractionInput,
       success: RecordRetraction,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    /** A physician releases a held result to the patient now: every held version of the record. */
+    HttpApiEndpoint.post("releaseResult", "/records/:recordId/release", {
+      params: { recordId: RecordId },
+      /** The newest held version the physician reviewed; a version signed since then is refused with 409. */
+      payload: Schema.Struct({ expectedVersionId: VersionId }),
+      success: Schema.Struct({ released: Schema.Array(VersionId) }),
       error: DomainErrors,
     }),
   ) {}

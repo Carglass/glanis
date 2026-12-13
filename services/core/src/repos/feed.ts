@@ -60,6 +60,8 @@ export interface FeedPollState {
   readonly feedSeq: number;
   readonly auditSeq: number;
   readonly auditHead: Digest;
+  /** A held result is due for release by `at`. */
+  readonly resultDue: boolean;
 }
 
 /**
@@ -70,6 +72,7 @@ export interface FeedPollState {
 export const getFeedPollState = (
   organizationId: string,
   subject: string,
+  at: string,
 ): Effect.Effect<FeedPollState | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -80,13 +83,19 @@ export const getFeedPollState = (
       feedSeq: number | bigint | null;
       auditSeq: number | bigint;
       auditHead: Digest;
+      resultDue: boolean;
     }>`
       SELECT l.device_token_hash AS "deviceTokenHash",
              l.recovery_token_hashes AS "recoveryTokenHashes",
              l.device_revoked_at AS "deviceRevokedAt",
              fh.seq AS "feedSeq",
              ah.seq AS "auditSeq",
-             ah.head AS "auditHead"
+             ah.head AS "auditHead",
+             EXISTS (
+               SELECT 1 FROM result_holds h
+                WHERE h.organization_id = l.organization_id AND h.subject = l.subject
+                  AND h.release_at <= ${at}::timestamptz
+             ) AS "resultDue"
         FROM patient_links l
         LEFT JOIN feed_heads fh ON fh.organization_id = l.organization_id AND fh.subject = l.subject
         JOIN audit_heads ah ON ah.organization_id = l.organization_id
@@ -101,7 +110,27 @@ export const getFeedPollState = (
       feedSeq: Number(r.feedSeq ?? 0),
       auditSeq: Number(r.auditSeq),
       auditHead: r.auditHead,
+      resultDue: Boolean(r.resultDue),
     };
+  });
+
+/** Which of these records already have a version in the patient's feed. */
+export const recordsInFeed = (
+  organizationId: string,
+  subject: string,
+  recordIds: readonly string[],
+): Effect.Effect<Set<string>, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (recordIds.length === 0) return new Set<string>();
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ recordId: string }>`
+      SELECT DISTINCT v.record_id AS "recordId"
+        FROM feed_entries f
+        JOIN record_versions v ON v.organization_id = f.organization_id AND v.version_id = f.version_id
+       WHERE f.organization_id = ${organizationId} AND f.subject = ${subject} AND f.kind = 'record-version'
+         AND v.record_id = ANY(${[...recordIds]}::text[])
+    `;
+    return new Set(rows.map((r) => r.recordId));
   });
 
 export const appendFeed = (

@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import type { Interpretation, LabObservation, MedicationStatus, Quantity, RecordContent } from "./records";
 import type { CategoryId } from "./taxonomy";
 import { CODE_SYSTEMS, type Coding } from "./terminology";
@@ -133,3 +134,23 @@ export const INTERPRETATION_SYMBOLS: Readonly<Record<Interpretation, string>> = 
   "critical-low": "LL",
   "critical-high": "HH",
 };
+
+/**
+ * Result release policy: when a signed laboratory result or imaging report reaches the patient. `immediate`
+ * sends it on sign-off; `clinician-review` holds it until a physician releases it or the clinic's hold
+ * period ends, whichever comes first, so a hold is always brief (local law such as information-blocking
+ * rules may require immediate release). The policy in force at sign-off decides each version's hold.
+ */
+export const RESULT_RELEASE_POLICIES = ["immediate", "clinician-review"] as const;
+export const ResultRelease = Schema.Literals(RESULT_RELEASE_POLICIES);
+export type ResultRelease = typeof ResultRelease.Type;
+
+/** The longest a clinic may hold a result for review, in days. */
+export const RESULT_HOLD_DAYS_MAX = 14;
+export const ResultHoldDays = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isBetween({ minimum: 1, maximum: RESULT_HOLD_DAYS_MAX }),
+);
+
+/** The categories the result release policy covers. */
+export const RELEASE_REVIEWED_CATEGORIES: readonly CategoryId[] = ["results", "imaging"];

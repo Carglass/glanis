@@ -16,10 +16,11 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `history` keeps the `Record` tab on current versions with `Show history (N)` for superseded and entered-in-error rows.
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
+- `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
 
 ## How to get to it (user POV)
 
-- Admin: sign in as `Alex Chen admin · Northside Hospital` → `Practice` → card `Clinical coding and units`.
+- Admin: sign in as `Alex Chen admin · Northside Hospital` → `Practice` → card `Clinical coding and units` (also `Release results to the patient`).
 - Nurse: `Unsigned encounters` → `Open` → `Rooming` (vitals, `Substance`).
 - Physician: `Start visit` → `Visit note` (`Find a diagnosis`, `Start medication`, `Add procedure`, `Find a lab test`) → `Review & sign`.
 - Physician: chart → `Summary` (default), `Record` (`Show history`), `Notes` (category `Results` → `Structured entry`).
@@ -59,8 +60,27 @@ Preconditions:
 - **History.** `click` tab `role=tab[name=/^Record/]`, `click` `role=row[name=/Generalized anxiety disorder/] >> role=button[name="Correct or retract"]`. The form shows `Structured entry` with `ICD-10 F41.1` and the onset, and `Sensitivity labels for the corrected version`. `type` `clear: true` `Generalized anxiety disorder, moderate` on `"Title"`, `type` a `"Reason"` and `click` `"Sign correction"`. `preview_wait_for` `text: "Show history (1)"`: only the new row shows. `click` `role=checkbox[name=/^Show history/]` and `preview_wait_for` `text: "Previous version"`: the old row reads `Previous version Generalized anxiety disorder · active ICD-10 F41.1 Onset Sep 1, 2026` with `Mental health` and no amend button.
 - **Date validation (API).** `as dev-brandt "$base/patients/$subject/drafts" -d '{"clientDraftId":"'"$(node -p 'crypto.randomUUID()')"'","category":"conditions","labels":[],"content":{"title":"Asthma","onsetAt":"60901-02-02"}}' -o /dev/null -w '%{http_code}\n'` prints `400`; with `"onsetAt":"2026-09-01"` it prints `200`.
 - **Patient units.** On a reset wallet (`preview_evaluate` also `localStorage.removeItem("glanis.unit-system")`), link Northside ([Patient app linking and sync](./patient-app-linking-and-sync.md): `Access & link` → `Issue link code`). In `Settings`, card `Units` defaults from the browser locale: an `en-US` browser shows checkbox `"✓ US (°F, in, lb)"`. Tab `Records` → `Vital signs` reads `Body temperature 98.6 °F, Body height 70 in, Body weight 180 lb`. `click` `role=checkbox[name=/Metric \(°C, cm, kg\)/]` in `Settings`; `Records` then reads `Body temperature 37 °C, Body height 177.8 cm, Body weight 81.6 kg`. The `Mental health` badge shows on the condition, medication and visit note, not on the allergy.
-- **Restore metric.** As `Alex Chen`, `select` `values: ["metric"]` on `"Unit system"` and save, so later recipes see metric labels.
-- **Proof.** Save `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png` (each with `.aria.txt`) and `api.txt` (settings, stored rooming, chart labels and codes, the date `400`/`200`) under `.verify-artifacts/structured-clinical-record/<run-id>/`.
+- **Result release.** With the wallet linked:
+  - As `Alex Chen`, `select` `values: ["clinician-review"]` on `"Release results to the patient"`. `type` `clear: true` `2` on `"Release automatically after (days)"`, `click` `"Save clinical settings"` and `preview_wait_for` `text: "Saved."`. `GET $base/clinical-settings` returns `"resultRelease":"clinician-review","resultHoldDays":2`.
+  - As `Dr. Lucas Brandt`, sign off a second `Laboratory results` note as in **Flagged result**.
+  - `Summary` → `Recent results` shows that note with `Not yet released to the patient · releases <now + 2 days>` and a `Release now` button. The `Record` row shows the same badge and button.
+  - In the Patient App, `click` button `"Sync now"`. `Records` does not list the new result, and `Activity` shows `A clinician signed off a record`.
+  - Read the hold and try releasing it as the nurse:
+
+    ```bash
+    read -r recordId versionId < <(as dev-brandt "$base/patients/$subject/chart" | jq -er '.resultHolds[0] | "\(.recordId) \(.versionId)"')
+    release() { as "$1" -X POST "$base/records/$recordId/release" -d "{\"expectedVersionId\":\"$versionId\"}" -o /dev/null -w '%{http_code}\n'; }
+    release dev-moreau
+    ```
+
+    It prints `403`.
+  - `click` `"Release now"`. The badge disappears, and `GET $base/patients/$subject/chart` returns `"resultHolds":[]`.
+  - `click` `"Sync now"` in the Patient App. `Records` lists the result, and `Activity` shows `A result your clinic held for review was released to you`.
+  - `release dev-brandt` prints `404` (no longer held).
+- **Restore defaults.** As `Alex Chen`, `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
+- **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
+  - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;
+  - `api.txt`, containing the settings, the stored rooming, chart labels and codes, the date `400`/`200`, and the release `403`/`404` plus `resultHolds`.
 
 ## Gotchas
 
@@ -73,3 +93,9 @@ Preconditions:
 - Clinical date inputs cap the year at four digits and keep their last valid date if a browser still produces a longer year (`Enter a date with a four-digit year.`). Core refuses non-ISO dates with `400`.
 - The visit note's text keeps the units the clinic used when signing. A `Vital signs` record has no signed text, only measurements, shown in the viewer's unit setting, so one card never mixes °F and °C.
 - `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.
+- The release policy in force at sign-off decides. Switching back to `Immediately on sign-off` does not release results already held.
+- The Patient App can see that a record was signed off before it is released, because the `A clinician signed off a record` audit event is not held.
+- A correction to a held result joins its hold, and `Release now` releases both versions. A correction to a released result goes out at once. `Release now` on a chart loaded before a newer held correction returns `409`: refresh and review it first.
+- Marking a held version entered in error withdraws it and every earlier held version of the record. A later correction is new to the patient, so it is held again.
+- `.results` leaves out results that are still held, because the visit note reaches the patient at once. The `Recent results` card still shows them with the badge.
+- A held result past its release time goes out at the patient's next sync. There is no timer: until that sync the badge reads `Not yet released to the patient · releases at their next sync`, and `.results` still leaves it out.

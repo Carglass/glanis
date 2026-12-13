@@ -70,7 +70,9 @@ describe("terminology search", () => {
     expect(new Set(eu.concepts.map((c) => c.system))).toEqual(new Set([CODE_SYSTEMS.icd10, CODE_SYSTEMS.snomed]));
     expect(eu.concepts[0]?.system).toBe(CODE_SYSTEMS.icd10);
 
-    await admin().terminology.putClinicalSettings({ payload: { terminologyRegion: "us", unitSystem: "us-customary" } });
+    await admin().terminology.putClinicalSettings({
+      payload: { terminologyRegion: "us", unitSystem: "us-customary", resultRelease: "immediate", resultHoldDays: 3 },
+    });
     const us = await physician().terminology.search({ params: { domain: "condition" }, query: { q: "J45.909" } });
     expect(us.concepts[0]).toMatchObject({ system: CODE_SYSTEMS.icd10cm, code: "J45.909", display: "Asthma" });
     const meds = await physician().terminology.search({ params: { domain: "medication" }, query: { q: "metf" } });
@@ -106,26 +108,42 @@ describe("clinical settings", () => {
     expect(await desk().terminology.clinicalSettings()).toEqual({
       terminologyRegion: "eu",
       unitSystem: "metric",
+      resultRelease: "immediate",
+      resultHoldDays: 3,
       updatedAt: null,
     });
     await expect(
-      physician().terminology.putClinicalSettings({ payload: { terminologyRegion: "us", unitSystem: "metric" } }),
+      physician().terminology.putClinicalSettings({
+        payload: { terminologyRegion: "us", unitSystem: "metric", resultRelease: "immediate", resultHoldDays: 3 },
+      }),
     ).rejects.toMatchObject({ status: 403 });
     const saved = await admin().terminology.putClinicalSettings({
-      payload: { terminologyRegion: "us", unitSystem: "us-customary" },
+      payload: {
+        terminologyRegion: "us",
+        unitSystem: "us-customary",
+        resultRelease: "clinician-review",
+        resultHoldDays: 5,
+      },
     });
     expect(await nurse().terminology.clinicalSettings()).toEqual(saved);
     const audit = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
     expect(audit.at(-1)).toMatchObject({
       type: "clinical-settings-updated",
-      details: { terminologyRegion: "us", unitSystem: "us-customary" },
+      details: {
+        terminologyRegion: "us",
+        unitSystem: "us-customary",
+        resultRelease: "clinician-review",
+        resultHoldDays: 5,
+      },
     });
   });
 });
 
 describe("structured sign-off", () => {
   it("publishes coded, structured, individually labelled records from a visit", async () => {
-    await admin().terminology.putClinicalSettings({ payload: { terminologyRegion: "us", unitSystem: "us-customary" } });
+    await admin().terminology.putClinicalSettings({
+      payload: { terminologyRegion: "us", unitSystem: "us-customary", resultRelease: "immediate", resultHoldDays: 3 },
+    });
     const { subject } = await roomedVisit();
     const med = await signDraft(subject, {
       category: "medications",

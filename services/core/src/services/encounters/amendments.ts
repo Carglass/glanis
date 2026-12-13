@@ -38,6 +38,7 @@ import {
 } from "../../repos/encounters";
 import { appendFeed } from "../../repos/feed";
 import { chainHeads, listRecordVersions, listVersions } from "../../repos/records";
+import { deleteResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { signAsOrganization } from "../org-keys";
 import { requireCurrentActor } from "../staff-authority";
@@ -276,6 +277,12 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
       signedBytes: signingInput(body),
       signatures: assertion.signatures,
     });
+    // A held version retracted before release never reaches the patient, and neither do the held versions
+    // it superseded: the patient's app would otherwise show the older one as current.
+    yield* deleteResultHolds(
+      body.organizationId,
+      body.status === "entered-in-error" ? { through: body.versionId } : { recordId: body.recordId },
+    );
     yield* appendAudit(c.organizationId, {
       type: "record-retracted",
       at,

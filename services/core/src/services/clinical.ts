@@ -23,7 +23,6 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
-import { appendFeed } from "../repos/feed";
 import { careTeam, getHostedOrganization, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
 import {
@@ -44,9 +43,11 @@ import {
   updateDraft,
   wasSignedOff,
 } from "../repos/records";
+import { listResultHolds } from "../repos/result-holds";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction } from "./context";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
+import { feedOrHold } from "./result-release";
 import { requireCurrentActor } from "./staff-authority";
 
 const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
@@ -148,7 +149,7 @@ export const editDraft = (
 
 /**
  * Sign-off turns a draft into an immutable, signed record version, puts it in
- * the patient's feed and audits it, in one transaction.
+ * the patient's feed (or holds a result under the release policy) and audits it, in one transaction.
  */
 export const signOff = (
   c: ClinicianPrincipal,
@@ -192,7 +193,7 @@ export const signOff = (
       const version: RecordVersion = { header, content: draft.content };
       yield* insertVersion(version);
       yield* deleteDraft(c.organizationId, draftId);
-      yield* appendFeed(org.id, draft.subject, "record-version", at, { versionId: headerBody.versionId });
+      yield* feedOrHold(org.id, draft.subject, [headerBody], at);
       yield* appendAudit(org.id, {
         type: "record-signed-off",
         at,
@@ -293,6 +294,12 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           status: r.status,
           createdAt: r.request.body.createdAt,
           requester: r.request.body.requester.displayName,
+        })),
+        // A hold past its release time stays until the patient's next sync releases it.
+        resultHolds: (yield* listResultHolds(org, { subject })).map((h) => ({
+          recordId: RecordId.make(h.recordId),
+          versionId: VersionId.make(h.versionId),
+          releaseAt: h.releaseAt,
         })),
       };
     }),

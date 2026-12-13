@@ -52,6 +52,16 @@ describe("smart text", () => {
     expect(at("CC: .cc")).toBe("CC: Cough");
   });
 
+  it("leaves results still held for review out of .results", () => {
+    const held = rec("Lipid panel", { releaseAt: "2026-12-20T00:00:00.000Z" });
+    const with_ = (recentResults: ActiveRecord[]) => ({
+      ...src,
+      summary: src.summary && { ...src.summary, recentResults },
+    });
+    expect(expandAt(".results", 8, [], with_([held]))?.text).toBe("No recent results.");
+    expect(expandAt(".results", 8, [], with_([held, rec("HbA1c")]))?.text).toBe("- HbA1c");
+  });
+
   it("expands template default text, keeping unknown tokens", () => {
     expect(expandAll(".cc\n.vitals .nope", phrases, src)).toBe("Cough\nBP 130/85 mmHg .nope");
     expect(expandAll(".cc", phrases, { ...src, summary: undefined })).toBe(".cc");

@@ -1,5 +1,13 @@
-import type { ClinicalSettings } from "@glanis/api-contract";
-import { TERMINOLOGY_REGIONS, type TerminologyRegion, UNIT_SYSTEMS, type UnitSystem } from "@glanis/domain";
+import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
+import {
+  RESULT_HOLD_DAYS_MAX,
+  RESULT_RELEASE_POLICIES,
+  type ResultRelease,
+  TERMINOLOGY_REGIONS,
+  type TerminologyRegion,
+  UNIT_SYSTEMS,
+  type UnitSystem,
+} from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call, classify } from "../api/runtime";
@@ -15,36 +23,53 @@ const UNITS: Record<UnitSystem, string> = {
   "us-customary": "US customary (°F, in, lb)",
 };
 
+const RELEASE: Record<ResultRelease, string> = {
+  immediate: "Immediately on sign-off",
+  "clinician-review": "After physician review",
+};
+
+const fields = (s: ClinicalSettings): ClinicalSettingsInput => ({
+  terminologyRegion: s.terminologyRegion,
+  unitSystem: s.unitSystem,
+  resultRelease: s.resultRelease,
+  resultHoldDays: s.resultHoldDays,
+});
+
 /**
- * The clinic's terminology region (which code sets coded entry searches) and the unit system
- * measurements are entered and shown in. Stored values never change: they stay canonical metric.
+ * The clinic's terminology region (which code sets coded entry searches), the unit system
+ * measurements are entered and shown in (stored values stay canonical metric), and when results and
+ * imaging reports release to the patient.
  */
 export function ClinicalSettingsCard() {
   const qc = useQueryClient();
   const settings = useClinicalSettings();
-  const [draft, setDraft] = useState<{ terminologyRegion: TerminologyRegion; unitSystem: UnitSystem } | null>(null);
+  const [draft, setDraft] = useState<ClinicalSettingsInput | null>(null);
   useEffect(() => {
-    if (settings.data && draft === null)
-      setDraft({ terminologyRegion: settings.data.terminologyRegion, unitSystem: settings.data.unitSystem });
+    if (settings.data && draft === null) setDraft(fields(settings.data));
   }, [settings.data, draft]);
   const save = useMutation({
-    mutationFn: (input: NonNullable<typeof draft>) =>
+    mutationFn: (input: ClinicalSettingsInput) =>
       call((api) => api.terminology.putClinicalSettings({ payload: input })),
     onSuccess: (saved: ClinicalSettings) => {
       qc.setQueryData(clinicalSettingsKey, saved);
       void qc.invalidateQueries({ queryKey: ["terminology"] });
     },
   });
+  const saved = settings.data ? fields(settings.data) : null;
   const unchanged =
-    !draft ||
-    !settings.data ||
-    (draft.terminologyRegion === settings.data.terminologyRegion && draft.unitSystem === settings.data.unitSystem);
+    !draft || !saved || (Object.keys(draft) as (keyof ClinicalSettingsInput)[]).every((k) => draft[k] === saved[k]);
+  const validHold =
+    draft !== null &&
+    Number.isInteger(draft.resultHoldDays) &&
+    draft.resultHoldDays >= 1 &&
+    draft.resultHoldDays <= RESULT_HOLD_DAYS_MAX;
   return (
     <section className="card stack" aria-labelledby="clinical-settings">
       <h2 id="clinical-settings">Clinical coding and units</h2>
       <p className="muted">
         The region chooses the code sets clinicians search. Measurements are stored in metric at full precision and only
-        converted for entry and display.
+        converted for entry and display. Results and imaging reports either reach the patient when they are signed, or
+        wait for a physician to release them, for at most the hold period. Check what local law allows.
       </p>
       {settings.error && <p role="alert">{classify(settings.error).message}</p>}
       {draft && (
@@ -81,8 +106,44 @@ export function ClinicalSettingsCard() {
               ))}
             </select>
           </label>
+          <label>
+            Release results to the patient
+            <select
+              value={draft.resultRelease}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  resultRelease: e.target.value as ResultRelease,
+                  // The hold period is saved under either policy; never keep a blank one behind a hidden field.
+                  resultHoldDays: validHold
+                    ? draft.resultHoldDays
+                    : (saved?.resultHoldDays ?? DEFAULT_CLINICAL_SETTINGS.resultHoldDays),
+                })
+              }
+            >
+              {RESULT_RELEASE_POLICIES.map((r) => (
+                <option key={r} value={r}>
+                  {RELEASE[r]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {draft.resultRelease === "clinician-review" && (
+            <label>
+              Release automatically after (days)
+              <input
+                type="number"
+                min={1}
+                max={RESULT_HOLD_DAYS_MAX}
+                step={1}
+                value={Number.isNaN(draft.resultHoldDays) ? "" : draft.resultHoldDays}
+                aria-invalid={!validHold || undefined}
+                onChange={(e) => setDraft({ ...draft, resultHoldDays: e.target.valueAsNumber })}
+              />
+            </label>
+          )}
           <div className="row-actions">
-            <button type="submit" className="primary" disabled={unchanged || save.isPending}>
+            <button type="submit" className="primary" disabled={unchanged || !validHold || save.isPending}>
               {save.isPending ? "Saving…" : "Save clinical settings"}
             </button>
           </div>

@@ -1,4 +1,11 @@
-import { IsoDateTime, TerminologyDomain, TerminologyRegion, UnitSystem } from "@glanis/domain";
+import {
+  IsoDateTime,
+  ResultHoldDays,
+  ResultRelease,
+  TerminologyDomain,
+  TerminologyRegion,
+  UnitSystem,
+} from "@glanis/domain";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
@@ -6,13 +13,17 @@ import { DomainErrors } from "./errors";
 
 /**
  * Coded entry (docs/intent/structured-clinical-record.md): fast terminology search over the code
- * systems of the clinic's region, and the clinic's clinical settings (region and unit system).
+ * systems of the clinic's region, and the clinic's clinical settings (region, unit system and result release).
  */
 
-/** How a clinic codes and measures. Every staff member reads it; only an admin changes it. */
+/** How a clinic codes, measures and releases results. Every staff member reads it; only an admin changes it. */
 export const ClinicalSettings = Schema.Struct({
   terminologyRegion: TerminologyRegion,
   unitSystem: UnitSystem,
+  /** When results and imaging reports reach the patient. */
+  resultRelease: ResultRelease,
+  /** Under `clinician-review`, how many days a result waits before it releases on its own. */
+  resultHoldDays: ResultHoldDays,
   updatedAt: Schema.NullOr(IsoDateTime),
 });
 export type ClinicalSettings = typeof ClinicalSettings.Type;
@@ -20,12 +31,16 @@ export type ClinicalSettings = typeof ClinicalSettings.Type;
 export const ClinicalSettingsInput = Schema.Struct({
   terminologyRegion: TerminologyRegion,
   unitSystem: UnitSystem,
+  resultRelease: ResultRelease,
+  resultHoldDays: ResultHoldDays,
 });
 export type ClinicalSettingsInput = typeof ClinicalSettingsInput.Type;
 
 export const DEFAULT_CLINICAL_SETTINGS: ClinicalSettings = {
   terminologyRegion: "eu",
   unitSystem: "metric",
+  resultRelease: "immediate",
+  resultHoldDays: 3,
   updatedAt: null,
 };
 

@@ -8,6 +8,7 @@ import { useUnits } from "../clinical/settings";
 import { useClinicalSummary, usePatientEncounters } from "../encounters/client";
 import { StatusBadge } from "../encounters/shared";
 import { useI18n } from "../i18n/context";
+import { HeldResult } from "./ReleaseResult";
 import { ReceivedContent } from "./SharedSection";
 import { receivedByCategory, uncoveredCategories } from "./summary";
 
@@ -73,7 +74,11 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
           )}
         </SummaryCard>
         <SummaryCard title={t("summary.results")} pending={summary.isPending}>
-          {results.length > 0 ? <Entries records={results} /> : <p className="muted">{t("summary.noResults")}</p>}
+          {results.length > 0 ? (
+            <Entries records={results} subject={subject} />
+          ) : (
+            <p className="muted">{t("summary.noResults")}</p>
+          )}
         </SummaryCard>
         <SummaryCard title={t("summary.visits")} pending={visits.isPending}>
           {visits.data && visits.data.length > 0 ? (
@@ -113,7 +118,7 @@ function SummaryCard({ title, pending, children }: { title: string; pending: boo
   );
 }
 
-function Entries({ records }: { records: readonly ActiveRecord[] }) {
+function Entries({ records, subject }: { records: readonly ActiveRecord[]; subject?: Subject }) {
   return (
     <ul className="summary-list">
       {records.map((r) => (
@@ -121,6 +126,9 @@ function Entries({ records }: { records: readonly ActiveRecord[] }) {
           <strong>{r.title}</strong>
           {r.abnormal && <span className="badge warn">Abnormal</span>}
           <RecordDetails category={r.category} content={r} />
+          {subject && r.releaseAt && (
+            <HeldResult subject={subject} recordId={r.recordId} versionId={r.versionId} releaseAt={r.releaseAt} />
+          )}
         </li>
       ))}
     </ul>
