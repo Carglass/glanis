@@ -9,14 +9,17 @@ const CLINICIAN_DIST = resolve(REPO_ROOT, "apps/clinician-web/dist");
 const PATIENT_WEB_DIST = resolve(REPO_ROOT, "e2e/.dist-patient-web");
 
 function run(command: string, args: readonly string[], cwd: string): void {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    EXPO_NO_TELEMETRY: "1",
+    BROWSER: "none",
+  };
+  // Ensure Clinician Workspace always talks to each scenario's same-origin proxy.
+  delete env.VITE_GLANIS_NODE_URL;
   execFileSync(command, args, {
     cwd,
     stdio: "inherit",
-    env: {
-      ...process.env,
-      EXPO_NO_TELEMETRY: "1",
-      BROWSER: "none",
-    },
+    env,
   });
 }
 

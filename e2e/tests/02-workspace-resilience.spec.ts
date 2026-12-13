@@ -15,9 +15,10 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-workspace" });
-  const clinician = await openClinicianContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
     const page = clinician.page;
 
     // Seed two Harbor patients and 80 signed-off vitals on Bob for virtualization checks
@@ -149,7 +150,7 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     await page.keyboard.press("Control+Shift+L");
     await expect(page.getByText("Workspace locked")).toBeVisible();
     expect(await page.evaluate(() => document.body.textContent ?? "")).not.toContain("Bob Bulk");
-    expect(await page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
+    await expect.poll(() => page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
 
     await expect(tab2.getByText("Workspace locked")).toBeVisible();
     await expect(tab2.getByText("Your session ended. Sign in again to continue.")).toBeVisible();
@@ -177,11 +178,11 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     await page.getByRole("link", { name: /^Alice Tabs/ }).click();
     await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
     await signOutClinician(page);
-    expect(await page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
+    await expect.poll(() => page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
     await signInClinician(page, "Dr. Amara Okafor physician · Harbor Family Clinic");
     await expect(page.getByText("Open a patient from the list")).toBeVisible();
   } finally {
-    await clinician.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });
@@ -282,7 +283,7 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
     await page.clock.fastForward(10 * 60 * 1000 + 10_000);
     await expect(page.getByText("Workspace locked")).toBeVisible();
     await expect(page.getByText(/Locked after/)).toBeVisible();
-    expect(await page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
+    await expect.poll(() => page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
   } finally {
     await context.close();
     await stack.close();

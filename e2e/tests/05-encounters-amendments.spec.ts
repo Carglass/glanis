@@ -24,10 +24,12 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-encounters" });
-  const clinician = await openClinicianContext(browser, stack);
-  const patient = await openPatientContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
     const cPage = clinician.page;
     const pPage = patient.page;
 
@@ -126,7 +128,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
       .getByRole("button", { name: "Open" })
       .click();
     await cPage.getByRole("button", { name: "Start visit" }).click();
-    await expect(cPage.getByRole("combobox", { name: "Template" })).toContainText("Follow-up SOAP");
+    await expect(cPage.getByRole("combobox", { name: "Template" })).toHaveValue("follow-up-soap");
 
     await cPage.getByRole("textbox", { name: "Assessment", exact: true }).fill("Tension-type headache, no red flags.");
     await cPage
@@ -200,7 +202,11 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     await cPage.getByRole("button", { name: "Sign correction" }).click();
     await expect(cPage.getByText("Show history (1)")).toBeVisible();
     await cPage.getByRole("checkbox", { name: /^Show history/ }).check();
-    await expect(cPage.getByText("Previous version")).toBeVisible();
+    const currentRow = cPage.getByRole("row", { name: /Tension-type headache, episodic/ });
+    const previousRow = cPage.getByRole("row", { name: /Previous version/ });
+    await expect(currentRow).toBeVisible();
+    await expect(previousRow).toContainText("Tension-type headache");
+    await expect(previousRow).not.toContainText("Tension-type headache, episodic");
 
     // Verify corrected version reaches the patient wallet before marking it entered in error
     await syncPatientWallet(pPage);
@@ -247,8 +253,8 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     );
     expect(retractedChart.data.records).toEqual([]);
   } finally {
-    await patient.context.close();
-    await clinician.context.close();
+    await patient?.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });
@@ -257,9 +263,10 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-encounters-blocked" });
-  const clinician = await openClinicianContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
     const cPage = clinician.page;
     await cPage.clock.install();
     const noor = await stack.api<{ subject: string }>("dev-desk", "/patients", {
@@ -439,7 +446,7 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
     await cPage.getByRole("button", { name: "Discard my unsaved copy" }).click();
     await expect(cPage.getByRole("button", { name: "Discard my unsaved copy" })).toHaveCount(0);
   } finally {
-    await clinician.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });

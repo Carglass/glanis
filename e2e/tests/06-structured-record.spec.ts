@@ -44,10 +44,12 @@ test("structured clinical record: US/metric units, coded entries, flagged result
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-structured" });
-  const clinician = await openClinicianContext(browser, stack);
-  const patient = await openPatientContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
     const cPage = clinician.page;
     const pPage = patient.page;
 
@@ -345,8 +347,8 @@ test("structured clinical record: US/metric units, coded entries, flagged result
       ).status,
     ).toBe(404);
   } finally {
-    await patient.context.close();
-    await clinician.context.close();
+    await patient?.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });

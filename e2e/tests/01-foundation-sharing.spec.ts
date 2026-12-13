@@ -39,10 +39,12 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-foundation" });
-  const clinician = await openClinicianContext(browser, stack);
-  const patient = await openPatientContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
     const cPage = clinician.page;
     const pPage = patient.page;
 
@@ -83,10 +85,17 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     expect(harborMaya?.linked).toBe(false);
     const harborSubject = harborMaya?.subject ?? "";
 
-    // Organization isolation + revoked session check on sign-out
+    // Organization isolation + server-side session revocation check on sign-out
+    const preSignOutCookie = (await clinician.context.cookies()).find((c) => c.name === "glanis_session");
+    expect(preSignOutCookie?.value).toBeTruthy();
     await signOutClinician(cPage);
-    const postSignOutStatus = await cPage.evaluate(async () => (await fetch("/v1/auth/session")).status);
-    expect(postSignOutStatus).toBe(401);
+    await expect.poll(() => cPage.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
+    const replayStatus = (
+      await fetch(`${stack.coreUrl}/v1/auth/session`, {
+        headers: { cookie: `glanis_session=${preSignOutCookie?.value ?? ""}` },
+      })
+    ).status;
+    expect(replayStatus).toBe(401);
 
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
     await expect(cPage.getByText("No patients yet.")).toBeVisible();
@@ -339,8 +348,8 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     const afterChart = await stack.api<ChartResponse>("dev-brandt", `/patients/${northsideSubject}/chart`);
     expect(afterChart.data.received.map((r) => r.versionId)).toEqual([newVersionId]);
   } finally {
-    await patient.context.close();
-    await clinician.context.close();
+    await patient?.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });

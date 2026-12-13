@@ -25,11 +25,14 @@ test("patient wallet custody: lock/unlock, re-link, encrypted backup export, rec
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-custody" });
-  const clinician = await openClinicianContext(browser, stack);
-  const patient = await openPatientContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
+  let restoredPatient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
   const tempDir = mkdtempSync(join(tmpdir(), "glanis-e2e-backup-"));
 
   try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
     const cPage = clinician.page;
     const pPage = patient.page;
 
@@ -126,25 +129,32 @@ test("patient wallet custody: lock/unlock, re-link, encrypted backup export, rec
     const backupFilePath = join(tempDir, "rotated-wallet.glnsbk");
     await freshDownload.saveAs(backupFilePath);
 
-    // 5. Restore from the rotated encrypted backup file
-    await pPage.getByRole("button", { name: "Restore from backup file" }).click();
-    const fileChooserPromise = pPage.waitForEvent("filechooser");
-    await pPage.getByRole("button", { name: /Choose \.glnsbk backup file/ }).click();
+    // 5. Restore the rotated encrypted backup into a fresh, empty wallet context and verify records survived
+    restoredPatient = await openPatientContext(browser, stack);
+    const rPage = restoredPatient.page;
+    await rPage.getByRole("button", { name: "Restore from backup file" }).click();
+    const fileChooserPromise = rPage.waitForEvent("filechooser");
+    await rPage.getByRole("button", { name: /Choose \.glnsbk backup file/ }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(backupFilePath);
 
-    await pPage.getByRole("textbox", { name: "Restore recovery code" }).fill(rotatedCode);
-    await pPage.getByRole("button", { name: "Verify & restore backup" }).click();
+    await rPage.getByRole("textbox", { name: "Restore recovery code" }).fill(rotatedCode);
+    await rPage.getByRole("button", { name: "Verify & restore backup" }).click();
 
     await expect(
-      pPage.getByText("Wallet restored. Re-link each clinic below with a clinician re-link code."),
+      rPage.getByText("Wallet restored. Re-link each clinic below with a clinician re-link code."),
     ).toBeVisible();
-    await expect(pPage.getByText(/Last restored/)).toBeVisible();
-    await expect(pPage.getByText("Re-link required")).toBeVisible();
+    await expect(rPage.getByText(/Last restored/)).toBeVisible();
+    await expect(rPage.getByText("Re-link required")).toBeVisible();
+
+    // Confirm restored clinical record is present before any clinic re-link or sync
+    await rPage.getByRole("tab", { name: /^Records/ }).click();
+    await expect(rPage.getByText("Sulfa drugs — rash")).toBeVisible();
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
-    await patient.context.close();
-    await clinician.context.close();
+    await restoredPatient?.context.close();
+    await patient?.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });

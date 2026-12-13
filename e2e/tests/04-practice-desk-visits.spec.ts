@@ -29,10 +29,12 @@ interface AppointmentsResponse {
 
 test("clinic day: practice setup, front desk registration & calendar, and Patient App visits", async ({ browser }) => {
   const stack = await startStack({ nodeId: "e2e-clinic-day", time: CLINIC_DAY_START });
-  const clinician = await openClinicianContext(browser, stack);
-  const patient = await openPatientContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
     const cPage = clinician.page;
     const pPage = patient.page;
 
@@ -285,8 +287,8 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     );
     expect(afterAppts.data.appointments.some((a) => a.bookedBy === "patient" && a.status === "cancelled")).toBe(true);
   } finally {
-    await patient.context.close();
-    await clinician.context.close();
+    await patient?.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });
@@ -295,10 +297,12 @@ test("clinic day edge cases: lost-response walk-in retry and stale-visit conflic
   browser,
 }) => {
   const stack = await startStack({ nodeId: "e2e-clinic-edge", time: CLINIC_DAY_START });
-  const clinician = await openClinicianContext(browser, stack);
-  const patient = await openPatientContext(browser, stack);
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
   try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
     // Seed appointment type, Wednesday + Thursday blocks, cancel cutoff = 0, and patient via API
     const settingsPut = await stack.api("dev-admin", "/scheduling/settings", {
       method: "PUT",
@@ -474,8 +478,8 @@ test("clinic day edge cases: lost-response walk-in retry and stale-visit conflic
     );
     expect(afterStaleCheckIn.data.appointments.find((a) => a.id === todayBooked.data.id)?.status).toBe("scheduled");
   } finally {
-    await patient.context.close();
-    await clinician.context.close();
+    await patient?.context.close();
+    await clinician?.context.close();
     await stack.close();
   }
 });
