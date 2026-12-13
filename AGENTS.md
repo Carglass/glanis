@@ -14,7 +14,7 @@
 
 Use [mise](mise.toml) for the pinned toolchain. In a fresh checkout run `mise install` and `mise exec -- pnpm install --frozen-lockfile`. Prefix the commands below with `mise exec --` if mise is inactive.
 
-- Iterate with a file filter such as `pnpm test services/core/src/test/clinic-day.e2e.test.ts`. Run `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace.
+- Iterate with a file filter such as `pnpm test services/core/src/test/clinic-day.e2e.test.ts`. Run `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm test:e2e` for the workspace.
 - For generated OpenAPI changes, bump `CONTRACT_VERSION` in [api.ts](packages/api-contract/src/api.ts), run `pnpm openapi` and check with `pnpm openapi:check --check-version origin/main`.
 - For an app journey, use [verify-glanis](.agents/skills/verify-glanis/SKILL.md) and its [feature recipes](.agents/skills/verify-glanis/features/README.md) for isolated ports, disposable data and cleanup. See [CI](.github/workflows/ci.yml) for PostgreSQL, restore, app builds and Hermes checks.
 

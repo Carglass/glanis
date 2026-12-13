@@ -18,6 +18,7 @@ An open-source, decentralized, patient-centered Electronic Health Record (EHR) s
 | [`services/core`](services/core) | The provider node (Medical Data Core): PostgreSQL persistence, feeds, consent enforcement, retention, audit. |
 | [`apps/clinician-web`](apps/clinician-web) | Clinician workspace (React + Vite). |
 | [`apps/patient-mobile`](apps/patient-mobile) | Patient app (Expo / React Native). |
+| [`e2e`](e2e) | Playwright browser and mobile-app E2E tests covering documented user journeys. |
 
 Glanis is pre-production: patient linking and organization key trust use interim stand-ins that are not production-ready.
 
@@ -28,6 +29,8 @@ Tool versions (Node.js, pnpm) are pinned in [`mise.toml`](mise.toml). Install [m
 ```sh
 pnpm install --frozen-lockfile
 pnpm test            # unit, integration and end-to-end tests on in-process PGlite
+pnpm --filter @glanis/e2e exec playwright install --only-shell chromium  # once per machine
+pnpm test:e2e        # Playwright E2E tests across clinician-web and patient-mobile web
 pnpm lint && pnpm typecheck
 pnpm conformance:hermes   # bundles the golden-vector runner for a Hermes VM (CI runs it)
 ```

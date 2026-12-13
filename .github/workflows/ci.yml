@@ -11,20 +11,8 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, typecheck, test
+    name: Lint, typecheck & app builds
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:19
-        env:
-          POSTGRES_PASSWORD: glanis
-          POSTGRES_DB: glanis
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       # Node and pnpm come from mise.toml, so CI runs exactly the versions developers do.
@@ -40,12 +28,6 @@ jobs:
           else
             pnpm openapi:check
           fi
-      - name: Test (PGlite)
-        run: pnpm test
-      - name: Test (PostgreSQL)
-        run: pnpm test
-        env:
-          TEST_DATABASE_URL: postgres://postgres:glanis@localhost:5432/glanis
       - name: Build clinician web
         run: pnpm --filter @glanis/clinician-web build
       - name: Bundle patient app (Android, iOS)
@@ -57,6 +39,69 @@ jobs:
       # Biome's noRestrictedImports stops them at the source, this catches the rest.
       - name: Patient app bundle size
         run: node scripts/check-bundle-size.mjs /tmp/export-android /tmp/export-ios
+
+  test-pglite:
+    name: Test (PGlite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  test-postgres:
+    name: Test (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: glanis
+          POSTGRES_DB: glanis
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:glanis@localhost:5432/glanis
+
+  e2e:
+    name: E2E (browser & mobile app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("./e2e/node_modules/@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Restore Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Install Playwright Chromium shell
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @glanis/e2e exec playwright install --only-shell chromium
+      - name: Install Chromium system dependencies
+        run: pnpm --filter @glanis/e2e exec playwright install-deps chromium-headless-shell
+      - name: Run browser & mobile app E2E suite
+        run: pnpm test:e2e
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: e2e/test-results
+          retention-days: 7
 
   backup-restore:
     name: PostgreSQL backup & restore

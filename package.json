@@ -9,6 +9,7 @@
   "scripts": {
     "typecheck": "pnpm -r --parallel typecheck",
     "test": "vitest run",
+    "test:e2e": "pnpm --filter @glanis/e2e test",
     "lint": "biome check .",
     "format": "biome format --write .",
     "dev:core": "pnpm --filter @glanis/core dev",
