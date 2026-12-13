@@ -466,3 +466,28 @@
     padding: 6px 8px;
   }
 }
+
+/* Coded entries: wrap the labels row under each line */
+.enc-line-wrap {
+  flex-wrap: wrap;
+}
+.enc-manual summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.enc-start {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.enc-start p {
+  margin: 0;
+}
+.enc-add-row-wide {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.enc-outputs .badge {
+  margin-left: 6px;
+}

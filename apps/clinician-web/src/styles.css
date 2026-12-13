@@ -855,3 +855,199 @@ kbd {
     flex-wrap: wrap;
   }
 }
+
+/* Coded entry and structured records */
+.code-picker {
+  position: relative;
+  min-width: 0;
+}
+.code-picker .enc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.code-options {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  top: 100%;
+  margin: 4px 0 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 18rem;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+.code-options [role="option"] {
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--text);
+}
+.code-options [role="option"].active {
+  background: var(--accent-soft);
+}
+.code-tag {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--off-soft);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.record-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+.record-details p {
+  margin: 0;
+}
+.record-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.record-tags:empty {
+  display: none;
+}
+.observations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.observations .flagged,
+.summary-list .flagged > strong {
+  color: var(--danger);
+  font-weight: 600;
+}
+.item-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  flex: 1 1 100%;
+}
+.item-labels .label-add {
+  width: auto;
+  font-size: 13px;
+}
+.item-labels .badge .link {
+  padding: 0 2px;
+  color: inherit;
+}
+.suggestion {
+  border-style: dashed;
+}
+.label-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+}
+.structured {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin: 0;
+}
+.structured legend {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.structured-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+.structured-row > label {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.observation-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.observation-name {
+  flex: 1 1 100%;
+  font-weight: 600;
+}
+.structured-preview {
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+
+/* Chart summary */
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+.summary-card h2 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+.summary-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.summary-list li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.summary-list li:first-child {
+  border-top: none;
+}
+.summary-list .badge {
+  margin-left: 6px;
+}
+.request-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.request-prompt p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+.shared-group h3 {
+  font-size: 14px;
+  margin: 8px 0 4px;
+}
+.history-toggle {
+  display: inline-flex;
+  margin: 8px 0;
+}
+.code-options > p {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.observation-row {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.observation-row > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}

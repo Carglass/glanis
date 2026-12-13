@@ -101,6 +101,9 @@ describe("structured record content", () => {
     expect(
       contentIssues("conditions", { title: "Asthma", clinicalStatus: "active", resolvedAt: "2026-01-01" }),
     ).toEqual(["resolved-while-active"]);
+    expect(
+      contentIssues("results", { title: "Urine dip", observations: [{ name: "Protein", valueText: " " }] }),
+    ).toEqual(["observation-without-value"]);
     expect(describeDosage(med)).toBe("500 mg");
     expect(medicationStatus({ clinicalStatus: "inactive" })).toBe("stopped");
     expect(medicationStatus(med)).toBe("active");

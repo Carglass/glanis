@@ -2,6 +2,7 @@ import type { Subject } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { classify } from "../api/runtime";
+import { useUnits } from "../clinical/settings";
 import { chartKey } from "../workspace/queries";
 import { addAddendum, encounterKey } from "./client";
 import { useEncounterText } from "./messages";
@@ -26,7 +27,7 @@ export function SignedView({
   const { et, dateTime } = useEncounterText();
   const doc = encounter.documentation;
   const r = encounter.rooming;
-  const vitals = summarizeVitals(r.vitals);
+  const vitals = summarizeVitals(r.vitals, useUnits());
   return (
     <div className="stack-lg">
       <section className="card enc-signed">

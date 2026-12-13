@@ -27,11 +27,14 @@ import {
   sameJson,
   setNoKnownAllergies,
   setVital,
+  startFrom,
   templateFits,
   toggleStop,
   unsignedByAge,
   vitalInput,
   vitalIssues,
+  vitalScale,
+  vitalShown,
 } from "./model";
 import type { NoteTemplate, RoomingInput, TrackerRow } from "./wire";
 
@@ -97,6 +100,21 @@ describe("vitals", () => {
       120,
       undefined,
     ]);
+  });
+  it("takes US customary entry and stores metric at full precision", () => {
+    expect(vitalInput("temperatureC", "98.6", "us-customary")).toBeCloseTo(37, 10);
+    expect(vitalInput("heightCm", "70", "us-customary")).toBe(177.8);
+    expect(vitalInput("weightKg", "180", "us-customary")).toBeCloseTo(81.6466266, 6);
+    // 98.6 is a plausible °F but not a °C.
+    expect(vitalInput("temperatureC", "98.6", "metric")).toBe("range");
+    // Unconverted vitals read the same in both systems.
+    expect(vitalInput("heartRateBpm", "72", "us-customary")).toBe(72);
+  });
+  it("shows stored vitals in the clinic's units without touching what is stored", () => {
+    expect(vitalShown("heightCm", 180, "us-customary")).toBe("70.9");
+    expect(vitalShown("heightCm", 180.25, "metric")).toBe("180.25");
+    expect(vitalScale("temperatureC", "us-customary")).toEqual({ min: "77", max: "113", unit: "°F" });
+    expect(vitalScale("systolicMmHg", "us-customary")).toEqual({ min: "40", max: "300", unit: null });
   });
   it("computes BMI to one decimal only with height and weight", () => {
     expect(bmi({ heightCm: 180, weightKg: 81 })).toBe(25);
@@ -261,7 +279,7 @@ describe("documentation", () => {
     const out = pendingOutputs(rooming, doc, undefined).map((o) => `${o.category}: ${o.display}`);
     expect(out).toEqual([
       "encounters: Visit note",
-      "vitals: BP 120/80 mmHg, HR 70/min",
+      "vitals: BP 120/80 mmHg, HR 70 bpm",
       "conditions: New problem: Type 2 diabetes",
       "medications: Start: Metformin 500 mg",
       "allergies: New allergy: Penicillin",
@@ -324,4 +342,38 @@ it("replaces a stale medication stop only after reviewing the new version", () =
   expect(isStopping(replaced, updated)).toBe(true);
   expect(replaced.medicationChanges).toHaveLength(1);
   expect(toggleStop(replaced, updated).medicationChanges).toEqual([]);
+});
+
+describe("medication starts", () => {
+  const draft = {
+    title: "Metformin",
+    code: { system: "http://www.nlm.nih.gov/research/umls/rxnorm", code: "6809", display: "Metformin" },
+    dose: "500",
+    unit: "mg",
+    route: "26643006",
+    frequency: "BID",
+    asNeeded: false,
+    instructions: " With meals ",
+  };
+  it("builds a coded start with structured dosage", () => {
+    expect(startFrom(draft)).toEqual({
+      action: "start",
+      title: "Metformin",
+      code: draft.code,
+      dose: { value: 500, unit: "mg" },
+      route: expect.objectContaining({ code: "26643006" }),
+      frequency: expect.objectContaining({ code: "BID" }),
+      instructions: "With meals",
+    });
+  });
+  it("leaves out what was not entered and refuses a dose that is not a positive number", () => {
+    const { code: _, ...uncoded } = draft;
+    expect(startFrom({ ...uncoded, dose: "", route: "", frequency: "", instructions: "" })).toEqual({
+      action: "start",
+      title: "Metformin",
+    });
+    expect(startFrom({ ...draft, dose: "0" })).toBeNull();
+    expect(startFrom({ ...draft, dose: "abc" })).toBeNull();
+    expect(startFrom({ ...draft, dose: "2,5" })?.dose).toEqual({ value: 2.5, unit: "mg" });
+  });
 });

@@ -1,8 +1,11 @@
-import type { RecordVersion } from "@glanis/domain";
+import type { ClinicianLabel, RecordContent, RecordVersion } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
+import { LabelSuggestions } from "../clinical/ItemLabels";
+import { hasStructuredEditor, type Structured, StructuredEditor } from "../clinical/StructuredEditor";
 import { useRefreshChart } from "../workspace/queries";
+import { LabelPicker } from "./NotesSection";
 
 type Action = "correct" | "entered-in-error" | "retracted-wrong-patient";
 
@@ -14,6 +17,12 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
   const [action, setAction] = useState<Action>(correctable ? "correct" : "entered-in-error");
   const [title, setTitle] = useState(record.content.title);
   const [text, setText] = useState(record.content.text ?? "");
+  const [structured, setStructured] = useState<Structured>(() => {
+    const { title: _t, text: _x, stopReason: _s, ...rest } = record.content;
+    return rest;
+  });
+  const [labels, setLabels] = useState<ClinicianLabel[]>([...h.labels]);
+  const addedLabels = labels.filter((l) => !h.labels.includes(l));
   const [stopReason, setStopReason] = useState(record.content.stopReason ?? "");
   const stopped = h.category === "medications" && record.content.clinicalStatus === "inactive";
   const [reason, setReason] = useState("");
@@ -21,18 +30,19 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
     mutationFn: async () => {
       const params = { recordId: h.recordId };
       if (action === "correct") {
-        const content = { ...record.content, title, text };
-        if (stopped) {
-          if (stopReason.trim()) content.stopReason = stopReason.trim();
-          else delete content.stopReason;
-        }
+        const content: RecordContent = {
+          ...structured,
+          title,
+          ...(text ? { text } : {}),
+          ...(stopped && stopReason.trim() ? { stopReason: stopReason.trim() } : {}),
+        };
         await call((api) =>
           api.encounters.correctRecord({
             params,
             payload: {
               expectedVersionId: h.versionId,
               content,
-              labels: h.labels,
+              labels,
               reason,
             },
           }),
@@ -97,6 +107,28 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
                 Medication stop reason
                 <textarea value={stopReason} maxLength={5000} onChange={(e) => setStopReason(e.target.value)} />
               </label>
+            )}
+            {hasStructuredEditor(h.category) && (
+              <StructuredEditor
+                category={h.category}
+                value={structured}
+                title={title}
+                onChange={(next, picked) => {
+                  setStructured(next);
+                  if (picked) setTitle(picked);
+                }}
+              />
+            )}
+            <LabelPicker legend="Sensitivity labels for the corrected version" value={labels} onChange={setLabels} />
+            <LabelSuggestions
+              codings={[structured.code]}
+              value={labels}
+              onApply={(l) => setLabels([...new Set([...labels, l])].sort())}
+            />
+            {addedLabels.length > 0 && (
+              <p className="notice" role="status">
+                Labels added now protect future sharing only. Copies already shared are not recalled.
+              </p>
             )}
           </>
         )}

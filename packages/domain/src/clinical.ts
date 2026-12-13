@@ -63,6 +63,8 @@ export function contentIssues(category: CategoryId, content: RecordContent): str
     if (med.status !== "stopped" && med.stoppedAt !== undefined) issues.push("medication-stopped-at-while-active");
   }
   if (content.resolvedAt !== undefined && content.clinicalStatus === "active") issues.push("resolved-while-active");
+  if (content.observations?.some((o) => o.valueText !== undefined && o.valueText.trim() === ""))
+    issues.push("observation-without-value");
   return issues;
 }
 

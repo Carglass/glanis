@@ -3,9 +3,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MessageKey } from "./i18n/messages";
 
-export const SECTIONS = ["record", "visits", "notes", "shared", "access"] as const;
+export const SECTIONS = ["summary", "record", "visits", "notes", "shared", "access"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const SECTION_LABELS: Record<Section, MessageKey> = {
+  summary: "section.summary",
   record: "section.record",
   visits: "section.visits",
   notes: "section.notes",

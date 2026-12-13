@@ -2,6 +2,7 @@ import type { Chart, Patient } from "@glanis/api-contract";
 import type { Subject } from "@glanis/domain";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "../api/runtime";
+import { patientEncountersKey, summaryKey } from "../encounters/client";
 import { useSignedIn } from "../session/session";
 
 export const patientsKey = ["patients"] as const;
@@ -44,7 +45,12 @@ export function useChart(subject: Subject) {
 export function useRefreshChart(subject: Subject) {
   const qc = useQueryClient();
   return async () => {
-    await qc.invalidateQueries({ queryKey: chartKey(subject) });
-    await qc.invalidateQueries({ queryKey: patientsKey });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: chartKey(subject) }),
+      qc.invalidateQueries({ queryKey: patientsKey }),
+      // The chart summary reads the same record.
+      qc.invalidateQueries({ queryKey: summaryKey(subject) }),
+      qc.invalidateQueries({ queryKey: patientEncountersKey(subject) }),
+    ]);
   };
 }

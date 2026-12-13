@@ -1,8 +1,9 @@
 import type { Chart, ReceivedSummary } from "@glanis/api-contract";
-import type { Subject, VersionId } from "@glanis/domain";
+import type { CategoryId, Subject, VersionId } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
+import { RecordDetails } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { chartKey } from "../workspace/queries";
@@ -30,7 +31,13 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
       col.display({
         id: "content",
         header: () => t("table.col.content"),
-        cell: (info) => <ReceivedContent subject={subject} versionId={info.row.original.versionId} />,
+        cell: (info) => (
+          <ReceivedContent
+            subject={subject}
+            versionId={info.row.original.versionId}
+            category={info.row.original.category}
+          />
+        ),
       }),
       col.accessor((r) => r.sourceOrganization.name, {
         id: "source",
@@ -79,7 +86,15 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
  * wiped when it expires (checked against the wall clock, also on focus and visibility), when the
  * chart closes or switches patient, and when the workspace locks or signs out.
  */
-function ReceivedContent({ subject, versionId }: { subject: Subject; versionId: VersionId }) {
+export function ReceivedContent({
+  subject,
+  versionId,
+  category,
+}: {
+  subject: Subject;
+  versionId: VersionId;
+  category: CategoryId;
+}) {
   const { t, time } = useI18n();
   const { workspace } = useSignedIn();
   const qc = useQueryClient();
@@ -106,6 +121,7 @@ function ReceivedContent({ subject, versionId }: { subject: Subject; versionId: 
     return (
       <div className="entry opened">
         <strong>{content.title}</strong>
+        <RecordDetails category={category} content={content} />
         {content.text && <p className="muted">{content.text}</p>}
         {content.stopReason && <p>{content.stopReason}</p>}
         <span className="muted small-text">

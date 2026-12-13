@@ -1,4 +1,14 @@
-import { computeBmi, signOffBlockers } from "@glanis/api-contract";
+import { computeBmi, formatVitals, signOffBlockers, vitalsView } from "@glanis/api-contract";
+import {
+  type ClinicianLabel,
+  FREQUENCIES,
+  fromDisplay,
+  ROUTES,
+  roundForDisplay,
+  toDisplay,
+  type UnitSystem,
+  unitSymbol,
+} from "@glanis/domain";
 import type {
   ActiveRecord,
   AllergyReview,
@@ -7,6 +17,7 @@ import type {
   Diagnosis,
   DocumentationInput,
   EncounterStatus,
+  MedicationChange,
   MedicationReconciliationItem,
   MedicationReconciliationStatus,
   NoteTemplate,
@@ -155,11 +166,43 @@ export function parseVital(raw: string): number | undefined | "invalid" {
   return Number(s);
 }
 
-/** Partial numbers and out-of-bounds prefixes cannot be encoded by the rooming API. */
-export function vitalInput(key: VitalKey, raw: string) {
+/** The canonical (metric UCUM) unit of each vital that converts between unit systems. */
+export const VITAL_UNITS: Readonly<Partial<Record<VitalKey, string>>> = {
+  temperatureC: "Cel",
+  heightCm: "cm",
+  weightKg: "kg",
+};
+
+/**
+ * A typed vital in the clinic's units, converted to the stored metric value at full precision.
+ * Partial numbers and out-of-bounds prefixes cannot be encoded by the rooming API.
+ */
+export function vitalInput(key: VitalKey, raw: string, units: UnitSystem = "metric") {
   const parsed = parseVital(raw);
+  if (typeof parsed !== "number") return parsed;
+  const unit = VITAL_UNITS[key];
+  const value = unit ? fromDisplay(parsed, unit, units) : parsed;
   const [min, max] = VITAL_BOUNDS[key];
-  return typeof parsed === "number" && (parsed < min || parsed > max) ? ("range" as const) : parsed;
+  return value < min || value > max ? ("range" as const) : value;
+}
+
+/** A stored vital as the input shows it: metric as stored, converted values to one decimal. */
+export function vitalShown(key: VitalKey, value: number, units: UnitSystem): string {
+  const unit = VITAL_UNITS[key];
+  return unit && units !== "metric" ? roundForDisplay(toDisplay(value, unit, units).value) : String(value);
+}
+
+/** A vital's bounds and unit symbol in the clinic's units, for labels and range messages. */
+export function vitalScale(key: VitalKey, units: UnitSystem): { min: string; max: string; unit: string | null } {
+  const unit = VITAL_UNITS[key];
+  const [min, max] = VITAL_BOUNDS[key];
+  if (!unit) return { min: String(min), max: String(max), unit: null };
+  const lo = toDisplay(min, unit, units);
+  return {
+    min: roundForDisplay(lo.value),
+    max: roundForDisplay(toDisplay(max, unit, units).value),
+    unit: unitSymbol(lo.unit),
+  };
 }
 
 /** Sets or clears one vital (an absent key, never `undefined`, so the payload stays canonical). */
@@ -168,19 +211,8 @@ export function setVital(vitals: Vitals, key: VitalKey, value: number | undefine
   return value === undefined ? rest : { ...rest, [key]: value };
 }
 
-export function summarizeVitals(v: Vitals): string {
-  const parts: string[] = [];
-  if (v.systolicMmHg !== undefined && v.diastolicMmHg !== undefined)
-    parts.push(`BP ${v.systolicMmHg}/${v.diastolicMmHg} mmHg`);
-  if (v.heartRateBpm !== undefined) parts.push(`HR ${v.heartRateBpm}/min`);
-  if (v.temperatureC !== undefined) parts.push(`T ${v.temperatureC} °C`);
-  if (v.respiratoryRate !== undefined) parts.push(`RR ${v.respiratoryRate}/min`);
-  if (v.spo2Pct !== undefined) parts.push(`SpO₂ ${v.spo2Pct}%`);
-  if (v.heightCm !== undefined) parts.push(`Ht ${v.heightCm} cm`);
-  if (v.weightKg !== undefined) parts.push(`Wt ${v.weightKg} kg`);
-  const b = bmi(v);
-  if (b !== null) parts.push(`BMI ${b}`);
-  return parts.join(", ");
+export function summarizeVitals(v: Vitals, units: UnitSystem = "metric"): string {
+  return formatVitals(vitalsView(v), units);
 }
 
 // ---- Rooming -------------------------------------------------------------------------------------
@@ -206,6 +238,41 @@ export function toggleStop(
   const changes = doc.medicationChanges.filter((c) => c.action !== "stop" || c.recordId !== med.recordId);
   if (!isStopping(doc, med)) changes.push({ action: "stop", recordId: med.recordId, versionId: med.versionId });
   return { ...doc, medicationChanges: changes };
+}
+
+export type MedicationStart = Extract<MedicationChange, { action: "start" }>;
+
+/** A medication start being composed: the picked (or uncoded) medication and its dosage fields. */
+export interface StartDraft {
+  readonly title: string;
+  readonly code?: Coding;
+  readonly dose: string;
+  readonly unit: string;
+  readonly route: string;
+  readonly frequency: string;
+  readonly asNeeded: boolean;
+  readonly instructions: string;
+}
+
+const pickCoding = (list: readonly Coding[], code: string) => list.find((c) => c.code === code);
+
+/** The start a draft describes, or null while its dose is not a positive number. */
+export function startFrom(d: StartDraft): MedicationStart | null {
+  const dose = d.dose.trim() === "" ? undefined : Number(d.dose.replace(",", "."));
+  if (dose !== undefined && !(Number.isFinite(dose) && dose > 0)) return null;
+  const route = pickCoding(ROUTES, d.route);
+  const frequency = pickCoding(FREQUENCIES, d.frequency);
+  const instructions = d.instructions.trim();
+  return {
+    action: "start",
+    title: d.title,
+    ...(d.code ? { code: d.code } : {}),
+    ...(dose !== undefined ? { dose: { value: dose, unit: d.unit } } : {}),
+    ...(route ? { route } : {}),
+    ...(frequency ? { frequency } : {}),
+    ...(d.asNeeded ? { asNeeded: true } : {}),
+    ...(instructions ? { instructions } : {}),
+  };
 }
 
 export const MED_STATUSES = [
@@ -393,46 +460,55 @@ export function missingForSign(
 export interface PendingOutput {
   readonly category: "vitals" | "conditions" | "medications" | "allergies" | "procedures" | "care-plan" | "encounters";
   readonly display: string;
+  /** The entry's own sensitivity labels; the visit-wide labels apply to every output on top. */
+  readonly labels?: readonly ClinicianLabel[];
 }
+
+const labelsOf = (labels: readonly ClinicianLabel[] | undefined) => (labels?.length ? { labels } : {});
 
 /** What signing will publish into the patient's longitudinal record, previewed before signing. */
 export function pendingOutputs(
   rooming: RoomingInput,
   doc: DocumentationInput,
   summary: ClinicalSummary | undefined,
+  units: UnitSystem = "metric",
 ): readonly PendingOutput[] {
   const title = (ref: { recordId: string; versionId: string }, list: ClinicalSummary["problems"] | undefined) => {
     const current = list?.find((r) => r.recordId === ref.recordId && r.versionId === ref.versionId);
     return current ? [current.title, current.text].filter(Boolean).join(" — ") : ref.recordId;
   };
   const out: PendingOutput[] = [{ category: "encounters", display: "Visit note" }];
-  const v = summarizeVitals(rooming.vitals);
+  const v = summarizeVitals(rooming.vitals, units);
   if (v) out.push({ category: "vitals", display: v });
   for (const d of doc.diagnoses)
-    if (d.addToProblemList) out.push({ category: "conditions", display: `New problem: ${d.title}` });
+    if (d.addToProblemList)
+      out.push({ category: "conditions", display: `New problem: ${d.title}`, ...labelsOf(d.labels) });
   for (const p of doc.problemUpdates)
     out.push({ category: "conditions", display: `${title(p, summary?.problems)} → ${p.clinicalStatus}` });
   for (const m of rooming.medicationReconciliation)
     if (m.status === "stopped")
       out.push({ category: "medications", display: `Stopped: ${title(m, summary?.medications)}` });
   for (const m of doc.medicationChanges) {
-    out.push({
-      category: "medications",
-      display: m.action === "start" ? `Start: ${m.title}` : `Stop: ${title(m, summary?.medications)}`,
-    });
+    out.push(
+      m.action === "start"
+        ? { category: "medications", display: `Start: ${m.title}`, ...labelsOf(m.labels) }
+        : { category: "medications", display: `Stop: ${title(m, summary?.medications)}` },
+    );
   }
   const a = rooming.allergyReview;
   if (a.state === "no-known-allergies") out.push({ category: "allergies", display: "No Known Allergies" });
   for (const i of a.items)
     if (i.status === "resolved")
       out.push({ category: "allergies", display: `Resolved: ${title(i, summary?.allergies)}` });
-  for (const i of a.added) out.push({ category: "allergies", display: `New allergy: ${i.title}` });
+  if (a.state !== "no-known-allergies")
+    for (const i of a.added)
+      out.push({ category: "allergies", display: `New allergy: ${i.title}`, ...labelsOf(i.labels) });
   for (const order of doc.orders ?? [])
     out.push({
       category: order.kind === "prescription" ? "medications" : "care-plan",
       display: `${order.kind}: ${order.title} — ${order.instructions}`,
     });
-  for (const p of doc.procedures) out.push({ category: "procedures", display: p.title });
+  for (const p of doc.procedures) out.push({ category: "procedures", display: p.title, ...labelsOf(p.labels) });
   if (doc.carePlan.trim()) out.push({ category: "care-plan", display: "Care plan" });
   return out;
 }

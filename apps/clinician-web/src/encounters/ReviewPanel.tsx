@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/context";
 import { useEncounterText } from "./messages";
 import type { PendingOutput } from "./model";
 import { occurrenceKeys } from "./shared";
@@ -38,6 +39,7 @@ export function ReviewPanel({
   onSign: () => void;
 }) {
   const { et } = useEncounterText();
+  const { label: labelName } = useI18n();
   const keys = occurrenceKeys(outputs, (o) => `${o.category}:${o.display}`);
   const label = (key: string): string => {
     if (key.startsWith("section:")) {
@@ -73,6 +75,11 @@ export function ReviewPanel({
           {outputs.map((o, i) => (
             <li key={keys[i]}>
               <span className="cat">{o.category}</span> {o.display}
+              {o.labels?.map((l) => (
+                <span key={l} className="badge warn">
+                  {labelName(l)}
+                </span>
+              ))}
             </li>
           ))}
         </ul>

@@ -12,6 +12,8 @@ import { NotesSection } from "./NotesSection";
 import { PatientVisits } from "./PatientVisits";
 import { RecordSection } from "./RecordSection";
 import { SharedSection } from "./SharedSection";
+import { SummarySection } from "./SummarySection";
+import { currentRecords } from "./summary";
 
 const route = getRouteApi("/patients/$subject");
 
@@ -20,7 +22,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
   const chart = useChart(subject);
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const section = search.section ?? "record";
+  const section = search.section ?? "summary";
   if (chart.isPending) return <div className="empty">{t("chart.loading")}</div>;
   // A failed refresh keeps the chart on screen; only a chart that never loaded shows the error.
   if (chart.error && !chart.data) {
@@ -46,6 +48,9 @@ export function PatientChart({ subject }: { subject: Subject }) {
             </Tabs.Trigger>
           ))}
         </Tabs.List>
+        <Tabs.Content value="summary" className="section">
+          <SummarySection subject={subject} chart={c} />
+        </Tabs.Content>
         <Tabs.Content value="record" className="section">
           <RecordSection records={c.records} statuses={c.recordStatuses} />
         </Tabs.Content>
@@ -67,10 +72,10 @@ export function PatientChart({ subject }: { subject: Subject }) {
 }
 
 function SectionCount({ section, chart }: { section: Section; chart: Chart }) {
-  if (section === "visits") return null;
+  if (section === "visits" || section === "summary") return null;
   const count =
     section === "record"
-      ? chart.records.length
+      ? currentRecords(chart.records, chart.recordStatuses).length
       : section === "notes"
         ? chart.drafts.length
         : section === "shared"

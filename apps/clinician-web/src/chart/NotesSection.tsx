@@ -3,7 +3,11 @@ import { CATEGORY_IDS, type CategoryId, CLINICIAN_LABELS, type ClinicianLabel, t
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
+import { LabelSuggestions } from "../clinical/ItemLabels";
+import { RecordDetails } from "../clinical/RecordDetails";
+import { hasStructuredEditor, StructuredEditor } from "../clinical/StructuredEditor";
 import type { DraftAutosaver, DraftState } from "../drafts/autosaver";
+import { summaryKey } from "../encounters/client";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { chartKey, patientsKey } from "../workspace/queries";
@@ -72,6 +76,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
       Promise.all([
         qc.invalidateQueries({ queryKey: chartKey(subject) }),
         qc.invalidateQueries({ queryKey: patientsKey }),
+        qc.invalidateQueries({ queryKey: summaryKey(subject) }),
       ]),
   });
   /**
@@ -143,7 +148,11 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
           <fieldset className="bare stack" disabled={signing}>
             <label>
               {t("compose.category")}
-              <select value={f.category} onChange={(e) => draft.update({ category: e.target.value as CategoryId })}>
+              <select
+                value={f.category}
+                // Structured fields belong to one category: a new category starts without them.
+                onChange={(e) => draft.update({ category: e.target.value as CategoryId, structured: {} })}
+              >
                 {CATEGORY_IDS.map((c) => (
                   <option key={c} value={c}>
                     {category(c)}
@@ -165,11 +174,25 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
               {t("compose.details")}
               <textarea value={f.text} onChange={(e) => draft.update({ text: e.target.value })} rows={6} />
             </label>
-            {f.structured && <StructuredFields fields={f.structured} />}
+            {hasStructuredEditor(f.category) ? (
+              <StructuredEditor
+                category={f.category}
+                value={f.structured ?? {}}
+                title={f.title}
+                onChange={(structured, title) => draft.update({ structured, ...(title ? { title } : {}) })}
+              />
+            ) : (
+              f.structured && <RecordDetails category={f.category} content={{ ...f.structured, title: f.title }} />
+            )}
             <LabelPicker
               legend={t("compose.labels")}
               value={f.labels}
               onChange={(labels) => draft.update({ labels })}
+            />
+            <LabelSuggestions
+              codings={[f.structured?.code, ...(f.structured?.observations ?? []).map((o) => o.code)]}
+              value={f.labels}
+              onApply={(l) => draft.update({ labels: [...new Set([...f.labels, l])].sort() })}
             />
           </fieldset>
           <div className="compose-foot">
@@ -208,7 +231,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
                 <div>
                   <span className="cat">{category(d.category)}</span> {d.content.title}
                   {d.content.text && <p>{d.content.text}</p>}
-                  <StructuredFields fields={d.content} />
+                  <RecordDetails category={d.category} content={d.content} />
                   {d.labels.map((l) => (
                     <span className="badge warn" key={l}>
                       {label(l)}
@@ -236,16 +259,6 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
         </section>
       )}
     </div>
-  );
-}
-
-function StructuredFields({ fields }: { fields: Partial<Draft["content"]> }) {
-  const { code, effectiveAt, clinicalStatus } = fields;
-  if (!code && !clinicalStatus && !effectiveAt) return null;
-  return (
-    <p className="muted">
-      {[code?.display, code?.system, code?.code, clinicalStatus, effectiveAt].filter(Boolean).join(" · ")}
-    </p>
   );
 }
 

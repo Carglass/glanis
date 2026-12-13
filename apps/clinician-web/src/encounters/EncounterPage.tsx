@@ -3,6 +3,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { Link } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
+import { useUnits } from "../clinical/settings";
 import { useSignedIn } from "../session/session";
 import { chartKey, patientsKey } from "../workspace/queries";
 import {
@@ -225,6 +226,7 @@ function Loaded({
   const roomingState = useSyncExternalStore(rooming.subscribe, rooming.getState);
   const docState = useSyncExternalStore(documentation.subscribe, documentation.getState);
   const summary = useClinicalSummary(subject, caps.viewEncounter);
+  const units = useUnits();
   const templates = useTemplates(caps.viewEncounter);
   const [tab, setTab] = useState<Tab>(() =>
     encounter.status === "in_progress" && caps.document ? "documentation" : "rooming",
@@ -235,13 +237,13 @@ function Loaded({
   const [rawVitals, setRawVitals] = useState<RawVitals>(() => docs.incompleteVitals(id));
   useLayoutEffect(() => {
     const pending: RawVitals = {};
-    for (const k of unparsedVitals(rawVitals)) {
+    for (const k of unparsedVitals(rawVitals, units)) {
       const value = rawVitals[k];
       if (value !== undefined) pending[k] = value;
     }
     docs.keepIncompleteVitals(id, pending);
-  }, [docs, id, rawVitals]);
-  const unparsed = unparsedVitals(rawVitals).length > 0;
+  }, [docs, id, rawVitals, units]);
+  const unparsed = unparsedVitals(rawVitals, units).length > 0;
 
   useUnloadGuard(docs.hasUnsaved(id) || unparsed);
 
@@ -275,7 +277,7 @@ function Loaded({
     for (let round = 0; round < 2; round++) {
       const [r, d] = await Promise.all([rooming.prepareSign(), documentation.prepareSign()]);
       // Partial vital input lives outside the autosavers and does not advance either change mark.
-      if (unparsedVitals(docs.incompleteVitals(id)).length) throw new Error(et("vital.unparsed"));
+      if (unparsedVitals(docs.incompleteVitals(id), units).length) throw new Error(et("vital.unparsed"));
       // Rechecked once both are done: one part can change while the other is still saving.
       if (r === null || d === null || changed() || rooming.hasUnsavedChanges || documentation.hasUnsavedChanges)
         throw new Error(et("action.needsSave"));
@@ -309,7 +311,7 @@ function Loaded({
       )
         return;
       const revision = await settledRevision();
-      if (unparsedVitals(docs.incompleteVitals(id)).length) throw new Error(et("vital.unparsed"));
+      if (unparsedVitals(docs.incompleteVitals(id), units).length) throw new Error(et("vital.unparsed"));
       accept(await completeRooming(id, revision));
       void refreshAround();
     },
@@ -595,7 +597,7 @@ function Loaded({
         {tab === "review" && roomingDoc && docDoc && (
           <ReviewPanel
             missing={[...new Set([...missing, ...(serverMissing ?? [])])]}
-            outputs={pendingOutputs(roomingDoc, docDoc, summary.data)}
+            outputs={pendingOutputs(roomingDoc, docDoc, summary.data, units)}
             template={template}
             canSign={actions.includes("sign")}
             busy={busy}
