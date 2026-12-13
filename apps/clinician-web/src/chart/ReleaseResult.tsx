@@ -1,0 +1,39 @@
+import type { RecordId, Subject } from "@glanis/domain";
+import { useMutation } from "@tanstack/react-query";
+import { call, classify } from "../api/runtime";
+import { useI18n } from "../i18n/context";
+import { useSignedIn } from "../session/session";
+import { useRefreshChart } from "../workspace/queries";
+
+/**
+ * A result held for review under the clinic's release policy: when it reaches the patient, and a
+ * physician's `Release now`.
+ */
+export function HeldResult({
+  subject,
+  recordId,
+  releaseAt,
+}: {
+  subject: Subject;
+  recordId: RecordId;
+  releaseAt: string;
+}) {
+  const { session } = useSignedIn();
+  const { t, dateTime } = useI18n();
+  const refresh = useRefreshChart(subject);
+  const release = useMutation({
+    mutationFn: () => call((api) => api.encounters.releaseResult({ params: { recordId } })),
+    onSuccess: refresh,
+  });
+  return (
+    <p className="held-result">
+      <span className="badge warn">{t("result.held", { time: dateTime(releaseAt) })}</span>{" "}
+      {session.clinician.role === "physician" && (
+        <button type="button" className="small" disabled={release.isPending} onClick={() => release.mutate()}>
+          {release.isPending ? t("result.releasing") : t("result.release")}
+        </button>
+      )}
+      {release.error && <span role="alert"> {classify(release.error).message}</span>}
+    </p>
+  );
+}

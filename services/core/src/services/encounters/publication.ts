@@ -19,11 +19,11 @@ import {
 import * as Effect from "effect/Effect";
 import { OrgSigner } from "../../crypto/org-signer";
 import { appendAudit, appendAuditBatch } from "../../repos/audit";
-import { appendFeed, appendFeedBatch, type FeedAppendInput } from "../../repos/feed";
 import { getHostedOrganization } from "../../repos/organizations";
 import { insertVersion, insertVersionsBatch } from "../../repos/records";
 import { type ClinicianPrincipal, NodeIdentity } from "../context";
 import { followCommittedKey, signAsOrganization } from "../org-keys";
+import { feedOrHold, type SignedVersionRef } from "../result-release";
 import { actorOf } from "./context";
 
 export interface Publication {
@@ -34,7 +34,7 @@ export interface Publication {
   readonly content: RecordContent;
 }
 
-/** Signs, stores and feeds one record version. Callers hold the organization transaction. */
+/** Signs, stores and feeds (or holds, under the result release policy) one record version. Callers hold the organization transaction. */
 export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication, authoredAt: string, at: string) =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
@@ -61,7 +61,7 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
     const header = yield* signAsOrganization(org.id, headerBody);
     const version: RecordVersion = { header, content: p.content };
     yield* insertVersion(version);
-    yield* appendFeed(org.id, subject, "record-version", at, { versionId: headerBody.versionId });
+    yield* feedOrHold(org.id, subject, [headerBody], at);
     yield* appendAudit(org.id, {
       type: "record-signed-off",
       at,
@@ -78,9 +78,9 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
   });
 
 /**
- * Signs, stores, feeds, and audits a batch of record versions in one `insertVersionsBatch`,
- * one `appendFeedBatch`, and one `appendAuditBatch`, resolving the organization and committed
- * signing key once for the whole batch.
+ * Signs, stores, feeds (or holds), and audits a batch of record versions in one `insertVersionsBatch`,
+ * one feed append, and one `appendAuditBatch`, resolving the organization and committed signing key once
+ * for the whole batch.
  */
 export const publishBatch = (
   c: ClinicianPrincipal,
@@ -101,7 +101,7 @@ export const publishBatch = (
     const versions: RecordVersion[] = [];
     const batchRows: { version: RecordVersion; headerSignedBytes: Uint8Array; contentCanonicalBytes: Uint8Array }[] =
       [];
-    const feedEntries: FeedAppendInput[] = [];
+    const fed: SignedVersionRef[] = [];
     const auditInputs: AuditEventInput[] = [];
 
     for (const p of pubs) {
@@ -127,7 +127,7 @@ export const publishBatch = (
       const version: RecordVersion = { header, content: p.content };
       versions.push(version);
       batchRows.push({ version, headerSignedBytes: signingInput(headerBody), contentCanonicalBytes });
-      feedEntries.push({ kind: "record-version", at, versionId: headerBody.versionId });
+      fed.push(headerBody);
       auditInputs.push({
         type: "record-signed-off",
         at,
@@ -143,7 +143,7 @@ export const publishBatch = (
     }
 
     yield* insertVersionsBatch(batchRows);
-    yield* appendFeedBatch(org.id, subject, feedEntries);
+    yield* feedOrHold(org.id, subject, fed, at);
     yield* appendAuditBatch(org.id, auditInputs);
     return versions;
   });

@@ -11,6 +11,7 @@ import { getFeedPollState, readFeed } from "../repos/feed";
 import { getLinkAuth, isValidDeviceTokenHash } from "../repos/patients";
 import { CurrentDeviceTokenHash, type DevicePrincipal, nowIso, orgRead, orgTransaction } from "./context";
 import { signAsOrganization } from "./org-keys";
+import { releaseDueResults } from "./result-release";
 
 export type PullFeedResult =
   | { readonly notModified: true; readonly etag: string }
@@ -44,14 +45,15 @@ export const pullFeed = (
         device.organizationId,
         Effect.gen(function* () {
           const tokenHash = yield* CurrentDeviceTokenHash;
-          const state = yield* getFeedPollState(device.organizationId, device.subject);
+          const state = yield* getFeedPollState(device.organizationId, device.subject, yield* nowIso);
           if (!state || state.deviceRevokedAt !== null) {
             return yield* unauthorized("Device credential has been revoked");
           }
           if (tokenHash !== undefined && !isValidDeviceTokenHash(state, tokenHash)) {
             return yield* unauthorized("Device credential is no longer valid");
           }
-          if (state.feedSeq > after) return null;
+          // A held result whose time has come is released by the full pull below.
+          if (state.feedSeq > after || state.resultDue) return null;
           const etag = feedCheckpointEtag(state.auditSeq, state.auditHead);
           return etagMatches(ifNoneMatch, etag) ? ({ notModified: true, etag } as const) : null;
         }),
@@ -71,6 +73,7 @@ export const pullFeed = (
         }
         // Read under the organization lock: the checkpoint time orders against every grant application.
         const at = yield* nowIso;
+        yield* releaseDueResults(device.organizationId, device.subject, at);
         const entries = yield* readFeed(device.organizationId, device.subject, after);
         const event = yield* appendAudit(device.organizationId, {
           type: "feed-pulled",

@@ -12,6 +12,7 @@ import {
 import { signEncounter, validateEncounter } from "../services/encounters/signing";
 import { listNoteTemplates, putNoteTemplate } from "../services/encounters/templates";
 import { getEncounterView, listForPatient, tracker } from "../services/encounters/views";
+import { releaseResult } from "../services/result-release";
 
 import { asClinician } from "./handler";
 
@@ -38,5 +39,6 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
     putTemplate: ({ params, payload }) => asClinician((p) => putNoteTemplate(p, params.templateId, payload)),
     correctRecord: ({ params, payload }) => asClinician((p) => correctRecord(p, params.recordId, payload)),
     retractRecord: ({ params, payload }) => asClinician((p) => retractRecord(p, params.recordId, payload)),
+    releaseResult: ({ params }) => asClinician((p) => releaseResult(p, params.recordId)),
   }),
 );

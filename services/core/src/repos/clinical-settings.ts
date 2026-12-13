@@ -1,5 +1,5 @@
 import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
-import type { TerminologyRegion, UnitSystem } from "@glanis/domain";
+import type { ResultRelease, TerminologyRegion, UnitSystem } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -9,13 +9,22 @@ type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const [row] = yield* sql<{ region: TerminologyRegion; units: UnitSystem; updatedAt: Date | string }>`
-      SELECT terminology_region AS region, unit_system AS units, updated_at AS "updatedAt"
+    const [row] = yield* sql<{
+      region: TerminologyRegion;
+      units: UnitSystem;
+      release: ResultRelease;
+      holdDays: number;
+      updatedAt: Date | string;
+    }>`
+      SELECT terminology_region AS region, unit_system AS units, result_release AS release,
+             result_hold_days AS "holdDays", updated_at AS "updatedAt"
         FROM clinical_settings WHERE organization_id = ${organizationId}`;
     if (!row) return DEFAULT_CLINICAL_SETTINGS;
     return {
       terminologyRegion: row.region,
       unitSystem: row.units,
+      resultRelease: row.release,
+      resultHoldDays: Number(row.holdDays),
       updatedAt: new Date(row.updatedAt).toISOString(),
     };
   });
@@ -28,11 +37,15 @@ export const putClinicalSettings = (
 ): Q<void> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      INSERT INTO clinical_settings (organization_id, terminology_region, unit_system, updated_by, updated_at)
-      VALUES (${organizationId}, ${s.terminologyRegion}, ${s.unitSystem}, ${updatedBy}, ${at}::timestamptz)
+      INSERT INTO clinical_settings
+        (organization_id, terminology_region, unit_system, result_release, result_hold_days, updated_by, updated_at)
+      VALUES (${organizationId}, ${s.terminologyRegion}, ${s.unitSystem}, ${s.resultRelease}, ${s.resultHoldDays},
+              ${updatedBy}, ${at}::timestamptz)
       ON CONFLICT (organization_id) DO UPDATE SET
         terminology_region = EXCLUDED.terminology_region,
         unit_system = EXCLUDED.unit_system,
+        result_release = EXCLUDED.result_release,
+        result_hold_days = EXCLUDED.result_hold_days,
         updated_by = EXCLUDED.updated_by,
         updated_at = EXCLUDED.updated_at`),
   );

@@ -23,6 +23,7 @@ import { appendAudit } from "../../repos/audit";
 import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/encounters";
 import { getPatient } from "../../repos/patients";
 import { chainHeads, listVersions } from "../../repos/records";
+import { listResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { actorOf, CLINICAL, requireRole, type Services } from "./context";
@@ -59,7 +60,7 @@ export const recordState = (org: string, subject: string) =>
 
 export const isNka = (v: RecordVersion) => isNkaContent(v.content);
 
-const activeRecord = (v: RecordVersion): ActiveRecord => {
+const activeRecord = (v: RecordVersion, releaseAt?: string): ActiveRecord => {
   const { title, code, clinicalStatus, text, effectiveAt, onsetAt, allergy, medication, observations, imaging } =
     v.content;
   return {
@@ -77,6 +78,7 @@ const activeRecord = (v: RecordVersion): ActiveRecord => {
     ...(observations ? { observations } : {}),
     ...(imaging ? { imaging } : {}),
     ...(v.header.body.category === "results" ? { abnormal: isAbnormal(v.content) } : {}),
+    ...(releaseAt ? { releaseAt } : {}),
     labels: v.header.body.labels,
     signedOffAt: v.header.body.signedOffAt,
   };
@@ -144,7 +146,12 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
 };
 
 /** The patient's current problems, medications, allergies, latest vitals and recent results. */
-export const summarize = (state: RecordState, subject: Subject): ClinicalSummary => {
+/** `held` maps a held result's version to when it releases to the patient. */
+export const summarize = (
+  state: RecordState,
+  subject: Subject,
+  held: ReadonlyMap<string, string> = new Map(),
+): ClinicalSummary => {
   const heads = [...state.active.values()];
   const by = (category: CategoryId) =>
     heads
@@ -185,9 +192,9 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
       ".results": labels(results),
       ".vitals": vitals?.header.body.labels ?? [],
     },
-    problems: problems.map(activeRecord),
-    medications: medications.map(activeRecord),
-    allergies: allergies.map(activeRecord),
+    problems: problems.map((v) => activeRecord(v)),
+    medications: medications.map((v) => activeRecord(v)),
+    allergies: allergies.map((v) => activeRecord(v)),
     noKnownAllergies: allergies.length === 0 && allergyHeads.some(isNka),
     latestVitals: vitals
       ? {
@@ -195,7 +202,7 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
           recordedAt: measured(vitals),
         }
       : null,
-    recentResults: results.map(activeRecord),
+    recentResults: results.map((v) => activeRecord(v, held.get(v.header.body.versionId))),
     retractions: state.assertions.map(retractionView),
   };
 };
@@ -213,9 +220,16 @@ export const clinicalSummary = (
         const patient = yield* getPatient(c.organizationId, subject);
         if (!patient) return yield* notFound("Patient");
         const state = yield* recordState(c.organizationId, subject);
+        const at = yield* nowIso;
+        // A hold past its release time goes out with the patient's next sync.
+        const held = new Map(
+          (yield* listResultHolds(c.organizationId, subject))
+            .filter((h) => Date.parse(h.releaseAt) > Date.parse(at))
+            .map((h) => [h.versionId, h.releaseAt]),
+        );
         yield* appendAudit(c.organizationId, {
           type: "chart-viewed",
-          at: yield* nowIso,
+          at,
           actor: actorOf(c),
           subject: patient.subject,
           details: {
@@ -223,7 +237,7 @@ export const clinicalSummary = (
             versionIds: [...state.active.values()].map((v) => v.header.body.versionId),
           },
         });
-        return summarize(state, patient.subject);
+        return summarize(state, patient.subject, held);
       }),
     );
   });

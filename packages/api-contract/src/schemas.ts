@@ -200,6 +200,8 @@ export const Chart = Schema.Struct({
   grants: Schema.Array(GrantSummary),
   manifest: Schema.NullOr(Schema.Struct({ categories: Schema.Array(CategoryId), issuedAt: IsoDateTime })),
   requests: Schema.Array(RequestSummary),
+  /** Results and imaging reports held for review, not yet sent to the patient. */
+  resultHolds: Schema.Array(Schema.Struct({ recordId: RecordId, versionId: VersionId, releaseAt: IsoDateTime })),
 });
 export type Chart = typeof Chart.Type;
 

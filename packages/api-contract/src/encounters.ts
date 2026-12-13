@@ -431,6 +431,8 @@ export const ActiveRecord = Schema.Struct({
   imaging: content.imaging,
   /** A result with an observation flagged outside normal. */
   abnormal: Schema.optionalKey(Schema.Boolean),
+  /** A result held for review: it reaches the patient at this time unless a physician releases it sooner. */
+  releaseAt: Schema.optionalKey(IsoDateTime),
   labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,
 });
@@ -733,6 +735,14 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
       params: { recordId: RecordId },
       payload: RecordRetractionInput,
       success: RecordRetraction,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    /** A physician releases a held result to the patient now: every held version of the record. */
+    HttpApiEndpoint.post("releaseResult", "/records/:recordId/release", {
+      params: { recordId: RecordId },
+      success: Schema.Struct({ released: Schema.Array(VersionId) }),
       error: DomainErrors,
     }),
   ) {}

@@ -48,6 +48,7 @@ export const AUDIT_EVENT_TYPES = [
   "record-retracted",
   "note-template-updated",
   "clinical-settings-updated",
+  "result-released",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;

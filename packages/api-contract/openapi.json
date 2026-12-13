@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "5.1.0",
+    "version": "5.2.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -9197,6 +9197,35 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "resultHolds": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "versionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "releaseAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          }
+                        },
+                        "required": [
+                          "recordId",
+                          "versionId",
+                          "releaseAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -9207,7 +9236,8 @@
                     "received",
                     "grants",
                     "manifest",
-                    "requests"
+                    "requests",
+                    "resultHolds"
                   ],
                   "additionalProperties": false
                 }
@@ -10847,7 +10877,8 @@
                           "record-correction-reason",
                           "record-retracted",
                           "note-template-updated",
-                          "clinical-settings-updated"
+                          "clinical-settings-updated",
+                          "result-released"
                         ]
                       }
                     },
@@ -22419,6 +22450,11 @@
                           "abnormal": {
                             "type": "boolean"
                           },
+                          "releaseAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
                           "labels": {
                             "type": "array",
                             "items": {
@@ -22823,6 +22859,11 @@
                           "abnormal": {
                             "type": "boolean"
                           },
+                          "releaseAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
                           "labels": {
                             "type": "array",
                             "items": {
@@ -23226,6 +23267,11 @@
                           },
                           "abnormal": {
                             "type": "boolean"
+                          },
+                          "releaseAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
                           },
                           "labels": {
                             "type": "array",
@@ -23714,6 +23760,11 @@
                           },
                           "abnormal": {
                             "type": "boolean"
+                          },
+                          "releaseAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
                           },
                           "labels": {
                             "type": "array",
@@ -25932,6 +25983,140 @@
             }
           },
           "required": true
+        }
+      }
+    },
+    "/v1/records/{recordId}/release": {
+      "post": {
+        "tags": [
+          "encounters"
+        ],
+        "operationId": "encounters.releaseResult",
+        "parameters": [
+          {
+            "name": "recordId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "released": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    }
+                  },
+                  "required": [
+                    "released"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -30651,6 +30836,18 @@
                         "us-customary"
                       ]
                     },
+                    "resultRelease": {
+                      "type": "string",
+                      "enum": [
+                        "immediate",
+                        "clinician-review"
+                      ]
+                    },
+                    "resultHoldDays": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 14
+                    },
                     "updatedAt": {
                       "anyOf": [
                         {
@@ -30667,6 +30864,8 @@
                   "required": [
                     "terminologyRegion",
                     "unitSystem",
+                    "resultRelease",
+                    "resultHoldDays",
                     "updatedAt"
                   ],
                   "additionalProperties": false
@@ -30792,6 +30991,18 @@
                         "us-customary"
                       ]
                     },
+                    "resultRelease": {
+                      "type": "string",
+                      "enum": [
+                        "immediate",
+                        "clinician-review"
+                      ]
+                    },
+                    "resultHoldDays": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 14
+                    },
                     "updatedAt": {
                       "anyOf": [
                         {
@@ -30808,6 +31019,8 @@
                   "required": [
                     "terminologyRegion",
                     "unitSystem",
+                    "resultRelease",
+                    "resultHoldDays",
                     "updatedAt"
                   ],
                   "additionalProperties": false
@@ -30915,11 +31128,25 @@
                       "metric",
                       "us-customary"
                     ]
+                  },
+                  "resultRelease": {
+                    "type": "string",
+                    "enum": [
+                      "immediate",
+                      "clinician-review"
+                    ]
+                  },
+                  "resultHoldDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 14
                   }
                 },
                 "required": [
                   "terminologyRegion",
-                  "unitSystem"
+                  "unitSystem",
+                  "resultRelease",
+                  "resultHoldDays"
                 ],
                 "additionalProperties": false
               }
@@ -33727,7 +33954,8 @@
                                       "record-correction-reason",
                                       "record-retracted",
                                       "note-template-updated",
-                                      "clinical-settings-updated"
+                                      "clinical-settings-updated",
+                                      "result-released"
                                     ]
                                   },
                                   "at": {

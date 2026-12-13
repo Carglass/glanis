@@ -52,7 +52,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
           <SummarySection subject={subject} chart={c} />
         </Tabs.Content>
         <Tabs.Content value="record" className="section">
-          <RecordSection records={c.records} statuses={c.recordStatuses} />
+          <RecordSection subject={subject} records={c.records} statuses={c.recordStatuses} holds={c.resultHolds} />
         </Tabs.Content>
         <Tabs.Content value="visits" className="section">
           <PatientVisits subject={subject} />
