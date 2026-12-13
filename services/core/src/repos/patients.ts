@@ -27,23 +27,29 @@ export interface Patient {
   readonly createdAt: string;
 }
 
-export interface PatientLink {
+/** Lightweight link view without `link_statement` bytes/signatures (saves ~7 KB + JSON parse per call). */
+export interface PatientLinkAuth {
   readonly organizationId: OrganizationId;
   readonly subject: Subject;
   readonly patientKey: PublicKey;
   readonly patientKeyId: KeyId;
   readonly linkGeneration: number;
-  readonly linkStatement: Signed<LinkStatement>;
-  readonly linkStatementSignedBytes: Uint8Array;
-  readonly linkStatementSignatures: Signed<LinkStatement>["signatures"];
   readonly deviceTokenHash: string;
   readonly recoveryTokenHashes: readonly string[];
   readonly deviceRevokedAt: string | null;
 }
 
+export interface PatientLink extends PatientLinkAuth {
+  readonly linkStatement: Signed<LinkStatement>;
+  readonly linkStatementSignedBytes: Uint8Array;
+  readonly linkStatementSignatures: Signed<LinkStatement>["signatures"];
+}
+
 /** True when `tokenHash` matches the link's primary or recovery device credential hash. */
-export const isValidDeviceTokenHash = (link: PatientLink, tokenHash: string): boolean =>
-  link.deviceTokenHash === tokenHash || link.recoveryTokenHashes.includes(tokenHash);
+export const isValidDeviceTokenHash = (
+  link: Pick<PatientLinkAuth, "deviceTokenHash" | "recoveryTokenHashes">,
+  tokenHash: string,
+): boolean => link.deviceTokenHash === tokenHash || link.recoveryTokenHashes.includes(tokenHash);
 
 export interface DeviceLookup {
   readonly organizationId: OrganizationId;
@@ -63,19 +69,55 @@ interface PatientDetails {
   readonly email: string;
 }
 
+/**
+ * Index-backed duplicate patient check: uses SQL `lower()` on bind parameters so case-folding
+ * matches the stored normalized columns identically across PostgreSQL and PGlite, and orders
+ * the bounded candidate set so an MRN collision always takes priority.
+ */
 export const findPatientMatch = (
   { organizationId, subject, mrn, displayName, birthDate, email }: PatientDetails,
   digits: string,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const normName = displayName.trim().replace(/\s+/g, " ");
+    const branches = [
+      sql`(
+        SELECT true AS "sameMrn", mrn FROM patients
+         WHERE organization_id = ${organizationId} AND subject <> ${subject} AND mrn_norm = lower(${mrn})
+         LIMIT 1
+      )`,
+      sql`(
+        SELECT false AS "sameMrn", mrn FROM patients
+         WHERE organization_id = ${organizationId} AND subject <> ${subject}
+           AND display_name_norm = lower(${normName}) AND birth_date = ${birthDate}::date
+         LIMIT 1
+      )`,
+    ];
+    if (email !== "") {
+      branches.push(
+        sql`(
+          SELECT false AS "sameMrn", mrn FROM patients
+           WHERE organization_id = ${organizationId} AND subject <> ${subject}
+             AND email_norm <> '' AND email_norm = lower(${email})
+           LIMIT 1
+        )`,
+      );
+    }
+    if (digits !== "") {
+      branches.push(
+        sql`(
+          SELECT false AS "sameMrn", mrn FROM patients
+           WHERE organization_id = ${organizationId} AND subject <> ${subject}
+             AND phone_digits <> '' AND phone_digits = ${digits}
+           LIMIT 1
+        )`,
+      );
+    }
+    const union = branches.reduce((acc, branch) => sql`${acc} UNION ALL ${branch}`);
     const matches = yield* sql<{ sameMrn: boolean; mrn: string }>`
- SELECT lower(mrn)=lower(${mrn}) AS "sameMrn", mrn FROM patients
- WHERE organization_id=${organizationId} AND subject<>${subject} AND (
- lower(mrn)=lower(${mrn}) OR (lower(trim(regexp_replace(display_name, '[[:space:]]+', ' ', 'g')))=lower(${displayName}) AND birth_date=${birthDate}::date)
- OR (${email}<>'' AND lower(email)=lower(${email}))
- OR (${digits}<>'' AND regexp_replace(phone,'[^0-9]','','g')=${digits}))
- ORDER BY "sameMrn" DESC LIMIT 1`;
+      SELECT "sameMrn", mrn FROM (${union}) AS m ORDER BY "sameMrn" DESC LIMIT 1
+    `;
     return matches[0];
   });
 
@@ -245,11 +287,11 @@ export const insertLink = (l: {
     yield* sql`
       INSERT INTO patient_links
         (organization_id, subject, patient_key, patient_key_id, link_generation,
-         link_statement, link_statement_signed_bytes, link_statement_signatures,
+         link_statement_signed_bytes, link_statement_signatures,
          device_token_hash, linked_at)
       VALUES
         (${l.organizationId}, ${l.subject}, ${l.patientKey}, ${l.patientKeyId}, 1,
-         ${json(l.linkStatement)}::jsonb, ${signedBytes}, ${json(l.linkStatement.signatures)}::jsonb,
+         ${signedBytes}, ${json(l.linkStatement.signatures)}::jsonb,
          ${l.deviceTokenHash}, ${l.linkedAt}::timestamptz)
     `;
   });
@@ -283,6 +325,63 @@ const toLink = (r: {
   recoveryTokenHashes: r.recoveryTokenHashes ?? [],
   deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
 });
+
+/**
+ * Lightweight link lookup skipping `link_statement_signed_bytes` and `link_statement_signatures`.
+ * Use for device credential re-verification, key checks, and link generation locks.
+ */
+export const getLinkAuth = (
+  organizationId: string,
+  subject: string,
+  opts: { readonly lock?: "share" | "update" } = {},
+): Effect.Effect<PatientLinkAuth | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const lockClause = opts.lock === "update" ? " FOR UPDATE" : opts.lock === "share" ? " FOR SHARE" : "";
+    const rows = yield* sql.unsafe<{
+      organizationId: OrganizationId;
+      subject: Subject;
+      patientKey: PublicKey;
+      patientKeyId: KeyId;
+      linkGeneration: number;
+      deviceTokenHash: string;
+      recoveryTokenHashes: readonly string[] | null;
+      deviceRevokedAt: Date | string | null;
+    }>(
+      `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
+              patient_key_id AS "patientKeyId", link_generation AS "linkGeneration",
+              device_token_hash AS "deviceTokenHash",
+              recovery_token_hashes AS "recoveryTokenHashes",
+              device_revoked_at AS "deviceRevokedAt"
+         FROM patient_links
+        WHERE organization_id = $1 AND subject = $2${lockClause}`,
+      [organizationId, subject],
+    );
+    const r = rows[0];
+    return r
+      ? {
+          organizationId: r.organizationId,
+          subject: r.subject,
+          patientKey: r.patientKey,
+          patientKeyId: r.patientKeyId,
+          linkGeneration: Number(r.linkGeneration),
+          deviceTokenHash: r.deviceTokenHash,
+          recoveryTokenHashes: r.recoveryTokenHashes ?? [],
+          deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
+        }
+      : undefined;
+  });
+
+export const hasLink = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(
+      sql`SELECT 1 FROM patient_links WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+      (rows) => rows.length > 0,
+    ),
+  );
 
 export const getLink = (
   organizationId: string,
@@ -354,7 +453,6 @@ export const rotateLink = (r: {
          SET patient_key = ${r.patientKey},
              patient_key_id = ${r.patientKeyId},
              link_generation = ${c.linkGeneration + 1},
-             link_statement = ${json(r.linkStatement)}::jsonb,
              link_statement_signed_bytes = ${signedBytes},
              link_statement_signatures = ${json(r.linkStatement.signatures)}::jsonb,
              device_token_hash = ${r.deviceTokenHash},

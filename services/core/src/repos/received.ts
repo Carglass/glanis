@@ -11,8 +11,10 @@ import {
   type OrganizationId,
   type PatientRestriction,
   type PublicKey,
+  parseSignedBytesBody,
   type RecordContent,
   type RecordId,
+  type RecordVersion,
   type RecordVersionHeader,
   type Signed,
   type StatusAssertion,
@@ -24,7 +26,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { fromCanonicalBytes, fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
+import type * as Statement from "effect/sql/Statement";
+import { chunks, fromCanonicalBytes, fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface ReceivedVersion {
   readonly organizationId: OrganizationId;
@@ -42,6 +45,38 @@ export interface ReceivedVersion {
   readonly bindingSignedBytes: Uint8Array;
   readonly bindingSignatures: DeliveryBundle["binding"]["signatures"];
   readonly acceptedLinkGeneration: number;
+  readonly state: "active" | "sealed";
+  readonly firstAccessedAt: string | null;
+  readonly receivedAt: string;
+}
+
+/**
+ * Lightweight projection of a received version for metadata views and consent evaluation:
+ * reads only `header_signed_bytes` and scalar columns, skipping `content_canonical_bytes`,
+ * `source_link_*`, `binding_*`, and all ML-DSA-87 signatures.
+ */
+export interface ReceivedHeader {
+  readonly organizationId: OrganizationId;
+  readonly versionId: VersionId;
+  readonly recordId: RecordId;
+  readonly subject: Subject;
+  readonly sourceOrgId: OrganizationId;
+  readonly category: CategoryId;
+  readonly headerBody: RecordVersionHeader;
+  readonly state: "active" | "sealed";
+  readonly firstAccessedAt: string | null;
+  readonly receivedAt: string;
+}
+
+/** Version-only projection for opening a received record (skips sourceLink & binding signatures). */
+export interface ReceivedRecordOpen {
+  readonly organizationId: OrganizationId;
+  readonly versionId: VersionId;
+  readonly recordId: RecordId;
+  readonly subject: Subject;
+  readonly sourceOrgId: OrganizationId;
+  readonly category: CategoryId;
+  readonly version: RecordVersion;
   readonly state: "active" | "sealed";
   readonly firstAccessedAt: string | null;
   readonly receivedAt: string;
@@ -67,6 +102,11 @@ export interface StoredAttachment<T extends LabelAssertion | PatientRestriction>
   readonly acceptedLinkGeneration: number;
 }
 
+export interface VerifiedAttachmentBodies {
+  readonly labelAssertions: Signed<LabelAssertion>[];
+  readonly restrictions: Signed<PatientRestriction>[];
+}
+
 interface ReceivedRow {
   organizationId: OrganizationId;
   versionId: VersionId;
@@ -87,11 +127,6 @@ interface ReceivedRow {
   receivedAt: Date | string;
 }
 
-/**
- * Rebuilds a held delivery bundle from its stored signed and canonical bytes, never from the `bundle`
- * jsonb projection. Its labels and restrictions are the accepted attachments about the
- * same record, each rebuilt from its own stored bytes.
- */
 const toReceived = (
   r: ReceivedRow,
   attachments: {
@@ -144,6 +179,11 @@ export interface InsertReceivedBytes {
   readonly bindingSignedBytes?: Uint8Array;
 }
 
+export interface BatchReceivedItem {
+  readonly bundle: DeliveryBundle;
+  readonly precomputed?: InsertReceivedBytes;
+}
+
 export const insertReceived = (
   organizationId: string,
   subject: string,
@@ -161,19 +201,60 @@ export const insertReceived = (
     const bindingSignedBytes = precomputed?.bindingSignedBytes ?? signingInput(bundle.binding.body);
     yield* sql`
       INSERT INTO received_versions
-        (organization_id, version_id, record_id, subject, source_org_id, category, bundle,
+        (organization_id, version_id, record_id, subject, source_org_id, category,
          header_signed_bytes, header_signatures, content_canonical_bytes,
          source_link_signed_bytes, source_link_signatures,
          binding_signed_bytes, binding_signatures,
          accepted_link_generation, state, received_at)
       VALUES
         (${organizationId}, ${h.versionId}, ${h.recordId}, ${subject}, ${h.organizationId}, ${h.category},
-         ${json(bundle)}::jsonb,
          ${headerSignedBytes}, ${json(bundle.version.header.signatures)}::jsonb, ${contentCanonicalBytes},
          ${sourceLinkSignedBytes}, ${json(bundle.sourceLink.signatures)}::jsonb,
          ${bindingSignedBytes}, ${json(bundle.binding.signatures)}::jsonb,
          ${acceptedLinkGeneration}, 'active', ${at}::timestamptz)
     `;
+  });
+
+/** Inserts a batch of received versions in a single multi-row `INSERT`. */
+export const insertReceivedBatch = (
+  organizationId: string,
+  subject: string,
+  items: readonly BatchReceivedItem[],
+  at: string,
+  acceptedLinkGeneration: number,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (items.length === 0) return;
+    if (items.length === 1) {
+      const first = items[0] as BatchReceivedItem;
+      yield* insertReceived(organizationId, subject, first.bundle, at, acceptedLinkGeneration, first.precomputed);
+      return;
+    }
+    const sql = yield* SqlClient.SqlClient;
+    const values = items.map(({ bundle, precomputed }) => {
+      const h = bundle.version.header.body;
+      return sql`(
+        ${organizationId}, ${h.versionId}, ${h.recordId}, ${subject}, ${h.organizationId}, ${h.category},
+        ${precomputed?.headerSignedBytes ?? signingInput(h)}, ${json(bundle.version.header.signatures)}::jsonb,
+        ${precomputed?.contentCanonicalBytes ?? canonicalBytes(bundle.version.content)},
+        ${precomputed?.sourceLinkSignedBytes ?? signingInput(bundle.sourceLink.body)},
+        ${json(bundle.sourceLink.signatures)}::jsonb,
+        ${precomputed?.bindingSignedBytes ?? signingInput(bundle.binding.body)},
+        ${json(bundle.binding.signatures)}::jsonb,
+        ${acceptedLinkGeneration}, 'active', ${at}::timestamptz
+      )`;
+    });
+    for (const batch of chunks(values)) {
+      yield* sql`
+        INSERT INTO received_versions
+          (organization_id, version_id, record_id, subject, source_org_id, category,
+           header_signed_bytes, header_signatures, content_canonical_bytes,
+           source_link_signed_bytes, source_link_signatures,
+           binding_signed_bytes, binding_signatures,
+           accepted_link_generation, state, received_at)
+        VALUES ${sql.csv(batch)}
+      `;
+    }
   });
 
 const RECEIVED_COLS = `organization_id AS "organizationId", version_id AS "versionId", record_id AS "recordId", subject,
@@ -202,6 +283,59 @@ export const getReceived = (
     return toReceived(row, yield* listAttachments(organizationId, row.subject));
   });
 
+/**
+ * Loads one received version for clinical reading (`openReceived`), locking it `FOR UPDATE` if requested,
+ * without fetching `source_link_*` or `binding_*` signatures or running a duplicate `listAttachments`.
+ */
+export const getReceivedForOpen = (
+  organizationId: string,
+  versionId: string,
+  opts: { readonly lock?: boolean } = {},
+): Effect.Effect<ReceivedRecordOpen | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<{
+      organizationId: OrganizationId;
+      versionId: VersionId;
+      recordId: RecordId;
+      subject: Subject;
+      sourceOrgId: OrganizationId;
+      category: CategoryId;
+      headerSignedBytes: Uint8Array;
+      headerSignatures: DeliveryBundle["version"]["header"]["signatures"];
+      contentCanonicalBytes: Uint8Array;
+      state: "active" | "sealed";
+      firstAccessedAt: Date | string | null;
+      receivedAt: Date | string;
+    }>(
+      `SELECT organization_id AS "organizationId", version_id AS "versionId", record_id AS "recordId", subject,
+              source_org_id AS "sourceOrgId", category,
+              header_signed_bytes AS "headerSignedBytes", header_signatures AS "headerSignatures",
+              content_canonical_bytes AS "contentCanonicalBytes",
+              state, first_accessed_at AS "firstAccessedAt", received_at AS "receivedAt"
+         FROM received_versions
+        WHERE organization_id = $1 AND version_id = $2${opts.lock ? " FOR UPDATE" : ""}`,
+      [organizationId, versionId],
+    );
+    const r = rows[0];
+    if (!r) return;
+    return {
+      organizationId: r.organizationId,
+      versionId: r.versionId,
+      recordId: r.recordId,
+      subject: r.subject,
+      sourceOrgId: r.sourceOrgId,
+      category: r.category,
+      version: {
+        header: fromSignedBytes<RecordVersionHeader>(r.headerSignedBytes, r.headerSignatures, "record-version"),
+        content: fromCanonicalBytes<RecordContent>(r.contentCanonicalBytes),
+      },
+      state: r.state,
+      firstAccessedAt: isoOrNull(r.firstAccessedAt),
+      receivedAt: iso(r.receivedAt),
+    };
+  });
+
 /** Who holds a received version and in which state, without rebuilding its bundle (delivery deduplication). */
 export const getReceivedState = (
   organizationId: string,
@@ -228,6 +362,50 @@ export const getReceivedStates = (
       SELECT version_id, subject, state FROM received_versions
        WHERE organization_id = ${organizationId} AND version_id = ANY(${unique}::text[])`;
     return new Map(rows.map((r) => [r.version_id, { subject: r.subject, state: r.state }]));
+  });
+
+/**
+ * Lightweight list of all received versions for a patient, selecting ONLY `header_signed_bytes`
+ * and scalar metadata (skips content, sourceLink, binding, and all signatures).
+ */
+export const listReceivedHeaders = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<ReceivedHeader[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      organizationId: OrganizationId;
+      versionId: VersionId;
+      recordId: RecordId;
+      subject: Subject;
+      sourceOrgId: OrganizationId;
+      category: CategoryId;
+      headerSignedBytes: Uint8Array;
+      state: "active" | "sealed";
+      firstAccessedAt: Date | string | null;
+      receivedAt: Date | string;
+    }>`
+      SELECT organization_id AS "organizationId", version_id AS "versionId", record_id AS "recordId", subject,
+             source_org_id AS "sourceOrgId", category,
+             header_signed_bytes AS "headerSignedBytes",
+             state, first_accessed_at AS "firstAccessedAt", received_at AS "receivedAt"
+        FROM received_versions
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       ORDER BY received_at DESC
+    `;
+    return rows.map((r) => ({
+      organizationId: r.organizationId,
+      versionId: r.versionId,
+      recordId: r.recordId,
+      subject: r.subject,
+      sourceOrgId: r.sourceOrgId,
+      category: r.category,
+      headerBody: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.headerSignedBytes), "record-version"),
+      state: r.state,
+      firstAccessedAt: isoOrNull(r.firstAccessedAt),
+      receivedAt: iso(r.receivedAt),
+    }));
   });
 
 export const listReceived = (
@@ -271,6 +449,20 @@ export const setReceivedState = (
     `),
   );
 
+export const setReceivedStateBatch = (
+  organizationId: string,
+  versionIds: readonly string[],
+  state: "active" | "sealed",
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  versionIds.length === 0
+    ? Effect.void
+    : Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.asVoid(sql`
+          UPDATE received_versions SET state = ${state}
+           WHERE organization_id = ${organizationId} AND version_id = ANY(${[...versionIds]}::text[])
+        `),
+      );
+
 export const deleteReceived = (
   organizationId: string,
   versionId: string,
@@ -280,6 +472,19 @@ export const deleteReceived = (
       DELETE FROM received_versions WHERE organization_id = ${organizationId} AND version_id = ${versionId}
     `),
   );
+
+export const deleteReceivedBatch = (
+  organizationId: string,
+  versionIds: readonly string[],
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  versionIds.length === 0
+    ? Effect.void
+    : Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.asVoid(sql`
+          DELETE FROM received_versions
+           WHERE organization_id = ${organizationId} AND version_id = ANY(${[...versionIds]}::text[])
+        `),
+      );
 
 export const insertDisclosure = (
   organizationId: string,
@@ -318,6 +523,40 @@ export const storeReceivedStatus = (org: string, subject: string, assertion: Sig
     return rows.length ? ("stored" as const) : ("duplicate" as const);
   });
 
+/** Batch insert of disclosure rows (chunked, deduplicated with `ON CONFLICT DO NOTHING`). */
+export const insertDisclosuresBatch = (
+  organizationId: string,
+  pairs: readonly { readonly grantId: string; readonly header: RecordVersionHeader }[],
+  at: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (pairs.length === 0) return;
+    if (pairs.length === 1) {
+      const p = pairs[0] as (typeof pairs)[number];
+      yield* insertDisclosure(organizationId, p.grantId, p.header, at);
+      return;
+    }
+    const sql = yield* SqlClient.SqlClient;
+    const seen = new Set<string>();
+    const values: Statement.Fragment[] = [];
+    for (const p of pairs) {
+      const key = `${p.grantId}\u0000${p.header.versionId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      values.push(
+        sql`(${organizationId}, ${p.grantId}, ${p.header.versionId}, ${at}::timestamptz, ${disclosureKeys(p.header)}::text[])`,
+      );
+    }
+    if (values.length === 0) return;
+    for (const batch of chunks(values)) {
+      yield* sql`
+        INSERT INTO disclosures (organization_id, grant_id, version_id, disclosed_at, status_keys)
+        VALUES ${sql.csv(batch)}
+        ON CONFLICT DO NOTHING
+      `;
+    }
+  });
+
 export const disclosureStats = (
   organizationId: string,
   subject: string,
@@ -335,8 +574,8 @@ export const disclosureStats = (
   });
 
 /**
- * Stores pre-verified attachments (zero hashing or signature verification inside the transaction);
- * returns how many were newly inserted.
+ * Stores pre-verified attachments in a single multi-row `INSERT ... ON CONFLICT DO NOTHING`
+ * (zero hashing or signature verification inside the transaction); returns how many were newly inserted.
  */
 export const insertVerifiedAttachments = (
   organizationId: string,
@@ -345,23 +584,61 @@ export const insertVerifiedAttachments = (
   at: string,
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
+    if (attachments.length === 0) return 0;
     const sql = yield* SqlClient.SqlClient;
+    const values = attachments.map(
+      (row) => sql`(
+        ${organizationId}, ${subject}, ${row.recordId}, ${row.kind}, ${row.bodyHash},
+        ${row.signedBytes}, ${json(row.object.signatures)}::jsonb,
+        ${row.signerKey}, ${row.signerKeyId}, ${row.linkGeneration}, ${at}::timestamptz
+      )`,
+    );
     let added = 0;
-    for (const row of attachments) {
+    for (const batch of chunks(values)) {
       const inserted = yield* sql`
         INSERT INTO received_attachments
-          (organization_id, subject, record_id, kind, object, body_hash,
+          (organization_id, subject, record_id, kind, body_hash,
            signed_bytes, signatures, accepted_signer_key, accepted_signer_key_id, accepted_link_generation, received_at)
-        VALUES
-          (${organizationId}, ${subject}, ${row.recordId}, ${row.kind}, ${json(row.object)}::jsonb, ${row.bodyHash},
-           ${row.signedBytes}, ${json(row.object.signatures)}::jsonb,
-           ${row.signerKey}, ${row.signerKeyId}, ${row.linkGeneration}, ${at}::timestamptz)
+        VALUES ${sql.csv(batch)}
         ON CONFLICT DO NOTHING
         RETURNING 1
       `;
       added += inserted.length;
     }
     return added;
+  });
+
+/**
+ * Lightweight attachment read for crypto-free consent evaluation: reads ONLY `kind` and `signed_bytes`
+ * (skipping ~10 KB of ML-DSA-87 signatures and signer public keys per attachment).
+ */
+export const listAttachmentBodies = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<VerifiedAttachmentBodies, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ kind: string; signed_bytes: Uint8Array }>`
+      SELECT kind, signed_bytes
+        FROM received_attachments
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+    `;
+    const labelAssertions: Signed<LabelAssertion>[] = [];
+    const restrictions: Signed<PatientRestriction>[] = [];
+    for (const r of rows) {
+      if (r.kind === "label-assertion") {
+        labelAssertions.push({
+          body: parseSignedBytesBody<LabelAssertion>(toUint8Array(r.signed_bytes), "label-assertion"),
+          signatures: [],
+        });
+      } else if (r.kind === "patient-restriction") {
+        restrictions.push({
+          body: parseSignedBytesBody<PatientRestriction>(toUint8Array(r.signed_bytes), "patient-restriction"),
+          signatures: [],
+        });
+      }
+    }
+    return { labelAssertions, restrictions };
   });
 
 export const listAttachments = (

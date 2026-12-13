@@ -19,6 +19,7 @@ function readBaseSpec(ref: string): string | undefined {
   }
   return execFileSync("git", ["show", `${ref}:${REPO_SPEC_PATH}`], {
     encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
 }

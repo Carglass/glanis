@@ -29,14 +29,22 @@ import type {
 import { BUILTIN_SOAP_TEMPLATE_ID } from "@glanis/api-contract";
 import type { AuditActor, ClinicianId, Crypto, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getTemplate } from "../repos/encounters";
 import * as repo from "../repos/scheduling";
 import { assertCurrentDeviceLink } from "./consent";
-import { type ClinicianPrincipal, type DevicePrincipal, nowMillis, orgRead, orgTransaction } from "./context";
+import {
+  type ClinicianPrincipal,
+  type DevicePrincipal,
+  nowMillis,
+  orgRead,
+  orgTransaction,
+  orgWrite,
+  providerScheduleTransaction,
+} from "./context";
 import type { CheckInEncounterInput } from "./encounters/check-in";
 import { freeSlots, isTimeZone, overlaps, parseLocalTime, zonedParts } from "./scheduling-slots";
 import { requireCurrentActor } from "./staff-authority";
@@ -106,10 +114,23 @@ const cleanReason = (reason: string | null | undefined): string | null => {
   return r ? r : null;
 };
 
+const lockProviderSchedule = (organizationId: string, clinicianId: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(
+      sql`SELECT pg_advisory_xact_lock(hashtext('glanis:sched:' || ${organizationId}), hashtext(${clinicianId}))`,
+    ),
+  );
+
+const lockPatientSchedule = (organizationId: string, subject: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(
+      sql`SELECT pg_advisory_xact_lock(hashtext('glanis:sched-pat:' || ${organizationId}), hashtext(${subject}))`,
+    ),
+  );
+
 const requireProvider = (organizationId: string, clinicianId: string) =>
   Effect.gen(function* () {
-    const staff = yield* repo.listStaff(organizationId);
-    const provider = staff.find((s) => s.id === clinicianId);
+    const provider = yield* repo.staffById(organizationId, clinicianId);
     if (!provider?.active || provider.role !== PROVIDER_ROLE) {
       return yield* invalid("Choose an active physician as the provider.");
     }
@@ -172,15 +193,20 @@ const computeSlots = (
     const settings = yield* repo.getSettings(organizationId);
     const type = yield* requireType(organizationId, input.appointmentTypeId, input.forPatient);
     const now = yield* nowMillis;
-    const staff = yield* repo.listStaff(organizationId);
-    const providers = new Map(
-      staff.filter((s) => s.active && s.role === PROVIDER_ROLE).map((s) => [s.id as string, s.displayName]),
-    );
+    const providers = new Map<string, string>();
+    if (input.clinicianId !== undefined) {
+      const s = yield* repo.staffById(organizationId, input.clinicianId);
+      if (s?.active && s.role === PROVIDER_ROLE) providers.set(s.id, s.displayName);
+    } else {
+      const staff = yield* repo.listStaff(organizationId);
+      for (const s of staff) {
+        if (s.active && s.role === PROVIDER_ROLE) providers.set(s.id, s.displayName);
+      }
+    }
     let toMs = input.toMs;
     if (input.forPatient) toMs = Math.min(toMs, now + settings.patientBookingHorizonDays * DAY_MS);
-    const templates = (yield* repo.listTemplates(organizationId))
+    const templates = (yield* repo.listTemplates(organizationId, input.clinicianId))
       .filter((t) => providers.has(t.clinicianId))
-      .filter((t) => input.clinicianId === undefined || t.clinicianId === input.clinicianId)
       .map((t) => ({
         clinicianId: t.clinicianId,
         weekday: t.weekday,
@@ -190,7 +216,7 @@ const computeSlots = (
         effectiveFrom: t.effectiveFrom,
         effectiveTo: t.effectiveTo,
       }));
-    if (toMs <= now) return { slots: [], type, settings };
+    if (toMs <= now) return { slots: [], type, settings, providers };
     const busy = (yield* repo.activeOverlapping(
       organizationId,
       isoAt(Math.max(input.fromMs, now) - DAY_MS),
@@ -211,7 +237,7 @@ const computeSlots = (
       start: isoAt(s.startMs),
       end: isoAt(s.endMs),
     }));
-    return { slots, type, settings };
+    return { slots, type, settings, providers };
   });
 
 /** Whether `start` is one of the offered slots for the provider (patient booking). */
@@ -220,7 +246,7 @@ const requireOfferedSlot = (
   input: { appointmentTypeId: string; clinicianId: string; startMs: number; exceptAppointmentId?: string },
 ) =>
   Effect.gen(function* () {
-    const { slots, type } = yield* computeSlots(organizationId, {
+    const { slots, type, settings, providers } = yield* computeSlots(organizationId, {
       appointmentTypeId: input.appointmentTypeId,
       fromMs: input.startMs,
       toMs: input.startMs + 1,
@@ -231,7 +257,7 @@ const requireOfferedSlot = (
     if (!slots.some((s) => Date.parse(s.start) === input.startMs)) {
       return yield* conflict("That time is not available. Pick another slot.");
     }
-    return type;
+    return { type, settings, clinicianName: providers.get(input.clinicianId) ?? "" };
   });
 
 // ── Settings & configuration (admin) ────────────────────────────────────
@@ -247,12 +273,12 @@ export const updateSettings = (p: ClinicianPrincipal, input: SchedulingSettings)
     yield* requireRole(p, ADMIN, "change scheduling settings");
     if (!isTimeZone(input.timeZone)) return yield* invalid(`Unknown time zone: ${input.timeZone}`);
     const at = isoAt(yield* nowMillis);
-    return yield* orgTransaction(
+    return yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
         yield* repo.putSettings(p.organizationId, input, at);
-        return yield* repo.getSettings(p.organizationId);
+        return input;
       }),
     );
   });
@@ -289,7 +315,7 @@ const validateTemplate = (organizationId: string, t: ScheduleTemplateInput) =>
       return yield* invalid("The block must end on or after its first day.");
     }
     yield* requireProvider(organizationId, t.clinicianId);
-    const others = yield* repo.listTemplates(organizationId);
+    const others = yield* repo.listTemplates(organizationId, t.clinicianId);
     return others;
   });
 
@@ -315,8 +341,9 @@ export const createScheduleTemplate = (p: ClinicianPrincipal, input: ScheduleTem
     yield* requireRole(p, ADMIN, "change provider schedules");
     const at = isoAt(yield* nowMillis);
     const id = randomUUID();
-    return yield* orgTransaction(
+    return yield* providerScheduleTransaction(
       p.organizationId,
+      input.clinicianId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
         const others = yield* validateTemplate(p.organizationId, input);
@@ -330,8 +357,9 @@ export const createScheduleTemplate = (p: ClinicianPrincipal, input: ScheduleTem
 export const updateScheduleTemplate = (p: ClinicianPrincipal, id: string, input: ScheduleTemplateInput) =>
   Effect.gen(function* () {
     yield* requireRole(p, ADMIN, "change provider schedules");
-    return yield* orgTransaction(
+    return yield* providerScheduleTransaction(
       p.organizationId,
+      input.clinicianId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
         const others = yield* validateTemplate(p.organizationId, input);
@@ -346,7 +374,7 @@ export const updateScheduleTemplate = (p: ClinicianPrincipal, id: string, input:
 export const deleteScheduleTemplate = (p: ClinicianPrincipal, id: string) =>
   Effect.gen(function* () {
     yield* requireRole(p, ADMIN, "change provider schedules");
-    return yield* orgTransaction(
+    return yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
@@ -369,6 +397,12 @@ const normalizeType = (t: AppointmentTypeInput): AppointmentTypeInput => ({
   name: t.name.trim().replace(/\s+/g, " "),
 });
 
+const isAppointmentTypeNameConflict = (e: SqlError): boolean => {
+  if (e.reason._tag === "UniqueViolation" && e.reason.constraint === "appointment_types_name") return true;
+  const cause = e.reason.cause as { code?: string; constraint?: string } | null | undefined;
+  return cause?.code === "23505" && cause?.constraint === "appointment_types_name";
+};
+
 export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentTypeInput) =>
   Effect.gen(function* () {
     yield* requireRole(p, ADMIN, "change appointment types");
@@ -376,7 +410,7 @@ export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentT
     if (!t.name) return yield* invalid("Name the appointment type.");
     const at = isoAt(yield* nowMillis);
     const id = randomUUID();
-    return yield* orgTransaction(
+    return yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
@@ -389,7 +423,13 @@ export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentT
         if (yield* repo.appointmentTypeNameTaken(p.organizationId, t.name, null)) {
           return yield* conflict(`An appointment type named “${t.name}” exists.`);
         }
-        yield* repo.insertAppointmentType(p.organizationId, id, t, at);
+        yield* repo
+          .insertAppointmentType(p.organizationId, id, t, at)
+          .pipe(
+            Effect.catchIf(isAppointmentTypeNameConflict, () =>
+              conflict(`An appointment type named “${t.name}” exists.`),
+            ),
+          );
         return { id, ...t };
       }),
     );
@@ -400,7 +440,7 @@ export const updateAppointmentType = (p: ClinicianPrincipal, id: string, input: 
     yield* requireRole(p, ADMIN, "change appointment types");
     const t = normalizeType(input);
     if (!t.name) return yield* invalid("Name the appointment type.");
-    return yield* orgTransaction(
+    return yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
@@ -413,7 +453,14 @@ export const updateAppointmentType = (p: ClinicianPrincipal, id: string, input: 
         if (yield* repo.appointmentTypeNameTaken(p.organizationId, t.name, id)) {
           return yield* conflict(`An appointment type named “${t.name}” exists.`);
         }
-        if (!(yield* repo.updateAppointmentType(p.organizationId, id, t))) return yield* notFound("Appointment type");
+        const updated = yield* repo
+          .updateAppointmentType(p.organizationId, id, t)
+          .pipe(
+            Effect.catchIf(isAppointmentTypeNameConflict, () =>
+              conflict(`An appointment type named “${t.name}” exists.`),
+            ),
+          );
+        if (!updated) return yield* notFound("Appointment type");
         return { id, ...t };
       }),
     );
@@ -472,26 +519,29 @@ export const book = (p: ClinicianPrincipal, input: BookAppointmentInput) =>
     if (startMs < now - 5 * MINUTE_MS) return yield* invalid("An appointment cannot start in the past.");
     const id = randomUUID();
     const at = isoAt(now);
-    const row = yield* orgTransaction(
+    const row = yield* providerScheduleTransaction(
       p.organizationId,
+      input.clinicianId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
-        yield* requirePatient(p.organizationId, input.subject);
-        yield* requireProvider(p.organizationId, input.clinicianId);
+        const patient = yield* requirePatient(p.organizationId, input.subject);
+        const provider = yield* requireProvider(p.organizationId, input.clinicianId);
         const type = yield* requireType(p.organizationId, input.appointmentTypeId);
         const endMs = startMs + type.durationMinutes * MINUTE_MS;
         yield* requireFree(p.organizationId, input.clinicianId, startMs, endMs);
         const start = isoAt(startMs);
+        const end = isoAt(endMs);
+        const reasonForVisit = cleanReason(input.reasonForVisit);
         yield* repo.insertAppointment(p.organizationId, {
           id,
           subject: input.subject,
           clinicianId: input.clinicianId,
           appointmentTypeId: type.id,
           start,
-          end: isoAt(endMs),
+          end,
           walkIn: false,
           bookedBy: "staff",
-          reasonForVisit: cleanReason(input.reasonForVisit),
+          reasonForVisit,
           at,
         });
         yield* repo.appendStatusEvent(p.organizationId, {
@@ -507,7 +557,27 @@ export const book = (p: ClinicianPrincipal, input: BookAppointmentInput) =>
           previousClinicianId: null,
           at,
         });
-        return yield* requireAppointment(p.organizationId, id);
+        return {
+          id,
+          subject: input.subject,
+          patientName: patient.displayName,
+          clinicianId: provider.id,
+          clinicianName: provider.displayName,
+          appointmentTypeId: type.id,
+          appointmentTypeName: type.name,
+          noteTemplateId: type.noteTemplateId,
+          start,
+          end,
+          status: "scheduled" as const,
+          walkIn: false,
+          bookedBy: "staff" as const,
+          reasonForVisit,
+          encounterId: null,
+          checkedInAt: null,
+          checkInSource: null,
+          cancelReason: null,
+          revision: 1,
+        } satisfies repo.AppointmentRow;
       }),
     );
     return toAppointment(row, p.role);
@@ -516,18 +586,18 @@ export const book = (p: ClinicianPrincipal, input: BookAppointmentInput) =>
 const moveAppointment = (
   organizationId: string,
   a: repo.AppointmentRow,
-  target: { startMs: number; clinicianId: string },
+  target: { startMs: number; clinicianId: ClinicianId; clinicianName: string; durationMinutes: number },
   actor: repo.StatusEventInput["actor"],
   at: string,
 ) =>
   Effect.gen(function* () {
-    const type = yield* requireType(organizationId, a.appointmentTypeId);
-    const endMs = target.startMs + type.durationMinutes * MINUTE_MS;
+    const endMs = target.startMs + target.durationMinutes * MINUTE_MS;
     const start = isoAt(target.startMs);
+    const end = isoAt(endMs);
     yield* repo.setAppointmentTime(organizationId, a.id, {
       clinicianId: target.clinicianId,
       start,
-      end: isoAt(endMs),
+      end,
       at,
     });
     yield* repo.appendStatusEvent(organizationId, {
@@ -543,7 +613,14 @@ const moveAppointment = (
       previousClinicianId: a.clinicianId,
       at,
     });
-    return yield* requireAppointment(organizationId, a.id);
+    return {
+      ...a,
+      clinicianId: target.clinicianId,
+      clinicianName: target.clinicianName,
+      start,
+      end,
+      revision: a.revision + 1,
+    } satisfies repo.AppointmentRow;
   });
 
 export const reschedule = (p: ClinicianPrincipal, id: string, input: RescheduleInput) =>
@@ -552,7 +629,7 @@ export const reschedule = (p: ClinicianPrincipal, id: string, input: RescheduleI
     const now = yield* nowMillis;
     const startMs = Date.parse(input.start);
     if (startMs < now - 5 * MINUTE_MS) return yield* invalid("An appointment cannot move into the past.");
-    const row = yield* orgTransaction(
+    const row = yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
@@ -560,10 +637,20 @@ export const reschedule = (p: ClinicianPrincipal, id: string, input: RescheduleI
         yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "rescheduled");
         const clinicianId = input.clinicianId ?? a.clinicianId;
-        if (clinicianId !== a.clinicianId) yield* requireProvider(p.organizationId, clinicianId);
+        yield* lockProviderSchedule(p.organizationId, clinicianId);
+        const clinicianName =
+          clinicianId !== a.clinicianId
+            ? (yield* requireProvider(p.organizationId, clinicianId)).displayName
+            : a.clinicianName;
         const type = yield* requireType(p.organizationId, a.appointmentTypeId);
         yield* requireFree(p.organizationId, clinicianId, startMs, startMs + type.durationMinutes * MINUTE_MS, a.id);
-        return yield* moveAppointment(p.organizationId, a, { startMs, clinicianId }, staffActor(p), isoAt(now));
+        return yield* moveAppointment(
+          p.organizationId,
+          a,
+          { startMs, clinicianId, clinicianName, durationMinutes: type.durationMinutes },
+          staffActor(p),
+          isoAt(now),
+        );
       }),
     );
     return toAppointment(row, p.role);
@@ -578,9 +665,10 @@ const closeAppointment = (
   at: string,
 ) =>
   Effect.gen(function* () {
+    const cancelReason = status === "cancelled" ? reason : null;
     yield* repo.setAppointmentClosed(organizationId, a.id, {
       status,
-      cancelReason: status === "cancelled" ? reason : null,
+      cancelReason,
       at,
     });
     yield* repo.appendStatusEvent(organizationId, {
@@ -596,7 +684,12 @@ const closeAppointment = (
       previousClinicianId: null,
       at,
     });
-    return yield* requireAppointment(organizationId, a.id);
+    return {
+      ...a,
+      status,
+      cancelReason,
+      revision: a.revision + 1,
+    } satisfies repo.AppointmentRow;
   });
 
 export const cancel = (p: ClinicianPrincipal, id: string, input: CancelInput) =>
@@ -605,7 +698,7 @@ export const cancel = (p: ClinicianPrincipal, id: string, input: CancelInput) =>
     const reason = cleanReason(input.reason);
     if (!reason) return yield* invalid("Give a reason for the cancellation.");
     const at = isoAt(yield* nowMillis);
-    const row = yield* orgTransaction(
+    const row = yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
@@ -622,7 +715,7 @@ export const markNoShow = (p: ClinicianPrincipal, id: string, input: NoShowInput
   Effect.gen(function* () {
     yield* requireRole(p, DESK, "mark no-shows");
     const now = yield* nowMillis;
-    const row = yield* orgTransaction(
+    const row = yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
@@ -682,7 +775,15 @@ const checkInAppointment = (
       previousClinicianId: null,
       at: input.at,
     });
-    const row = yield* requireAppointment(organizationId, a.id);
+    const row: repo.AppointmentRow = {
+      ...a,
+      status: "checked_in",
+      encounterId,
+      checkedInAt: input.at,
+      checkInSource: input.source,
+      reasonForVisit: input.reasonForVisit,
+      revision: a.revision + 1,
+    };
     return { row, encounterId };
   });
 
@@ -746,10 +847,11 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
             return yield* conflict("This submission was already used for another visit.");
           return { row: existing, encounterId: existing.encounterId };
         }
-        yield* requirePatient(p.organizationId, input.subject);
-        yield* requireProvider(p.organizationId, input.clinicianId);
+        const patient = yield* requirePatient(p.organizationId, input.subject);
+        const provider = yield* requireProvider(p.organizationId, input.clinicianId);
         const type = yield* requireType(p.organizationId, input.appointmentTypeId);
         const start = isoAt(startMs);
+        const end = isoAt(startMs + type.durationMinutes * MINUTE_MS);
         const reasonForVisit = cleanReason(input.reasonForVisit);
         yield* repo.insertAppointment(p.organizationId, {
           id,
@@ -757,7 +859,7 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
           clinicianId: input.clinicianId,
           appointmentTypeId: type.id,
           start,
-          end: isoAt(startMs + type.durationMinutes * MINUTE_MS),
+          end,
           walkIn: true,
           bookedBy: "staff",
           reasonForVisit,
@@ -776,7 +878,27 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
           previousClinicianId: null,
           at,
         });
-        const a = yield* requireAppointment(p.organizationId, id);
+        const a: repo.AppointmentRow = {
+          id,
+          subject: input.subject,
+          patientName: patient.displayName,
+          clinicianId: provider.id,
+          clinicianName: provider.displayName,
+          appointmentTypeId: type.id,
+          appointmentTypeName: type.name,
+          noteTemplateId: type.noteTemplateId,
+          start,
+          end,
+          status: "scheduled",
+          walkIn: true,
+          bookedBy: "staff",
+          reasonForVisit,
+          encounterId: null,
+          checkedInAt: null,
+          checkInSource: null,
+          cancelReason: null,
+          revision: 1,
+        };
         return yield* checkInAppointment(
           p.organizationId,
           a,
@@ -812,13 +934,14 @@ export const checkInCode = (p: ClinicianPrincipal) =>
   Effect.gen(function* () {
     yield* requireRole(p, CALENDAR_READERS, "view the check-in code");
     const now = yield* nowMillis;
-    return yield* orgTransaction(
+    return yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
         const s = yield* repo.getSettings(p.organizationId);
         const date = zonedParts(now, s.timeZone).date;
-        const code = yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode());
+        const existing = yield* repo.checkInCodeFor(p.organizationId, date);
+        const code = existing ?? (yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode()));
         return { date, code, required: s.selfCheckInRequiresCode } satisfies CheckInCode;
       }),
     );
@@ -932,31 +1055,39 @@ export const patientBook = (d: DevicePrincipal, input: PatientBookInput) =>
     const startMs = Date.parse(input.start);
     const id = randomUUID();
     const at = isoAt(now);
-    return yield* orgTransaction(
+    return yield* orgWrite(
       d.organizationId,
       Effect.gen(function* () {
+        yield* lockPatientSchedule(d.organizationId, d.subject);
+        yield* lockProviderSchedule(d.organizationId, input.clinicianId);
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
-        const upcoming = yield* repo.appointmentsForPatient(d.organizationId, d.subject, at);
-        if (upcoming.filter((a) => a.status === "scheduled").length >= MAX_PATIENT_UPCOMING) {
+        const upcomingCount = yield* repo.countUpcomingScheduled(d.organizationId, d.subject, at);
+        if (upcomingCount >= MAX_PATIENT_UPCOMING) {
           return yield* conflict("You have too many upcoming appointments. Cancel one first or call the clinic.");
         }
-        const type = yield* requireOfferedSlot(d.organizationId, {
+        const {
+          type,
+          settings: s,
+          clinicianName,
+        } = yield* requireOfferedSlot(d.organizationId, {
           appointmentTypeId: input.appointmentTypeId,
           clinicianId: input.clinicianId,
           startMs,
         });
         const start = isoAt(startMs);
+        const end = isoAt(startMs + type.durationMinutes * MINUTE_MS);
+        const reasonForVisit = cleanReason(input.reasonForVisit);
         yield* repo.insertAppointment(d.organizationId, {
           id,
           subject: d.subject,
           clinicianId: input.clinicianId,
           appointmentTypeId: type.id,
           start,
-          end: isoAt(startMs + type.durationMinutes * MINUTE_MS),
+          end,
           walkIn: false,
           bookedBy: "patient",
-          reasonForVisit: cleanReason(input.reasonForVisit),
+          reasonForVisit,
           at,
         });
         yield* repo.appendStatusEvent(d.organizationId, {
@@ -972,8 +1103,31 @@ export const patientBook = (d: DevicePrincipal, input: PatientBookInput) =>
           previousClinicianId: null,
           at,
         });
-        const s = yield* repo.getSettings(d.organizationId);
-        return toPatientAppointment(yield* requireAppointment(d.organizationId, id), s, now);
+        return toPatientAppointment(
+          {
+            id,
+            subject: d.subject,
+            patientName: patient.displayName,
+            clinicianId: input.clinicianId,
+            clinicianName,
+            appointmentTypeId: type.id,
+            appointmentTypeName: type.name,
+            noteTemplateId: type.noteTemplateId,
+            start,
+            end,
+            status: "scheduled",
+            walkIn: false,
+            bookedBy: "patient",
+            reasonForVisit,
+            encounterId: null,
+            checkedInAt: null,
+            checkInSource: null,
+            cancelReason: null,
+            revision: 1,
+          },
+          s,
+          now,
+        );
       }),
     );
   });
@@ -992,17 +1146,18 @@ export const patientReschedule = (d: DevicePrincipal, id: string, input: Patient
   Effect.gen(function* () {
     const now = yield* nowMillis;
     const startMs = Date.parse(input.start);
-    return yield* orgTransaction(
+    return yield* orgWrite(
       d.organizationId,
       Effect.gen(function* () {
-        const s = yield* repo.getSettings(d.organizationId);
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
         yield* requireRevision(a, input.expectedRevision);
-        yield* requireChangeable(a, s, now, "rescheduled");
         const clinicianId = input.clinicianId ?? a.clinicianId;
-        yield* requireOfferedSlot(d.organizationId, {
+        yield* lockProviderSchedule(d.organizationId, clinicianId);
+        const s = yield* repo.getSettings(d.organizationId);
+        yield* requireChangeable(a, s, now, "rescheduled");
+        const { type, clinicianName } = yield* requireOfferedSlot(d.organizationId, {
           appointmentTypeId: a.appointmentTypeId,
           clinicianId,
           startMs,
@@ -1011,7 +1166,7 @@ export const patientReschedule = (d: DevicePrincipal, id: string, input: Patient
         const row = yield* moveAppointment(
           d.organizationId,
           a,
-          { startMs, clinicianId },
+          { startMs, clinicianId, clinicianName, durationMinutes: type.durationMinutes },
           patientActor(patient.displayName),
           isoAt(now),
         );
@@ -1023,7 +1178,7 @@ export const patientReschedule = (d: DevicePrincipal, id: string, input: Patient
 export const patientCancel = (d: DevicePrincipal, id: string, input: PatientCancelInput) =>
   Effect.gen(function* () {
     const now = yield* nowMillis;
-    return yield* orgTransaction(
+    return yield* orgWrite(
       d.organizationId,
       Effect.gen(function* () {
         const s = yield* repo.getSettings(d.organizationId);

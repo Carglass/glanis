@@ -11,12 +11,14 @@ import { CurrentClinicianSession } from "./sessions";
  */
 export const requireCurrentActor = (c: ClinicianPrincipal) =>
   Effect.gen(function* () {
+    // Lock clinicians FOR SHARE before clinician_sessions to match updateStaff's lock order
+    // (clinicians -> clinician_sessions) and prevent deadlocks on concurrent suspension.
+    const actor = (yield* getStaff(c.organizationId, [c.clinicianId], { lock: "share" })).get(c.clinicianId);
     const session = yield* CurrentClinicianSession;
     if (
       session &&
       !(yield* sessionStillActive(c.organizationId, c.clinicianId, session.sessionId, yield* nowMillis, session.idleMs))
     )
       return yield* forbidden("Staff session ended. Sign in again.");
-    const actor = (yield* getStaff(c.organizationId, [c.clinicianId])).get(c.clinicianId);
     if (!actor?.active || actor.role !== c.role) return yield* forbidden("Staff authorization changed. Sign in again.");
   });

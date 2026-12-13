@@ -64,6 +64,28 @@ const savePatient = (
         subject,
         details: { duplicateAcknowledged: Boolean(match) && !edit },
       });
-      return (yield* repo.getPatient(organizationId, subject)) as repo.Patient;
+      return edit && previous
+        ? {
+            ...previous,
+            displayName,
+            birthDate,
+            mrn,
+            phone,
+            email,
+            revision: previous.revision + 1,
+          }
+        : {
+            subject,
+            displayName,
+            birthDate,
+            mrn,
+            phone,
+            email,
+            revision: 1,
+            linked: false,
+            linkGeneration: null,
+            deviceRevokedAt: null,
+            createdAt: at,
+          };
     }),
   );

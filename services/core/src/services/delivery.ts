@@ -7,6 +7,7 @@ import type {
   Unauthorized,
 } from "@glanis/api-contract";
 import {
+  type AuditEventInput,
   Crypto,
   type CryptoShape,
   canonicalBytes,
@@ -23,6 +24,7 @@ import {
   type PatientRestriction,
   type PublicKey,
   type RecordVersion,
+  type RecordVersionHeader,
   type Signed,
   type StatusAssertion,
   signingInput,
@@ -35,17 +37,19 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { conflict, invalid, notFound, unauthorized } from "../errors";
-import { appendAudit } from "../repos/audit";
+import { appendAudit, appendAuditBatch } from "../repos/audit";
 import { getGrant } from "../repos/consent";
-import { listOrganizationKeys, lockOrganizationKeysForShare } from "../repos/organizations";
-import { getLink, isValidDeviceTokenHash, type PatientLink } from "../repos/patients";
+import { listOrganizationKeysForOrgs, lockOrganizationKeysForShare } from "../repos/organizations";
+import { getLinkAuth, isValidDeviceTokenHash, type PatientLinkAuth } from "../repos/patients";
 import {
+  type BatchReceivedItem,
   getReceivedStates,
-  insertDisclosure,
-  insertReceived,
+  insertDisclosuresBatch,
+  insertReceivedBatch,
   insertVerifiedAttachments,
-  listReceived,
+  listReceivedHeaders,
   type PrecomputedAttachment,
+  type ReceivedHeader,
   receivedStatusKeys,
   storeReceivedStatus,
 } from "../repos/received";
@@ -101,7 +105,7 @@ interface Phase1Bundle {
 }
 
 interface Phase1Result {
-  readonly linkSnapshot: PatientLink;
+  readonly linkSnapshot: PatientLinkAuth;
   readonly bundles: readonly Phase1Bundle[];
   readonly reliedOrgKeyIds: readonly KeyId[];
   readonly allVerifiedLabelAssertions: readonly Phase1LabelAssertion[];
@@ -119,12 +123,22 @@ interface VerifiedProof {
   readonly kbValid: boolean;
 }
 
+function collectBatchOrgIds(proofs: readonly DeliverySourceProof[], items: readonly DeliveryItem[]): OrganizationId[] {
+  const orgIds = new Set<OrganizationId>();
+  for (const p of proofs) orgIds.add(p.sourceLink.body.organizationId);
+  for (const item of items) {
+    orgIds.add(item.version.header.body.organizationId);
+    for (const a of item.labelAssertions ?? []) orgIds.add(a.body.organizationId);
+  }
+  return [...orgIds];
+}
+
 function verifyDeliveryPhase1(
   crypto: CryptoShape,
   device: DevicePrincipal,
   proofs: readonly DeliverySourceProof[],
   items: readonly DeliveryItem[],
-  linkSnapshot: PatientLink,
+  linkSnapshot: PatientLinkAuth,
   nonRevokedOrgKeys: ReadonlyMap<OrganizationId, readonly PublicKey[]>,
 ): Phase1Result {
   const reliedOrgKeyIds = new Set<KeyId>();
@@ -290,14 +304,15 @@ function verifyDeliveryPhase1(
 /**
  * Two-phase delivery ingest:
  *
- * - **Phase 1 (no transaction, no org lock):** reads a snapshot of the public key directory and this
- *   organization's patient link, builds exact canonical bytes, and verifies EVERY ML-DSA-87 signature
- *   and content hash across the batch.
+ * - **Phase 1 (no transaction, no org lock):** reads only the relevant organizations' public keys
+ *   and this organization's patient link auth metadata, builds exact canonical bytes, and verifies
+ *   EVERY ML-DSA-87 signature and content hash across the batch.
  * - **Phase 2 (inside `orgTransaction`, ZERO signature verification and ZERO content hashing):**
  *   acquires locks in fixed order (`audit_heads FOR UPDATE` -> `patient_links FOR SHARE` ->
  *   `organization_keys FOR SHARE` -> `grants FOR UPDATE`), re-checks device credential, current
  *   patient key, and non-revoked status of every relied-on org key (retired stays valid, revoked fails),
- *   evaluates `evaluateVerifiedGrant`, and commits holdings + attachments + disclosures + audit atomically.
+ *   evaluates `evaluateVerifiedGrant`, and commits holdings + attachments + disclosures + audit in
+ *   batched SQL statements.
  */
 export const ingestDelivery = (
   device: DevicePrincipal,
@@ -318,17 +333,18 @@ export const ingestDelivery = (
     const crypto = yield* Crypto;
     const currentTokenHash = yield* CurrentDeviceTokenHash;
 
-    // ── Phase 1: Read-only snapshot + ALL signature verification OUTSIDE orgTransaction ──
-    const allOrgKeys = yield* listOrganizationKeys;
+    // ── Phase 1: Targeted read-only snapshot + ALL signature verification OUTSIDE orgTransaction ──
+    const relevantOrgs = collectBatchOrgIds(proofs, bundles);
+    const relevantOrgKeys = yield* listOrganizationKeysForOrgs(relevantOrgs);
     const nonRevokedOrgKeys = new Map<OrganizationId, PublicKey[]>();
-    for (const k of allOrgKeys) {
+    for (const k of relevantOrgKeys) {
       if (k.status === "revoked") continue;
       const list = nonRevokedOrgKeys.get(k.organizationId) ?? [];
       list.push(k.publicKey);
       nonRevokedOrgKeys.set(k.organizationId, list);
     }
 
-    const linkSnapshot = yield* orgRead(device.organizationId, getLink(device.organizationId, device.subject));
+    const linkSnapshot = yield* orgRead(device.organizationId, getLinkAuth(device.organizationId, device.subject));
     if (!linkSnapshot || linkSnapshot.deviceRevokedAt !== null) {
       return yield* unauthorized("Device credential has been revoked");
     }
@@ -344,7 +360,7 @@ export const ingestDelivery = (
       Effect.gen(function* () {
         // Lock order #1: audit_heads FOR UPDATE (acquired by orgTransaction).
         // Lock order #2: Authorization row — this organization's patient_links row FOR SHARE.
-        const lockedLink = yield* getLink(device.organizationId, device.subject, { lock: "share" });
+        const lockedLink = yield* getLinkAuth(device.organizationId, device.subject, { lock: "share" });
         if (!lockedLink || lockedLink.deviceRevokedAt !== null) {
           return yield* unauthorized("Device credential has been revoked");
         }
@@ -404,8 +420,8 @@ export const ingestDelivery = (
           }
         }
 
-        // Verified labels and restrictions are stored first, whatever happens to the records they are
-        // about: they only ever narrow access, and must outlive any copy.
+        // Verified labels and restrictions are stored first in one batch, whatever happens to the
+        // records they are about: they only ever narrow access, and must outlive any copy.
         let reconcile =
           (yield* insertVerifiedAttachments(device.organizationId, device.subject, survivingAttachments, at)) > 0;
 
@@ -417,26 +433,33 @@ export const ingestDelivery = (
           }
         }
 
-        const held = yield* listReceived(device.organizationId, device.subject);
-        const { ctx } = yield* nodeVerifiedEvaluationContext(
+        const heldHeaders = yield* listReceivedHeaders(device.organizationId, device.subject);
+        const { ctx, grants, attachments } = yield* nodeVerifiedEvaluationContext(
           device.organizationId,
           device.subject,
           at,
-          held.map((h) => h.bundle),
+          heldHeaders,
           verifiedBatchVersions,
+          { linkVerified: true },
         );
 
         const withdrawn = yield* receivedStatusKeys(device.organizationId, device.subject);
         const receipts: string[] = [];
         const accepted: string[] = [];
         const rejected: { versionId: string; reasons: string[] }[] = [];
+        // Check cross-patient collision for incoming version IDs (the patient's own held versions are in heldHeaders).
         const existingStates = yield* getReceivedStates(
           device.organizationId,
           phase1.bundles.map((pb) => pb.raw.version.header.body.versionId),
         );
 
+        const toInsert: BatchReceivedItem[] = [];
+        const newHeaders: ReceivedHeader[] = [];
+        const disclosures: { grantId: string; header: RecordVersionHeader }[] = [];
+
         for (const pb of phase1.bundles) {
-          const versionId = pb.raw.version.header.body.versionId;
+          const h = pb.raw.version.header.body;
+          const versionId = h.versionId;
           const existing = existingStates.get(versionId);
           if (existing && existing.subject !== device.subject) {
             rejected.push({ versionId, reasons: ["version-held-for-another-patient"] });
@@ -482,23 +505,42 @@ export const ingestDelivery = (
               labelAssertions: validLabels,
               restrictions: validRestrictions,
             };
-            yield* insertReceived(device.organizationId, device.subject, cleanBundle, at, lockedLink.linkGeneration, {
-              headerSignedBytes: pb.headerSignedBytes,
-              contentCanonicalBytes: pb.contentCanonicalBytes,
-              sourceLinkSignedBytes: pb.sourceLinkSignedBytes,
-              bindingSignedBytes: pb.bindingSignedBytes,
+            toInsert.push({
+              bundle: cleanBundle,
+              precomputed: {
+                headerSignedBytes: pb.headerSignedBytes,
+                contentCanonicalBytes: pb.contentCanonicalBytes,
+                sourceLinkSignedBytes: pb.sourceLinkSignedBytes,
+                bindingSignedBytes: pb.bindingSignedBytes,
+              },
+            });
+            newHeaders.push({
+              organizationId: device.organizationId,
+              versionId: h.versionId,
+              recordId: h.recordId,
+              subject: device.subject,
+              sourceOrgId: h.organizationId,
+              category: h.category,
+              headerBody: h,
+              state: "active",
+              firstAccessedAt: null,
+              receivedAt: at,
             });
             existingStates.set(versionId, { subject: device.subject, state: "active" });
             // Disclosed under every active grant that covers it, not only the one delivering it.
             reconcile = true;
           }
-          yield* insertDisclosure(device.organizationId, grantId, header, at);
+          disclosures.push({ grantId, header });
           accepted.push(versionId);
         }
 
+        yield* insertReceivedBatch(device.organizationId, device.subject, toInsert, at, lockedLink.linkGeneration);
+        yield* insertDisclosuresBatch(device.organizationId, disclosures, at);
+
         const actor = { kind: "patient" as const, id: device.subject };
+        const auditInputs: AuditEventInput[] = [];
         if (accepted.length) {
-          yield* appendAudit(device.organizationId, {
+          auditInputs.push({
             type: "records-delivered",
             at,
             actor,
@@ -507,7 +549,7 @@ export const ingestDelivery = (
           });
         }
         if (rejected.length) {
-          yield* appendAudit(device.organizationId, {
+          auditInputs.push({
             type: "delivery-rejected",
             at,
             actor,
@@ -515,11 +557,23 @@ export const ingestDelivery = (
             details: { grantId, rejected },
           });
         }
+        yield* appendAuditBatch(device.organizationId, auditInputs);
+
         if (reconcile) {
-          yield* reconcileHoldings(device.organizationId, device.subject, at, actor, {
-            grantId,
-            reason: "delivery",
-          });
+          yield* reconcileHoldings(
+            device.organizationId,
+            device.subject,
+            at,
+            actor,
+            { grantId, reason: "delivery" },
+            {
+              linkVerified: true,
+              held: [...newHeaders, ...heldHeaders],
+              grants,
+              attachments,
+              withdrawn,
+            },
+          );
         }
         return { accepted, rejected };
       }),
@@ -529,8 +583,8 @@ export const ingestDelivery = (
 /** The issuer signs the notice. A prior disclosure authorizes it even after grant expiry. */
 export const receiveStatus = (device: DevicePrincipal, assertion: Signed<StatusAssertion>) =>
   Effect.gen(function* () {
-    const keys = (yield* listOrganizationKeys).filter(
-      (k) => k.organizationId === assertion.body.organizationId && k.status !== "revoked",
+    const keys = (yield* listOrganizationKeysForOrgs([assertion.body.organizationId])).filter(
+      (k) => k.status !== "revoked",
     );
     const keyId = verifySignedBytesWithKeys(
       yield* Crypto,

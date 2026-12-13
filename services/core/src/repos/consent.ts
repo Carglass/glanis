@@ -25,13 +25,12 @@ export const upsertManifest = (m: Signed<DiscoveryManifest>): Effect.Effect<bool
     const signedBytes = signingInput(m.body);
     const rows = yield* sql`
       INSERT INTO discovery_manifests
-        (organization_id, subject, manifest, manifest_signed_bytes, manifest_signatures, issued_at)
+        (organization_id, subject, manifest_signed_bytes, manifest_signatures, issued_at)
       VALUES
-        (${m.body.organizationId}, ${m.body.patientRef}, ${json(m)}::jsonb,
+        (${m.body.organizationId}, ${m.body.patientRef},
          ${signedBytes}, ${json(m.signatures)}::jsonb, ${m.body.issuedAt}::timestamptz)
       ON CONFLICT (organization_id, subject) DO UPDATE
-        SET manifest = EXCLUDED.manifest,
-            manifest_signed_bytes = EXCLUDED.manifest_signed_bytes,
+        SET manifest_signed_bytes = EXCLUDED.manifest_signed_bytes,
             manifest_signatures = EXCLUDED.manifest_signatures,
             issued_at = EXCLUDED.issued_at
        WHERE discovery_manifests.issued_at < EXCLUDED.issued_at
@@ -68,9 +67,9 @@ export const insertRequest = (r: Signed<AccessRequest>): Effect.Effect<void, Sql
     const signedBytes = signingInput(r.body);
     yield* sql`
       INSERT INTO access_requests
-        (id, organization_id, subject, request, request_signed_bytes, request_signatures, status, created_at)
+        (id, organization_id, subject, request_signed_bytes, request_signatures, status, created_at)
       VALUES
-        (${r.body.id}, ${r.body.organizationId}, ${r.body.patientRef}, ${json(r)}::jsonb,
+        (${r.body.id}, ${r.body.organizationId}, ${r.body.patientRef},
          ${signedBytes}, ${json(r.signatures)}::jsonb, 'pending', ${r.body.createdAt}::timestamptz)
     `;
   });
@@ -198,14 +197,17 @@ export const insertGrant = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const signedBytes = signingInput(g.body);
+    // Normalize the indexed expiry column to the domain's millisecond precision (Date.parse)
+    // while keeping grant_signed_bytes untouched.
+    const expiresAtMs = new Date(Date.parse(g.body.expiresAt)).toISOString();
     yield* sql`
       INSERT INTO grants
-        (id, organization_id, subject, grant_object, grant_signed_bytes, grant_signatures,
+        (id, organization_id, subject, grant_signed_bytes, grant_signatures,
          status, expires_at, applied_at, accepted_signer_key, accepted_signer_key_id, accepted_link_generation)
       VALUES
         (${g.body.id}, ${g.body.grantee.organizationId}, ${g.body.patientRef},
-         ${json(g)}::jsonb, ${signedBytes}, ${json(g.signatures)}::jsonb,
-         'active', ${g.body.expiresAt}::timestamptz, ${appliedAt}::timestamptz,
+         ${signedBytes}, ${json(g.signatures)}::jsonb,
+         'active', ${expiresAtMs}::timestamptz, ${appliedAt}::timestamptz,
          ${accepted.signerKey}, ${accepted.signerKeyId}, ${accepted.linkGeneration})
     `;
   });
@@ -286,7 +288,6 @@ export const endGrant = (
       UPDATE grants
          SET status = ${status},
              ended_at = ${at}::timestamptz,
-             revocation = ${revocation ? json(revocation) : null}::jsonb,
              revocation_signed_bytes = ${revBytes},
              revocation_signatures = ${revSigs}::jsonb
        WHERE organization_id = ${organizationId} AND id = ${id}
@@ -300,9 +301,28 @@ export const dueForExpiryForOrg = (
 ): Effect.Effect<GrantId[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const nowMs = new Date(Date.parse(now)).toISOString();
     const rows = yield* sql<{ id: GrantId }>`
       SELECT id FROM grants
-       WHERE organization_id = ${organizationId} AND status = 'active' AND expires_at <= ${now}::timestamptz
+       WHERE organization_id = ${organizationId} AND status = 'active' AND expires_at <= ${nowMs}::timestamptz
+       ORDER BY expires_at
+    `;
+    return rows.map((r) => r.id);
+  });
+
+/** Active grants for one patient whose expiry time has passed (backed by `grants_active_subject_expiry`). */
+export const dueForExpiryForPatient = (
+  organizationId: OrganizationId,
+  subject: string,
+  now: string,
+): Effect.Effect<GrantId[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const nowMs = new Date(Date.parse(now)).toISOString();
+    const rows = yield* sql<{ id: GrantId }>`
+      SELECT id FROM grants
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+         AND status = 'active' AND expires_at <= ${nowMs}::timestamptz
        ORDER BY expires_at
     `;
     return rows.map((r) => r.id);

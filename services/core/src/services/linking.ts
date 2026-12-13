@@ -32,12 +32,14 @@ import {
   getHostedOrganization,
   getOrganizationPublic,
   listOrganizationKeyRotations,
-  listOrganizationKeys,
+  listOrganizationKeysForOrgs,
 } from "../repos/organizations";
 import {
   addRecoveryDeviceToken,
   getLink,
+  getLinkAuth,
   getPatient,
+  hasLink,
   insertLink,
   insertLinkCode,
   listPatientKeyHistory,
@@ -45,7 +47,7 @@ import {
   lockPatientKey,
   lookupLinkCodeOrg,
   markLinkCodeUsed,
-  type PatientLink,
+  type PatientLinkAuth,
   patientKeyInUse,
   revokeDeviceToken,
   rotateLink,
@@ -146,7 +148,7 @@ export const linkDevice = (input: {
         const organizationId = code.organization_id;
         const subject = code.subject;
         const at = new Date(nowMs).toISOString();
-        if (yield* getLink(organizationId, subject)) return yield* conflict("Patient is already linked");
+        if (yield* hasLink(organizationId, subject)) return yield* conflict("Patient is already linked");
         yield* lockPatientKey(patientKeyId);
         if (yield* patientKeyInUse(patientKeyId)) {
           return yield* conflict("Patient keys are never reused across links");
@@ -210,7 +212,7 @@ export const issueRelinkCode = (
       const crypto = yield* Crypto;
       const patient = yield* getPatient(clinician.organizationId, subject);
       if (!patient) return yield* notFound("Patient");
-      const link = yield* getLink(clinician.organizationId, patient.subject, { lock: "share" });
+      const link = yield* getLinkAuth(clinician.organizationId, patient.subject, { lock: "share" });
       if (!link) return yield* conflict("Patient is not linked yet: issue a link code");
       const code = randomLinkCode(crypto);
       const nowMs = yield* nowMillis;
@@ -239,7 +241,7 @@ export const issueRelinkCode = (
 const usableRelinkCode = (
   organizationId: string,
   codeHash: string,
-  link: PatientLink | undefined,
+  link: PatientLinkAuth | undefined,
   lock: boolean,
 ): Effect.Effect<import("../repos/patients").LinkCodeRow, NotFound | SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
@@ -275,10 +277,10 @@ export const redeemRelinkCode = (
     return yield* orgRead(
       codeRef.organizationId,
       Effect.gen(function* () {
-        const link = yield* getLink(codeRef.organizationId, codeRef.subject);
+        const link = yield* getLinkAuth(codeRef.organizationId, codeRef.subject);
         const code = yield* usableRelinkCode(codeRef.organizationId, codeHash, link, false);
         const org = yield* getHostedOrganization(code.organization_id);
-        const current = link as PatientLink;
+        const current = link as PatientLinkAuth;
         return {
           organization: { id: org.id, name: org.name, publicKey: org.publicKey },
           nodeId,
@@ -476,7 +478,7 @@ const revokeLinkDevice = (
   organizationId: OrganizationId,
   subject: string,
   actor: { kind: "clinician" | "patient"; id: string },
-  check: (link: PatientLink) => Effect.Effect<void, Invalid | Conflict | Forbidden | SqlError, SqlClient.SqlClient>,
+  check: (link: PatientLinkAuth) => Effect.Effect<void, Invalid | Conflict | Forbidden | SqlError, SqlClient.SqlClient>,
 ): Effect.Effect<
   { revokedAt: string; linkGeneration: number },
   NotFound | Invalid | Conflict | Forbidden | SqlError,
@@ -485,7 +487,7 @@ const revokeLinkDevice = (
   orgTransaction(
     organizationId,
     Effect.gen(function* () {
-      const link = yield* getLink(organizationId, subject, { lock: "update" });
+      const link = yield* getLinkAuth(organizationId, subject, { lock: "update" });
       if (!link) return yield* notFound("Linked patient");
       yield* check(link);
       if (link.deviceRevokedAt !== null)
@@ -542,7 +544,7 @@ export const revokeDeviceBySignature = (
     const org = yield* getOrganizationPublic(r.organizationId);
     if (!org?.hosted) return yield* unverified();
     // Verified against a snapshot before the lock; the lock re-checks the key.
-    const snapshot = yield* orgRead(r.organizationId, getLink(r.organizationId, r.subject));
+    const snapshot = yield* orgRead(r.organizationId, getLinkAuth(r.organizationId, r.subject));
     if (!snapshot || !isSignedBy(crypto, revocation, snapshot.patientKey)) {
       return yield* unverified();
     }
@@ -567,10 +569,10 @@ export const organizationKeys = (
     const { keys, rotations } = yield* orgReadSnapshot(
       id,
       Effect.gen(function* () {
-        const allKeys = yield* listOrganizationKeys;
+        const orgKeys = yield* listOrganizationKeysForOrgs([id]);
         const orgRotations = yield* listOrganizationKeyRotations(id);
         return {
-          keys: allKeys.filter((k) => k.organizationId === id),
+          keys: orgKeys,
           rotations: orgRotations,
         };
       }),

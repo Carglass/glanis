@@ -2,8 +2,8 @@ import type { FeedEntry } from "@glanis/api-contract";
 import {
   type AccessRequest,
   type AuditEvent,
-  Crypto,
-  digest,
+  base64urlEncode,
+  type Digest,
   type RecordContent,
   type RecordVersionHeader,
   type Signature,
@@ -12,14 +12,21 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { fromCanonicalBytes, fromSignedBytes, json, toUint8Array } from "./rows";
+import { chunks, fromCanonicalBytes, fromSignedBytes, isoOrNull, json, toUint8Array } from "./rows";
 
 export type FeedKind = FeedEntry["kind"];
 
 export interface FeedCanonicalMeta {
+  readonly payload?: unknown;
   readonly signedBytes?: Uint8Array;
   readonly signatures?: readonly Signature[];
-  readonly preimageBytes?: Uint8Array;
+  readonly versionId?: string;
+  readonly auditSeq?: number;
+}
+
+export interface FeedAppendInput extends FeedCanonicalMeta {
+  readonly kind: FeedKind;
+  readonly at: string;
 }
 
 export const initFeedHead = (
@@ -46,13 +53,63 @@ export const feedHeadSeq = (
     return Number(rows[0]?.seq ?? 0);
   });
 
+export interface FeedPollState {
+  readonly deviceTokenHash: string;
+  readonly recoveryTokenHashes: readonly string[];
+  readonly deviceRevokedAt: string | null;
+  readonly feedSeq: number;
+  readonly auditSeq: number;
+  readonly auditHead: Digest;
+}
+
+/**
+ * Single-query fast-path check for conditional `GET /v1/feed` (`If-None-Match`):
+ * checks device revocation/credential validity, current patient feed head, and org audit head
+ * in one round-trip without transferring `patient_key` or `link_statement` bytes.
+ */
+export const getFeedPollState = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<FeedPollState | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      deviceTokenHash: string;
+      recoveryTokenHashes: readonly string[] | null;
+      deviceRevokedAt: Date | string | null;
+      feedSeq: number | bigint | null;
+      auditSeq: number | bigint;
+      auditHead: Digest;
+    }>`
+      SELECT l.device_token_hash AS "deviceTokenHash",
+             l.recovery_token_hashes AS "recoveryTokenHashes",
+             l.device_revoked_at AS "deviceRevokedAt",
+             fh.seq AS "feedSeq",
+             ah.seq AS "auditSeq",
+             ah.head AS "auditHead"
+        FROM patient_links l
+        LEFT JOIN feed_heads fh ON fh.organization_id = l.organization_id AND fh.subject = l.subject
+        JOIN audit_heads ah ON ah.organization_id = l.organization_id
+       WHERE l.organization_id = ${organizationId} AND l.subject = ${subject}
+    `;
+    const r = rows[0];
+    if (!r) return;
+    return {
+      deviceTokenHash: r.deviceTokenHash,
+      recoveryTokenHashes: r.recoveryTokenHashes ?? [],
+      deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
+      feedSeq: Number(r.feedSeq ?? 0),
+      auditSeq: Number(r.auditSeq),
+      auditHead: r.auditHead,
+    };
+  });
+
 export const appendFeed = (
   organizationId: string,
   subject: string,
   kind: FeedKind,
-  payload: unknown,
   at: string,
-  canonical: FeedCanonicalMeta = {},
+  meta: FeedCanonicalMeta = {},
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -66,54 +123,105 @@ export const appendFeed = (
     const seq = Number(head.seq);
     yield* sql`
       INSERT INTO feed_entries
-        (organization_id, subject, seq, kind, payload, signed_bytes, signatures, preimage_bytes, created_at)
+        (organization_id, subject, seq, kind, payload, signed_bytes, signatures, version_id, audit_seq, created_at)
       VALUES
-        (${organizationId}, ${subject}, ${seq}::bigint, ${kind}, ${json(payload)}::jsonb,
-         ${canonical.signedBytes ?? null}, ${canonical.signatures ? json(canonical.signatures) : null}::jsonb,
-         ${canonical.preimageBytes ?? null}, ${at}::timestamptz)
+        (${organizationId}, ${subject}, ${seq}::bigint, ${kind},
+         ${kind === "consent-ack" ? json(meta.payload) : null}::jsonb,
+         ${meta.signedBytes ?? null}, ${meta.signatures ? json(meta.signatures) : null}::jsonb,
+         ${meta.versionId ?? null}, ${meta.auditSeq ?? null}::bigint, ${at}::timestamptz)
     `;
     return seq;
   });
 
 /**
- * Reads a patient's feed. Signed and hashed entries are rebuilt from their stored bytes, never from the
- * `payload` jsonb projection: access requests from the entry's signed bytes, record versions
- * from the header's signed bytes and the record's stored canonical content, audit events from their hash
- * preimage. Consent acknowledgements are not signed and are served as stored.
+ * Appends a batch of feed entries for one patient with a single `feed_heads` increment
+ * and a single multi-row `INSERT INTO feed_entries`.
+ */
+export const appendFeedBatch = (
+  organizationId: string,
+  subject: string,
+  entries: readonly FeedAppendInput[],
+): Effect.Effect<number[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (entries.length === 0) return [];
+    if (entries.length === 1) {
+      const e = entries[0] as FeedAppendInput;
+      return [yield* appendFeed(organizationId, subject, e.kind, e.at, e)];
+    }
+    const sql = yield* SqlClient.SqlClient;
+    const count = entries.length;
+    const rows = yield* sql<{ seq: number | bigint }>`
+      UPDATE feed_heads SET seq = seq + ${count}::bigint
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       RETURNING seq
+    `;
+    const head = rows[0];
+    if (!head) return yield* Effect.die(new Error("no feed head for patient"));
+    const endSeq = Number(head.seq);
+    const startSeq = endSeq - count + 1;
+    const seqs: number[] = [];
+    const values = entries.map((e, i) => {
+      const seq = startSeq + i;
+      seqs.push(seq);
+      return sql`(
+        ${organizationId}, ${subject}, ${seq}::bigint, ${e.kind},
+        ${e.kind === "consent-ack" ? json(e.payload) : null}::jsonb,
+        ${e.signedBytes ?? null}, ${e.signatures ? json(e.signatures) : null}::jsonb,
+        ${e.versionId ?? null}, ${e.auditSeq ?? null}::bigint, ${e.at}::timestamptz
+      )`;
+    });
+    for (const batch of chunks(values)) {
+      yield* sql`
+        INSERT INTO feed_entries
+          (organization_id, subject, seq, kind, payload, signed_bytes, signatures, version_id, audit_seq, created_at)
+        VALUES ${sql.csv(batch)}
+      `;
+    }
+    return seqs;
+  });
+
+/**
+ * Reads a patient's feed. Record versions and audit events are joined by primary key to their
+ * immutable source tables (avoiding unindexed bytea joins, duplicate storage, and SHA-384
+ * re-hashing); access requests and status assertions are rebuilt from their stored signed bytes.
  *
- * Every version of a record retracted as wrong-patient is withheld (before `LIMIT`, so pages stay full and
- * the device cursor advances past them). Storage stays immutable and the signed retraction is still served.
+ * Every version of a record retracted as wrong-patient is withheld (before `LIMIT`, so pages stay
+ * full and the device cursor advances past them). Storage stays immutable and the signed retraction
+ * is still served.
  */
 export const readFeed = (
   organizationId: string,
   subject: string,
   after: number,
   limit = 500,
-): Effect.Effect<FeedEntry[], SqlError, SqlClient.SqlClient | Crypto> =>
+): Effect.Effect<FeedEntry[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const crypto = yield* Crypto;
     const rows = yield* sql<{
       seq: number | bigint;
       kind: FeedKind;
       payload: unknown;
       signed_bytes: Uint8Array | null;
       signatures: Signature[] | null;
-      preimage_bytes: Uint8Array | null;
+      header_signed_bytes: Uint8Array | null;
+      header_signatures: Signature[] | null;
       content_bytes: Uint8Array | null;
+      preimage_bytes: Uint8Array | null;
+      hash_bytes: Uint8Array | null;
     }>`
-      SELECT f.seq, f.kind,
-             CASE WHEN f.kind = 'consent-ack' THEN f.payload ELSE NULL END AS payload,
-             f.signed_bytes, f.signatures, f.preimage_bytes,
-             rv.content_canonical_bytes AS content_bytes
+      SELECT f.seq, f.kind, f.payload,
+             f.signed_bytes, f.signatures,
+             rv.header_signed_bytes, rv.header_signatures, rv.content_canonical_bytes AS content_bytes,
+             ae.preimage_bytes, ae.hash_bytes
         FROM feed_entries f
         LEFT JOIN record_versions rv
-          ON f.kind = 'record-version' AND rv.organization_id = f.organization_id
-         AND rv.header_signed_bytes = f.signed_bytes
+          ON f.version_id IS NOT NULL AND rv.organization_id = f.organization_id AND rv.version_id = f.version_id
+        LEFT JOIN audit_events ae
+          ON f.audit_seq IS NOT NULL AND ae.organization_id = f.organization_id AND ae.seq = f.audit_seq
        WHERE f.organization_id = ${organizationId} AND f.subject = ${subject} AND f.seq > ${after}::bigint
          AND NOT EXISTS (
            SELECT 1 FROM record_status_assertions s
-            WHERE f.kind = 'record-version' AND s.organization_id = f.organization_id
+            WHERE f.version_id IS NOT NULL AND s.organization_id = f.organization_id
               AND s.record_id = rv.record_id AND s.status = 'retracted-wrong-patient'
          )
        ORDER BY f.seq
@@ -133,12 +241,16 @@ export const readFeed = (
             payload: fromSignedBytes<AccessRequest>(r.signed_bytes, r.signatures, "access-request"),
           } as FeedEntry;
         case "record-version":
-          if (!r.signed_bytes || !r.signatures || !r.content_bytes) return missing();
+          if (!r.header_signed_bytes || !r.header_signatures || !r.content_bytes) return missing();
           return {
             seq,
             kind: r.kind,
             payload: {
-              header: fromSignedBytes<RecordVersionHeader>(r.signed_bytes, r.signatures, "record-version"),
+              header: fromSignedBytes<RecordVersionHeader>(
+                r.header_signed_bytes,
+                r.header_signatures,
+                "record-version",
+              ),
               content: fromCanonicalBytes<RecordContent>(r.content_bytes),
             },
           } as FeedEntry;
@@ -150,9 +262,10 @@ export const readFeed = (
             payload: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
           } as FeedEntry;
         case "audit-event": {
-          if (!r.preimage_bytes) return missing();
+          if (!r.preimage_bytes || !r.hash_bytes) return missing();
           const preimage = toUint8Array(r.preimage_bytes);
-          const event = { ...fromCanonicalBytes<Omit<AuditEvent, "hash">>(preimage), hash: digest(crypto, preimage) };
+          const hash = base64urlEncode(toUint8Array(r.hash_bytes)) as Digest;
+          const event = { ...fromCanonicalBytes<Omit<AuditEvent, "hash">>(preimage), hash };
           return { seq, kind: r.kind, payload: event } as FeedEntry;
         }
         default:

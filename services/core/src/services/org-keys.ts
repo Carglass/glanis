@@ -66,7 +66,7 @@ export const signAsOrganization = <T extends Typed>(
  * `no-active-key` when the database names none: custody alone never decides which key signs.
  * Callers hold the organization lock.
  */
-const followCommittedKey = (
+export const followCommittedKey = (
   organizationId: OrganizationId,
 ): Effect.Effect<OrgKeyInfo, SqlError | OrgSignerError, SqlClient.SqlClient | OrgSigner> =>
   Effect.gen(function* () {
