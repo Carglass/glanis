@@ -17,7 +17,7 @@ export { classify, errorText, type Failure, type FailureKind, isTransient } from
  */
 export class Api extends Context.Service<Api, GlanisClient>()("glanis/clinician-web/Api") {}
 
-export const nodeBaseUrl: string = import.meta.env.VITE_GLANIS_NODE_URL ?? window.location.origin;
+export const nodeBaseUrl: string = import.meta.env.VITE_GLANIS_NODE_URL || window.location.origin;
 
 let boundSession: string | null = null;
 

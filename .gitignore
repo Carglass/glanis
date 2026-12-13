@@ -4,3 +4,7 @@ dist/
 .DS_Store
 .data/
 .verify-artifacts/
+e2e/test-results/
+e2e/playwright-report/
+e2e/.dist-clinician-web/
+e2e/.dist-patient-web/
