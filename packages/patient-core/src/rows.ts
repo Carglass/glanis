@@ -185,6 +185,7 @@ const ConnectionSchema = Schema.Struct({
   revokedOrgKeys: Schema.optionalKey(Schema.Array(KeyId)),
   orgKeysEtag: Schema.optionalKey(Schema.String),
   notices: Schema.optionalKey(Schema.Array(Signed(StatusAssertion))),
+  expectedReceipts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 });
 
 const OrgKeyRowSchema = Schema.Struct({

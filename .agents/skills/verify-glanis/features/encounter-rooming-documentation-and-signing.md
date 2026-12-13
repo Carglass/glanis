@@ -51,7 +51,7 @@ Preconditions:
   doctor() { curl -fsS -H 'Authorization: Bearer dev-brandt' -H 'Content-Type: application/json' "$@"; }
   current=$(doctor "$visit")
   subject=$(jq -er .subject <<<"$current")
-  draft=$(doctor "$base/patients/$subject/drafts" -d '{"clientDraftId":"plan-source","category":"conditions","labels":[],"content":{"title":"Test condition"}}')
+  draft=$(doctor "$base/patients/$subject/drafts" -d "$(jq -nc --arg id "$(node -p 'crypto.randomUUID()')" '{clientDraftId:$id,"category":"conditions","labels":[],"content":{"title":"Test condition"}}')")
   source=$(doctor "$base/drafts/$(jq -er .id <<<"$draft")/sign-off" -d "$(jq -c '{expectedRevision:.revision}' <<<"$draft")")
   version=$(jq -er .header.body.versionId <<<"$source")
   record=$(jq -er .header.body.recordId <<<"$source")
@@ -65,10 +65,17 @@ Preconditions:
   doctor "$visit" | jq -e '.requiresNoteReset and .canRemoveWithdrawnPlan and (.documentation.carePlan == "")'
   ```
 
-  `click` link `Unsigned encounters`, then `Open` for this visit. Wait for `Note unavailable`. Use `preview_evaluate` with `window.savedConfirm = window.confirm; window.confirm = () => false`, `click` `Start a clean note` and verify the blocked screen remains. Use `preview_evaluate` with `window.confirm = () => true`, `click` `Remove withdrawn care plan` and restore `window.confirm = window.savedConfirm`. Click `Rooming` and verify height still reads `12.`. Check the saved fields with a fresh read.
+  `click` link `Unsigned encounters`, wait at least five seconds for the cached visit to go stale, then `Open` this visit. Wait for `Note unavailable`. Use `preview_evaluate` with `window.savedConfirm = window.confirm; window.confirm = () => false`, `click` `Start a clean note` and verify the blocked screen remains. Use `preview_evaluate` with `window.confirm = () => true`, `click` `Remove withdrawn care plan` and restore `window.confirm = window.savedConfirm`. Click `Rooming` and verify height still reads `12.`. Check the saved fields with a fresh read.
 
   ```bash
   doctor "$visit" | jq -e --argjson before "$current" '(.requiresNoteReset != true) and (.documentation == ($before.documentation + {carePlan:""}))'
+  ```
+
+- **Note citation.** On a separate unsigned visit repeat the blocked draft steps with `sourceVersionIds` in place of `carePlanSourceVersionIds`. After retraction, expect `.requiresNoteReset == true` and `.canRemoveWithdrawnPlan != true`. Reopen the visit and verify that only `Start a clean note` is offered. `Remove withdrawn care plan` must be absent.
+- **Cancelled visit.** After the note citation check, click `Calendar` with the unfinished height still retained. Run the following command from the same shell. Wait at least five seconds, then use browser Back in the same tab and verify that `Cancelled visit` hides the note. Click `Discard my unsaved copy` and verify the button and unsaved warning disappear.
+
+  ```bash
+  doctor "$visit/cancel" -d "$(doctor "$visit" | jq -c '{expectedRevision:.revision,reason:"Patient left"}')" | jq -e '.status=="cancelled"'
   ```
 
 ## Gotchas

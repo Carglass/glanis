@@ -111,6 +111,8 @@ function BlockedNote({
   const qc = useQueryClient();
   const { id, revision } = encounter;
   const closed = encounter.status === "cancelled";
+  const { et } = useEncounterText();
+  useSyncExternalStore(docs.subscribe, docs.snapshot);
   useLayoutEffect(() => {
     docs.blockDocumentation(encounter);
   }, [docs, encounter]);
@@ -143,6 +145,14 @@ function BlockedNote({
       <div className="card stack">
         <h2>{closed ? "Cancelled visit" : "Note unavailable"}</h2>
         <p>This note used a chart entry that was withdrawn or could not be verified. Its contents are hidden.</p>
+        {closed && docs.hasUnsaved(id) && (
+          <>
+            <p className="notice">{et("save.closed")}</p>
+            <button type="button" className="small" onClick={() => docs.close(id)}>
+              {et("save.copyDiscard")}
+            </button>
+          </>
+        )}
         {!closed &&
           (canReset ? (
             <>
