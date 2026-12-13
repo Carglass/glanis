@@ -176,9 +176,10 @@ fieldset.bare {
 
 .signin {
   min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 16px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(32px, 14vh, 120px) 16px 32px;
 }
 .signin-card {
   width: min(420px, 100%);
@@ -225,6 +226,7 @@ fieldset.bare {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  contain: layout style;
 }
 .me {
   display: flex;
@@ -489,6 +491,7 @@ kbd {
   position: sticky;
   top: 0;
   z-index: 3;
+  min-height: 49px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -660,6 +663,7 @@ kbd {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
+  contain: layout style;
 }
 .data-table table {
   width: 100%;
@@ -783,6 +787,14 @@ kbd {
 .palette [cmdk-empty] {
   padding: 16px;
   color: var(--muted);
+}
+.palette-error-dialog {
+  width: min(460px, calc(100vw - 32px));
+  color: var(--text);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.25);
+}
+.palette-error-dialog::backdrop {
+  background: rgb(0 0 0 / 0.35);
 }
 
 @media (max-width: 960px) {

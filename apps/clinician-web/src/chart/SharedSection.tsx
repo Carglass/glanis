@@ -1,7 +1,7 @@
 import type { Chart, ReceivedSummary } from "@glanis/api-contract";
 import type { Subject, VersionId } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
@@ -18,6 +18,7 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
   const { t } = i18n;
   const view = useTableView();
   const [filter, setFilter] = useState("");
+  const deferredFilter = useDeferredValue(filter);
   const columns = useMemo(
     () => [
       col.accessor((r) => i18n.category(r.category), {
@@ -61,7 +62,7 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
           columns={columns}
           getRowId={(r) => r.versionId}
           sorting={sortingFor(view.sort, "signedOff", "source")}
-          globalFilter={filter}
+          globalFilter={deferredFilter}
           emptyText={chart.received.length === 0 ? t("received.none") : t("table.empty")}
           footer={(shown) => t("table.count", { count: shown, total: chart.received.length })}
         />

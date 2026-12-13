@@ -57,20 +57,29 @@ export function argon2idNobleSync(password: Uint8Array, salt: Uint8Array, params
 }
 
 /**
+ * Builds a pure-JavaScript Argon2id implementation that yields every `asyncTick` ms so UIs stay
+ * responsive (shorter ticks keep frames below the 50 ms long-task threshold on web).
+ */
+export function makeArgon2idNoble(options: { readonly asyncTick?: number } = {}): Argon2idShape {
+  const asyncTick = options.asyncTick ?? 25;
+  return {
+    name: "noble",
+    derive: (password, salt, params) =>
+      nobleArgon2idAsync(password, salt, {
+        t: params.t,
+        m: params.m,
+        p: params.p,
+        dkLen: params.length,
+        asyncTick,
+      }),
+  };
+}
+
+/**
  * The pure-JavaScript fallback. It yields to the event loop while it works, so a UI stays
  * responsive, but it takes about 15 s at the v1 parameters on Hermes: devices use a native module.
  */
-export const argon2idNoble: Argon2idShape = {
-  name: "noble",
-  derive: (password, salt, params) =>
-    nobleArgon2idAsync(password, salt, {
-      t: params.t,
-      m: params.m,
-      p: params.p,
-      dkLen: params.length,
-      asyncTick: 25,
-    }),
-};
+export const argon2idNoble: Argon2idShape = makeArgon2idNoble({ asyncTick: 25 });
 
 export const Argon2idNobleLive: Layer.Layer<Argon2id> = Layer.succeed(Argon2id, argon2idNoble);
 

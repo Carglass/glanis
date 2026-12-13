@@ -3,7 +3,8 @@ import { recoveryBackupRequired } from "@glanis/patient-core";
 import { useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { pickBackupFile, shareExportedBackup } from "../backupFileIo";
-import { Badge, Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
+import { categoryName } from "../categoryName";
+import { Badge, Button, Card, Chip, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 import type { ExportedBackupFile, PendingRecovery } from "../walletCustody";
 

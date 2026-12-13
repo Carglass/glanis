@@ -4,8 +4,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { Tabs } from "radix-ui";
 import { classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
-import type { MessageKey } from "../i18n/messages";
-import { SECTIONS, type Section } from "../search";
+import { SECTION_LABELS, SECTIONS, type Section } from "../search";
 import { useSignedIn } from "../session/session";
 import { useChart, useRefreshChart } from "../workspace/queries";
 import { AccessSection } from "./AccessSection";
@@ -15,14 +14,6 @@ import { RecordSection } from "./RecordSection";
 import { SharedSection } from "./SharedSection";
 
 const route = getRouteApi("/patients/$subject");
-
-export const SECTION_LABELS: Record<Section, MessageKey> = {
-  record: "section.record",
-  visits: "section.visits",
-  notes: "section.notes",
-  shared: "section.shared",
-  access: "section.access",
-};
 
 export function PatientChart({ subject }: { subject: Subject }) {
   const { t } = useI18n();

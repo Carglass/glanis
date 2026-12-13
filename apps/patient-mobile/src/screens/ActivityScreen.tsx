@@ -1,4 +1,5 @@
 import type { AuditEvent } from "@glanis/domain";
+import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { Card, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
@@ -37,13 +38,19 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
 };
 
 export function ActivityScreen() {
-  const { wallet } = useWallet();
-  const events = wallet.activity();
-  const orgName = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
-  const checkpoints = wallet.connections().map((c) => ({
-    name: c.organizationName,
-    cp: wallet.checkpoints(c.organizationId).at(-1),
-  }));
+  const { wallet, revision } = useWallet();
+  const { events, orgName, checkpoints } = useMemo(() => {
+    void revision;
+    const conns = wallet.connections();
+    return {
+      events: wallet.activity(),
+      orgName: Object.fromEntries(conns.map((c) => [c.organizationId, c.organizationName])),
+      checkpoints: conns.map((c) => ({
+        name: c.organizationName,
+        cp: wallet.checkpoints(c.organizationId).at(-1),
+      })),
+    };
+  }, [wallet, revision]);
   return (
     <View style={{ gap: 12 }}>
       <Card>

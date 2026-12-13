@@ -1,10 +1,10 @@
 import {
   type Argon2idShape,
-  argon2idNoble,
   base64urlDecode,
   base64urlEncode,
   DEVICE_MASTER_KEY_LENGTH,
   deriveDeviceKeys,
+  makeArgon2idNoble,
   makeCryptoNoble,
 } from "@glanis/domain";
 import {
@@ -36,6 +36,21 @@ import {
 const STORAGE_KEY = "glanis.wallet.dev.v3";
 
 const crypto = makeCryptoNoble();
+
+/**
+ * Yields to the browser before running Argon2id and slices work into ~10ms ticks so the
+ * pending UI state paints immediately and interactions stay below the 50ms long-task threshold.
+ */
+const yieldForPaint = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const argon2idWebBase = makeArgon2idNoble({ asyncTick: 10 });
+
+const argon2idWeb: Argon2idShape = {
+  name: "noble-web",
+  derive: async (password, salt, params) => {
+    await yieldForPaint();
+    return argon2idWebBase.derive(password, salt, params);
+  },
+};
 
 interface PersistedDevWallet {
   dmk: string;
@@ -310,7 +325,7 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
  * hardware-backed keystore or SQLCipher, so the wallet is NOT encrypted at rest here.
  */
 export function createWalletCustody(options: { readonly argon2?: Argon2idShape } = {}): WalletCustody {
-  const argon2 = options.argon2 ?? argon2idNoble;
+  const argon2 = options.argon2 ?? argon2idWeb;
   return {
     encrypted: false,
     status: async () => {

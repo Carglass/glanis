@@ -1,4 +1,3 @@
-import { CATEGORIES, type CategoryId } from "@glanis/domain";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 
@@ -18,10 +17,11 @@ export const colors = {
   offSoft: "#eceeed",
 };
 
-export const categoryName = (c: CategoryId) => CATEGORIES[c].displayName;
-export const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-export const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+const dateTimeFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+export const formatDateTime = (iso: string) => dateTimeFmt.format(new Date(iso));
+export const formatDate = (iso: string) => dateFmt.format(new Date(iso));
 
 export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
   return <View style={[s.card, style]}>{children}</View>;

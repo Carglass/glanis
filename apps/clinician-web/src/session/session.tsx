@@ -120,6 +120,24 @@ function takeSignInError(): SignInError | null {
 }
 
 /**
+ * Starts the initial session probe at module load (before React mounts) so the network round-trip
+ * overlaps with initial rendering. Consumed at most once by `SessionProvider.refresh()`.
+ */
+let eagerSessionProbe: Promise<ClinicianSession> | null =
+  typeof window !== "undefined" &&
+  !pendingLogout.pending &&
+  !new URLSearchParams(window.location.search).has("signin_error")
+    ? probe((api) => api.clinician.session())
+    : null;
+// Suppress unhandled rejection if unmounted before the initial probe is consumed.
+eagerSessionProbe?.catch(() => undefined);
+
+/** Registers a callback to warm the signed-in bundle as soon as the initial probe resolves. */
+export function onInitialSessionReady(callback: () => void): void {
+  eagerSessionProbe?.then(callback, () => undefined);
+}
+
+/**
  * The browser session. The node holds it; the app only learns who is signed in from
  * `GET /v1/auth/session`. Locking and signing out unmount every PHI view, drop the query cache and
  * opened content, and revoke the server session, so unlocking always means authenticating again.
@@ -169,12 +187,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     for (let attempt = 0; attempt < 2; attempt++) {
       // A lock or sign-out whose logout never reached the node: that session is ended first and
       // never resumed. A session begun since (another tab, an OIDC callback) is then found below.
-      if (pendingLogout.pending && (await revokeServerSession())) {
-        setState({ status: "signed-out", error: "unreachable" });
-        return;
+      if (pendingLogout.pending) {
+        eagerSessionProbe = null;
+        if (await revokeServerSession()) {
+          setState({ status: "signed-out", error: "unreachable" });
+          return;
+        }
       }
       try {
-        const session = await probe((api) => api.clinician.session());
+        const pending = eagerSessionProbe;
+        eagerSessionProbe = null;
+        const session = await (pending ?? probe((api) => api.clinician.session()));
         // Another tab locked or signed out while the probe was in flight: settle that, then ask again.
         if (pendingLogout.pending) continue;
         enter(session);

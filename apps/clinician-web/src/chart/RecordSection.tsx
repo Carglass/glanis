@@ -1,5 +1,5 @@
 import type { Chart } from "@glanis/api-contract";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { AmendRecord } from "./AmendRecord";
@@ -15,10 +15,16 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
   const { session } = useSignedIn();
   const [editing, setEditing] = useState<OwnRecord | null>(null);
   const previous = useMemo(() => new Set(records.map((r) => r.header.body.previousVersionId)), [records]);
+  const errorVersions = useMemo(
+    () => new Set(statuses.filter((s) => s.status === "entered-in-error").map((s) => s.versionId)),
+    [statuses],
+  );
   const i18n = useI18n();
   const { t } = i18n;
   const view = useTableView();
   const [filter, setFilter] = useState("");
+  const deferredFilter = useDeferredValue(filter);
+  const isEditing = editing !== null;
   const columns = useMemo(
     () => [
       col.accessor((r) => i18n.category(r.header.body.category), {
@@ -34,7 +40,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
         cell: (info) => {
           const r = info.row.original;
           const version = r.header.body.versionId;
-          const error = statuses.some((s) => s.status === "entered-in-error" && s.versionId === version);
+          const error = errorVersions.has(version);
           const historical = previous.has(version);
           return (
             <div className="entry">
@@ -45,7 +51,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
               {!historical && session.clinician.role === "physician" && (
-                <button type="button" className="small" disabled={Boolean(editing)} onClick={() => setEditing(r)}>
+                <button type="button" className="small" disabled={isEditing} onClick={() => setEditing(r)}>
                   {["conditions", "medications", "allergies"].includes(r.header.body.category)
                     ? "Correct or retract"
                     : "Retract"}
@@ -76,7 +82,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
         cell: (info) => <time dateTime={info.getValue()}>{i18n.dateTime(info.getValue())}</time>,
       }),
     ],
-    [i18n, t, previous, statuses, session.clinician.role, editing],
+    [i18n, t, previous, errorVersions, session.clinician.role, isEditing],
   );
   const data = useMemo(
     () => (view.cat ? records.filter((r) => r.header.body.category === view.cat) : records),
@@ -94,7 +100,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
         columns={columns}
         getRowId={(r) => r.header.body.versionId}
         sorting={sortingFor(view.sort, "signedOff", "title")}
-        globalFilter={filter}
+        globalFilter={deferredFilter}
         emptyText={records.length === 0 ? t("record.none") : t("table.empty")}
         footer={(shown) => t("table.count", { count: shown, total: records.length })}
       />
