@@ -8,7 +8,7 @@ CREATE TABLE clinical_settings (
   updated_at         timestamptz NOT NULL
 );
 
--- Tenant isolation, as for every organization-keyed table (0005).
+-- Tenant isolation, as for every organization-keyed table in 0001_init.
 ALTER TABLE clinical_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clinical_settings FORCE  ROW LEVEL SECURITY;
 

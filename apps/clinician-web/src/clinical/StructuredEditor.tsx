@@ -56,7 +56,13 @@ const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
  * next digit lands after the separator. Keystrokes that cannot form a number are ignored, and leaving
  * the field shows the stored number, so an unfinished `-` or `.` never looks like an entered value.
  */
-export function DecimalInput({ value, onChange }: { value: number | undefined; onChange: (n: number | undefined) => void }) {
+export function DecimalInput({
+  value,
+  onChange,
+}: {
+  value: number | undefined;
+  onChange: (n: number | undefined) => void;
+}) {
   const [raw, setRaw] = useState("");
   return (
     <input
