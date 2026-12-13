@@ -168,9 +168,9 @@ CREATE TABLE patient_links (
   PRIMARY KEY (organization_id, subject),
   FOREIGN KEY (organization_id, subject) REFERENCES patients(organization_id, subject)
 );
--- GIN indexes emit zero entries for empty arrays, so this index stays empty except during recovery retries.
+-- Partial GIN index excludes ordinary unrevoked links with empty recovery arrays.
 CREATE INDEX patient_links_recovery_tokens ON patient_links USING gin (recovery_token_hashes)
-  WHERE device_revoked_at IS NULL;
+  WHERE device_revoked_at IS NULL AND cardinality(recovery_token_hashes) > 0;
 
 CREATE TABLE patient_key_history (
   organization_id             text NOT NULL,
@@ -817,6 +817,7 @@ LANGUAGE sql SECURITY DEFINER STABLE AS $$
   SELECT organization_id, subject, patient_key, patient_key_id, link_generation
     FROM patient_links
    WHERE recovery_token_hashes @> ARRAY[p_token_hash]
+     AND cardinality(recovery_token_hashes) > 0
      AND device_token_hash <> p_token_hash
      AND device_revoked_at IS NULL
    LIMIT 1;

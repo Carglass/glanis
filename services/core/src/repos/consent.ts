@@ -197,6 +197,9 @@ export const insertGrant = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const signedBytes = signingInput(g.body);
+    // Normalize the indexed expiry column to the domain's millisecond precision (Date.parse)
+    // while keeping grant_signed_bytes untouched.
+    const expiresAtMs = new Date(Date.parse(g.body.expiresAt)).toISOString();
     yield* sql`
       INSERT INTO grants
         (id, organization_id, subject, grant_signed_bytes, grant_signatures,
@@ -204,7 +207,7 @@ export const insertGrant = (
       VALUES
         (${g.body.id}, ${g.body.grantee.organizationId}, ${g.body.patientRef},
          ${signedBytes}, ${json(g.signatures)}::jsonb,
-         'active', ${g.body.expiresAt}::timestamptz, ${appliedAt}::timestamptz,
+         'active', ${expiresAtMs}::timestamptz, ${appliedAt}::timestamptz,
          ${accepted.signerKey}, ${accepted.signerKeyId}, ${accepted.linkGeneration})
     `;
   });
@@ -298,9 +301,10 @@ export const dueForExpiryForOrg = (
 ): Effect.Effect<GrantId[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const nowMs = new Date(Date.parse(now)).toISOString();
     const rows = yield* sql<{ id: GrantId }>`
       SELECT id FROM grants
-       WHERE organization_id = ${organizationId} AND status = 'active' AND expires_at <= ${now}::timestamptz
+       WHERE organization_id = ${organizationId} AND status = 'active' AND expires_at <= ${nowMs}::timestamptz
        ORDER BY expires_at
     `;
     return rows.map((r) => r.id);
@@ -314,10 +318,11 @@ export const dueForExpiryForPatient = (
 ): Effect.Effect<GrantId[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const nowMs = new Date(Date.parse(now)).toISOString();
     const rows = yield* sql<{ id: GrantId }>`
       SELECT id FROM grants
        WHERE organization_id = ${organizationId} AND subject = ${subject}
-         AND status = 'active' AND expires_at <= ${now}::timestamptz
+         AND status = 'active' AND expires_at <= ${nowMs}::timestamptz
        ORDER BY expires_at
     `;
     return rows.map((r) => r.id);

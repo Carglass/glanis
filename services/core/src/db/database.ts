@@ -53,10 +53,10 @@ export function postgresLayer(connectionString: string): Layer.Layer<SqlClient.S
   const poolMax = Number(process.env.DATABASE_POOL_MAX ?? 20);
   return PgClient.layer({
     url: Redacted.make(connectionString),
-    maxConnections: Number.isFinite(poolMax) && poolMax > 0 ? poolMax : 20,
+    maxConnections: Number.isSafeInteger(poolMax) && poolMax >= 1 ? poolMax : 20,
     idleTimeout: "60 seconds",
     preparedStatementCacheSize: 512,
-    multiplex: true,
+    ...(process.env.DATABASE_MULTIPLEX === "1" ? { multiplex: true } : {}),
     ...(sslrootcert ? { ssl: { ca: readFileSync(sslrootcert), rejectUnauthorized: true } } : {}),
   });
 }

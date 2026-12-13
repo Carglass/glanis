@@ -934,23 +934,14 @@ export const checkInCode = (p: ClinicianPrincipal) =>
   Effect.gen(function* () {
     yield* requireRole(p, CALENDAR_READERS, "view the check-in code");
     const now = yield* nowMillis;
-    const existing = yield* orgRead(
-      p.organizationId,
-      Effect.gen(function* () {
-        const s = yield* repo.getSettings(p.organizationId);
-        const date = zonedParts(now, s.timeZone).date;
-        const code = yield* repo.checkInCodeFor(p.organizationId, date);
-        return code !== undefined ? ({ date, code, required: s.selfCheckInRequiresCode } satisfies CheckInCode) : null;
-      }),
-    );
-    if (existing) return existing;
     return yield* orgWrite(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
         const s = yield* repo.getSettings(p.organizationId);
         const date = zonedParts(now, s.timeZone).date;
-        const code = yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode());
+        const existing = yield* repo.checkInCodeFor(p.organizationId, date);
+        const code = existing ?? (yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode()));
         return { date, code, required: s.selfCheckInRequiresCode } satisfies CheckInCode;
       }),
     );

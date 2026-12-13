@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { BUILTIN_SOAP_TEMPLATE_ID } from "@glanis/api-contract";
-import { OrganizationId } from "@glanis/domain";
+import {
+  type Grant,
+  GrantId,
+  type KeyId,
+  OrganizationId,
+  type PublicKey,
+  type Signed,
+  TAXONOMY_VERSION,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { orgRead, orgTransaction } from "../services/context";
+import { dueForExpiryForPatient, getGrant, insertGrant } from "../repos/consent";
+import { type ClinicianPrincipal, orgRead, orgTransaction } from "../services/context";
+import { checkInCode } from "../services/scheduling";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;
@@ -183,7 +193,10 @@ describe("database read and write performance invariants", () => {
        WHERE device_token_hash = 'tok-hash' AND device_revoked_at IS NULL
       UNION ALL
       SELECT organization_id, subject FROM ${t.schema ? `${t.schema}.` : ""}patient_links
-       WHERE recovery_token_hashes @> ARRAY['tok-hash'::text] AND device_token_hash <> 'tok-hash' AND device_revoked_at IS NULL
+       WHERE recovery_token_hashes @> ARRAY['tok-hash'::text]
+         AND cardinality(recovery_token_hashes) > 0
+         AND device_token_hash <> 'tok-hash'
+         AND device_revoked_at IS NULL
        LIMIT 1`;
     const deviceLookupPlan =
       t.schema && process.env.TEST_DATABASE_URL
@@ -531,5 +544,67 @@ describe("database read and write performance invariants", () => {
       const bookResult = (await pendingBook) as { status?: number };
       expect(bookResult?.status).toBe(403);
     }
+  });
+
+  it("rechecks actor authority on existing check-in codes and aligns grant expiry precision with Date.parse", async () => {
+    // 1. Existing daily check-in code must still reject a principal suspended after admission.
+    const deskMe = await t.clinician("dev-desk").clinician.me();
+    const firstCode = await northside().scheduling.checkInCode();
+    expect(firstCode.code).toMatch(/^\d{6}$/);
+
+    const stalePrincipal: ClinicianPrincipal = {
+      kind: "clinician",
+      clinicianId: deskMe.id,
+      organizationId: OrganizationId.make("org-northside"),
+      displayName: deskMe.displayName,
+      role: deskMe.role,
+    };
+    const activeRead = await t.node.runEffect(checkInCode(stalePrincipal));
+    expect(activeRead.code).toBe(firstCode.code);
+
+    await northsideAdmin().practice.updateStaff({
+      params: { id: deskMe.id },
+      payload: { role: "receptionist", previousRole: "receptionist", active: false, previousActive: true },
+    });
+    await expect(t.node.runEffect(checkInCode(stalePrincipal))).rejects.toThrow(/Staff authorization changed/);
+
+    // 2. Indexed expires_at matches Date.parse millisecond precision while keeping signed bytes intact.
+    const p = await harbor().clinician.registerPatient({
+      payload: { displayName: "Expiry Precision", birthDate: "1990-01-01" },
+    });
+    const orgId = OrganizationId.make("org-harbor");
+    const subMsExpiry = "2026-12-13T12:00:00.0001Z";
+    const nextMsExpiry = "2026-12-13T12:00:00.001Z";
+    const makeGrant = (id: string, expiresAt: string): Signed<Grant> => ({
+      body: {
+        type: "grant",
+        id: GrantId.make(id),
+        patientRef: p.subject,
+        grantee: { organizationId: orgId },
+        categories: ["conditions"],
+        includeSensitive: [],
+        taxonomyVersion: TAXONOMY_VERSION,
+        purpose: { code: "continuity-of-care", text: "care" },
+        issuedAt: "2026-12-13T11:00:00.000Z",
+        expiresAt,
+      },
+      signatures: [],
+    });
+    const accepted = { signerKey: "pk-test" as PublicKey, signerKeyId: "kid-test" as KeyId, linkGeneration: 1 };
+    await t.node.runEffect(
+      orgTransaction(
+        orgId,
+        Effect.gen(function* () {
+          yield* insertGrant(makeGrant("grant-sub-ms", subMsExpiry), "2026-12-13T11:00:00.000Z", accepted);
+          yield* insertGrant(makeGrant("grant-next-ms", nextMsExpiry), "2026-12-13T11:00:00.000Z", accepted);
+        }),
+      ),
+    );
+    const due = await t.node.runEffect(
+      orgRead(orgId, dueForExpiryForPatient(orgId, p.subject, "2026-12-13T12:00:00.000Z")),
+    );
+    expect(due).toEqual([GrantId.make("grant-sub-ms")]);
+    const stored = await t.node.runEffect(orgRead(orgId, getGrant(orgId, "grant-sub-ms")));
+    expect(stored?.grant.body.expiresAt).toBe(subMsExpiry);
   });
 });
