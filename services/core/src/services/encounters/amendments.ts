@@ -11,6 +11,7 @@ import type {
 import { withoutWrongPatientItems } from "@glanis/api-contract";
 import {
   type CategoryId,
+  contentIssues,
   newId,
   type RecordId,
   type RecordVersion,
@@ -145,7 +146,11 @@ export const correctRecord = (
   c: ClinicianPrincipal,
   recordId: string,
   input: RecordCorrectionInput,
-): Effect.Effect<RecordVersion, Forbidden | NotFound | Conflict | SqlError | OrgSignerError, SigningServices> =>
+): Effect.Effect<
+  RecordVersion,
+  Forbidden | NotFound | Conflict | Invalid | SqlError | OrgSignerError,
+  SigningServices
+> =>
   Effect.gen(function* () {
     yield* requireRole(c, PHYSICIAN);
     return yield* orgTransaction(
@@ -159,6 +164,8 @@ export const correctRecord = (
             "Corrected measurements must be unique, in range and consistent with the calculated BMI.",
           );
         if (h.category === "encounters") return yield* conflict("Signed notes are amended with an addendum");
+        const issues = contentIssues(h.category, input.content);
+        if (issues.length > 0) return yield* invalid("The corrected content is inconsistent", { issues });
         if (assertions.some((a) => a.assertion.body.status === "retracted-wrong-patient")) {
           return yield* conflict("This record was retracted as filed on the wrong patient");
         }

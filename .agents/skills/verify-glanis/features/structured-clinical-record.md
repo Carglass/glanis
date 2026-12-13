@@ -1,0 +1,75 @@
+# Structured clinical record
+
+Clinicians record conditions, allergies, medications, procedures, orders and results as coded, structured entries picked from a terminology search, with an explicit `Uncoded` escape hatch. Measurements are stored in metric at full precision and shown in the clinic's unit system (metric or US customary); the Patient App picks its own units per device. Coded entries suggest sensitivity labels that the clinician accepts per item. The chart opens on a `Summary` of current allergies, problems, medications, latest vitals, results (abnormal first) and visits, plus a consent notice over records shared from other organizations.
+
+## Sub-features
+
+- `clinic-units` lets the admin choose the clinic's terminology region and unit system (`Clinical coding and units` on `Practice`).
+- `us-vitals` takes rooming vitals in °F, in and lb and stores them as canonical metric (`temperatureC`, `heightCm`, `weightKg`).
+- `coded-allergy` picks a substance from `Substance`, prefills its category and records type, category, criticality, reaction and severity.
+- `coded-diagnosis` picks an ICD-10 diagnosis from `Find a diagnosis`, adds it to the problem list with an onset date, and offers a code-based label suggestion.
+- `medication-start` picks a medication from `Start medication` and records dose, unit, route, frequency, PRN and instructions.
+- `coded-order` picks a LOINC lab test from `Find a lab test`, an imaging study or referral (SNOMED CT) from `Find an imaging study` / `Find a referral`, or a medication for a prescription. An order outside the terminology is added through `Record “<text>” as Uncoded` and badged `Uncoded`. Each order takes its own sensitivity labels.
+- `review-labels` badges each output on `Review & sign` with its labels; the visit note carries the union of item labels.
+- `summary` shows the chart `Summary` cards with codes, criticality, dosage and vitals in the clinic's units. A No Known Allergies statement reads `No known allergies recorded here`; if the patient shared allergies from elsewhere, the card points to them below.
+- `results-flagged` composes a `Results` note with coded observations and a reference range; out-of-range values show `High`/`Low` and lead `Recent results`.
+- `history` keeps the `Record` tab on current versions with `Show history (N)` for superseded and entered-in-error rows.
+- `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
+- `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
+
+## How to get to it (user POV)
+
+- Admin: sign in as `Alex Chen admin · Northside Hospital` → `Practice` → card `Clinical coding and units`.
+- Nurse: `Unsigned encounters` → `Open` → `Rooming` (vitals, `Substance`).
+- Physician: `Start visit` → `Visit note` (`Find a diagnosis`, `Start medication`, `Add procedure`, `Find a lab test`) → `Review & sign`.
+- Physician: chart → `Summary` (default), `Record` (`Show history`), `Notes` (category `Results` → `Structured entry`).
+- Patient App: `Settings` → `Units`; `Records`.
+
+## Driving it with the T3 preview and curl
+
+Preconditions:
+
+- A fresh run (`launch.sh <run-id>`, `wait-ready.sh <run-id>`). Northside starts on the default `eu` region and metric units. `clinicianTabId` shows `Clinician sign-in`.
+- Seed a patient and walk-in from the shell (`source .verify-artifacts/<run-id>/instance.env` first):
+
+  ```bash
+  base="http://127.0.0.1:$CORE_PORT/v1"
+  as() { local who=$1; shift; curl -fsS -H "Authorization: Bearer $who" -H 'Content-Type: application/json' "$@"; }
+  subject=$(as dev-desk "$base/patients" -d '{"displayName":"Rosa Mendes","birthDate":"1969-07-02"}' | jq -er .subject)
+  type=$(as dev-admin "$base/scheduling/appointment-types" \
+    -d '{"name":"Chronic care review","active":true,"durationMinutes":20,"patientBookable":false,"noteTemplateId":null}' | jq -er .id)
+  encounter=$(as dev-desk "$base/scheduling/walk-ins" -d "$(jq -nc --arg s "$subject" --arg t "$type" --arg id "$(node -p 'crypto.randomUUID()')" \
+    '{submissionId:$id,subject:$s,appointmentTypeId:$t,clinicianId:"clin-brandt",reasonForVisit:"Fatigue and low mood"}')" | jq -er .encounterId)
+  echo "subject=$subject encounter=$encounter"
+  ```
+
+- **Switch the clinic to US units.** `click` button `"Alex Chen admin · Northside Hospital"` and `preview_wait_for` `text: "Clinical coding and units"`. `select` `values: ["us-customary"]` on combobox `"Unit system"`, `click` button `"Save clinical settings"` and `preview_wait_for` `text: "Saved."`. `GET $base/clinical-settings` as `dev-brandt` returns `{"terminologyRegion":"eu","unitSystem":"us-customary"}`.
+- **Room in US units.** Sign out, sign in as `"Ines Moreau nurse · Northside Hospital"`, `click` `role=row[name=/Rosa Mendes/] >> role=button[name="Open"]`. The vitals read `Temperature (°F)`, `Height (in)` and `Weight (lb)`. `type` `clear: true` `132` / `84` / `76` on `"Systolic (mmHg)"` / `"Diastolic (mmHg)"` / `"Heart rate (bpm)"`, `98.6` on `"Temperature (°F)"`, `70` on `"Height (in)"` and `180` on `"Weight (lb)"`. BMI reads `25.8`.
+- **Coded allergy.** `type` `peanut` on combobox `"Substance"`, `click` `role=option[name=/^Peanut SNOMED CT 256349002/]`. The form shows `Category` = `Food`. `select` `values: ["high"]` on `"Criticality"`, `type` `Lip swelling, hives` on `"Reaction"`, `select` `values: ["severe"]` on `"Severity"`, `click` button `"Add allergy"` and `preview_wait_for` `text: "Reviewed"`. `click` button `"Complete rooming"`.
+- **Stored canonical metric.** `as dev-moreau "$base/encounters/$encounter" | jq '{vitals:.rooming.vitals, added:.rooming.allergyReview.added}'` shows `temperatureC` `37`, `heightCm` `177.8`, `weightKg` `81.6466266`, `bmi` `25.8`, and the allergy with `code.code` `256349002`, `category` `food`, `criticality` `high`, `severity` `severe`. Textbox `"Objective"` (physician, after `Start visit`) reads `BP 132/84 mmHg, HR 76 bpm, Temp 98.6 °F, Height 70 in, Weight 180 lb, BMI 25.8`.
+- **Document as the physician.** Sign in as `"Dr. Lucas Brandt physician · Northside Hospital"`, open the visit and `click` `"Start visit"`. `type` `clear: true` text on `"Assessment"` and `"Plan"` (both required).
+  - `type` `anxiety` on combobox `"Find a diagnosis"`, `click` `role=option[name=/Generalized anxiety disorder ICD-10 F41.1/]`, `click` checkbox `"Add to problem list"`, then set the `Onset` date input with `preview_evaluate` `(() => { const i = document.querySelector('input[type=date]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '2026-09-01'); i.dispatchEvent(new Event('input', { bubbles: true })); return i.value; })()`, which returns `"2026-09-01"`. Keyboard typing fills the segments in the browser locale's order from whichever segment has focus.
+  - `click` `role=button[name=/Mental health suggested/] >> nth=0`: the diagnosis now shows `Mental health ×`.
+  - `type` `sertra` on combobox `"Start medication"`, `click` `role=option[name=/^Sertraline/]`, `type` `50` on `"Dose"`, `select` `values: ["Once daily"]` on `"Frequency"` (Route defaults to `Oral`), `type` `Take in the morning` on `"Instructions"`, `click` `"Add to changes"`. The line reads `Sertraline ATC N06AB06 · 50 mg · Oral · Once daily — Take in the morning` with its own `+ Mental health suggested`; `click` it.
+  - `type` `metabolic` on combobox `"Find a lab test"`, `click` `role=option[name=/Basic metabolic panel/]`, `type` `Fasting, within 1 week` on `"Instructions"`, `click` `"Add"`. The order reads `Basic metabolic panel - Serum or Plasma LOINC 24321-2 · Fasting, within 1 week`.
+  - `select` `values: ["imaging"]` on `"Type"`, `type` `chest` on combobox `"Find an imaging study"`, `click` `role=option[name=/Plain chest X-ray/]`, `type` `PA and lateral` on `"Instructions"`, `click` `"Add"`: the line reads `Plain chest X-ray SNOMED CT 399208008`. `select` `values: ["referral"]`, `type` `Sleep clinic` on combobox `"Find a referral"`, `click` `role=option[name=/as Uncoded/]`, `type` `Assess for sleep apnea` on `"Instructions"`, `click` `"Add"`: the line reads `Sleep clinic Uncoded`.
+- **Review labels.** `click` tab `"Review & sign"`. Rows read `ENCOUNTERS Visit note` with `Mental health`, `VITALS BP 132/84 mmHg, HR 76 bpm, Temp 98.6 °F, …`, `CONDITIONS New problem: Generalized anxiety disorder` with `Mental health`, `MEDICATIONS Start: Sertraline` with `Mental health`, `ALLERGIES New allergy: Peanut` (no badge) and `CARE-PLAN lab: Basic metabolic panel …`, `imaging: Plain chest X-ray …`, `referral: Sleep clinic …`. An order's own label (for example `+ HIV / STI suggested` on LOINC `75622-1`) shows on its row and on the visit note. `click` `"Sign encounter"` and `preview_wait_for` `text: "Signed note"`.
+- **Summary.** `click` link `"Open chart"`. Tab `Summary` is selected. Expect `Allergies`: `Peanut`, `SNOMED CT 256349002`, `High criticality`, `Allergy · food · severe · high criticality · Lip swelling, hives`; `Active problems`: `Generalized anxiety disorder`, `ICD-10 F41.1`, `Onset Sep 1, 2026`; `Active medications`: `Sertraline`, `ATC N06AB06`, `50 mg · Oral · Once daily`; `Latest vitals` in °F/in/lb; `Recent visits`: `Chronic care review` `Signed`; and `Shared data reflects what the patient consented to and may be incomplete.`
+- **Flagged result.** `click` tab `"Notes"`, `select` `values: ["results"]` (label `Laboratory results`) on combobox `"Category"`, `type` `clear: true` `Fasting glucose` on `"Title"`. In `Structured entry`, `type` `glucose` on combobox `"Add observation"` and `click` `role=option[name=/^Glucose \[Mass\/volume\] in Serum or Plasma LOINC 2345-7/]`. `type` `142` on `"Value"` (unit prefilled `mg/dL`), `70` on `"Range low"` and `99` on `"Range high"`. The `Preview` reads `Glucose [Mass/volume] in Serum or Plasma 142 mg/dL (70–99) H`. `click` `"Sign off"`, `preview_wait_for` `text: "drafts save automatically"`, then tab `Summary`: `Recent results` lists `Fasting glucose` badged `Abnormal` with that observation in red.
+- **History.** `click` tab `role=tab[name=/^Record/]`, `click` `role=row[name=/Generalized anxiety disorder/] >> role=button[name="Correct or retract"]`. The form shows `Structured entry` with `ICD-10 F41.1` and the onset, and `Sensitivity labels for the corrected version`. `type` `clear: true` `Generalized anxiety disorder, moderate` on `"Title"`, `type` a `"Reason"` and `click` `"Sign correction"`. `preview_wait_for` `text: "Show history (1)"`: only the new row shows. `click` `role=checkbox[name=/^Show history/]` and `preview_wait_for` `text: "Previous version"`: the old row reads `Previous version Generalized anxiety disorder · active ICD-10 F41.1 Onset Sep 1, 2026` with `Mental health` and no amend button.
+- **Date validation (API).** `as dev-brandt "$base/patients/$subject/drafts" -d '{"clientDraftId":"'"$(node -p 'crypto.randomUUID()')"'","category":"conditions","labels":[],"content":{"title":"Asthma","onsetAt":"60901-02-02"}}' -o /dev/null -w '%{http_code}\n'` prints `400`; with `"onsetAt":"2026-09-01"` it prints `200`.
+- **Patient units.** On a reset wallet (`preview_evaluate` also `localStorage.removeItem("glanis.unit-system")`), link Northside ([Patient app linking and sync](./patient-app-linking-and-sync.md): `Access & link` → `Issue link code`). In `Settings`, card `Units` defaults from the browser locale: an `en-US` browser shows checkbox `"✓ US (°F, in, lb)"`. Tab `Records` → `Vital signs` reads `Body temperature 98.6 °F, Body height 70 in, Body weight 180 lb`. `click` `role=checkbox[name=/Metric \(°C, cm, kg\)/]` in `Settings`; `Records` then reads `Body temperature 37 °C, Body height 177.8 cm, Body weight 81.6 kg`. The `Mental health` badge shows on the condition, medication and visit note, not on the allergy.
+- **Restore metric.** As `Alex Chen`, `select` `values: ["metric"]` on `"Unit system"` and save, so later recipes see metric labels.
+- **Proof.** Save `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png` (each with `.aria.txt`) and `api.txt` (settings, stored rooming, chart labels and codes, the date `400`/`200`) under `.verify-artifacts/structured-clinical-record/<run-id>/`.
+
+## Gotchas
+
+- The unit system is clinic-wide and changes every clinician's vitals labels (`Height (in)` vs `Height (cm)`). Run this recipe last in a chain, or restore `metric`, or [Encounter rooming, documentation and signing](./encounter-rooming-documentation-and-signing.md) cannot find `"Height (cm)"`.
+- Lab result units (`mg/dL`, `mmol/L`) are never converted; only body temperature, height and weight follow the unit system.
+- The bundled terminology catalog is a small development starter set. Search for one of its concepts (`anxiety`, `peanut`, `sertra`, `metabolic`, `glucose`, `chest`, `tension`); anything else offers only `Record “<text>” as Uncoded`, which shows an `Uncoded` badge.
+- The `eu` region lists WHO ICD-10, SNOMED CT and ATC; `us` lists ICD-10-CM, SNOMED CT and RxNorm. Option names include the system, so regex locators should not pin the region unless the run set it.
+- Two `+ Mental health suggested` buttons exist once both the diagnosis and the medication are added: use `>> nth=0` or a fresh snapshot.
+- Suggestions never apply themselves. A visit-wide label (`Sensitivity labels for visit records`) applies to every output; an item label applies to its record and the visit note.
+- Clinical date inputs cap the year at four digits and keep their last valid date if a browser still produces a longer year (`Enter a date with a four-digit year.`). Core refuses non-ISO dates with `400`.
+- The visit note's text keeps the units the clinic used when signing. A `Vital signs` record has no signed text, only measurements, shown in the viewer's unit setting, so one card never mixes °F and °C.
+- `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.

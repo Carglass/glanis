@@ -8,6 +8,7 @@ const rec = (title: string, extra: Partial<ActiveRecord> = {}): ActiveRecord => 
   versionId: VersionId.make(title),
   category: "x",
   title,
+  labels: [],
   signedOffAt: "2026-12-01T00:00:00Z",
   ...extra,
 });

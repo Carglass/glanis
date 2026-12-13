@@ -2,6 +2,7 @@ import { type StaffAccount, staffRoles } from "@glanis/api-contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
+import { ClinicalSettingsCard } from "../clinical/ClinicalSettingsCard";
 import { useSignedIn } from "../session/session";
 import { Templates } from "./Templates";
 
@@ -25,6 +26,7 @@ export function Practice() {
   return (
     <div className="stack-lg">
       <h1>Practice administration</h1>
+      <ClinicalSettingsCard />
       <Templates />
       <section className="card stack">
         <div className="card-head">

@@ -1,4 +1,9 @@
+import { describeAllergy, type RecordContent, type UnitSystem } from "@glanis/domain";
 import { type Dispatch, type SetStateAction, useEffect, useState, useSyncExternalStore } from "react";
+import { CodePicker, codingOf } from "../clinical/CodePicker";
+import { ItemLabels } from "../clinical/ItemLabels";
+import { CodeTag } from "../clinical/RecordDetails";
+import { useUnits } from "../clinical/settings";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
@@ -9,14 +14,15 @@ import {
   reviewAllergy,
   setNoKnownAllergies,
   setVital,
-  VITAL_BOUNDS,
   VITAL_KEYS,
   type VitalKey,
   vitalInput,
   vitalIssues,
+  vitalScale,
+  vitalShown,
 } from "./model";
 import { Field, occurrenceKeys, SaveIndicator, Segmented, StaleLine } from "./shared";
-import type { ClinicalSummary, MedicationReconciliationItem, NewAllergy, RoomingInput } from "./wire";
+import type { ClinicalSummary, Coding, MedicationReconciliationItem, NewAllergy, RoomingInput } from "./wire";
 
 /**
  * Rooming, for a desktop or a tablet in the exam room: reason for visit, vitals (with BMI),
@@ -92,11 +98,63 @@ export function RoomingPanel({
 
 export type RawVitals = Partial<Record<VitalKey, string>>;
 
+type AllergyDetails = NonNullable<RecordContent["allergy"]>;
+
+/** A new allergy being composed: the picked (or uncoded) substance and its details. */
+interface AllergyDraft {
+  readonly title: string;
+  readonly code?: Coding;
+  readonly type: AllergyDetails["type"];
+  readonly category: AllergyDetails["category"];
+  readonly criticality: NonNullable<AllergyDetails["criticality"]> | "";
+  readonly reaction: string;
+  readonly severity: NonNullable<AllergyDetails["severity"]> | "";
+}
+
+const EMPTY_ALLERGY: AllergyDraft = {
+  title: "",
+  type: "allergy",
+  category: "medication",
+  criticality: "",
+  reaction: "",
+  severity: "",
+};
+
+export function allergyFrom(d: AllergyDraft): NewAllergy {
+  const reaction = d.reaction.trim();
+  return {
+    title: d.title,
+    ...(d.code ? { code: d.code } : {}),
+    type: d.type,
+    category: d.category,
+    ...(d.criticality ? { criticality: d.criticality } : {}),
+    ...(reaction ? { reaction } : {}),
+    ...(d.severity ? { severity: d.severity } : {}),
+  };
+}
+
+/** A new allergy's details as the record will carry them (sign-off applies the same defaults). */
+const allergyDetails = (a: NewAllergy): Pick<RecordContent, "allergy"> => ({
+  allergy: {
+    type: a.type ?? "allergy",
+    category: a.category ?? "medication",
+    ...(a.criticality ? { criticality: a.criticality } : {}),
+    ...(a.reaction ? { reaction: a.reaction } : {}),
+    ...(a.severity ? { severity: a.severity } : {}),
+  },
+});
+
+const CONVERTED_LABELS = {
+  temperatureC: "vital.temperatureC.in",
+  heightCm: "vital.heightCm.in",
+  weightKg: "vital.weightKg.in",
+} as const;
+
 /** Vitals whose typed text is not a number: the document still holds the previous value. */
-export const unparsedVitals = (raw: RawVitals): VitalKey[] =>
+export const unparsedVitals = (raw: RawVitals, units: UnitSystem): VitalKey[] =>
   VITAL_KEYS.filter((key) => {
     const typed = raw[key];
-    return typed !== undefined && typeof vitalInput(key, typed) === "string";
+    return typed !== undefined && typeof vitalInput(key, typed, units) === "string";
   });
 
 function VitalsCard({
@@ -112,6 +170,7 @@ function VitalsCard({
   onChange: (v: RoomingInput["vitals"]) => void;
 }) {
   const { et } = useEncounterText();
+  const units = useUnits();
   // A value replaced from elsewhere (someone else's save, "use theirs") drops the stale typed text.
   useEffect(() => {
     setRaw((r) => {
@@ -119,24 +178,30 @@ function VitalsCard({
       for (const key of VITAL_KEYS) {
         const typed = r[key];
         if (typed === undefined) continue;
-        const parsed = vitalInput(key, typed);
+        const parsed = vitalInput(key, typed, units);
         if (typeof parsed !== "string" && parsed !== vitals[key]) delete next[key];
       }
       return next;
     });
-  }, [vitals, setRaw]);
+  }, [vitals, setRaw, units]);
   const issues = vitalIssues(vitals);
   const b = bmi(vitals);
+  // Metric labels name their unit; converted vitals name the clinic's.
+  const vitalLabel = (key: VitalKey, unit: string | null) => {
+    const converted = units === "metric" ? undefined : CONVERTED_LABELS[key as keyof typeof CONVERTED_LABELS];
+    return converted && unit ? et(converted, { unit }) : et(`vital.${key}`);
+  };
   return (
     <section className="card">
       <h3>{et("room.vitals")}</h3>
       <div className="enc-vitals">
         {VITAL_KEYS.map((key) => {
           const typed = raw[key];
-          const shown = typed ?? (vitals[key] === undefined ? "" : String(vitals[key]));
-          const parsedInput = typed === undefined ? undefined : vitalInput(key, typed);
+          const stored = vitals[key];
+          const shown = typed ?? (stored === undefined ? "" : vitalShown(key, stored, units));
+          const parsedInput = typed === undefined ? undefined : vitalInput(key, typed, units);
           const issue = issues.find((i) => i.key === key);
-          const [min, max] = VITAL_BOUNDS[key];
+          const { min, max, unit } = vitalScale(key, units);
           const error =
             parsedInput === "invalid"
               ? et("vital.invalid")
@@ -146,7 +211,7 @@ function VitalsCard({
                   ? et("vital.bpOrder")
                   : null;
           return (
-            <Field key={key} label={et(`vital.${key}`)} error={error}>
+            <Field key={key} label={vitalLabel(key, unit)} error={error}>
               <input
                 inputMode="decimal"
                 autoComplete="off"
@@ -155,7 +220,7 @@ function VitalsCard({
                 onChange={(e) => {
                   const text = e.target.value;
                   setRaw((r) => ({ ...r, [key]: text }));
-                  const parsed = vitalInput(key, text);
+                  const parsed = vitalInput(key, text, units);
                   if (typeof parsed !== "string") onChange(setVital(vitals, key, parsed));
                 }}
               />
@@ -248,22 +313,14 @@ function AllergiesCard({
   const chart = summary?.allergies ?? [];
   const nka = review.state === "no-known-allergies";
   const addedKeys = occurrenceKeys(review.added, (a) => a.title);
-  const [draft, setDraft] = useState<{ title: string; reaction: string; severity: NewAllergy["severity"] | "" }>({
-    title: "",
-    reaction: "",
-    severity: "",
-  });
+  const [draft, setDraft] = useState<AllergyDraft | null>(null);
   const addNew = () => {
-    const title = draft.title.trim();
-    if (!title) return;
-    const added: NewAllergy = {
-      title,
-      ...(draft.reaction.trim() ? { reaction: draft.reaction.trim() } : {}),
-      ...(draft.severity ? { severity: draft.severity } : {}),
-    };
-    onChange({ ...review, state: "reviewed", added: [...review.added, added] });
-    setDraft({ title: "", reaction: "", severity: "" });
+    if (!draft) return;
+    onChange({ ...review, state: "reviewed", added: [...review.added, allergyFrom(draft)] });
+    setDraft(null);
   };
+  const patchAdded = (i: number, labels: NewAllergy["labels"]) =>
+    onChange({ ...review, added: review.added.map((a, j) => (j === i ? { ...a, ...(labels ? { labels } : {}) } : a)) });
   return (
     <section className="card">
       <div className="card-head">
@@ -318,13 +375,18 @@ function AllergiesCard({
           );
         })}
         {review.added.map((a, i) => (
-          <li key={addedKeys[i]}>
+          <li key={addedKeys[i]} className="enc-line-wrap">
             <span className="enc-line-title">
-              {a.title}
-              {a.reaction && <span className="muted"> · {a.reaction}</span>}
-              {a.severity && <span className="muted"> · {et(`allergy.severity.${a.severity}`)}</span>}
+              {a.title} {a.code ? <CodeTag code={a.code} /> : <span className="badge warn">Uncoded</span>}
+              <span className="muted"> · {describeAllergy(allergyDetails(a))}</span>
             </span>
             <span className="badge warn">{et("allergy.new")}</span>
+            <ItemLabels
+              name={a.title}
+              codings={[a.code]}
+              value={a.labels ?? []}
+              onChange={(labels) => patchAdded(i, labels)}
+            />
             <button
               type="button"
               className="small"
@@ -335,44 +397,101 @@ function AllergiesCard({
           </li>
         ))}
       </ul>
-      {!nka && (
-        <div className="enc-add-row">
-          <Field label={et("allergy.substance")}>
-            <input
-              value={draft.title}
-              maxLength={500}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addNew();
-                }
-              }}
-            />
-          </Field>
-          <Field label={et("allergy.reaction")}>
-            <input
-              value={draft.reaction}
-              maxLength={1000}
-              onChange={(e) => setDraft({ ...draft, reaction: e.target.value })}
-            />
-          </Field>
-          <Field label={et("allergy.severity")}>
-            <select
-              value={draft.severity}
-              onChange={(e) => setDraft({ ...draft, severity: e.target.value as NewAllergy["severity"] | "" })}
-            >
-              <option value="">{et("allergy.severity.none")}</option>
-              <option value="mild">{et("allergy.severity.mild")}</option>
-              <option value="moderate">{et("allergy.severity.moderate")}</option>
-              <option value="severe">{et("allergy.severity.severe")}</option>
-            </select>
-          </Field>
-          <button type="button" onClick={addNew} disabled={!draft.title.trim()}>
-            {et("allergy.add")}
-          </button>
-        </div>
-      )}
+      {!nka &&
+        (draft === null ? (
+          <CodePicker
+            domain="substance"
+            label={et("allergy.substance")}
+            allowUncoded
+            onPick={(pick) =>
+              setDraft(
+                pick.kind === "coded"
+                  ? {
+                      ...EMPTY_ALLERGY,
+                      title: pick.concept.display,
+                      code: codingOf(pick.concept),
+                      category: pick.concept.allergenCategory ?? "medication",
+                    }
+                  : { ...EMPTY_ALLERGY, title: pick.text },
+              )
+            }
+          />
+        ) : (
+          <div className="enc-start stack">
+            <p>
+              <strong>{draft.title}</strong>{" "}
+              {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
+            </p>
+            <div className="enc-add-row enc-add-row-wide">
+              <Field label={et("allergy.type")}>
+                <select
+                  value={draft.type}
+                  onChange={(e) => setDraft({ ...draft, type: e.target.value as AllergyDraft["type"] })}
+                >
+                  <option value="allergy">{et("allergy.type.allergy")}</option>
+                  <option value="intolerance">{et("allergy.type.intolerance")}</option>
+                </select>
+              </Field>
+              <Field label={et("allergy.category")}>
+                <select
+                  value={draft.category}
+                  onChange={(e) => setDraft({ ...draft, category: e.target.value as AllergyDraft["category"] })}
+                >
+                  {(["medication", "food", "environment", "biologic"] as const).map((c) => (
+                    <option key={c} value={c}>
+                      {et(`allergy.category.${c}`)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={et("allergy.criticality")}>
+                <select
+                  value={draft.criticality}
+                  onChange={(e) => setDraft({ ...draft, criticality: e.target.value as AllergyDraft["criticality"] })}
+                >
+                  <option value="">{et("allergy.severity.none")}</option>
+                  <option value="low">{et("allergy.criticality.low")}</option>
+                  <option value="high">{et("allergy.criticality.high")}</option>
+                  <option value="unable-to-assess">{et("allergy.criticality.unable-to-assess")}</option>
+                </select>
+              </Field>
+            </div>
+            <div className="enc-add-row">
+              <Field label={et("allergy.reaction")}>
+                <input
+                  value={draft.reaction}
+                  maxLength={1000}
+                  onChange={(e) => setDraft({ ...draft, reaction: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addNew();
+                    }
+                  }}
+                />
+              </Field>
+              <Field label={et("allergy.severity")}>
+                <select
+                  value={draft.severity}
+                  onChange={(e) => setDraft({ ...draft, severity: e.target.value as AllergyDraft["severity"] })}
+                >
+                  <option value="">{et("allergy.severity.none")}</option>
+                  <option value="mild">{et("allergy.severity.mild")}</option>
+                  <option value="moderate">{et("allergy.severity.moderate")}</option>
+                  <option value="severe">{et("allergy.severity.severe")}</option>
+                </select>
+              </Field>
+            </div>
+            <div className="row-actions">
+              <button type="button" onClick={() => setDraft(null)}>
+                {et("doc.cancel")}
+              </button>
+              <button type="button" className="primary" onClick={addNew}>
+                {et("allergy.add")}
+              </button>
+            </div>
+          </div>
+        ))}
     </section>
   );
 }

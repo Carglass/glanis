@@ -139,6 +139,7 @@ const TENANT_TABLES = [
   "encounter_addenda",
   "note_templates",
   "record_status_assertions",
+  "clinical_settings",
 ];
 
 /** Row counts and content digests of every tenant table, per organization, read under RLS. */

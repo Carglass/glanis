@@ -45,6 +45,8 @@ Preconditions:
 - Drafts autosave (debounced ~0.8 s) once `Title` is non-empty; `Sign off` stays disabled while `Title` is empty and saves the latest edit before signing off.
 - Checking a sensitivity label in the `Notes` composer targets checkboxes inside group `"Sensitivity labels"` (six labels: `Mental health`, `Sexual & reproductive health`, `HIV / STI`, `Substance use`, `Genetic`, `Violence / abuse`). The `Access & link` request form has a second group with the same names (`Sensitive scopes, if clinically relevant`); scope locators by group, e.g. `role=group[name="Sensitivity labels"] >> role=checkbox[name="Mental health"]`.
 - `Category` in the composer lists all 15 categories and defaults to `Conditions`. Other saved drafts appear under `Saved drafts`; the draft open in the composer is not listed there.
-- Section tabs gain count badges (`Record1`, `Notes1`), so an exact-name tab locator stops matching; use a prefix regex.
+- Section tabs gain count badges (`Record1`, `Notes1`), so an exact-name tab locator stops matching; use a prefix regex. The `Record` badge counts current entries only (no superseded or entered-in-error versions).
+- The chart opens on `Summary` (allergies, problems, medications, latest vitals, results, visits, shared history).
+- For `Conditions`, `Allergies and intolerances`, `Medications` and `Procedures`, the composer shows a `Structured entry` group with a `Code` combobox. This recipe types titles only, so those entries are recorded uncoded and show an `Uncoded` badge in `Record`. That badge is not a sensitivity label. Picking a code fills an empty `Title`; [Structured clinical record](./structured-clinical-record.md) covers coded entry.
 - Signed-off records are immutable: database triggers reject edits or deletions.
 - Calling `GET /v1/patients/:subject/chart` writes a `chart-viewed` entry to Harbor's audit log.

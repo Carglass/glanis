@@ -5,6 +5,7 @@ import { Text, TextInput, View } from "react-native";
 import { pickBackupFile, shareExportedBackup } from "../backupFileIo";
 import { categoryName } from "../categoryName";
 import { Badge, Button, Card, Chip, formatDateTime, Muted, s } from "../ui";
+import { useUnits } from "../units";
 import { useWallet } from "../WalletContext";
 import type { ExportedBackupFile, PendingRecovery } from "../walletCustody";
 
@@ -32,6 +33,7 @@ export function SettingsScreen() {
     setPendingRestoreFile: setRestoreFile,
     run,
   } = useWallet();
+  const { units, setUnits } = useUnits();
   const [nodeUrl, setNodeUrl] = useState(DEFAULT_NODE);
   const [code, setCode] = useState("");
 
@@ -66,6 +68,16 @@ export function SettingsScreen() {
 
   return (
     <View style={{ gap: 12 }}>
+      <Card>
+        <Text style={s.title}>Units</Text>
+        <Muted>
+          How measurements such as temperature, height and weight are shown. Your records keep their exact values.
+        </Muted>
+        <View style={s.chips}>
+          <Chip label="Metric (°C, cm, kg)" on={units === "metric"} onPress={() => setUnits("metric")} />
+          <Chip label="US (°F, in, lb)" on={units === "us-customary"} onPress={() => setUnits("us-customary")} />
+        </View>
+      </Card>
       <Card>
         <Text style={s.title}>Link a clinic</Text>
         <Muted>Enter the one-time code your clinic gave you. A new key is created just for that clinic.</Muted>

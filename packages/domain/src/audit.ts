@@ -47,6 +47,7 @@ export const AUDIT_EVENT_TYPES = [
   "record-correction-reason",
   "record-retracted",
   "note-template-updated",
+  "clinical-settings-updated",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;
@@ -64,7 +65,8 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "patient-registered" &&
       t !== "org-key-rotated" &&
       t !== "org-key-revoked" &&
-      t !== "note-template-updated",
+      t !== "note-template-updated" &&
+      t !== "clinical-settings-updated",
   ),
 );
 

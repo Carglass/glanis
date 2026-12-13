@@ -10,6 +10,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { OrgSigner } from "../crypto/org-signer";
 import type { NodeIdentity } from "../services/context";
 import { openEncounterAtCheckIn } from "../services/encounters/check-in";
+import type { TerminologyProvider } from "../terminology/search";
 
 import { corsMiddleware } from "./auth";
 import { authHandlers, authLayers } from "./auth-handlers";
@@ -22,12 +23,14 @@ import { type AppOptions, browserPolicy } from "./options";
 import { publicHandlers } from "./public";
 import { RequestGateLive } from "./request-gate";
 import { schedulingHandlers } from "./scheduling";
+import { terminologyHandlers } from "./terminology";
 
-export type CoreServices = SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity;
+export type CoreServices = SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity | TerminologyProvider;
 
 const handlers = (options: AppOptions) =>
   Layer.mergeAll(
     encounterHandlers,
+    terminologyHandlers,
     schedulingHandlers({ openEncounter: openEncounterAtCheckIn }),
     authHandlers(options),
     publicHandlers(options),

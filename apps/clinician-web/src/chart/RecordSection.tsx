@@ -1,24 +1,29 @@
 import type { Chart } from "@glanis/api-contract";
 import { useDeferredValue, useMemo, useState } from "react";
+import { RecordDetails } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { AmendRecord } from "./AmendRecord";
 import { DataTable, recordColumns } from "./DataTable";
+import { currentRecords, inError, superseded } from "./summary";
 import { sortingFor, TableToolbar, useTableView } from "./TableToolbar";
 
 type OwnRecord = Chart["records"][number];
 
 const col = recordColumns<OwnRecord>();
 
-/** The organisation's own signed-off entries for this patient. */
+/**
+ * The organisation's own signed-off entries for this patient. The default view lists only current,
+ * valid entries; superseded versions and entries marked in error stay inspectable under history.
+ */
 export function RecordSection({ records, statuses }: { records: Chart["records"]; statuses: Chart["recordStatuses"] }) {
   const { session } = useSignedIn();
   const [editing, setEditing] = useState<OwnRecord | null>(null);
-  const previous = useMemo(() => new Set(records.map((r) => r.header.body.previousVersionId)), [records]);
-  const errorVersions = useMemo(
-    () => new Set(statuses.filter((s) => s.status === "entered-in-error").map((s) => s.versionId)),
-    [statuses],
-  );
+  const [history, setHistory] = useState(false);
+  const previous = useMemo(() => superseded(records), [records]);
+  const errorVersions = useMemo(() => inError(statuses), [statuses]);
+  const current = useMemo(() => currentRecords(records, statuses), [records, statuses]);
+  const shown = history ? records : current;
   const i18n = useI18n();
   const { t } = i18n;
   const view = useTableView();
@@ -48,6 +53,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
               {historical && <span className="badge off">Previous version</span>}
               <strong>{r.content.title}</strong>
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
+              <RecordDetails category={r.header.body.category} content={r.content} />
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
               {!historical && session.clinician.role === "physician" && (
@@ -85,8 +91,8 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
     [i18n, t, previous, errorVersions, session.clinician.role, isEditing],
   );
   const data = useMemo(
-    () => (view.cat ? records.filter((r) => r.header.body.category === view.cat) : records),
-    [records, view.cat],
+    () => (view.cat ? shown.filter((r) => r.header.body.category === view.cat) : shown),
+    [shown, view.cat],
   );
   return (
     <section className="card">
@@ -94,6 +100,12 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
         <AmendRecord key={editing.header.body.versionId} record={editing} close={() => setEditing(null)} />
       )}
       <TableToolbar filter={filter} onFilter={setFilter} />
+      {records.length > current.length && (
+        <label className="chip history-toggle" title={t("record.historyHint")}>
+          <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
+          {t("record.history")} ({records.length - current.length})
+        </label>
+      )}
       <DataTable
         label={t("section.record")}
         data={data}
@@ -102,7 +114,7 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
         sorting={sortingFor(view.sort, "signedOff", "title")}
         globalFilter={deferredFilter}
         emptyText={records.length === 0 ? t("record.none") : t("table.empty")}
-        footer={(shown) => t("table.count", { count: shown, total: records.length })}
+        footer={(count) => t("table.count", { count, total: shown.length })}
       />
     </section>
   );

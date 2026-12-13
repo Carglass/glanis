@@ -19,6 +19,7 @@ import { activeOrganizationKeyId, assertPostQuantumKeys, listOrganizations } fro
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";
 import { NodeIdentity, nowIso, orgRead } from "./services/context";
+import { StarterTerminology, type TerminologyProvider } from "./terminology/search";
 
 export interface NodeConfig {
   readonly nodeId: string;
@@ -46,6 +47,8 @@ export interface NodeConfig {
    * Defaults to `OrgSignerMemoryLive` ONLY when `dev` or `seed` is true; production must configure a custody layer.
    */
   readonly orgSignerLayer?: Layer.Layer<OrgSigner, OrgSignerError, Crypto>;
+  /** Coded-concept search; defaults to the bundled starter catalog. */
+  readonly terminologyLayer?: Layer.Layer<TerminologyProvider>;
   readonly seed?: boolean;
   readonly app?: Partial<AppOptions>;
 }
@@ -81,7 +84,8 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
   const sqlLayer = makeSqlLayer(config.databaseUrl);
   const identityLayer = Layer.succeed(NodeIdentity, { nodeId: NodeId.make(config.nodeId) });
 
-  const baseLayer = Layer.mergeAll(sqlLayer, cryptoLayer, signerLayer, identityLayer);
+  const terminologyLayer = config.terminologyLayer ?? StarterTerminology;
+  const baseLayer = Layer.mergeAll(sqlLayer, cryptoLayer, signerLayer, identityLayer, terminologyLayer);
 
   const bootstrap = Layer.effectDiscard(
     Effect.gen(function* () {

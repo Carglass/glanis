@@ -19,7 +19,7 @@ The Clinician Workspace keeps several patient charts open as tabs, each with its
 
 - Sidebar navigation `Patients`: each patient link opens a chart and adds it to the top-bar navigation `Open charts` (one link per chart, each with a `Close <name>` button).
 - Top bar: `Commands` (`Ctrl/Cmd+K`), `Lock` (`Ctrl/Cmd+Shift+L`) and `Sign out`.
-- Chart section tabs `Record` (with `Filter`, `Category` and `Sort`), `Notes` (the draft composer), `Shared with us` (`Open` and `Hide` on received records) and `Access & link`.
+- Chart section tabs `Summary` (the default: allergies, problems, medications, latest vitals, results, visits and patient-shared history), `Record` (current entries, with `Filter`, `Category`, `Sort` and `Show history`), `Notes` (the draft composer), `Shared with us` (`Open` and `Hide` on received records) and `Access & link`.
 - Lock screen: `Unlock as <name>` and `Sign in as someone else`.
 
 ## Driving it with the T3 preview and curl

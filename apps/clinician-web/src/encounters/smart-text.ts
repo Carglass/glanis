@@ -1,5 +1,5 @@
 import { expandSmartText, vitalsView } from "@glanis/api-contract";
-import type { ClinicianLabel, VersionId } from "@glanis/domain";
+import type { ClinicianLabel, UnitSystem, VersionId } from "@glanis/domain";
 import { applyTemplate } from "./model";
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, RoomingInput } from "./wire";
 
@@ -16,6 +16,8 @@ export interface SmartSource {
   /** This visit's rooming (its vitals win over the chart's latest). */
   readonly rooming: RoomingInput;
   readonly summary: ClinicalSummary | undefined;
+  /** The clinic's unit system for measurements; metric when absent. */
+  readonly units?: UnitSystem;
   readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
 }
 
@@ -23,7 +25,10 @@ function results(summary: ClinicalSummary): string {
   if (summary.recentResults.length === 0) return "No recent results.";
   return summary.recentResults
     .map(
-      (r) => `- ${[r.title, r.text, r.effectiveAt ? `(${r.effectiveAt.slice(0, 10)})` : ""].filter(Boolean).join(" ")}`,
+      (r) =>
+        `- ${[r.title, r.text, r.effectiveAt ? `(${r.effectiveAt.slice(0, 10)})` : "", r.abnormal ? "(abnormal)" : ""]
+          .filter(Boolean)
+          .join(" ")}`,
     )
     .join("\n");
 }
@@ -39,6 +44,7 @@ export function expansionFor(token: string, phrases: readonly Phrase[], src: Sma
     summary: src.summary,
     rooming,
     phrases,
+    ...(src.units ? { units: src.units } : {}),
     ...(src.inherit ? { inherit: src.inherit } : {}),
   });
   if (token === ".results") return results(src.summary);

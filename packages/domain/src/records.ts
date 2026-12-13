@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { type CryptoShape, hashCanonical, isSignedBy, Signed } from "./crypto";
 import {
+  ClinicalDate,
   ClinicianId,
   Digest,
   IsoDateTime,
@@ -12,13 +13,9 @@ import {
   VersionId,
 } from "./primitives";
 import { CategoryId, ClinicianLabel, TaxonomyVersion } from "./taxonomy";
+import { Coding } from "./terminology";
 
-export const Coding = Schema.Struct({
-  system: Schema.String.check(Schema.isMaxLength(200)),
-  code: Schema.String.check(Schema.isMaxLength(100)),
-  display: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
-});
-export type Coding = typeof Coding.Type;
+const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 
 /** One coded, quantified measurement, such as a blood pressure component. */
 export const ObservationComponent = Schema.Struct({
@@ -28,15 +25,110 @@ export const ObservationComponent = Schema.Struct({
 });
 export type ObservationComponent = typeof ObservationComponent.Type;
 
+/** A measured amount with a UCUM unit, such as a dose. */
+export const Quantity = Schema.Struct({ value: Schema.Finite, unit: Text(50) });
+export type Quantity = typeof Quantity.Type;
+
+export const ReferenceRange = Schema.Struct({
+  low: Schema.optionalKey(Schema.Finite),
+  high: Schema.optionalKey(Schema.Finite),
+  /** For ranges that are not a pair of numbers, e.g. "Negative". */
+  text: Schema.optionalKey(Text(200)),
+});
+export type ReferenceRange = typeof ReferenceRange.Type;
+
+export const INTERPRETATIONS = ["normal", "abnormal", "low", "high", "critical-low", "critical-high"] as const;
+export const Interpretation = Schema.Literals(INTERPRETATIONS);
+export type Interpretation = typeof Interpretation.Type;
+
+/**
+ * One laboratory observation in a result. Numeric (`value` with a UCUM `unit`) or coded
+ * (`valueCode`), or a short text answer. An observation without `code` is uncoded.
+ */
+export const LabObservation = Schema.Struct({
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  code: Schema.optionalKey(Coding),
+  value: Schema.optionalKey(Schema.Finite),
+  unit: Schema.optionalKey(Text(50)),
+  valueCode: Schema.optionalKey(Coding),
+  valueText: Schema.optionalKey(Text(500)),
+  referenceRange: Schema.optionalKey(ReferenceRange),
+  interpretation: Schema.optionalKey(Interpretation),
+}).check(
+  Schema.makeFilter(
+    (o) =>
+      [o.value, o.valueCode, o.valueText].filter((v) => v !== undefined).length === 1 ||
+      "an observation carries exactly one of value, valueCode or valueText",
+  ),
+);
+export type LabObservation = typeof LabObservation.Type;
+
+/** Allergies & intolerances (FHIR AllergyIntolerance). The substance is the record's `code`. */
+export const AllergyDetails = Schema.Struct({
+  type: Schema.Literals(["allergy", "intolerance"]),
+  category: Schema.Literals(["medication", "food", "environment", "biologic"]),
+  criticality: Schema.optionalKey(Schema.Literals(["low", "high", "unable-to-assess"])),
+  reaction: Schema.optionalKey(Text(1000)),
+  severity: Schema.optionalKey(Schema.Literals(["mild", "moderate", "severe"])),
+});
+export type AllergyDetails = typeof AllergyDetails.Type;
+
+export const Dosage = Schema.Struct({
+  dose: Schema.optionalKey(Quantity),
+  route: Schema.optionalKey(Coding),
+  frequency: Schema.optionalKey(Coding),
+  asNeeded: Schema.optionalKey(Schema.Boolean),
+  /** Instructions as written for the patient; a prescription's order instructions (up to 2,000). */
+  text: Schema.optionalKey(Text(2000)),
+});
+export type Dosage = typeof Dosage.Type;
+
+/**
+ * Medication reconciliation status. `not-taking` stays on the active list, flagged; `stopped`
+ * leaves it (and goes with `clinicalStatus: "inactive"`).
+ */
+export const MEDICATION_STATUSES = ["active", "stopped", "not-taking"] as const;
+export const MedicationStatus = Schema.Literals(MEDICATION_STATUSES);
+export type MedicationStatus = typeof MedicationStatus.Type;
+
+/** Medications (FHIR MedicationStatement). The medication is the record's `code`. */
+export const MedicationDetails = Schema.Struct({
+  status: MedicationStatus,
+  /** Prescribed by this clinic, reported by the patient, or from an outside prescriber. */
+  source: Schema.Literals(["prescribed", "patient-reported", "external"]),
+  prescriber: Schema.optionalKey(Text(200)),
+  dosage: Schema.optionalKey(Dosage),
+  startedAt: Schema.optionalKey(ClinicalDate),
+  stoppedAt: Schema.optionalKey(ClinicalDate),
+  /** Why the patient is not taking it as prescribed. */
+  statusReason: Schema.optionalKey(Text(2000)),
+});
+export type MedicationDetails = typeof MedicationDetails.Type;
+
+/** Imaging study metadata. The diagnostic report is the record's `text`. */
+export const ImagingStudy = Schema.Struct({
+  modality: Coding,
+  bodySite: Schema.optionalKey(Text(200)),
+  /** DICOM Study Instance UID. */
+  studyUid: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+  reportStatus: Schema.optionalKey(Schema.Literals(["preliminary", "final", "amended"])),
+});
+export type ImagingStudy = typeof ImagingStudy.Type;
+
 /** Local order signed with a visit. Delivery and results belong to the orders workflow. */
 export const VisitOrder = Schema.Struct({
   kind: Schema.Literals(["lab", "imaging", "referral", "prescription"]),
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  /** The ordered test (LOINC), imaging study or referral (SNOMED CT) or medication; absent for an uncoded order. */
+  code: Schema.optionalKey(Coding),
   instructions: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
 });
 export type VisitOrder = typeof VisitOrder.Type;
 
-/** Clinical content of one record version. Hashed, never edited once signed off. */
+/**
+ * Clinical content of one record version. Hashed, never edited once signed off. Structured facts sit in
+ * their own fields, never folded into `text`. A record in a coded category without `code` is uncoded.
+ */
 export const RecordContent = Schema.Struct({
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
   order: Schema.optionalKey(VisitOrder),
@@ -47,8 +139,21 @@ export const RecordContent = Schema.Struct({
   clinicalStatus: Schema.optionalKey(Schema.Literals(["active", "resolved", "inactive"])),
   /** Effective date of the clinical fact (ISO date or date-time). */
   effectiveAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(40))),
+  /** For `conditions`: when the problem began and when it resolved. */
+  onsetAt: Schema.optionalKey(ClinicalDate),
+  resolvedAt: Schema.optionalKey(ClinicalDate),
+  /** For `allergies`. */
+  allergy: Schema.optionalKey(AllergyDetails),
+  /** For `medications`. */
+  medication: Schema.optionalKey(MedicationDetails),
+  /** For `procedures`: who performed it. The date is `effectiveAt`. */
+  performer: Schema.optionalKey(Text(200)),
   /** Structured measurements, e.g. the vital signs of one rooming (`vitals`). */
   components: Schema.optionalKey(Schema.Array(ObservationComponent).check(Schema.isMaxLength(50))),
+  /** For `results`: the observations of one report or panel. */
+  observations: Schema.optionalKey(Schema.Array(LabObservation).check(Schema.isMaxLength(100))),
+  /** For `imaging`. */
+  imaging: Schema.optionalKey(ImagingStudy),
   /** The encounter this record was signed in, for records published at encounter sign-off. */
   encounterId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
 });

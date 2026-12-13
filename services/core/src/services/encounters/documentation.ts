@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import { conflict, forbidden, invalid, notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
+import { getClinicalSettings } from "../../repos/clinical-settings";
 import { type EncounterRow, getEncounter, updateEncounter } from "../../repos/encounters";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
@@ -114,6 +115,7 @@ export const completeRooming = (
         const template = yield* resolveTemplate(row);
         const state = yield* recordState(row.organizationId, row.subject);
         const summary = summarize(state, row.subject);
+        const { unitSystem: units } = yield* getClinicalSettings(row.organizationId);
         const rooming = { ...row.rooming, vitals: vitalsView(row.rooming.vitals) };
         const sourceLabels = new Set(row.documentation.sourceLabels);
         const sourceVersionIds = new Set(row.documentation.sourceVersionIds);
@@ -126,7 +128,7 @@ export const completeRooming = (
           return !section.text && text
             ? {
                 ...section,
-                text: expandSmartText(text, { summary, rooming, inherit, phrases: template?.phrases ?? [] }),
+                text: expandSmartText(text, { summary, rooming, inherit, units, phrases: template?.phrases ?? [] }),
               }
             : section;
         });

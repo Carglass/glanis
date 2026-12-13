@@ -367,6 +367,9 @@ describe("encounters", () => {
       text: "Daily",
       stopReason: "Patient reports stopped: muscle aches",
     });
+    // The patient stopped it before the visit, on a date the visit did not record.
+    expect(stopped[0]?.content.medication).toMatchObject({ status: "stopped" });
+    expect(stopped[0]?.content.medication?.stoppedAt).toBeUndefined();
     expect(byCategory("allergies").map((v) => v.content.title)).toEqual(["Latex"]);
     expect(byCategory("care-plan")).toHaveLength(1);
     expect(signed.encounter.publishedVersionIds).toHaveLength(signed.published.length);
@@ -388,7 +391,8 @@ describe("encounters", () => {
     expect(summary.latestVitals?.recordedAt).toBe(e.arrivedAt);
     const measurement = byCategory("vitals")[0];
     if (!measurement) throw new Error("missing vitals");
-    const correctPressure = (...values: number[]) =>
+    const correctPressure = (...values: number[]) => correctVital("8480-6", "mm[Hg]", ...values);
+    const correctVital = (code: string, unit: string, ...values: number[]) =>
       physician().correctRecord({
         params: { recordId: measurement.header.body.recordId },
         payload: {
@@ -397,17 +401,15 @@ describe("encounters", () => {
           reason: "incorrect",
           content: {
             ...measurement.content,
-            components: values.map((value) => ({
-              code: { system: "http://loinc.org", code: "8480-6" },
-              value,
-              unit: "mm[Hg]",
-            })),
+            components: values.map((value) => ({ code: { system: "http://loinc.org", code }, value, unit })),
           },
         },
       });
     await expect(correctPressure(301)).rejects.toMatchObject({ status: 409 });
     await expect(correctPressure(120, 999)).rejects.toMatchObject({ status: 409 });
     await expect(correctPressure(120, 121)).rejects.toMatchObject({ status: 409 });
+    // A body weight in pounds would be read as kilograms: only the canonical unit is accepted.
+    await expect(correctVital("29463-7", "[lb_av]", 150)).rejects.toMatchObject({ status: 409 });
     await expect(correctPressure(120)).resolves.toMatchObject({ content: { components: [{ value: 120 }] } });
 
     // Signed encounters are immutable and leave the tracker.
