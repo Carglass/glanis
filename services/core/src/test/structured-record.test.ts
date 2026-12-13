@@ -226,6 +226,20 @@ describe("structured sign-off", () => {
             { action: "start", title: "Herbal tea blend" },
           ],
           procedures: [{ title: "ECG", code: { system: CODE_SYSTEMS.snomed, code: "29303009" } }],
+          orders: [
+            {
+              kind: "lab",
+              title: "Basic metabolic panel - Serum or Plasma",
+              code: { system: CODE_SYSTEMS.loinc, code: "24321-2" },
+              instructions: "Fasting",
+            },
+            {
+              kind: "prescription",
+              title: "Amlodipine",
+              code: { system: CODE_SYSTEMS.rxnorm, code: "17767" },
+              instructions: "5 mg once daily",
+            },
+          ],
         },
       },
     });
@@ -271,6 +285,12 @@ describe("structured sign-off", () => {
     });
     expect(by("allergies")[0]?.content.text).toBeUndefined();
     expect(by("procedures")[0]?.content).toMatchObject({ title: "ECG", performer: "Dr. Lucas Brandt" });
+    // Coded orders publish their code: the prescription as a coded medication, the lab on the care plan.
+    expect(meds.find((v) => v.content.title === "Amlodipine")?.content.code).toEqual({
+      system: CODE_SYSTEMS.rxnorm,
+      code: "17767",
+    });
+    expect(by("care-plan").find((v) => v.content.order?.kind === "lab")?.content.code?.code).toBe("24321-2");
 
     const summary = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(summary.medications.find((m) => m.title === "Sertraline")?.medication?.status).toBe("not-taking");

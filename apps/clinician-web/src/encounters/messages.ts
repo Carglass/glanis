@@ -203,6 +203,8 @@ const en = {
   "doc.orders.kind.prescription": "Prescription",
   "doc.orders.title": "Order",
   "doc.orders.instructions": "Instructions",
+  "doc.orders.findLab": "Find a lab test",
+  "doc.orders.findMedication": "Find a medication",
   "doc.add": "Add",
   "doc.cancel": "Cancel",
 

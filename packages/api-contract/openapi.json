@@ -4326,6 +4326,28 @@
                               "minLength": 1,
                               "maxLength": 500
                             },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
                             "instructions": {
                               "type": "string",
                               "minLength": 1,
@@ -4601,6 +4623,28 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 500
+                          },
+                          "code": {
+                            "type": "object",
+                            "properties": {
+                              "system": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "code": {
+                                "type": "string",
+                                "maxLength": 100
+                              },
+                              "display": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "system",
+                              "code"
+                            ],
+                            "additionalProperties": false
                           },
                           "instructions": {
                             "type": "string",
@@ -4838,6 +4882,28 @@
                               "minLength": 1,
                               "maxLength": 500
                             },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
                             "instructions": {
                               "type": "string",
                               "minLength": 1,
@@ -5113,6 +5179,28 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 500
+                          },
+                          "code": {
+                            "type": "object",
+                            "properties": {
+                              "system": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "code": {
+                                "type": "string",
+                                "maxLength": 100
+                              },
+                              "display": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "system",
+                              "code"
+                            ],
+                            "additionalProperties": false
                           },
                           "instructions": {
                             "type": "string",
@@ -5483,6 +5571,28 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 500
+                            },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
                             },
                             "instructions": {
                               "type": "string",
@@ -6044,6 +6154,28 @@
                                     "minLength": 1,
                                     "maxLength": 500
                                   },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "instructions": {
                                     "type": "string",
                                     "minLength": 1,
@@ -6334,6 +6466,28 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 500
+                                  },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   "instructions": {
                                     "type": "string",
@@ -7453,6 +7607,28 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 500
+                                },
+                                "code": {
+                                  "type": "object",
+                                  "properties": {
+                                    "system": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "code": {
+                                      "type": "string",
+                                      "maxLength": 100
+                                    },
+                                    "display": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "system",
+                                    "code"
+                                  ],
+                                  "additionalProperties": false
                                 },
                                 "instructions": {
                                   "type": "string",
@@ -9242,6 +9418,28 @@
                                 "minLength": 1,
                                 "maxLength": 500
                               },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
                               "instructions": {
                                 "type": "string",
                                 "minLength": 1,
@@ -10273,6 +10471,28 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 500
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
                               },
                               "instructions": {
                                 "type": "string",
@@ -11539,6 +11759,28 @@
                                 "minLength": 1,
                                 "maxLength": 500
                               },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
                               "instructions": {
                                 "type": "string",
                                 "minLength": 1,
@@ -12592,6 +12834,28 @@
                                 "minLength": 1,
                                 "maxLength": 500
                               },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
                               "instructions": {
                                 "type": "string",
                                 "minLength": 1,
@@ -13269,6 +13533,28 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 500
+                            },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
                             },
                             "instructions": {
                               "type": "string",
@@ -13996,6 +14282,28 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 500
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
                               },
                               "instructions": {
                                 "type": "string",
@@ -15192,6 +15500,28 @@
                                     "minLength": 1,
                                     "maxLength": 500
                                   },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "instructions": {
                                     "type": "string",
                                     "minLength": 1,
@@ -15806,6 +16136,28 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 500
+                                  },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   "instructions": {
                                     "type": "string",
@@ -16590,6 +16942,28 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 500
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
                               },
                               "instructions": {
                                 "type": "string",
@@ -18678,6 +19052,28 @@
                               "minLength": 1,
                               "maxLength": 500
                             },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
                             "instructions": {
                               "type": "string",
                               "minLength": 1,
@@ -18914,6 +19310,28 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 500
+                          },
+                          "code": {
+                            "type": "object",
+                            "properties": {
+                              "system": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "code": {
+                                "type": "string",
+                                "maxLength": 100
+                              },
+                              "display": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "system",
+                              "code"
+                            ],
+                            "additionalProperties": false
                           },
                           "instructions": {
                             "type": "string",
@@ -25781,6 +26199,28 @@
                                             "minLength": 1,
                                             "maxLength": 500
                                           },
+                                          "code": {
+                                            "type": "object",
+                                            "properties": {
+                                              "system": {
+                                                "type": "string",
+                                                "maxLength": 200
+                                              },
+                                              "code": {
+                                                "type": "string",
+                                                "maxLength": 100
+                                              },
+                                              "display": {
+                                                "type": "string",
+                                                "maxLength": 500
+                                              }
+                                            },
+                                            "required": [
+                                              "system",
+                                              "code"
+                                            ],
+                                            "additionalProperties": false
+                                          },
                                           "instructions": {
                                             "type": "string",
                                             "minLength": 1,
@@ -28481,6 +28921,28 @@
                                       "type": "string",
                                       "minLength": 1,
                                       "maxLength": 500
+                                    },
+                                    "code": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
                                     },
                                     "instructions": {
                                       "type": "string",

@@ -1,4 +1,12 @@
-import { DOSE_UNITS, describeDosage, FREQUENCIES, ROUTES, CODE_SYSTEMS as SYSTEMS, unitSymbol } from "@glanis/domain";
+import {
+  DOSE_UNITS,
+  describeDosage,
+  FREQUENCIES,
+  ROUTES,
+  CODE_SYSTEMS as SYSTEMS,
+  type TerminologyDomain,
+  unitSymbol,
+} from "@glanis/domain";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
 import { CodePicker, codingOf } from "../clinical/CodePicker";
@@ -660,15 +668,18 @@ const describeStart = (c: Start) =>
 
 const ORDER_KINDS = ["lab", "imaging", "referral", "prescription"] as const;
 type OrderKind = (typeof ORDER_KINDS)[number];
+/** Order kinds picked from a terminology; imaging and referrals stay free text. */
+const ORDER_DOMAINS: Partial<Record<OrderKind, TerminologyDomain>> = { lab: "lab", prescription: "medication" };
 
 /** Labs, imaging, referrals and prescriptions: published at sign-off (prescriptions as medications). */
 function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
   const { et } = useEncounterText();
-  const [draft, setDraft] = useState<{ kind: OrderKind; title: string; instructions: string }>({
+  const [draft, setDraft] = useState<{ kind: OrderKind; title: string; instructions: string; code?: Coding }>({
     kind: "lab",
     title: "",
     instructions: "",
   });
+  const domain = ORDER_DOMAINS[draft.kind];
   const orders = doc.orders ?? [];
   const keys = occurrenceKeys(orders, (o) => `${o.kind}:${o.title}`);
   const ready =
@@ -680,9 +691,14 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
     );
   const add = () => {
     if (!ready) return;
-    const order = { kind: draft.kind, title: draft.title.trim(), instructions: draft.instructions.trim() };
+    const order = {
+      kind: draft.kind,
+      title: draft.title.trim(),
+      instructions: draft.instructions.trim(),
+      ...(draft.code && domain ? { code: draft.code } : {}),
+    };
     set((d) => ({ ...d, orders: [...(d.orders ?? []), order] }));
-    setDraft({ ...draft, title: "", instructions: "" });
+    setDraft({ kind: draft.kind, title: "", instructions: "" });
   };
   return (
     <section className="card">
@@ -693,7 +709,8 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
           <li key={keys[i]}>
             <span className="badge">{et(`doc.orders.kind.${o.kind}`)}</span>
             <span className="enc-line-title">
-              {o.title}
+              {o.title} {o.code && <CodeTag code={o.code} />}
+              {!o.code && ORDER_DOMAINS[o.kind] && <span className="badge warn">Uncoded</span>}
               <span className="muted"> · {o.instructions}</span>
             </span>
             <button
@@ -708,7 +725,12 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       </ul>
       <div className="enc-add-row">
         <Field label={et("doc.orders.kind")}>
-          <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as OrderKind })}>
+          <select
+            value={draft.kind}
+            onChange={(e) =>
+              setDraft({ kind: e.target.value as OrderKind, title: "", instructions: draft.instructions })
+            }
+          >
             {ORDER_KINDS.map((k) => (
               <option key={k} value={k}>
                 {et(`doc.orders.kind.${k}`)}
@@ -717,7 +739,15 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
           </select>
         </Field>
         <Field label={et("doc.orders.title")}>
-          <input value={draft.title} maxLength={500} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          <input
+            value={draft.title}
+            maxLength={500}
+            onChange={(e) => {
+              // Editing the name by hand leaves the picked code behind: the order becomes uncoded.
+              const { code: _, ...rest } = draft;
+              setDraft({ ...rest, title: e.target.value });
+            }}
+          />
         </Field>
         <Field label={et("doc.orders.instructions")}>
           <input
@@ -736,6 +766,25 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
           {et("doc.add")}
         </button>
       </div>
+      {domain && (
+        <div className="enc-order-code">
+          {draft.code ? (
+            <p className="small-text">
+              <CodeTag code={draft.code} /> {draft.code.display}
+            </p>
+          ) : (
+            <CodePicker
+              domain={domain}
+              label={et(draft.kind === "lab" ? "doc.orders.findLab" : "doc.orders.findMedication")}
+              allowUncoded={false}
+              onPick={(pick) => {
+                if (pick.kind === "coded")
+                  setDraft({ ...draft, title: pick.concept.display, code: codingOf(pick.concept) });
+              }}
+            />
+          )}
+        </div>
+      )}
     </section>
   );
 }

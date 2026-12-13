@@ -35,15 +35,22 @@ describe("uncoveredCategories", () => {
 
 describe("receivedByCategory", () => {
   it("groups received records by category, newest first", () => {
-    const r = (versionId: string, category: string, signedOffAt: string) => ({ versionId, category, signedOffAt });
+    const r = (versionId: string, recordId: string, category: string, signedOffAt: string) => ({
+      versionId,
+      recordId,
+      category,
+      signedOffAt,
+    });
     const groups = receivedByCategory([
-      r("a", "medications", "2026-01-01T00:00:00Z"),
-      r("b", "allergies", "2026-03-01T00:00:00Z"),
-      r("c", "medications", "2026-02-01T00:00:00Z"),
+      r("a", "r1", "medications", "2026-01-01T00:00:00Z"),
+      r("b", "r2", "allergies", "2026-03-01T00:00:00Z"),
+      r("c", "r3", "medications", "2026-02-01T00:00:00Z"),
+      // A newer version of r1 replaces it.
+      r("d", "r1", "medications", "2026-04-01T00:00:00Z"),
     ] as unknown as Chart["received"]);
     expect(groups.map(([cat, rows]) => [cat, rows.map((x) => x.versionId)])).toEqual([
+      ["medications", ["d", "c"]],
       ["allergies", ["b"]],
-      ["medications", ["c", "a"]],
     ]);
   });
 });

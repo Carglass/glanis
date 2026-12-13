@@ -176,6 +176,10 @@ const SUBSTANCES: readonly CatalogEntry[] = [
 
 /** [LOINC, display, synonyms, usual UCUM unit] */
 const LABS: readonly [string, string, string, string | undefined][] = [
+  ["24321-2", "Basic metabolic panel - Serum or Plasma", "bmp chem 7 electrolytes", undefined],
+  ["24323-8", "Comprehensive metabolic panel - Serum or Plasma", "cmp chem 14", undefined],
+  ["57021-8", "CBC W Auto Differential panel - Blood", "complete blood count fbc", undefined],
+  ["24331-1", "Lipid panel - Serum or Plasma", "lipids cholesterol", undefined],
   ["2345-7", "Glucose [Mass/volume] in Serum or Plasma", "blood sugar", "mg/dL"],
   ["14749-6", "Glucose [Moles/volume] in Serum or Plasma", "blood sugar", "mmol/L"],
   ["4548-4", "Hemoglobin A1c/Hemoglobin.total in Blood", "hba1c a1c glycated", "%"],

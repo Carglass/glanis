@@ -119,7 +119,12 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
                 }}
               />
             )}
-            <LabelPicker legend="Sensitivity labels for the corrected version" value={labels} onChange={setLabels} />
+            <LabelPicker
+              legend="Sensitivity labels for the corrected version"
+              value={labels}
+              // Existing labels stay: a correction may add protection, never remove it.
+              onChange={(next) => setLabels([...new Set([...h.labels, ...next])])}
+            />
             <LabelSuggestions
               codings={[structured.code]}
               value={labels}

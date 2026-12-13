@@ -335,6 +335,7 @@ export const planSignOff = (
         ...base,
         order,
         title: order.title,
+        ...(order.code ? { code: order.code } : {}),
         text: `${order.kind}: ${order.instructions}`,
         ...(prescription
           ? {

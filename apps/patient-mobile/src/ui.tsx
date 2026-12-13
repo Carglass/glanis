@@ -21,7 +21,11 @@ const dateTimeFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", ti
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 export const formatDateTime = (iso: string) => dateTimeFmt.format(new Date(iso));
-export const formatDate = (iso: string) => dateFmt.format(new Date(iso));
+/** A date-time, or a calendar date (`YYYY-MM-DD`) shown as that same day in every time zone. */
+export const formatDate = (iso: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return dateFmt.format(m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso));
+};
 
 export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
   return <View style={[s.card, style]}>{children}</View>;

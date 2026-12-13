@@ -23,10 +23,13 @@ export function uncoveredCategories(chart: Chart, now: number): CategoryId[] {
   return (chart.manifest?.categories ?? []).filter((c) => !covered.has(c));
 }
 
-/** Received records grouped by category, newest first within each. */
+/** Received records grouped by category, newest first, keeping only the latest version of each record. */
 export function receivedByCategory(received: readonly ReceivedSummary[]): [CategoryId, ReceivedSummary[]][] {
   const groups = new Map<CategoryId, ReceivedSummary[]>();
+  const seen = new Set<string>();
   for (const r of [...received].sort((a, b) => b.signedOffAt.localeCompare(a.signedOffAt))) {
+    if (seen.has(r.recordId)) continue;
+    seen.add(r.recordId);
     groups.set(r.category, [...(groups.get(r.category) ?? []), r]);
   }
   return [...groups.entries()];
