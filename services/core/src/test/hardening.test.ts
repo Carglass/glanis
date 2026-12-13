@@ -892,6 +892,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         "disclosures",
         "received_attachments",
         "clinician_sessions",
+        "clinical_settings",
       ];
       for (const table of tenantTables) {
         const count = (url?: string) => {

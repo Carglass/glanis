@@ -28,7 +28,13 @@ async function roomedVisit(rooming: Record<string, unknown> = {}) {
     payload: { name: "Visit", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
   });
   const { encounterId } = await desk().scheduling.walkIn({
-    payload: { subject, appointmentTypeId: type.id, clinicianId: "clin-brandt" as never, reasonForVisit: "Review" },
+    payload: {
+      submissionId: crypto.randomUUID(),
+      subject,
+      appointmentTypeId: type.id,
+      clinicianId: "clin-brandt" as never,
+      reasonForVisit: "Review",
+    },
   });
   const params = { encounterId };
   const arrived = await nurse().encounters.get({ params });
@@ -140,7 +146,13 @@ describe("structured sign-off", () => {
         payload: { name: "Follow-up", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
       });
       const { encounterId } = await desk().scheduling.walkIn({
-        payload: { subject, appointmentTypeId: type.id, clinicianId: "clin-brandt" as never, reasonForVisit: "Mood" },
+        payload: {
+          submissionId: crypto.randomUUID(),
+          subject,
+          appointmentTypeId: type.id,
+          clinicianId: "clin-brandt" as never,
+          reasonForVisit: "Mood",
+        },
       });
       const p = { encounterId };
       const arrived = await nurse().encounters.get({ params: p });

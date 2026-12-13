@@ -21,6 +21,8 @@ function readBaseSpec(ref: string): string | undefined {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
+    // The spec outgrew the 1 MiB default buffer.
+    maxBuffer: 64 * 1024 * 1024,
   });
 }
 
