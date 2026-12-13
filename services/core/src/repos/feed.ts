@@ -114,6 +114,25 @@ export const getFeedPollState = (
     };
   });
 
+/** Which of these records already have a version in the patient's feed. */
+export const recordsInFeed = (
+  organizationId: string,
+  subject: string,
+  recordIds: readonly string[],
+): Effect.Effect<Set<string>, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (recordIds.length === 0) return new Set<string>();
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ recordId: string }>`
+      SELECT DISTINCT v.record_id AS "recordId"
+        FROM feed_entries f
+        JOIN record_versions v ON v.organization_id = f.organization_id AND v.version_id = f.version_id
+       WHERE f.organization_id = ${organizationId} AND f.subject = ${subject} AND f.kind = 'record-version'
+         AND v.record_id = ANY(${[...recordIds]}::text[])
+    `;
+    return new Set(rows.map((r) => r.recordId));
+  });
+
 export const appendFeed = (
   organizationId: string,
   subject: string,

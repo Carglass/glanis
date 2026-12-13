@@ -564,7 +564,12 @@ export function expandSmartText(
   const tokens: Record<string, () => string> = {
     ".cc": () => rooming?.chiefComplaint ?? "",
     ".vitals": () => (vitals ? formatVitals(vitals, data.units) : "No vitals recorded."),
-    ".results": () => listOf(summary.recentResults, "No recent results."),
+    // A result still held for review stays out of the note, which reaches the patient at once.
+    ".results": () =>
+      listOf(
+        summary.recentResults.filter((r) => !r.releaseAt),
+        "No recent results.",
+      ),
     ".problems": () => listOf(summary.problems, "No active problems."),
     ".meds": () => listOf(summary.medications, "No active medications."),
     ".allergies": () =>

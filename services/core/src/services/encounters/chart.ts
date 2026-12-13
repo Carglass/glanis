@@ -145,8 +145,20 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
   return true;
 };
 
-/** The patient's current problems, medications, allergies, latest vitals and recent results. */
-/** `held` maps a held result's version to when it releases to the patient. */
+/**
+ * Results still held for review, by version: when each releases to the patient. A hold past its release
+ * time goes out with the patient's next sync.
+ */
+export const heldResults = (organizationId: string, subject: string, at: string) =>
+  Effect.map(
+    listResultHolds(organizationId, { subject, pendingAt: at }),
+    (holds): ReadonlyMap<string, string> => new Map(holds.map((h) => [h.versionId, h.releaseAt])),
+  );
+
+/**
+ * The patient's current problems, medications, allergies, latest vitals and recent results. `held` maps a
+ * held result's version to when it releases; smart text never quotes or cites a held result.
+ */
 export const summarize = (
   state: RecordState,
   subject: Subject,
@@ -175,6 +187,7 @@ export const summarize = (
     .filter((v) => v.header.body.category === "results" || v.header.body.category === "imaging")
     .sort((a, b) => measured(b).localeCompare(measured(a)))
     .slice(0, 10);
+  const released = results.filter((v) => !held.has(v.header.body.versionId));
   const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,
@@ -182,14 +195,14 @@ export const summarize = (
       ".problems": problems.map((v) => v.header.body.versionId),
       ".meds": medications.map((v) => v.header.body.versionId),
       ".allergies": (allergies.length ? allergies : allergyHeads).map((v) => v.header.body.versionId),
-      ".results": results.map((v) => v.header.body.versionId),
+      ".results": released.map((v) => v.header.body.versionId),
       ".vitals": vitals ? [vitals.header.body.versionId] : [],
     },
     smartLabels: {
       ".problems": labels(problems),
       ".meds": labels(medications),
       ".allergies": labels(allergies.length ? allergies : allergyHeads),
-      ".results": labels(results),
+      ".results": labels(released),
       ".vitals": vitals?.header.body.labels ?? [],
     },
     problems: problems.map((v) => activeRecord(v)),
@@ -221,12 +234,7 @@ export const clinicalSummary = (
         if (!patient) return yield* notFound("Patient");
         const state = yield* recordState(c.organizationId, subject);
         const at = yield* nowIso;
-        // A hold past its release time goes out with the patient's next sync.
-        const held = new Map(
-          (yield* listResultHolds(c.organizationId, subject))
-            .filter((h) => Date.parse(h.releaseAt) > Date.parse(at))
-            .map((h) => [h.versionId, h.releaseAt]),
-        );
+        const held = yield* heldResults(c.organizationId, subject, at);
         yield* appendAudit(c.organizationId, {
           type: "chart-viewed",
           at,

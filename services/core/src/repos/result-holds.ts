@@ -26,45 +26,49 @@ export const insertResultHolds = (organizationId: string, holds: readonly Result
       VALUES ${sql.csv(values)}`;
   });
 
-const selectHolds = (
-  sql: SqlClient.SqlClient,
+/**
+ * Holds, in release order: one record's, or a patient's (optionally only those due by `dueBy`, or still
+ * pending at `pendingAt`). Callers hold the organization transaction, which serializes every hold change.
+ */
+export const listResultHolds = (
   organizationId: string,
-  where: { readonly subject: string; readonly dueBy?: string } | { readonly recordId: string },
-  lock: boolean,
-) =>
-  Effect.map(
-    sql<{ versionId: string; recordId: string; subject: string; releaseAt: Date | string }>`
-      SELECT h.version_id AS "versionId", h.record_id AS "recordId", h.subject, h.release_at AS "releaseAt"
-        FROM result_holds h
-       WHERE h.organization_id = ${organizationId}
-         ${"recordId" in where ? sql`AND h.record_id = ${where.recordId}` : sql`AND h.subject = ${where.subject}`}
-         ${"dueBy" in where && where.dueBy !== undefined ? sql`AND h.release_at <= ${where.dueBy}::timestamptz` : sql``}
-       ORDER BY h.release_at, h.seq
-       ${lock ? sql`FOR UPDATE OF h` : sql``}
-    `,
-    (rows) => rows.map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
+  where:
+    | { readonly subject: string; readonly dueBy?: string; readonly pendingAt?: string }
+    | { readonly recordId: string },
+): Q<ResultHold[]> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(
+      sql<{ versionId: string; recordId: string; subject: string; releaseAt: Date | string }>`
+        SELECT h.version_id AS "versionId", h.record_id AS "recordId", h.subject, h.release_at AS "releaseAt"
+          FROM result_holds h
+         WHERE h.organization_id = ${organizationId}
+           ${"recordId" in where ? sql`AND h.record_id = ${where.recordId}` : sql`AND h.subject = ${where.subject}`}
+           ${"dueBy" in where && where.dueBy !== undefined ? sql`AND h.release_at <= ${where.dueBy}::timestamptz` : sql``}
+           ${"pendingAt" in where && where.pendingAt !== undefined ? sql`AND h.release_at > ${where.pendingAt}::timestamptz` : sql``}
+         ORDER BY h.release_at, h.seq
+      `,
+      (rows) => rows.map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
+    ),
   );
 
-/** A patient's held results, oldest release first. */
-export const listResultHolds = (organizationId: string, subject: string): Q<ResultHold[]> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) => selectHolds(sql, organizationId, { subject }, false));
-
-/** Locks holds for release: one record's, or a patient's that are due by `dueBy`. */
-export const lockResultHolds = (
-  organizationId: string,
-  where: { readonly subject: string; readonly dueBy: string } | { readonly recordId: string },
-): Q<ResultHold[]> => Effect.flatMap(SqlClient.SqlClient, (sql) => selectHolds(sql, organizationId, where, true));
-
-/** Ends holds without releasing them (a retracted version must never reach the patient). */
+/**
+ * Ends holds without releasing them (a retracted version must never reach the patient). `through` ends a
+ * version's hold and every earlier held version of its record, so a later release never revives a version
+ * the clinic has since retracted or superseded with one in error.
+ */
 export const deleteResultHolds = (
   organizationId: string,
-  where: { readonly versionIds: readonly string[] } | { readonly recordId: string },
+  where: { readonly versionIds: readonly string[] } | { readonly recordId: string } | { readonly through: string },
 ): Q<void> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(
       "recordId" in where
         ? sql`DELETE FROM result_holds WHERE organization_id = ${organizationId} AND record_id = ${where.recordId}`
-        : sql`DELETE FROM result_holds
-               WHERE organization_id = ${organizationId} AND version_id = ANY(${[...where.versionIds]}::text[])`,
+        : "through" in where
+          ? sql`DELETE FROM result_holds h USING result_holds r
+                 WHERE r.organization_id = ${organizationId} AND r.version_id = ${where.through}
+                   AND h.organization_id = r.organization_id AND h.record_id = r.record_id AND h.seq <= r.seq`
+          : sql`DELETE FROM result_holds
+                 WHERE organization_id = ${organizationId} AND version_id = ANY(${[...where.versionIds]}::text[])`,
     ),
   );

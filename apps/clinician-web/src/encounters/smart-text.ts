@@ -21,9 +21,11 @@ export interface SmartSource {
   readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
 }
 
+/** Results still held for review stay out: the note reaches the patient at once. */
 function results(summary: ClinicalSummary): string {
-  if (summary.recentResults.length === 0) return "No recent results.";
-  return summary.recentResults
+  const released = summary.recentResults.filter((r) => !r.releaseAt);
+  if (released.length === 0) return "No recent results.";
+  return released
     .map(
       (r) =>
         `- ${[r.title, r.text, r.effectiveAt ? `(${r.effectiveAt.slice(0, 10)})` : "", r.abnormal ? "(abnormal)" : ""]

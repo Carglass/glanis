@@ -277,10 +277,11 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
       signedBytes: signingInput(body),
       signatures: assertion.signatures,
     });
-    // A held result retracted before release never reaches the patient.
+    // A held version retracted before release never reaches the patient, and neither do the held versions
+    // it superseded: the patient's app would otherwise show the older one as current.
     yield* deleteResultHolds(
       body.organizationId,
-      body.status === "entered-in-error" ? { versionIds: [body.versionId] } : { recordId: body.recordId },
+      body.status === "entered-in-error" ? { through: body.versionId } : { recordId: body.recordId },
     );
     yield* appendAudit(c.organizationId, {
       type: "record-retracted",

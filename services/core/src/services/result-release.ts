@@ -10,14 +10,8 @@ import * as Effect from "effect/Effect";
 import { notFound } from "../errors";
 import { appendAuditBatch } from "../repos/audit";
 import { getClinicalSettings } from "../repos/clinical-settings";
-import { appendFeedBatch } from "../repos/feed";
-import {
-  deleteResultHolds,
-  insertResultHolds,
-  listResultHolds,
-  lockResultHolds,
-  type ResultHold,
-} from "../repos/result-holds";
+import { appendFeedBatch, recordsInFeed } from "../repos/feed";
+import { deleteResultHolds, insertResultHolds, listResultHolds, type ResultHold } from "../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "./context";
 import { actorOf, PHYSICIAN, requireRole } from "./encounters/context";
 import { requireCurrentActor } from "./staff-authority";
@@ -39,7 +33,7 @@ export interface SignedVersionRef {
 }
 
 /**
- * Puts newly signed versions in the patient's feed, or holds them. A new result or imaging report is held
+ * Puts newly signed versions in the patient's feed, or holds them. A result or imaging report is held
  * when the clinic releases after review. A later version joins its record's open hold, keeping the chain
  * together; a correction to a result the patient already has goes out at once. Callers hold the
  * organization transaction.
@@ -54,14 +48,26 @@ export const feedOrHold = (
     const reviewed = versions.filter((v) => RELEASE_REVIEWED_CATEGORIES.includes(v.category));
     const holds: ResultHold[] = [];
     if (reviewed.length > 0) {
-      const open = new Map((yield* listResultHolds(organizationId, subject)).map((h) => [h.recordId, h.releaseAt]));
+      const open = new Map(
+        (yield* listResultHolds(organizationId, { subject })).map((h) => [h.recordId, h.releaseAt]),
+      );
       const settings = yield* getClinicalSettings(organizationId);
       const releaseAt =
         settings.resultRelease === "clinician-review"
           ? new Date(Date.parse(at) + settings.resultHoldDays * DAY_MS).toISOString()
           : null;
+      // A correction whose record never reached the patient (its held versions were retracted) is new to them.
+      const corrections = reviewed.filter((v) => v.previousVersionId !== null && !open.has(v.recordId));
+      const fed =
+        releaseAt === null
+          ? new Set<string>()
+          : yield* recordsInFeed(
+              organizationId,
+              subject,
+              corrections.map((v) => v.recordId),
+            );
       for (const v of reviewed) {
-        const until = v.previousVersionId === null ? releaseAt : (open.get(v.recordId) ?? null);
+        const until = open.get(v.recordId) ?? (fed.has(v.recordId) ? null : releaseAt);
         if (until !== null) {
           holds.push({ versionId: v.versionId, recordId: v.recordId, subject, releaseAt: until });
           open.set(v.recordId, until);
@@ -112,7 +118,7 @@ const release = (
  * transaction (feed pulls), like grant expiry.
  */
 export const releaseDueResults = (organizationId: OrganizationId, subject: string, at: string) =>
-  Effect.flatMap(lockResultHolds(organizationId, { subject, dueBy: at }), (holds) =>
+  Effect.flatMap(listResultHolds(organizationId, { subject, dueBy: at }), (holds) =>
     release(organizationId, subject, holds, at, { kind: "system", id: "result-release" }),
   );
 
@@ -124,7 +130,7 @@ export const releaseResult = (c: ClinicianPrincipal, recordId: string) =>
       c.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
-        const holds = yield* lockResultHolds(c.organizationId, { recordId });
+        const holds = yield* listResultHolds(c.organizationId, { recordId });
         const subject = holds[0]?.subject;
         if (subject === undefined) return yield* notFound("Held result");
         const at = yield* nowIso;
