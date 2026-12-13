@@ -148,13 +148,29 @@ export interface EncounterListRow {
   readonly misfiled: boolean;
 }
 
-// The first publication is always the signed visit note.
-const misfiledNote = `EXISTS (
+export interface EncounterSummaryRow {
+  readonly organizationId: OrganizationId;
+  readonly id: string;
+  readonly subject: Subject;
+  readonly appointmentId: string | null;
+  readonly clinicianId: ClinicianId | null;
+  readonly visitType: string | null;
+  readonly status: EncounterStatus;
+  readonly arrivedAt: string;
+  readonly signedAt: string | null;
+  readonly cancelledAt: string | null;
+  readonly patientName: string;
+  readonly misfiled: boolean;
+}
+
+// The first publication is always the signed visit note. Guard with status = 'signed' so
+// open/cancelled encounters skip the correlated lookup altogether.
+const misfiledNote = `(e.status = 'signed' AND EXISTS (
   SELECT 1 FROM record_versions v JOIN record_status_assertions s
     ON s.organization_id = v.organization_id AND s.record_id = v.record_id
   WHERE v.organization_id = e.organization_id AND v.version_id = (e.published_version_ids ->> 0)
     AND s.status = 'retracted-wrong-patient'
-)`;
+))`;
 
 export const isMisfiled = (row: EncounterRow) =>
   Effect.gen(function* () {
@@ -179,6 +195,82 @@ const listWhere = (where: string, params: readonly unknown[], order: string) =>
       params,
     );
     return rows.map(({ patientName, misfiled, ...r }) => ({ encounter: toEncounter(r), patientName, misfiled }));
+  });
+
+/** Open (unsigned, not cancelled) encounters, oldest first, without rooming/documentation JSONB payloads. */
+export const listOpenEncounterSummaries = (
+  organizationId: string,
+): Effect.Effect<EncounterSummaryRow[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      organizationId: OrganizationId;
+      id: string;
+      subject: Subject;
+      appointmentId: string | null;
+      clinicianId: ClinicianId | null;
+      visitType: string | null;
+      status: EncounterStatus;
+      arrivedAt: unknown;
+      signedAt: unknown;
+      cancelledAt: unknown;
+      patientName: string;
+    }>`
+      SELECT e.organization_id AS "organizationId", e.id, e.subject, e.appointment_id AS "appointmentId",
+             e.clinician_id AS "clinicianId", e.visit_type AS "visitType", e.status,
+             e.arrived_at AS "arrivedAt", e.signed_at AS "signedAt", e.cancelled_at AS "cancelledAt",
+             p.display_name AS "patientName"
+        FROM encounters e
+        JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
+       WHERE e.organization_id = ${organizationId} AND e.status IN ('arrived', 'roomed', 'in_progress')
+       ORDER BY e.arrived_at ASC, e.id ASC
+    `;
+    return rows.map((r) => ({
+      ...r,
+      arrivedAt: iso(r.arrivedAt),
+      signedAt: isoOrNull(r.signedAt),
+      cancelledAt: isoOrNull(r.cancelledAt),
+      misfiled: false,
+    }));
+  });
+
+/** Patient encounter summaries, newest first, without loading rooming/documentation JSONB payloads. */
+export const listPatientEncounterSummaries = (
+  organizationId: string,
+  subject: string,
+): Effect.Effect<EncounterSummaryRow[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<{
+      organizationId: OrganizationId;
+      id: string;
+      subject: Subject;
+      appointmentId: string | null;
+      clinicianId: ClinicianId | null;
+      visitType: string | null;
+      status: EncounterStatus;
+      arrivedAt: unknown;
+      signedAt: unknown;
+      cancelledAt: unknown;
+      patientName: string;
+      misfiled: boolean;
+    }>(
+      `SELECT e.organization_id AS "organizationId", e.id, e.subject, e.appointment_id AS "appointmentId",
+              e.clinician_id AS "clinicianId", e.visit_type AS "visitType", e.status,
+              e.arrived_at AS "arrivedAt", e.signed_at AS "signedAt", e.cancelled_at AS "cancelledAt",
+              p.display_name AS "patientName", ${misfiledNote} AS misfiled
+         FROM encounters e
+         JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
+        WHERE e.organization_id = $1 AND e.subject = $2
+        ORDER BY e.arrived_at DESC, e.id DESC`,
+      [organizationId, subject],
+    );
+    return rows.map((r) => ({
+      ...r,
+      arrivedAt: iso(r.arrivedAt),
+      signedAt: isoOrNull(r.signedAt),
+      cancelledAt: isoOrNull(r.cancelledAt),
+    }));
   });
 
 /** Open (unsigned, not cancelled) encounters, oldest first. */
@@ -209,14 +301,17 @@ export interface StaffRow {
 export const getStaff = (
   organizationId: string,
   ids: readonly string[],
+  opts: { readonly lock?: "share" } = {},
 ): Effect.Effect<Map<string, StaffRow>, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     if (ids.length === 0) return new Map();
     const sql = yield* SqlClient.SqlClient;
+    const unique = [...new Set(ids)];
     const rows = yield* sql<StaffRow>`
       SELECT id, display_name AS "displayName", role, active
         FROM clinicians
-       WHERE organization_id = ${organizationId} AND id IN ${sql.in([...new Set(ids)])}
+       WHERE organization_id = ${organizationId} AND id = ANY(${unique}::text[])
+       ${opts.lock === "share" ? sql`FOR SHARE` : sql``}
     `;
     return new Map(rows.map((r) => [r.id, r]));
   });

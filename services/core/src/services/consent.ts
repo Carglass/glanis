@@ -25,19 +25,19 @@ import { conflict, forbidden, invalid, notFound, unauthorized } from "../errors"
 import { appendAudit } from "../repos/audit";
 import {
   dueForExpiryForOrg,
+  dueForExpiryForPatient,
   endGrant,
   getGrant,
   getManifest,
   getRequest,
   insertGrant,
   insertRequest,
-  listGrants,
   setRequestStatus,
   upsertManifest,
 } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
 import { careTeam, getHostedOrganization, listOrganizations } from "../repos/organizations";
-import { getLink, getPatient, isValidDeviceTokenHash } from "../repos/patients";
+import { getLinkAuth, getPatient, isValidDeviceTokenHash, type PatientLinkAuth } from "../repos/patients";
 import {
   type ClinicianPrincipal,
   CurrentDeviceTokenHash,
@@ -74,10 +74,10 @@ function checkPatientSigned(
  */
 export const assertCurrentDeviceLink = (
   device: DevicePrincipal,
-): Effect.Effect<import("../repos/patients").PatientLink, Unauthorized | Invalid | SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<PatientLinkAuth, Unauthorized | Invalid | SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const tokenHash = yield* CurrentDeviceTokenHash;
-    const link = yield* getLink(device.organizationId, device.subject, { lock: "share" });
+    const link = yield* getLinkAuth(device.organizationId, device.subject, { lock: "share" });
     if (!link || link.deviceRevokedAt !== null) {
       return yield* unauthorized("Device credential has been revoked");
     }
@@ -91,7 +91,7 @@ export const assertCurrentDeviceLink = (
   });
 
 const ack = (d: DevicePrincipal, objectType: string, id: string, at: string) =>
-  appendFeed(d.organizationId, d.subject, "consent-ack", { objectType, id, appliedAt: at }, at);
+  appendFeed(d.organizationId, d.subject, "consent-ack", at, { payload: { objectType, id, appliedAt: at } });
 
 /** The patient's discovery manifest for this organization. */
 export const putManifest = (
@@ -182,7 +182,7 @@ export const createAccessRequest = (
       };
       const request = yield* signAsOrganization(org.id, body);
       yield* insertRequest(request);
-      yield* appendFeed(org.id, subject, "access-request", request, at, {
+      yield* appendFeed(org.id, subject, "access-request", at, {
         signedBytes: signingInput(body),
         signatures: request.signatures,
       });
@@ -333,10 +333,14 @@ export const applyGrant = (
             replaces: g.replaces ?? null,
           },
         });
-        yield* reconcileHoldings(device.organizationId, device.subject, at, actor, {
-          grantId: g.id,
-          reason: g.replaces ? "grant-replaced" : "grant-applied",
-        });
+        yield* reconcileHoldings(
+          device.organizationId,
+          device.subject,
+          at,
+          actor,
+          { grantId: g.id, reason: g.replaces ? "grant-replaced" : "grant-applied" },
+          { linkVerified: true },
+        );
         yield* ack(device, "grant", g.id, at);
         return { appliedAt: at };
       }),
@@ -381,10 +385,14 @@ export const revokeGrant = (
           subject: device.subject,
           details: { grantId: stored.grant.body.id },
         });
-        const changes = yield* reconcileHoldings(device.organizationId, device.subject, at, actor, {
-          grantId: stored.grant.body.id,
-          reason: "grant-revoked",
-        });
+        const changes = yield* reconcileHoldings(
+          device.organizationId,
+          device.subject,
+          at,
+          actor,
+          { grantId: stored.grant.body.id, reason: "grant-revoked" },
+          { linkVerified: true },
+        );
         yield* ack(device, "revocation", stored.grant.body.id, at);
         // Everything this request sealed or deleted, including overdue expiries it processed first.
         return {
@@ -426,14 +434,13 @@ export const expireDue = (
 ): Effect.Effect<HoldingChanges, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     const all: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
-    for (const g of yield* listGrants(organizationId, subject)) {
-      if (g.status === "active" && Date.parse(g.grant.body.expiresAt) <= Date.parse(at)) {
-        const changes = yield* expireGrant(organizationId, g.grant.body.id, at);
-        if (changes) {
-          all.sealed.push(...changes.sealed);
-          all.deleted.push(...changes.deleted);
-          all.unsealed.push(...changes.unsealed);
-        }
+    const dueIds = yield* dueForExpiryForPatient(organizationId, subject, at);
+    for (const grantId of dueIds) {
+      const changes = yield* expireGrant(organizationId, grantId, at);
+      if (changes) {
+        all.sealed.push(...changes.sealed);
+        all.deleted.push(...changes.deleted);
+        all.unsealed.push(...changes.unsealed);
       }
     }
     return all;

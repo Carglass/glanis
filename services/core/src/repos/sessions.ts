@@ -136,7 +136,7 @@ export const sessionStillActive = (
     const rows = yield* sql`SELECT 1 FROM clinician_sessions
       WHERE organization_id = ${organizationId} AND clinician_id = ${clinicianId} AND id = ${id}
         AND revoked_at IS NULL AND expires_at > ${new Date(now).toISOString()}::timestamptz
-        AND last_seen_at > ${new Date(now - idleMs).toISOString()}::timestamptz FOR UPDATE`;
+        AND last_seen_at > ${new Date(now - idleMs).toISOString()}::timestamptz FOR SHARE`;
     return rows.length > 0;
   });
 

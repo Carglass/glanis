@@ -22,3 +22,12 @@ export const fromSignedBytes = <T extends Typed>(
 
 /** Reconstructs a JSON value strictly from exact stored canonical `BYTEA` bytes. */
 export const fromCanonicalBytes = <T>(bytes: unknown): T => parseJson(toUint8Array(bytes)) as T;
+
+/** Safe row chunk size for multi-row INSERTs (stays well below PostgreSQL's 65,535 bind parameter limit). */
+export const BATCH_CHUNK_SIZE = 500;
+
+export function* chunks<T>(items: readonly T[], size = BATCH_CHUNK_SIZE): Generator<readonly T[]> {
+  for (let i = 0; i < items.length; i += size) {
+    yield items.slice(i, i + size);
+  }
+}

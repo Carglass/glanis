@@ -14,7 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { fromCanonicalBytes, fromSignedBytes, iso, json, toUint8Array } from "./rows";
+import { chunks, fromCanonicalBytes, fromSignedBytes, iso, json, toUint8Array } from "./rows";
 
 export interface Draft {
   /** A draft's ID becomes its record's ID at sign-off. */
@@ -157,14 +157,46 @@ export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, S
     const contentCanonicalBytes = canonicalBytes(v.content);
     yield* sql`
       INSERT INTO record_versions
-        (organization_id, version_id, record_id, subject, category, header, content,
+        (organization_id, version_id, record_id, subject, category,
          header_signed_bytes, header_signatures, content_canonical_bytes, signed_off_at)
       VALUES
         (${h.organizationId}, ${h.versionId}, ${h.recordId}, ${h.subject}, ${h.category},
-         ${json(v.header)}::jsonb, ${json(v.content)}::jsonb,
          ${headerSignedBytes}, ${json(v.header.signatures)}::jsonb, ${contentCanonicalBytes},
          ${h.signedOffAt}::timestamptz)
     `;
+  });
+
+/** Inserts a batch of record versions in a single multi-row `INSERT`. */
+export const insertVersionsBatch = (
+  versions: readonly {
+    readonly version: RecordVersion;
+    readonly headerSignedBytes?: Uint8Array;
+    readonly contentCanonicalBytes?: Uint8Array;
+  }[],
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (versions.length === 0) return;
+    if (versions.length === 1) {
+      yield* insertVersion((versions[0] as (typeof versions)[number]).version);
+      return;
+    }
+    const sql = yield* SqlClient.SqlClient;
+    const values = versions.map(({ version, headerSignedBytes, contentCanonicalBytes }) => {
+      const h = version.header.body;
+      return sql`(
+        ${h.organizationId}, ${h.versionId}, ${h.recordId}, ${h.subject}, ${h.category},
+        ${headerSignedBytes ?? signingInput(h)}, ${json(version.header.signatures)}::jsonb,
+        ${contentCanonicalBytes ?? canonicalBytes(version.content)}, ${h.signedOffAt}::timestamptz
+      )`;
+    });
+    for (const batch of chunks(values)) {
+      yield* sql`
+        INSERT INTO record_versions
+          (organization_id, version_id, record_id, subject, category,
+           header_signed_bytes, header_signatures, content_canonical_bytes, signed_off_at)
+        VALUES ${sql.csv(batch)}
+      `;
+    }
   });
 
 /** Returns record versions reconstructed from exact stored canonical BYTEA bytes. */

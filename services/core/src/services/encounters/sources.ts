@@ -39,8 +39,14 @@ const planCitations = (row: EncounterRow) =>
 export const checkDraftSources = (row: EncounterRow) =>
   Effect.gen(function* () {
     if (!row.documentation.sourceVersionIds?.length && !planCitations(row).length && !chartReferences(row).length)
-      return { wrong: new Set<RecordId>(), blocked: false, planOnly: false };
-    return inspectSources(row, yield* recordState(row.organizationId, row.subject));
+      return {
+        wrong: new Set<RecordId>(),
+        blocked: false,
+        planOnly: false,
+        state: undefined as RecordState | undefined,
+      };
+    const state = yield* recordState(row.organizationId, row.subject);
+    return { ...inspectSources(row, state), state };
   });
 
 // Reconciliations without a successor still depend on the reviewed chart version.

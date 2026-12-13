@@ -3,8 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@glanis/api-contract";
 import {
-  type AuditEvent,
-  auditEventPreimage,
   bytesEqual,
   ClinicianId,
   Crypto,
@@ -13,7 +11,6 @@ import {
   type DeliveryBundle,
   OrganizationId,
   signingInput,
-  type Typed,
   type VersionId,
   verifyOrgKeyRotation,
 } from "@glanis/domain";
@@ -155,7 +152,7 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
     t = undefined;
   });
 
-  it("stores exact canonical BYTEA bytes matching jsonb projections and freezes signed columns on mutable tables", async () => {
+  it("stores exact canonical BYTEA bytes without duplicate jsonb projections and freezes signed columns on mutable tables", async () => {
     t = await startTestNode();
     const { northside, wallet, a, b, v1, grantId } = await setupSharedFlow(t);
     await northside.clinician.openReceived({ params: { versionId: v1.header.body.versionId } });
@@ -187,131 +184,31 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
       invalidAttachments: 0,
     });
 
-    // 2. Every jsonb projection canonicalizes byte-for-byte to the stored BYTEA written with it.
-    //    Read with direct SQL: the repositories rebuild objects from the bytes and never return the projection.
-    interface ProjectionRow {
-      projection: unknown;
-      bytes: Uint8Array;
-    }
-    const projections: { org: string; kind: "signed" | "canonical" | "audit"; select: string }[] = [
-      {
-        org: "org-harbor",
-        kind: "signed",
-        select: "SELECT header AS projection, header_signed_bytes AS bytes FROM record_versions",
-      },
-      {
-        org: "org-harbor",
-        kind: "canonical",
-        select: "SELECT content AS projection, content_canonical_bytes AS bytes FROM record_versions",
-      },
-      {
-        org: "org-northside",
-        kind: "audit",
-        select: "SELECT event AS projection, preimage_bytes AS bytes FROM audit_events",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT link_statement AS projection, link_statement_signed_bytes AS bytes FROM patient_links",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT request AS projection, request_signed_bytes AS bytes FROM access_requests",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT manifest AS projection, manifest_signed_bytes AS bytes FROM discovery_manifests",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT grant_object AS projection, grant_signed_bytes AS bytes FROM grants",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select:
-          "SELECT revocation AS projection, revocation_signed_bytes AS bytes FROM grants WHERE revocation IS NOT NULL",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT bundle->'version'->'header' AS projection, header_signed_bytes AS bytes FROM received_versions",
-      },
-      {
-        org: "org-northside",
-        kind: "canonical",
-        select:
-          "SELECT bundle->'version'->'content' AS projection, content_canonical_bytes AS bytes FROM received_versions",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT bundle->'sourceLink' AS projection, source_link_signed_bytes AS bytes FROM received_versions",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT bundle->'binding' AS projection, binding_signed_bytes AS bytes FROM received_versions",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT object AS projection, signed_bytes AS bytes FROM received_attachments",
-      },
-      {
-        org: "org-northside",
-        kind: "signed",
-        select: "SELECT payload AS projection, signed_bytes AS bytes FROM feed_entries WHERE kind = 'access-request'",
-      },
-      {
-        org: "org-harbor",
-        kind: "signed",
-        select:
-          "SELECT payload->'header' AS projection, signed_bytes AS bytes FROM feed_entries WHERE kind = 'record-version'",
-      },
-      {
-        org: "org-harbor",
-        kind: "audit",
-        select: "SELECT payload AS projection, preimage_bytes AS bytes FROM feed_entries WHERE kind = 'audit-event'",
-      },
-    ];
-    for (const { org, kind, select } of projections) {
-      const rows = await t.node.runEffect(
-        orgRead(
-          org,
-          Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<ProjectionRow>(select).unprepared),
-        ),
-      );
-      if (!select.includes("received_attachments")) expect(rows.length, select).toBeGreaterThan(0);
-      for (const row of rows) {
-        const projection = row.projection as { body: Typed } & Record<string, unknown>;
-        const expected =
-          kind === "signed"
-            ? signingInput(projection.body)
-            : kind === "canonical"
-              ? canonicalBytes(projection)
-              : (() => {
-                  const { hash: _hash, ...unhashed } = row.projection as AuditEvent;
-                  return auditEventPreimage(unhashed);
-                })();
-        expect(bytesEqual(new Uint8Array(row.bytes), expected), select).toBe(true);
-      }
-    }
-
-    // A projection that diverges from its bytes changes nothing the node evaluates or returns.
-    await t.node.runEffect(
-      orgTransaction(
-        "org-northside",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql`
-            UPDATE grants SET grant_object = jsonb_set(grant_object, '{body,categories}', '["mental-health"]')`,
-        ),
+    // 2. Stored signed/canonical BYTEA columns are the sole source of truth (no redundant jsonb projections),
+    //    and every repository read reproduces exact canonical signed/content bytes.
+    const removedProjections = await t.node.runEffect(
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) =>
+          sql<{ table_name: string; column_name: string }>`
+            SELECT table_name, column_name FROM information_schema.columns
+             WHERE table_schema = current_schema()
+               AND (
+                 (table_name = 'record_versions' AND column_name IN ('header', 'content'))
+                 OR (table_name = 'audit_events' AND column_name = 'event')
+                 OR (table_name = 'patient_links' AND column_name = 'link_statement')
+                 OR (table_name = 'access_requests' AND column_name = 'request')
+                 OR (table_name = 'discovery_manifests' AND column_name = 'manifest')
+                 OR (table_name = 'grants' AND column_name IN ('grant_object', 'revocation'))
+                 OR (table_name = 'received_versions' AND column_name = 'bundle')
+                 OR (table_name = 'received_attachments' AND column_name = 'object')
+                 OR (table_name = 'organization_key_rotations' AND column_name = 'statement')
+               )
+          `,
       ),
     );
+    expect(removedProjections).toEqual([]);
+
     const grants = await t.node.runEffect(orgRead("org-northside", listGrants("org-northside", b.subject)));
     const g0 = must(grants[0], "grant");
     expect(g0.grant.body.categories).toEqual(["allergies"]);

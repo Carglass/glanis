@@ -97,6 +97,16 @@ export const listStaff = (organizationId: string): Q<StaffRow[]> =>
     ),
   );
 
+export const staffById = (organizationId: string, id: string): Q<StaffRow | undefined> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(
+      sql<{ id: string; displayName: string; role: string; active: boolean }>`
+        SELECT id, display_name AS "displayName", role, active
+          FROM clinicians WHERE organization_id = ${organizationId} AND id = ${id}`,
+      (rows) => (rows[0] ? { ...rows[0], id: ClinicianId.make(rows[0].id) } : undefined),
+    ),
+  );
+
 // ── Schedule templates ──────────────────────────────────────────────────
 
 const templateRow = (r: {
@@ -128,13 +138,15 @@ const dateOnly = (v: unknown): string => {
   return String(v).slice(0, 10);
 };
 
-export const listTemplates = (organizationId: string): Q<ScheduleTemplate[]> =>
+export const listTemplates = (organizationId: string, clinicianId?: string): Q<ScheduleTemplate[]> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
       sql<Parameters<typeof templateRow>[0]>`
         SELECT id, clinician_id AS "clinicianId", weekday, start_minute AS "startMinute", end_minute AS "endMinute",
                slot_minutes AS "slotMinutes", effective_from::text AS "effectiveFrom", effective_to::text AS "effectiveTo"
-          FROM schedule_templates WHERE organization_id = ${organizationId}
+          FROM schedule_templates
+         WHERE organization_id = ${organizationId}
+           ${clinicianId === undefined ? sql`` : sql`AND clinician_id = ${clinicianId}`}
          ORDER BY clinician_id, weekday, start_minute`,
       (rows) => rows.map(templateRow),
     ),
@@ -187,7 +199,7 @@ const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: stri
          note_template_id AS "noteTemplateId"
     FROM appointment_types
    WHERE organization_id = ${organizationId} ${id === undefined ? sql`` : sql`AND id = ${id}`}
-   ORDER BY lower(name)`;
+   ORDER BY name_norm`;
 
 export const listAppointmentTypes = (organizationId: string): Q<AppointmentType[]> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.map(selectTypes(sql, organizationId), (r) => r.map(typeRow)));
@@ -201,7 +213,7 @@ export const appointmentTypeNameTaken = (organizationId: string, name: string, e
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
       sql`SELECT 1 FROM appointment_types WHERE organization_id = ${organizationId}
-           AND lower(name) = lower(${name}) AND id <> ${exceptId ?? ""}`,
+           AND name_norm = lower(${name}) AND id <> ${exceptId ?? ""}`,
       (rows) => rows.length > 0,
     ),
   );
@@ -325,6 +337,19 @@ export const appointmentsForPatient = (organizationId: string, subject: string, 
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(selectAppointments(sql, organizationId, sql`a.subject = ${subject} AND a.end_at >= ${since}`), (r) =>
       r.map(appointmentRow),
+    ),
+  );
+
+/** Fast count of upcoming scheduled appointments for one patient (avoids 4-table JOIN). */
+export const countUpcomingScheduled = (organizationId: string, subject: string, since: string): Q<number> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(
+      sql<{ n: number }>`
+        SELECT count(*)::int AS n
+          FROM appointments
+         WHERE organization_id = ${organizationId} AND subject = ${subject}
+           AND status = 'scheduled' AND end_at >= ${since}::timestamptz`,
+      (rows) => Number(rows[0]?.n ?? 0),
     ),
   );
 
@@ -503,13 +528,26 @@ export const checkInCodeFor = (organizationId: string, day: string): Q<string | 
     ),
   );
 
-/** Stores `code` for `day` unless one exists; returns the day's code either way. */
+/**
+ * Stores `code` for `day` unless one exists; returns the day's code either way.
+ * On conflict, reads in a separate statement so `READ COMMITTED` takes a fresh snapshot that sees
+ * the concurrent winner's committed code.
+ */
 export const ensureCheckInCode = (organizationId: string, day: string, code: string): Q<string> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.gen(function* () {
-      yield* sql`INSERT INTO check_in_codes (organization_id, day, code) VALUES (${organizationId}, ${day}::date, ${code})
-                 ON CONFLICT (organization_id, day) DO NOTHING`;
-      return (yield* checkInCodeFor(organizationId, day)) ?? code;
+      const inserted = yield* sql<{ code: string }>`
+        INSERT INTO check_in_codes (organization_id, day, code)
+        VALUES (${organizationId}, ${day}::date, ${code})
+        ON CONFLICT (organization_id, day) DO NOTHING
+        RETURNING code
+      `;
+      if (inserted[0]) return inserted[0].code;
+      const existing = yield* checkInCodeFor(organizationId, day);
+      if (existing === undefined) {
+        return yield* Effect.die(new Error(`check-in code missing after conflict for ${organizationId} on ${day}`));
+      }
+      return existing;
     }),
   );
 

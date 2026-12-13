@@ -1,4 +1,4 @@
-import type { NodeId } from "@glanis/domain";
+import type { Digest, NodeId } from "@glanis/domain";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,20 @@ export class NodeIdentity extends Context.Service<NodeIdentity, { readonly nodeI
  * between authentication and commit.
  */
 export const CurrentDeviceTokenHash = Context.Reference<string | undefined>("glanis/CurrentDeviceTokenHash", {
+  defaultValue: () => undefined,
+});
+
+/**
+ * Cached audit head locked `FOR UPDATE` by the active `orgTransaction`.
+ * Avoids redundant `SELECT seq, head FROM audit_heads FOR UPDATE` round-trips inside `appendAudit`.
+ */
+export interface LockedAuditHead {
+  readonly organizationId: string;
+  seq: number;
+  head: Digest;
+}
+
+export const CurrentAuditHead = Context.Reference<LockedAuditHead | undefined>("glanis/CurrentAuditHead", {
   defaultValue: () => undefined,
 });
 
@@ -74,8 +88,51 @@ export const orgReadSnapshot = <A, E, R>(
   );
 
 /**
+ * Runs `effect` inside a read-write transaction with the organization's RLS context set,
+ * without acquiring the organization-wide `audit_heads` lock. Use for writes that do not
+ * append to the organization's hash-chained audit log (e.g. session touches, scheduling config,
+ * check-in codes, appointment cancellations).
+ */
+export const orgWrite = <A, E, R>(
+  organizationId: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        yield* setOrgContext(organizationId);
+        return yield* effect;
+      }),
+    ),
+  );
+
+/**
+ * Runs `effect` inside an RLS-scoped transaction serialized per `(organizationId, clinicianId)` via
+ * a transaction-scoped advisory lock, in a single SQL round-trip. Prevents double-booking and
+ * overlapping schedule blocks for one provider without contending with other providers or the
+ * organization's `audit_heads` lock.
+ */
+export const providerScheduleTransaction = <A, E, R>(
+  organizationId: string,
+  clinicianId: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`
+          SELECT set_config('glanis.organization_id', ${organizationId}, true),
+                 pg_advisory_xact_lock(hashtext('glanis:sched:' || ${organizationId}), hashtext(${clinicianId}))
+        `;
+        return yield* effect;
+      }),
+    ),
+  );
+
+/**
  * Runs `effect` inside a transaction that sets the organization's RLS context and locks
- * the organization's audit head first (`FOR UPDATE`).
+ * the organization's audit head first (`FOR UPDATE`) in a single SQL round-trip, caching the
+ * locked `(seq, head)` in `CurrentAuditHead` so `appendAudit` needs no extra `SELECT ... FOR UPDATE`.
  *
  * Every transaction that writes audit events, feed entries or holdings for an organization
  * takes this lock first, so they serialize per organization and always acquire row locks in
@@ -85,12 +142,38 @@ export const orgTransaction = <A, E, R>(
   organizationId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql.withTransaction(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outer = yield* CurrentAuditHead;
+    return yield* sql.withTransaction(
       Effect.gen(function* () {
-        yield* setOrgContext(organizationId);
-        yield* sql`SELECT 1 FROM audit_heads WHERE organization_id = ${organizationId} FOR UPDATE`;
-        return yield* effect;
+        // OFFSET 0 acts as an optimization fence so `set_config` always executes before the
+        // LATERAL scan evaluates `audit_heads`'s RLS policy.
+        const rows = yield* sql<{ seq: number | bigint; head: Digest }>`
+          SELECT a.seq, a.head
+            FROM (SELECT set_config('glanis.organization_id', ${organizationId}, true) AS org_id OFFSET 0) ctx
+            JOIN LATERAL (
+              SELECT seq, head FROM audit_heads WHERE organization_id = ctx.org_id FOR UPDATE
+            ) a ON true
+        `;
+        const row = rows[0];
+        if (!row) return yield* effect;
+        if (outer && outer.organizationId === organizationId) {
+          const prevSeq = outer.seq;
+          const prevHead = outer.head;
+          outer.seq = Number(row.seq);
+          outer.head = row.head;
+          return yield* effect.pipe(
+            Effect.onError(() =>
+              Effect.sync(() => {
+                outer.seq = prevSeq;
+                outer.head = prevHead;
+              }),
+            ),
+          );
+        }
+        const box: LockedAuditHead = { organizationId, seq: Number(row.seq), head: row.head };
+        return yield* Effect.provideService(effect, CurrentAuditHead, box);
       }),
-    ),
-  );
+    );
+  });

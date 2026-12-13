@@ -1,5 +1,5 @@
 import type { Conflict, Forbidden, Invalid, NotFound, SignedEncounter, SignValidation } from "@glanis/api-contract";
-import type { RecordVersion, VersionId } from "@glanis/domain";
+import type { VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSignerError } from "../../crypto/org-signer";
@@ -19,7 +19,7 @@ import {
   type SigningServices,
   stale,
 } from "./context";
-import { publish } from "./publication";
+import { publishBatch } from "./publication";
 import { planSignOff } from "./sign-off-plan";
 import { changedReferences, chartReferences, inspectSources } from "./sources";
 import { resolveTemplate } from "./templates";
@@ -82,8 +82,7 @@ export const signEncounter = (
         const reviewed = new Set(reviewedVersions);
         if (chartReferences(row).some((r) => !reviewed.has(r.versionId)))
           return yield* conflict("Review the current chart entries before signing.");
-        const published: RecordVersion[] = [];
-        for (const p of pubs) published.push(yield* publish(c, row.subject, p, row.startedAt ?? row.arrivedAt, at));
+        const published = yield* publishBatch(c, row.subject, pubs, row.startedAt ?? row.arrivedAt, at);
         const next: EncounterRow = {
           ...row,
           status: "signed",
@@ -105,7 +104,7 @@ export const signEncounter = (
           subject: row.subject,
           details: { encounterId: row.id, role: c.role, versionIds: next.publishedVersionIds },
         });
-        return { encounter: yield* encounterView(next), published };
+        return { encounter: yield* encounterView(next, { state, addenda: [] }), published };
       }),
     );
   });

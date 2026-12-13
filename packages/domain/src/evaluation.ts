@@ -232,9 +232,11 @@ export function canRead(
 /**
  * A delivery bundle whose signatures and content hash have already been verified
  * outside the organization transaction (or when accepted and stored immutably).
+ * Evaluation reads only `version.header.body`, so held-copy callers need not load record content
+ * or signatures.
  */
 export interface VerifiedBundle {
-  readonly version: RecordVersion;
+  readonly version: { readonly header: { readonly body: RecordVersion["header"]["body"] } };
   readonly recordVerified: boolean;
   readonly sourceChainVerified: boolean;
   readonly labelAssertions: readonly Signed<LabelAssertion>[];
@@ -259,7 +261,7 @@ export interface VerifiedEvaluationContext {
   readonly supersededVersionIds: ReadonlySet<VersionId>;
   readonly enteredInErrorVersionIds: ReadonlySet<VersionId>;
   readonly retractedRecordIds: ReadonlySet<RecordId>;
-  readonly verifiedKnownVersions: readonly RecordVersion[];
+  readonly verifiedKnownVersions: readonly { readonly header: { readonly body: RecordVersion["header"]["body"] } }[];
 }
 
 /**
@@ -293,20 +295,28 @@ export function evaluateVerifiedGrant(
 
   // Rule 4 — sensitivity. All assertions and restrictions in `ctx` and `bundle` are already verified.
   const labels = new Set<SensitivityLabel>(h.labels);
-  for (const a of [...ctx.labelAssertions, ...bundle.labelAssertions]) {
-    if (
-      a.body.versionId === h.versionId &&
-      a.body.recordId === h.recordId &&
-      a.body.organizationId === h.organizationId
-    ) {
-      for (const l of a.body.labels) labels.add(l);
+  const applyLabels = (list: readonly Signed<LabelAssertion>[]) => {
+    for (const a of list) {
+      if (
+        a.body.versionId === h.versionId &&
+        a.body.recordId === h.recordId &&
+        a.body.organizationId === h.organizationId
+      ) {
+        for (const l of a.body.labels) labels.add(l);
+      }
     }
-  }
-  for (const r of [...ctx.restrictions, ...bundle.restrictions]) {
-    if (r.body.recordId === h.recordId && !ctx.liftedRestrictionIds.has(r.body.id)) {
-      for (const l of r.body.labels) labels.add(l);
+  };
+  applyLabels(ctx.labelAssertions);
+  applyLabels(bundle.labelAssertions);
+  const applyRestrictions = (list: readonly Signed<PatientRestriction>[]) => {
+    for (const r of list) {
+      if (r.body.recordId === h.recordId && !ctx.liftedRestrictionIds.has(r.body.id)) {
+        for (const l of r.body.labels) labels.add(l);
+      }
     }
-  }
+  };
+  applyRestrictions(ctx.restrictions);
+  applyRestrictions(bundle.restrictions);
   if (labels.has(PATIENT_RESTRICTED)) reasons.push("patient-restricted");
   for (const label of labels) {
     if (label !== PATIENT_RESTRICTED && !(g.includeSensitive as readonly SensitivityLabel[]).includes(label)) {

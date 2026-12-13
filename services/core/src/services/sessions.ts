@@ -2,7 +2,7 @@ import type { Unauthorized } from "@glanis/api-contract";
 import { Crypto, newId } from "@glanis/domain";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
@@ -19,7 +19,7 @@ import {
   touchSession,
 } from "../repos/sessions";
 import { hashSecret, randomToken } from "../tokens";
-import { type ClinicianPrincipal, nowMillis, orgTransaction, setOrgContext } from "./context";
+import { type ClinicianPrincipal, nowMillis, orgTransaction, orgWrite } from "./context";
 
 /** Session lifetimes. The web app's idle lock is shorter than the idle timeout. */
 export interface SessionPolicy {
@@ -49,10 +49,7 @@ export const CurrentClinicianSession = Context.Reference<SessionInfo | undefined
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** Runs `effect` in a short write transaction under the organization's RLS context. */
-const inOrg = <A, E, R>(organizationId: string, effect: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql.withTransaction(Effect.flatMap(setOrgContext(organizationId), () => effect)),
-  );
+const inOrg = orgWrite;
 
 /**
  * Opens a session for a clinician and returns its token, which only ever travels in the

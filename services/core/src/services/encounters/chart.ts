@@ -28,23 +28,24 @@ export interface RecordState {
   readonly assertions: readonly StoredStatusAssertion[];
 }
 
-const isRetracted = (v: RecordVersion, assertions: readonly StoredStatusAssertion[]) =>
-  assertions.some(
-    ({ assertion: { body } }) =>
-      body.recordId === v.header.body.recordId &&
-      (body.status === "retracted-wrong-patient" ||
-        (body.status === "entered-in-error" && body.versionId === v.header.body.versionId)),
-  );
-
 export const recordState = (org: string, subject: string) =>
   Effect.gen(function* () {
     const versions = yield* listVersions(org, subject);
     const assertions = yield* listStatusAssertions(org, subject);
+    const wrongRecords = new Set<string>();
+    const erroneousVersions = new Set<string>();
+    for (const {
+      assertion: { body },
+    } of assertions) {
+      if (body.status === "retracted-wrong-patient") wrongRecords.add(body.recordId);
+      else erroneousVersions.add(body.versionId);
+    }
     const active = new Map<string, RecordVersion>();
     const retracted = new Set<string>();
     for (const head of chainHeads(versions)) {
-      if (isRetracted(head, assertions)) retracted.add(head.header.body.recordId);
-      else active.set(head.header.body.recordId, head);
+      const h = head.header.body;
+      if (wrongRecords.has(h.recordId) || erroneousVersions.has(h.versionId)) retracted.add(h.recordId);
+      else active.set(h.recordId, head);
     }
     return { versions, active, retracted, assertions } satisfies RecordState;
   });

@@ -17,21 +17,23 @@ import type { SqlError } from "effect/sql/SqlError";
 import { notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import {
-  type EncounterListRow,
+  type AddendumRow,
   type EncounterRow,
+  type EncounterSummaryRow,
   getEncounter,
   getStaff,
   isMisfiled,
   listAddenda,
-  listOpenEncounters,
-  listPatientEncounters,
+  listOpenEncounterSummaries,
+  listPatientEncounterSummaries,
   type StaffRow,
 } from "../../repos/encounters";
 import { getPatient } from "../../repos/patients";
 import { type ClinicianPrincipal, nowIso, nowMillis, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
+import type { RecordState } from "./chart";
 import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "./context";
-import { checkDraftSources, withoutWrongPatientUpdates } from "./sources";
+import { checkDraftSources, inspectSources, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
 const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string | null): StaffRef | null => {
@@ -40,19 +42,26 @@ const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string
   return { clinicianId: id as ClinicianId, displayName: s?.displayName ?? id, role: role ?? s?.role ?? "" };
 };
 
-export const encounterView = (row: EncounterRow) =>
+export interface EncounterViewPreload {
+  readonly state?: RecordState;
+  readonly addenda?: readonly AddendumRow[];
+}
+
+export const encounterView = (row: EncounterRow, preload: EncounterViewPreload = {}) =>
   Effect.gen(function* () {
     const org = row.organizationId;
     const patient = yield* getPatient(org, row.subject);
     if (!patient) return yield* Effect.die(new Error(`encounter ${row.id} has no patient`));
-    const addenda = yield* listAddenda(org, { encounterId: row.id });
+    // Only signed encounters can carry addenda.
+    const addenda =
+      preload.addenda ?? (row.status === "signed" ? yield* listAddenda(org, { encounterId: row.id }) : []);
     const staff = yield* getStaff(
       org,
       [row.clinicianId, row.signedBy, row.cancelledBy, ...addenda.map((a) => a.authorId)].filter(
         (x): x is ClinicianId => x !== null,
       ),
     );
-    const sources = yield* checkDraftSources(row);
+    const sources = preload.state ? inspectSources(row, preload.state) : yield* checkDraftSources(row);
     const blocked = row.status !== "signed" && sources.blocked;
     // Provenance stays in the database. Clients submit only new citations on subsequent edits.
     const { sourceVersionIds: _stored, carePlanSourceVersionIds: _plan, ...visible } = row.documentation;
@@ -99,21 +108,21 @@ export const encounterView = (row: EncounterRow) =>
     return view;
   });
 
-const summaryRows = (rows: readonly EncounterListRow[]) =>
+const summaryRows = (rows: readonly EncounterSummaryRow[]) =>
   Effect.gen(function* () {
-    const org = rows[0]?.encounter.organizationId;
+    const org = rows[0]?.organizationId;
     const staff = org
       ? yield* getStaff(
           org,
-          rows.map((r) => r.encounter.clinicianId).filter((x): x is ClinicianId => x !== null),
+          rows.map((r) => r.clinicianId).filter((x): x is ClinicianId => x !== null),
         )
       : new Map<string, StaffRow>();
     return rows.map(
-      ({ encounter: e, patientName, misfiled }): EncounterSummary => ({
-        misfiled,
+      (e): EncounterSummary => ({
+        misfiled: e.misfiled,
         id: e.id,
         subject: e.subject,
-        patientName,
+        patientName: e.patientName,
         status: e.status,
         clinician: staffRef(staff, e.clinicianId),
         visitType: e.visitType,
@@ -130,7 +139,10 @@ export const tracker = (c: ClinicianPrincipal) =>
   Effect.gen(function* () {
     yield* requireRole(c, TRACKER);
     const now = yield* nowMillis;
-    const rows = yield* orgRead(c.organizationId, Effect.flatMap(listOpenEncounters(c.organizationId), summaryRows));
+    const rows = yield* orgRead(
+      c.organizationId,
+      Effect.flatMap(listOpenEncounterSummaries(c.organizationId), summaryRows),
+    );
     return {
       encounters: rows.map(
         (r): TrackerRow => ({
@@ -148,7 +160,7 @@ export const listForPatient = (c: ClinicianPrincipal, subject: string) =>
       c.organizationId,
       Effect.gen(function* () {
         if (!(yield* getPatient(c.organizationId, subject))) return yield* notFound("Patient");
-        return yield* summaryRows(yield* listPatientEncounters(c.organizationId, subject));
+        return yield* summaryRows(yield* listPatientEncounterSummaries(c.organizationId, subject));
       }),
     );
     return { encounters };

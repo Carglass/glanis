@@ -39,7 +39,9 @@ const lockOpen = (c: ClinicianPrincipal, encounterId: string) =>
 
 const canonicalRooming = (row: EncounterRow, input: RoomingInput) =>
   Effect.gen(function* () {
-    if (!input.medicationReconciliation.length && !input.allergyReview.items.length) return input;
+    if (!input.medicationReconciliation.length && !input.allergyReview.items.length) {
+      return { rooming: input, state: undefined };
+    }
     const state = yield* recordState(row.organizationId, row.subject);
     const records = state.active;
     const { wrong } = inspectSources(row, state);
@@ -50,9 +52,12 @@ const canonicalRooming = (row: EncounterRow, input: RoomingInput) =>
       return record?.header.body.versionId === item.versionId ? { ...item, title: record.content.title } : item;
     };
     return {
-      ...input,
-      medicationReconciliation: input.medicationReconciliation.map(named),
-      allergyReview: { ...input.allergyReview, items: input.allergyReview.items.map(named) },
+      rooming: {
+        ...input,
+        medicationReconciliation: input.medicationReconciliation.map(named),
+        allergyReview: { ...input.allergyReview, items: input.allergyReview.items.map(named) },
+      },
+      state,
     };
   });
 
@@ -69,9 +74,9 @@ export const saveRooming = (
         yield* requireCurrentActor(c);
         const row = yield* lockOpen(c, encounterId);
         // Display names come from the referenced signed versions, never from the caller.
-        const rooming = yield* canonicalRooming(row, input.rooming);
+        const { rooming, state } = yield* canonicalRooming(row, input.rooming);
         // A retried save of what is already stored is acknowledged.
-        if (sameJson(row.rooming, rooming)) return yield* encounterView(row);
+        if (sameJson(row.rooming, rooming)) return yield* encounterView(row, state ? { state } : {});
         if (row.revision !== input.expectedRevision) return yield* stale();
         const next: EncounterRow = {
           ...row,
@@ -80,7 +85,7 @@ export const saveRooming = (
           updatedAt: yield* nowIso,
         };
         yield* updateEncounter(next);
-        return yield* encounterView(next);
+        return yield* encounterView(next, state ? { state } : {});
       }),
     );
   });
@@ -107,7 +112,8 @@ export const completeRooming = (
         }
         const at = yield* nowIso;
         const template = yield* resolveTemplate(row);
-        const summary = summarize(yield* recordState(row.organizationId, row.subject), row.subject);
+        const state = yield* recordState(row.organizationId, row.subject);
+        const summary = summarize(state, row.subject);
         const rooming = { ...row.rooming, vitals: vitalsView(row.rooming.vitals) };
         const sourceLabels = new Set(row.documentation.sourceLabels);
         const sourceVersionIds = new Set(row.documentation.sourceVersionIds);
@@ -153,7 +159,7 @@ export const completeRooming = (
           subject: row.subject,
           details: { encounterId: row.id },
         });
-        return yield* encounterView(next);
+        return yield* encounterView(next, { state });
       }),
     );
   });
@@ -181,7 +187,7 @@ export const saveDocumentation = (
           ...new Set([...(row.documentation.sourceVersionIds ?? []), ...(input.documentation.sourceVersionIds ?? [])]),
         ];
         // Newly cited versions are checked too, so a citation withdrawn since it was copied is refused unsaved.
-        const currentSources = yield* checkDraftSources({
+        const candidate: EncounterRow = {
           ...row,
           documentation: {
             ...row.documentation,
@@ -191,7 +197,8 @@ export const saveDocumentation = (
             problemUpdates: input.documentation.problemUpdates,
             medicationChanges: input.documentation.medicationChanges,
           },
-        });
+        };
+        const { state: checkedState, ...currentSources } = yield* checkDraftSources(candidate);
         if (
           input.documentation.problemUpdates.some((p) => currentSources.wrong.has(p.recordId)) ||
           input.documentation.medicationChanges.some((m) => m.action === "stop" && currentSources.wrong.has(m.recordId))
@@ -210,7 +217,7 @@ export const saveDocumentation = (
         if (!documentation.templateId || !(yield* templateById(row.organizationId, documentation.templateId)))
           return yield* conflict("Select a clinic note template.");
         if (row.status === "in_progress" && sameJson(row.documentation, documentation))
-          return yield* encounterView(row);
+          return yield* encounterView(row, checkedState ? { state: checkedState } : {});
         if (row.revision !== input.expectedRevision) return yield* stale();
         const at = yield* nowIso;
         const next: EncounterRow = {
@@ -223,7 +230,7 @@ export const saveDocumentation = (
           updatedAt: at,
         };
         yield* updateEncounter(next);
-        return yield* encounterView(next);
+        return yield* encounterView(next, checkedState ? { state: checkedState } : {});
       }),
     );
   });

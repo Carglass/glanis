@@ -81,6 +81,9 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
     });
   }
   await driver.exec("PRAGMA journal_mode = WAL");
+  await driver.exec("PRAGMA synchronous = FULL");
+  await driver.exec("PRAGMA temp_store = MEMORY");
+  await driver.exec("PRAGMA busy_timeout = 5000");
   await driver.exec("PRAGMA foreign_keys = ON");
   if (version >= SCHEMA_VERSION) return;
 
@@ -224,34 +227,31 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
  * as `BLOB`s without base64url expansion.
  */
 export function packSignatures(signatures: readonly Signature[]): Uint8Array {
-  const parts: Uint8Array[] = [];
+  const encoded: { alg: Uint8Array; keyId: Uint8Array; sig: Uint8Array }[] = [];
   let total = 2;
   for (const s of signatures) {
-    const algBytes = utf8Encode(s.alg);
-    const keyIdBytes = utf8Encode(s.keyId);
-    const sigBytes = base64urlDecode(s.sig);
-    const entry = new Uint8Array(1 + algBytes.length + 2 + keyIdBytes.length + 4 + sigBytes.length);
-    const view = new DataView(entry.buffer);
-    let off = 0;
-    entry[off++] = algBytes.length;
-    entry.set(algBytes, off);
-    off += algBytes.length;
-    view.setUint16(off, keyIdBytes.length);
-    off += 2;
-    entry.set(keyIdBytes, off);
-    off += keyIdBytes.length;
-    view.setUint32(off, sigBytes.length);
-    off += 4;
-    entry.set(sigBytes, off);
-    parts.push(entry);
-    total += entry.length;
+    const alg = utf8Encode(s.alg);
+    const keyId = utf8Encode(s.keyId);
+    const sig = base64urlDecode(s.sig);
+    encoded.push({ alg, keyId, sig });
+    total += 1 + alg.length + 2 + keyId.length + 4 + sig.length;
   }
   const out = new Uint8Array(total);
-  new DataView(out.buffer).setUint16(0, signatures.length);
+  const view = new DataView(out.buffer);
+  view.setUint16(0, signatures.length);
   let offset = 2;
-  for (const p of parts) {
-    out.set(p, offset);
-    offset += p.length;
+  for (const { alg, keyId, sig } of encoded) {
+    out[offset++] = alg.length;
+    out.set(alg, offset);
+    offset += alg.length;
+    view.setUint16(offset, keyId.length);
+    offset += 2;
+    out.set(keyId, offset);
+    offset += keyId.length;
+    view.setUint32(offset, sig.length);
+    offset += 4;
+    out.set(sig, offset);
+    offset += sig.length;
   }
   return out;
 }
@@ -361,17 +361,20 @@ export async function openSqliteWalletDatabase(
       }
     });
 
-  const applyChange = async (c: WalletChange): Promise<void> => {
-    if (c.value === null) {
-      await deleteRow(driver, c.table, c.key);
-      return;
-    }
-    await putRow(driver, c.table, c.key, c.value);
-  };
-
   const repo: WalletRepoShape = {
     load: Effect.tryPromise({
-      try: () => serialize(() => loadAllRows(driver)),
+      try: () =>
+        serialize(async () => {
+          await driver.exec("BEGIN");
+          try {
+            const loaded = await loadAllRows(driver);
+            await driver.exec("COMMIT");
+            return loaded;
+          } catch (e) {
+            await driver.exec("ROLLBACK").catch(() => undefined);
+            throw e;
+          }
+        }),
       catch: (e) =>
         e instanceof WalletStorageError
           ? e
@@ -385,21 +388,19 @@ export async function openSqliteWalletDatabase(
         ? Effect.void
         : Effect.tryPromise({
             try: () => {
-              // Snapshot each change before queuing so caller mutations while waiting behind
-              // another operation cannot alter the validated values written into SQLite.
-              const snapshot: WalletChange[] = changes.map((c) => {
+              // Validate identity and serialize directly into immutable SQL parameter tuples BEFORE
+              // queuing so caller mutations while waiting cannot alter committed values, without
+              // an extra JSON.parse(JSON.stringify(...)) deep clone.
+              const ops = changes.map((c) => {
                 assertWalletChangeIdentity(c);
-                return c.value === null
-                  ? { table: c.table, key: c.key, value: null }
-                  : { table: c.table, key: c.key, value: JSON.parse(JSON.stringify(c.value)) };
+                return c.value === null ? prepareDeleteOp(c.table, c.key) : preparePutOp(c.table, c.key, c.value);
               });
               return withTransaction(async () => {
-                for (const change of snapshot) {
-                  assertWalletChangeIdentity(change);
-                  await applyChange(change);
+                for (const op of ops) {
+                  await driver.run(op.sql, op.params);
                 }
                 stats.commits++;
-                stats.writes += snapshot.length;
+                stats.writes += ops.length;
               });
             },
             catch: (e) =>
@@ -527,63 +528,54 @@ export async function openSqliteWalletDatabase(
 
 // ── Row persistence helpers ──────────────────────────────────────────────
 
-async function deleteRow(driver: SqlDriver, table: WalletChange["table"], key: string): Promise<void> {
+interface PreparedWriteOp {
+  readonly sql: string;
+  readonly params: readonly SqlParam[];
+}
+
+function prepareDeleteOp(table: WalletChange["table"], key: string): PreparedWriteOp {
   switch (table) {
     case "meta":
-      await driver.run("DELETE FROM wallet_meta WHERE key = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_meta WHERE key = ?", params: [key] };
     case "connections":
-      await driver.run("DELETE FROM wallet_connections WHERE organization_id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_connections WHERE organization_id = ?", params: [key] };
     case "orgKeys":
-      await driver.run("DELETE FROM wallet_org_keys WHERE row_key = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_org_keys WHERE row_key = ?", params: [key] };
     case "cursors":
-      await driver.run("DELETE FROM wallet_cursors WHERE organization_id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_cursors WHERE organization_id = ?", params: [key] };
     case "checkpoints":
-      await driver.run("DELETE FROM wallet_checkpoints WHERE row_key = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_checkpoints WHERE row_key = ?", params: [key] };
     case "records":
-      await driver.run("DELETE FROM wallet_records WHERE version_id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_records WHERE version_id = ?", params: [key] };
     case "requests":
-      await driver.run("DELETE FROM wallet_requests WHERE request_id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_requests WHERE request_id = ?", params: [key] };
     case "grants":
-      await driver.run("DELETE FROM wallet_grants WHERE grant_id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_grants WHERE grant_id = ?", params: [key] };
     case "revocations":
-      await driver.run("DELETE FROM wallet_revocations WHERE grant_id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_revocations WHERE grant_id = ?", params: [key] };
     case "bindings":
-      await driver.run("DELETE FROM wallet_bindings WHERE binding_key = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_bindings WHERE binding_key = ?", params: [key] };
     case "auditEvents":
-      await driver.run("DELETE FROM wallet_audit_events WHERE row_key = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_audit_events WHERE row_key = ?", params: [key] };
     case "holdings":
-      await driver.run("DELETE FROM wallet_holdings WHERE row_key = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_holdings WHERE row_key = ?", params: [key] };
     case "attachments":
-      await driver.run("DELETE FROM wallet_attachments WHERE id = ?", [key]);
-      return;
+      return { sql: "DELETE FROM wallet_attachments WHERE id = ?", params: [key] };
   }
 }
 
-async function putRow(driver: SqlDriver, table: WalletChange["table"], key: string, value: unknown): Promise<void> {
+function preparePutOp(table: WalletChange["table"], key: string, value: unknown): PreparedWriteOp {
   switch (table) {
     case "meta":
-      await driver.run(
-        "INSERT INTO wallet_meta (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-        [key, JSON.stringify(value)],
-      );
-      return;
+      return {
+        sql: "INSERT INTO wallet_meta (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+        params: [key, JSON.stringify(value)],
+      };
     case "connections": {
       const c = value as Connection;
       const { organizationKey, publicKey, linkStatement, ...rest } = c;
-      await driver.run(
-        `INSERT INTO wallet_connections (organization_id, organization_key, patient_public_key, link_statement_body, link_statement_sigs, meta_json)
+      return {
+        sql: `INSERT INTO wallet_connections (organization_id, organization_key, patient_public_key, link_statement_body, link_statement_sigs, meta_json)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(organization_id) DO UPDATE SET
            organization_key = excluded.organization_key,
@@ -591,7 +583,7 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
            link_statement_body = excluded.link_statement_body,
            link_statement_sigs = excluded.link_statement_sigs,
            meta_json = excluded.meta_json`,
-        [
+        params: [
           key,
           base64urlDecode(organizationKey),
           base64urlDecode(publicKey),
@@ -599,13 +591,12 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
           packSignatures(linkStatement.signatures),
           JSON.stringify(rest),
         ],
-      );
-      return;
+      };
     }
     case "orgKeys": {
       const k = value as OrgKeyRow;
-      await driver.run(
-        `INSERT INTO wallet_org_keys (row_key, organization_id, key_id, position, status, public_key, rotation_body, rotation_sigs)
+      return {
+        sql: `INSERT INTO wallet_org_keys (row_key, organization_id, key_id, position, status, public_key, rotation_body, rotation_sigs)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET
            position = excluded.position,
@@ -613,7 +604,7 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
            public_key = excluded.public_key,
            rotation_body = excluded.rotation_body,
            rotation_sigs = excluded.rotation_sigs`,
-        [
+        params: [
           key,
           k.organizationId,
           k.keyId,
@@ -623,46 +614,44 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
           k.rotation ? JSON.stringify(k.rotation.body) : null,
           k.rotation ? packSignatures(k.rotation.signatures) : null,
         ],
-      );
-      return;
+      };
     }
     case "cursors": {
       const c = value as CursorRow;
-      await driver.run(
-        `INSERT INTO wallet_cursors (organization_id, cursor, last_news_seq)
+      return {
+        sql: `INSERT INTO wallet_cursors (organization_id, cursor, last_news_seq)
          VALUES (?, ?, ?)
          ON CONFLICT(organization_id) DO UPDATE SET cursor = excluded.cursor, last_news_seq = excluded.last_news_seq`,
-        [c.organizationId, c.cursor, c.lastNewsSeq],
-      );
-      return;
+        params: [c.organizationId, c.cursor, c.lastNewsSeq],
+      };
     }
     case "checkpoints": {
       const c = value as CheckpointRow;
-      await driver.run(
-        `INSERT INTO wallet_checkpoints (row_key, organization_id, seq, body_json, sigs)
+      return {
+        sql: `INSERT INTO wallet_checkpoints (row_key, organization_id, seq, body_json, sigs)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET body_json = excluded.body_json, sigs = excluded.sigs`,
-        [
+        params: [
           key,
           c.organizationId,
           c.checkpoint.body.seq,
           JSON.stringify(c.checkpoint.body),
           packSignatures(c.checkpoint.signatures),
         ],
-      );
-      return;
+      };
     }
     case "records": {
       const r = value as StoredRecord;
-      await driver.run(
-        `INSERT INTO wallet_records (version_id, source_organization_id, header_body_json, header_sigs, content_json,entered_in_error)
+      return {
+        sql: `INSERT INTO wallet_records (version_id, source_organization_id, header_body_json, header_sigs, content_json, entered_in_error)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(version_id) DO UPDATE SET
            source_organization_id = excluded.source_organization_id,
            header_body_json = excluded.header_body_json,
            header_sigs = excluded.header_sigs,
-           content_json = excluded.content_json,entered_in_error=excluded.entered_in_error`,
-        [
+           content_json = excluded.content_json,
+           entered_in_error = excluded.entered_in_error`,
+        params: [
           key,
           r.sourceOrganizationId,
           JSON.stringify(r.version.header.body),
@@ -670,14 +659,13 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
           JSON.stringify(r.version.content),
           r.enteredInError ? 1 : 0,
         ],
-      );
-      return;
+      };
     }
     case "requests": {
       const r = value as StoredRequest;
       const { request, decline, ...meta } = r;
-      await driver.run(
-        `INSERT INTO wallet_requests (request_id, request_body_json, request_sigs, decline_body_json, decline_sigs, meta_json)
+      return {
+        sql: `INSERT INTO wallet_requests (request_id, request_body_json, request_sigs, decline_body_json, decline_sigs, meta_json)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(request_id) DO UPDATE SET
            request_body_json = excluded.request_body_json,
@@ -685,7 +673,7 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
            decline_body_json = excluded.decline_body_json,
            decline_sigs = excluded.decline_sigs,
            meta_json = excluded.meta_json`,
-        [
+        params: [
           key,
           JSON.stringify(request.body),
           packSignatures(request.signatures),
@@ -693,81 +681,74 @@ async function putRow(driver: SqlDriver, table: WalletChange["table"], key: stri
           decline ? packSignatures(decline.signatures) : null,
           JSON.stringify(meta),
         ],
-      );
-      return;
+      };
     }
     case "grants": {
       const g = value as GrantRow;
       const { grant, ...meta } = g;
-      await driver.run(
-        `INSERT INTO wallet_grants (grant_id, grant_body_json, grant_sigs, meta_json)
+      return {
+        sql: `INSERT INTO wallet_grants (grant_id, grant_body_json, grant_sigs, meta_json)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(grant_id) DO UPDATE SET
            grant_body_json = excluded.grant_body_json,
            grant_sigs = excluded.grant_sigs,
            meta_json = excluded.meta_json`,
-        [key, JSON.stringify(grant.body), packSignatures(grant.signatures), JSON.stringify(meta)],
-      );
-      return;
+        params: [key, JSON.stringify(grant.body), packSignatures(grant.signatures), JSON.stringify(meta)],
+      };
     }
     case "revocations": {
       const r = value as RevocationRow;
-      await driver.run(
-        `INSERT INTO wallet_revocations (grant_id, revocation_body_json, revocation_sigs, applied_at)
+      return {
+        sql: `INSERT INTO wallet_revocations (grant_id, revocation_body_json, revocation_sigs, applied_at)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(grant_id) DO UPDATE SET
            revocation_body_json = excluded.revocation_body_json,
            revocation_sigs = excluded.revocation_sigs,
            applied_at = excluded.applied_at`,
-        [key, JSON.stringify(r.revocation.body), packSignatures(r.revocation.signatures), r.appliedAt],
-      );
-      return;
+        params: [key, JSON.stringify(r.revocation.body), packSignatures(r.revocation.signatures), r.appliedAt],
+      };
     }
     case "bindings": {
       const b = value as BindingRow;
-      await driver.run(
-        `INSERT INTO wallet_bindings (binding_key, source_org, target_org, binding_body_json, binding_sigs)
+      return {
+        sql: `INSERT INTO wallet_bindings (binding_key, source_org, target_org, binding_body_json, binding_sigs)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(binding_key) DO UPDATE SET
            binding_body_json = excluded.binding_body_json,
            binding_sigs = excluded.binding_sigs`,
-        [key, b.source, b.target, JSON.stringify(b.binding.body), packSignatures(b.binding.signatures)],
-      );
-      return;
+        params: [key, b.source, b.target, JSON.stringify(b.binding.body), packSignatures(b.binding.signatures)],
+      };
     }
     case "auditEvents": {
       const e = value as AuditEvent;
-      await driver.run(
-        `INSERT INTO wallet_audit_events (row_key, organization_id, seq, event_json)
+      return {
+        sql: `INSERT INTO wallet_audit_events (row_key, organization_id, seq, event_json)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET event_json = excluded.event_json`,
-        [key, e.organizationId, e.seq, JSON.stringify(e)],
-      );
-      return;
+        params: [key, e.organizationId, e.seq, JSON.stringify(e)],
+      };
     }
     case "holdings": {
       const h = value as HoldingRow;
-      await driver.run(
-        `INSERT INTO wallet_holdings (row_key, organization_id, version_id, state)
+      return {
+        sql: `INSERT INTO wallet_holdings (row_key, organization_id, version_id, state)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET state = excluded.state`,
-        [key, h.organizationId, h.versionId, h.state],
-      );
-      return;
+        params: [key, h.organizationId, h.versionId, h.state],
+      };
     }
     case "attachments": {
       const a = value as StoredAttachment;
-      await driver.run(
-        `INSERT INTO wallet_attachments (id, key_bytes, media_type, size, created_at)
+      return {
+        sql: `INSERT INTO wallet_attachments (id, key_bytes, media_type, size, created_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            key_bytes = excluded.key_bytes,
            media_type = excluded.media_type,
            size = excluded.size,
            created_at = excluded.created_at`,
-        [a.id, base64urlDecode(a.key), a.mediaType, a.size, a.createdAt],
-      );
-      return;
+        params: [a.id, base64urlDecode(a.key), a.mediaType, a.size, a.createdAt],
+      };
     }
   }
 }

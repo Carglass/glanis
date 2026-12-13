@@ -213,9 +213,9 @@ export const insertOrganizationKeyRotation = (
     const signedBytes = signingInput(statement.body);
     yield* sql`
       INSERT INTO organization_key_rotations
-        (organization_id, old_key_id, new_key_id, statement, signed_bytes, signatures, rotated_at)
+        (organization_id, old_key_id, new_key_id, signed_bytes, signatures, rotated_at)
       VALUES
-        (${organizationId}, ${oldKeyId}, ${statement.body.newKeyId}, ${json(statement)}::jsonb,
+        (${organizationId}, ${oldKeyId}, ${statement.body.newKeyId},
          ${signedBytes}, ${json(statement.signatures)}::jsonb, ${rotatedAt}::timestamptz)
     `;
   });
@@ -283,6 +283,20 @@ export const listOrganizations: Effect.Effect<Organization[], SqlError, SqlClien
   return rows.map((r) => ({ id: r.id, name: r.name, publicKey: r.public_key, hosted: r.hosted }));
 });
 
+/** Lists names for a specific set of organizations without transferring public keys. */
+export const listOrganizationNames = (
+  orgIds: readonly string[],
+): Effect.Effect<Map<OrganizationId, string>, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (orgIds.length === 0) return new Map();
+    const unique = [...new Set(orgIds)];
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: OrganizationId; name: string }>`
+      SELECT id, name FROM glanis_list_organization_names(${unique}::text[])
+    `;
+    return new Map(rows.map((r) => [r.id, r.name]));
+  });
+
 /** Public lookup of one organization's summary (safe across RLS boundaries). */
 export const getOrganizationPublic = (
   id: string,
@@ -325,6 +339,29 @@ export const listOrganizationKeys: Effect.Effect<OrganizationKeyRow[], SqlError,
     return rows.map(toOrgKeyRow);
   },
 );
+
+/** Lists public organization keys for a specific set of organizations via SECURITY DEFINER. */
+export const listOrganizationKeysForOrgs = (
+  orgIds: readonly string[],
+): Effect.Effect<OrganizationKeyRow[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (orgIds.length === 0) return [];
+    const unique = [...new Set(orgIds)];
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      key_id: KeyId;
+      organization_id: OrganizationId;
+      alg: SignatureAlgorithm;
+      public_key: PublicKey;
+      status: OrgKeyStatus;
+      valid_from: Date | string;
+      retired_at: Date | string | null;
+      revoked_at: Date | string | null;
+      custody_tier: CustodyTier | "external";
+      backend_handle: string | null;
+    }>`SELECT * FROM glanis_list_organization_keys_for_orgs(${unique}::text[])`;
+    return rows.map(toOrgKeyRow);
+  });
 
 /**
  * Locks relied-on public organization keys `FOR SHARE` in deterministic `key_id` order

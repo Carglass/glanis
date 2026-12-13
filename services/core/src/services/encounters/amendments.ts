@@ -23,7 +23,7 @@ import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSignerError } from "../../crypto/org-signer";
 import { conflict, invalid, notFound } from "../../errors";
-import { appendAudit } from "../../repos/audit";
+import { appendAudit, appendAuditBatch } from "../../repos/audit";
 import {
   getEncounter,
   insertAddendum,
@@ -187,12 +187,14 @@ export const correctRecord = (
         };
         // Keep the reason in the verified provider chain. A private nonce prevents guessing it
         // from the previous hash exposed by the following patient-visible event.
-        yield* appendAudit(c.organizationId, {
-          ...correction,
-          type: "record-correction-reason",
-          details: { ...correction.details, reason: input.reason, nonce: newId() },
-        });
-        yield* appendAudit(c.organizationId, { ...correction, type: "record-corrected" });
+        yield* appendAuditBatch(c.organizationId, [
+          {
+            ...correction,
+            type: "record-correction-reason",
+            details: { ...correction.details, reason: input.reason, nonce: newId() },
+          },
+          { ...correction, type: "record-corrected" },
+        ]);
         return version;
       }),
     );
@@ -263,7 +265,7 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
       reason: reason,
       actorId: c.clinicianId,
     });
-    yield* appendFeed(body.organizationId, subject, "status-assertion", assertion, at, {
+    yield* appendFeed(body.organizationId, subject, "status-assertion", at, {
       signedBytes: signingInput(body),
       signatures: assertion.signatures,
     });

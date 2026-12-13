@@ -11,7 +11,6 @@ import {
   RecordId,
   type RecordVersion,
   type RecordVersionHeader,
-  signingInput,
   TAXONOMY_VERSION,
   VersionId,
 } from "@glanis/domain";
@@ -24,9 +23,15 @@ import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
 import { appendFeed } from "../repos/feed";
-import { careTeam, getHostedOrganization, getOrganizationPublic, listOrganizations } from "../repos/organizations";
+import { careTeam, getHostedOrganization, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
-import { disclosureStats, getReceived, insertDisclosure, listReceived, markAccessed } from "../repos/received";
+import {
+  disclosureStats,
+  getReceivedForOpen,
+  insertDisclosure,
+  listReceivedHeaders,
+  markAccessed,
+} from "../repos/received";
 import {
   type Draft,
   deleteDraft,
@@ -39,7 +44,7 @@ import {
   wasSignedOff,
 } from "../repos/records";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction } from "./context";
-import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
+import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -184,10 +189,7 @@ export const signOff = (
       const version: RecordVersion = { header, content: draft.content };
       yield* insertVersion(version);
       yield* deleteDraft(c.organizationId, draftId);
-      yield* appendFeed(org.id, draft.subject, "record-version", version, at, {
-        signedBytes: signingInput(headerBody),
-        signatures: header.signatures,
-      });
+      yield* appendFeed(org.id, draft.subject, "record-version", at, { versionId: headerBody.versionId });
       yield* appendAudit(org.id, {
         type: "record-signed-off",
         at,
@@ -221,30 +223,28 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       const records = (yield* listVersions(org, subject)).filter((r) => !wrongPatient.has(r.header.body.recordId));
       const drafts = yield* listDrafts(org, subject);
       const crypto = yield* Crypto;
-      const held = yield* listReceived(org, subject);
+      const held = yield* listReceivedHeaders(org, subject);
       const received = held.filter((r) => r.state === "active");
       const manifest = yield* getManifest(org, subject);
       const requests = yield* listRequests(org, subject);
-      const stats = yield* disclosureStats(org, subject);
-      const orgs = yield* listOrganizations;
-      const team = yield* careTeam(org);
-      let grants = yield* listGrants(org, subject);
+      const grants = yield* listGrants(org, subject);
+      const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
       let readable = received;
       if (received.length > 0) {
-        const evaluation = yield* nodeVerifiedEvaluationContext(
-          org,
-          subject,
-          at,
-          held.map((r) => r.bundle),
-        );
-        grants = evaluation.grants;
+        const team = yield* careTeam(org);
+        const evaluation = yield* nodeVerifiedEvaluationContext(org, subject, at, held, [], {
+          linkVerified: patient.linked,
+          grants,
+        });
         const reader = { organizationId: org, clinicianId: c.clinicianId };
         const active = grants.filter((g) => g.status === "active");
         readable = received.filter((r) => {
-          const verified = toVerifiedHeldBundle(r.bundle);
+          const verified = toVerifiedHeldHeader(r.headerBody);
           return active.some((g) => canReadVerified(reader, team, g.grant, verified, evaluation.ctx));
         });
       }
+      const orgName =
+        readable.length > 0 ? yield* listOrganizationNames(readable.map((r) => r.sourceOrgId)) : new Map();
       yield* appendAudit(org, {
         type: "chart-viewed",
         at,
@@ -252,7 +252,6 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
         subject: patient.subject,
         details: { versionIds: records.map((r) => r.header.body.versionId) },
       });
-      const orgName = new Map(orgs.map((o) => [o.id, o.name]));
       return {
         patient,
         records,
@@ -261,9 +260,9 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
         received: readable.map((r) => ({
           versionId: r.versionId,
           recordId: r.recordId,
-          category: r.bundle.version.header.body.category,
+          category: r.headerBody.category,
           sourceOrganization: { id: r.sourceOrgId, name: orgName.get(r.sourceOrgId) ?? r.sourceOrgId },
-          signedOffAt: r.bundle.version.header.body.signedOffAt,
+          signedOffAt: r.headerBody.signedOffAt,
           receivedAt: r.receivedAt,
         })),
         // A grant narrowed to one clinician is invisible to the rest of the care team, including its
@@ -320,20 +319,15 @@ export const openReceived = (
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
         const at = yield* nowIso;
-        const r = yield* getReceived(c.organizationId, versionId, { lock: true });
+        const r = yield* getReceivedForOpen(c.organizationId, versionId, { lock: true });
         // Sealed versions are hidden from every clinical view.
         if (r?.state !== "active") return { kind: "missing" as const };
-        // Every held version's attachments count: a restriction is per record, whichever version carried it.
-        const held = yield* listReceived(c.organizationId, r.subject);
-        const { ctx, grants } = yield* nodeVerifiedEvaluationContext(
-          c.organizationId,
-          r.subject,
-          at,
-          held.map((h) => h.bundle),
-        );
+        // Every held version's headers & accepted attachments count; attachments are loaded once.
+        const held = yield* listReceivedHeaders(c.organizationId, r.subject);
+        const { ctx, grants } = yield* nodeVerifiedEvaluationContext(c.organizationId, r.subject, at, held);
         const team = yield* careTeam(c.organizationId);
         const reader = { organizationId: c.organizationId, clinicianId: c.clinicianId };
-        const verifiedBundle = toVerifiedHeldBundle(r.bundle);
+        const verifiedBundle = toVerifiedHeldHeader(r.version.header.body);
         const grant = grants.find(
           (g) => g.status === "active" && canReadVerified(reader, team, g.grant, verifiedBundle, ctx),
         );
@@ -348,7 +342,7 @@ export const openReceived = (
           return { kind: "denied" as const };
         }
         yield* markAccessed(c.organizationId, versionId, at);
-        yield* insertDisclosure(c.organizationId, grant.grant.body.id, r.bundle.version.header.body, at);
+        yield* insertDisclosure(c.organizationId, grant.grant.body.id, r.version.header.body, at);
         yield* appendAudit(c.organizationId, {
           type: "record-accessed",
           at,
@@ -360,7 +354,7 @@ export const openReceived = (
         return {
           kind: "ok" as const,
           body: {
-            version: r.bundle.version,
+            version: r.version,
             sourceOrganization: { id: r.sourceOrgId, name: source?.name ?? r.sourceOrgId },
             grantId: grant.grant.body.id,
           },
