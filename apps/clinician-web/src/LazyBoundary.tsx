@@ -93,9 +93,12 @@ export function LazyChunk<T extends AnyComponent>({
         ((retry) => (
           <div className="empty stack" role="alert">
             <p className="error">Could not load this view. Check your connection and try again.</p>
-            <div>
+            <div className="row-actions" style={{ justifyContent: "center" }}>
               <button type="button" className="small" onClick={retry}>
                 Try again
+              </button>
+              <button type="button" className="small" onClick={() => window.location.reload()}>
+                Reload page
               </button>
             </div>
           </div>

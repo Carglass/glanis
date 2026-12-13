@@ -1,5 +1,5 @@
 import { Outlet } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "../api/runtime";
 import { useI18n } from "../i18n/context";
 import { createRetryableLazy, LazyChunk } from "../LazyBoundary";
@@ -102,24 +102,57 @@ export function Shell() {
           props={{ open: paletteOpen, onOpenChange: setPaletteOpen, onSignOut: confirmSignOut }}
           loading={null}
           errorFallback={(retry) => (
-            <div className="palette-overlay" role="dialog" aria-modal="true" aria-label={t("shell.commands")}>
-              <div className="palette-content card stack">
-                <p className="error" role="alert">
-                  Could not load the command palette. Check your connection and try again.
-                </p>
-                <div className="row-actions">
-                  <button type="button" className="small primary" onClick={retry}>
-                    Try again
-                  </button>
-                  <button type="button" className="small" onClick={() => setPaletteOpen(false)}>
-                    Close
-                  </button>
-                </div>
-              </div>
-            </div>
+            <PaletteErrorDialog label={t("shell.commands")} onRetry={retry} onClose={() => setPaletteOpen(false)} />
           )}
         />
       )}
     </div>
+  );
+}
+
+/** Native modal `<dialog>` traps focus and restores it on close without importing Radix into Shell. */
+function PaletteErrorDialog({
+  label,
+  onRetry,
+  onClose,
+}: {
+  readonly label: string;
+  readonly onRetry: () => void;
+  readonly onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="palette-error-dialog card stack"
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <p className="error" role="alert">
+        Could not load the command palette. Check your connection and try again.
+      </p>
+      <div className="row-actions">
+        <button type="button" className="small primary" onClick={onRetry}>
+          Try again
+        </button>
+        <button type="button" className="small" onClick={() => window.location.reload()}>
+          Reload page
+        </button>
+        <button type="button" className="small" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </dialog>
   );
 }

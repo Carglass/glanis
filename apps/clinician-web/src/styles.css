@@ -788,6 +788,14 @@ kbd {
   padding: 16px;
   color: var(--muted);
 }
+.palette-error-dialog {
+  width: min(460px, calc(100vw - 32px));
+  color: var(--text);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.25);
+}
+.palette-error-dialog::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
 
 @media (max-width: 960px) {
   .workspace {
