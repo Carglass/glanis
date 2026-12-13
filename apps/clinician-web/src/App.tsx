@@ -1,17 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect } from "react";
+import { useEffect } from "react";
 import { I18nProvider, useI18n } from "./i18n/context";
+import { createRetryableLazy, LazyChunk } from "./LazyBoundary";
 import { watchExpiry } from "./phi/expiring-store";
 import { LockScreen } from "./session/LockScreen";
 import { AuthCard, SignInPage } from "./session/SignInPage";
 import { onInitialSessionReady, SessionProvider, useSession } from "./session/session";
 
-const loadSignedIn = () => import("./SignedIn");
-const SignedIn = lazy(loadSignedIn);
-const preloadSignedIn = () => {
-  void loadSignedIn();
-};
-onInitialSessionReady(preloadSignedIn);
+const signedInChunk = createRetryableLazy(() => import("./SignedIn"));
+onInitialSessionReady(signedInChunk.preload);
+const EMPTY_PROPS: Record<string, never> = {};
 
 export function App() {
   return (
@@ -40,16 +38,41 @@ function Root() {
         </AuthCard>
       );
     case "signed-out":
-      return <SignInPage error={state.error} onPreloadWorkspace={preloadSignedIn} />;
+      return <SignInPage error={state.error} onPreloadWorkspace={signedInChunk.preload} />;
     case "locked":
-      return <LockScreen state={state} onPreloadWorkspace={preloadSignedIn} />;
-    case "signed-in":
+      return <LockScreen state={state} onPreloadWorkspace={signedInChunk.preload} />;
+    case "signed-in": {
+      const key = mountKey(state.queries);
       // A new query client remounts every view: an observer never outlives the cache it reads.
       return (
-        <Suspense fallback={<div className="empty">{t("signin.loading")}</div>}>
-          <SignedIn key={mountKey(state.queries)} />
-        </Suspense>
+        <LazyChunk
+          key={key}
+          chunk={signedInChunk}
+          props={EMPTY_PROPS}
+          resetKey={key}
+          loading={
+            <AuthCard>
+              <p className="muted">{t("signin.loading")}</p>
+            </AuthCard>
+          }
+          errorFallback={(retry) => (
+            <AuthCard>
+              <p className="error" role="alert">
+                Could not load the clinician workspace. Check your connection and try again.
+              </p>
+              <div className="row-actions">
+                <button type="button" className="primary" onClick={retry}>
+                  Try again
+                </button>
+                <button type="button" onClick={() => window.location.reload()}>
+                  Reload page
+                </button>
+              </div>
+            </AuthCard>
+          )}
+        />
       );
+    }
   }
 }
 

@@ -1,37 +1,30 @@
-import { lazy } from "react";
+import { createRetryableLazy } from "./LazyBoundary";
 
-const loadChartRoute = () => import("./chart/ChartRoute");
-const loadEncounterPage = () => import("./encounters/EncounterPage");
-const loadUnsignedTracker = () => import("./encounters/UnsignedTracker");
-const loadDeskCalendar = () => import("./scheduling/DeskCalendar");
-const loadSchedulingAdmin = () => import("./scheduling/SchedulingAdmin");
-const loadPractice = () => import("./workspace/Practice");
-
-export const LazyChartRoute = lazy(() => loadChartRoute().then((m) => ({ default: m.ChartRoute })));
-export const LazyEncounterPage = lazy(() => loadEncounterPage().then((m) => ({ default: m.EncounterPage })));
-export const LazyUnsignedTracker = lazy(() => loadUnsignedTracker().then((m) => ({ default: m.UnsignedTracker })));
-export const LazyDeskCalendar = lazy(() => loadDeskCalendar().then((m) => ({ default: m.DeskCalendar })));
-export const LazySchedulingAdmin = lazy(() => loadSchedulingAdmin().then((m) => ({ default: m.SchedulingAdmin })));
-export const LazyPractice = lazy(() => loadPractice().then((m) => ({ default: m.Practice })));
+export const chartRouteChunk = createRetryableLazy(() =>
+  import("./chart/ChartRoute").then((m) => ({ default: m.ChartRoute })),
+);
+export const encounterPageChunk = createRetryableLazy(() =>
+  import("./encounters/EncounterPage").then((m) => ({ default: m.EncounterPage })),
+);
+export const unsignedTrackerChunk = createRetryableLazy(() =>
+  import("./encounters/UnsignedTracker").then((m) => ({ default: m.UnsignedTracker })),
+);
+export const deskCalendarChunk = createRetryableLazy(() =>
+  import("./scheduling/DeskCalendar").then((m) => ({ default: m.DeskCalendar })),
+);
+export const schedulingAdminChunk = createRetryableLazy(() =>
+  import("./scheduling/SchedulingAdmin").then((m) => ({ default: m.SchedulingAdmin })),
+);
+export const practiceChunk = createRetryableLazy(() =>
+  import("./workspace/Practice").then((m) => ({ default: m.Practice })),
+);
 
 /** Preloads only the JS chunk for a route (never triggers API calls or audited reads). */
 export const preloadRoute = {
-  chart: () => {
-    void loadChartRoute();
-  },
-  encounter: () => {
-    void loadEncounterPage();
-  },
-  tracker: () => {
-    void loadUnsignedTracker();
-  },
-  deskCalendar: () => {
-    void loadDeskCalendar();
-  },
-  schedulingAdmin: () => {
-    void loadSchedulingAdmin();
-  },
-  practice: () => {
-    void loadPractice();
-  },
+  chart: chartRouteChunk.preload,
+  encounter: encounterPageChunk.preload,
+  tracker: unsignedTrackerChunk.preload,
+  deskCalendar: deskCalendarChunk.preload,
+  schedulingAdmin: schedulingAdminChunk.preload,
+  practice: practiceChunk.preload,
 };

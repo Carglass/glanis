@@ -1,13 +1,60 @@
 import { StatusBar } from "expo-status-bar";
-import { lazy, Suspense } from "react";
+import { Component, lazy, type ReactNode, Suspense, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { Card, colors, Muted } from "./ui";
+import { Button, Card, colors, Muted, s } from "./ui";
 
 // Start loading the wallet/crypto/Effect runtime chunk immediately while the shell paints.
 const loadWalletApp = () => import("./WalletApp");
 void loadWalletApp().catch(() => undefined);
-const WalletApp = lazy(loadWalletApp);
+
+interface BoundaryProps {
+  readonly onRetry: () => void;
+  readonly children: ReactNode;
+}
+
+class WalletLoadBoundary extends Component<BoundaryProps, { readonly failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  private readonly retry = () => {
+    this.props.onRetry();
+    this.setState({ failed: false });
+  };
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <SafeAreaView style={st.root}>
+        <StatusBar style="dark" />
+        {Platform.OS === "web" && (
+          <View style={st.devBanner}>
+            <Text style={st.devText}>Development build — wallet is not encrypted on this platform</Text>
+          </View>
+        )}
+        <View style={st.header}>
+          <View style={st.brand}>
+            <View style={st.mark} />
+            <Text style={st.brandText}>Glanis</Text>
+          </View>
+        </View>
+        <View style={st.lockContent}>
+          <Card>
+            <Text style={s.title}>Could not load wallet</Text>
+            <Muted>Check your connection and try again.</Muted>
+            <Button kind="primary" label="Try again" onPress={this.retry} />
+            {Platform.OS === "web" && typeof window !== "undefined" && (
+              <Button label="Reload page" onPress={() => window.location.reload()} />
+            )}
+          </Card>
+        </View>
+      </SafeAreaView>
+    );
+  }
+}
 
 function BootShell() {
   return (
@@ -37,11 +84,14 @@ function BootShell() {
 }
 
 export default function App() {
+  const [WalletApp, setWalletApp] = useState(() => lazy(loadWalletApp));
   return (
     <SafeAreaProvider>
-      <Suspense fallback={<BootShell />}>
-        <WalletApp />
-      </Suspense>
+      <WalletLoadBoundary onRetry={() => setWalletApp(() => lazy(loadWalletApp))}>
+        <Suspense fallback={<BootShell />}>
+          <WalletApp />
+        </Suspense>
+      </WalletLoadBoundary>
     </SafeAreaProvider>
   );
 }

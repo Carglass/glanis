@@ -1,7 +1,8 @@
 import { Outlet } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { call } from "../api/runtime";
 import { useI18n } from "../i18n/context";
+import { createRetryableLazy, LazyChunk } from "../LazyBoundary";
 import { idleLockMs, useIdleLock } from "../session/idle";
 import { useSignedIn } from "../session/session";
 import { isMac, modKey } from "./keys";
@@ -9,11 +10,9 @@ import { OfflineBanner } from "./OfflineBanner";
 import { PatientSidebar } from "./PatientSidebar";
 import { TabStrip } from "./TabStrip";
 
-const loadCommandPalette = () => import("./CommandPalette");
-const LazyCommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })));
-const preloadCommandPalette = () => {
-  void loadCommandPalette();
-};
+const commandPaletteChunk = createRetryableLazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
 
 export function Shell() {
   const { t } = useI18n();
@@ -78,8 +77,8 @@ export function Shell() {
             <button
               type="button"
               className="small"
-              onPointerEnter={preloadCommandPalette}
-              onFocus={preloadCommandPalette}
+              onPointerEnter={commandPaletteChunk.preload}
+              onFocus={commandPaletteChunk.preload}
               onClick={() => setPaletteOpen(true)}
             >
               {t("shell.commands")} <kbd>{modKey}K</kbd>
@@ -98,9 +97,28 @@ export function Shell() {
         </main>
       </div>
       {paletteOpen && (
-        <Suspense fallback={null}>
-          <LazyCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onSignOut={confirmSignOut} />
-        </Suspense>
+        <LazyChunk
+          chunk={commandPaletteChunk}
+          props={{ open: paletteOpen, onOpenChange: setPaletteOpen, onSignOut: confirmSignOut }}
+          loading={null}
+          errorFallback={(retry) => (
+            <div className="palette-overlay" role="dialog" aria-modal="true" aria-label={t("shell.commands")}>
+              <div className="palette-content card stack">
+                <p className="error" role="alert">
+                  Could not load the command palette. Check your connection and try again.
+                </p>
+                <div className="row-actions">
+                  <button type="button" className="small primary" onClick={retry}>
+                    Try again
+                  </button>
+                  <button type="button" className="small" onClick={() => setPaletteOpen(false)}>
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        />
       )}
     </div>
   );

@@ -20,7 +20,9 @@ export function SharingScreen() {
   const { grants, orgName } = useMemo(() => {
     void revision;
     return {
-      grants: wallet.grants().sort((a, b) => b.grant.body.issuedAt.localeCompare(a.grant.body.issuedAt)),
+      grants: Object.values(wallet.snapshot.grants).sort((a, b) =>
+        b.grant.body.issuedAt.localeCompare(a.grant.body.issuedAt),
+      ),
       orgName: Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName])),
     };
   }, [wallet, revision]);
@@ -40,7 +42,8 @@ export function SharingScreen() {
         const holdings = wallet.snapshot.holdings[org] ?? {};
         const sealed = g.delivered.filter((v) => holdings[v] === "sealed").length;
         const deleted = g.delivered.filter((v) => holdings[v] === "deleted").length;
-        const status = STATUS[g.status];
+        const grantStatus = wallet.grantStatus(g);
+        const status = STATUS[grantStatus];
         return (
           <Card key={body.id}>
             <View style={s.between}>
@@ -59,7 +62,7 @@ export function SharingScreen() {
               {sealed ? ` · ${sealed} sealed` : ""}
               {deleted ? ` · ${deleted} deleted` : ""}
             </Muted>
-            {(g.status === "active" || g.status === "pending") && (
+            {(grantStatus === "active" || grantStatus === "pending") && (
               <Button kind="danger" label="Stop sharing" onPress={() => void run((w) => w.revoke(body.id))} />
             )}
           </Card>

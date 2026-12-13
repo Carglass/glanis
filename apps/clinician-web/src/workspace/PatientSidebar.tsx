@@ -1,15 +1,14 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useI18n } from "../i18n/context";
+import { createRetryableLazy, LazyChunk } from "../LazyBoundary";
 import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
 import { usePatients } from "./queries";
 
-const loadRegistration = () => import("./Registration");
-const LazyRegistration = lazy(() => loadRegistration().then((m) => ({ default: m.Registration })));
-const preloadRegistration = () => {
-  void loadRegistration();
-};
+const registrationChunk = createRetryableLazy(() =>
+  import("./Registration").then((m) => ({ default: m.Registration })),
+);
 
 const PHONE_QUERY_RE = /^[+() .0-9-]+$/;
 const HAS_DIGIT_RE = /\d/;
@@ -77,8 +76,8 @@ export function PatientSidebar() {
               <button
                 type="button"
                 className="small"
-                onPointerEnter={preloadRegistration}
-                onFocus={preloadRegistration}
+                onPointerEnter={registrationChunk.preload}
+                onFocus={registrationChunk.preload}
                 onClick={() => setAdding((a) => !a)}
                 aria-expanded={adding}
               >
@@ -87,15 +86,17 @@ export function PatientSidebar() {
             )}
           </div>
           {adding && (
-            <Suspense fallback={null}>
-              <LazyRegistration
-                onSaved={(p) => {
+            <LazyChunk
+              chunk={registrationChunk}
+              props={{
+                onSaved: (p) => {
                   setAdding(false);
                   setQuery("");
                   void navigate({ to: "/patients/$subject", params: { subject: p.subject } });
-                }}
-              />
-            </Suspense>
+                },
+              }}
+              loading={null}
+            />
           )}
           <input
             type="search"

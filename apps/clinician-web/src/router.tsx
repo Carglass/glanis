@@ -1,12 +1,12 @@
 import { createRootRoute, createRoute, createRouter, useNavigate } from "@tanstack/react-router";
-import { Suspense } from "react";
+import { LazyChunk } from "./LazyBoundary";
 import {
-  LazyChartRoute,
-  LazyDeskCalendar,
-  LazyEncounterPage,
-  LazyPractice,
-  LazySchedulingAdmin,
-  LazyUnsignedTracker,
+  chartRouteChunk,
+  deskCalendarChunk,
+  encounterPageChunk,
+  practiceChunk,
+  schedulingAdminChunk,
+  unsignedTrackerChunk,
 } from "./routes";
 import { validateChartSearch } from "./search";
 import { useSignedIn } from "./session/session";
@@ -14,17 +14,15 @@ import { Home } from "./workspace/Home";
 import { Shell } from "./workspace/Shell";
 
 const RouteFallback = <div className="empty">Loading…</div>;
+const EMPTY_PROPS: Record<string, never> = {};
 
 const rootRoute = createRootRoute({ component: Shell });
 
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
 
 function ChartRouteWrapper() {
-  return (
-    <Suspense fallback={RouteFallback}>
-      <LazyChartRoute />
-    </Suspense>
-  );
+  const { subject } = chartRoute.useParams();
+  return <LazyChunk chunk={chartRouteChunk} props={EMPTY_PROPS} loading={RouteFallback} resetKey={subject} />;
 }
 
 export const chartRoute = createRoute({
@@ -35,11 +33,7 @@ export const chartRoute = createRoute({
 });
 
 function PracticeRoute() {
-  return (
-    <Suspense fallback={RouteFallback}>
-      <LazyPractice />
-    </Suspense>
-  );
+  return <LazyChunk chunk={practiceChunk} props={EMPTY_PROPS} loading={RouteFallback} />;
 }
 
 const practiceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/practice", component: PracticeRoute });
@@ -47,32 +41,36 @@ const practiceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/pra
 function TrackerRoute() {
   const navigate = useNavigate();
   return (
-    <Suspense fallback={RouteFallback}>
-      <LazyUnsignedTracker
-        onOpen={(encounterId) => void navigate({ to: "/encounters/$encounterId", params: { encounterId } })}
-      />
-    </Suspense>
+    <LazyChunk
+      chunk={unsignedTrackerChunk}
+      props={{
+        onOpen: (encounterId) => void navigate({ to: "/encounters/$encounterId", params: { encounterId } }),
+      }}
+      loading={RouteFallback}
+    />
   );
 }
 function VisitRoute() {
   const { encounterId } = visitRoute.useParams();
   const navigate = useNavigate();
   return (
-    <Suspense fallback={RouteFallback}>
-      <LazyEncounterPage
-        key={encounterId}
-        encounterId={encounterId}
-        onBack={() => void navigate({ to: "/clinic/tracker" })}
-      />
-    </Suspense>
+    <LazyChunk
+      chunk={encounterPageChunk}
+      props={{
+        encounterId,
+        onBack: () => void navigate({ to: "/clinic/tracker" }),
+      }}
+      loading={RouteFallback}
+      resetKey={encounterId}
+    />
   );
 }
 function CalendarRoute() {
   const { session } = useSignedIn();
-  return (
-    <Suspense fallback={RouteFallback}>
-      {session.clinician.role === "admin" ? <LazySchedulingAdmin /> : <LazyDeskCalendar />}
-    </Suspense>
+  return session.clinician.role === "admin" ? (
+    <LazyChunk chunk={schedulingAdminChunk} props={EMPTY_PROPS} loading={RouteFallback} resetKey="admin" />
+  ) : (
+    <LazyChunk chunk={deskCalendarChunk} props={EMPTY_PROPS} loading={RouteFallback} resetKey="desk" />
   );
 }
 const trackerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/clinic/tracker", component: TrackerRoute });
