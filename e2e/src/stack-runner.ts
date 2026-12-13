@@ -10,7 +10,7 @@ import { createNode, type GlanisNode } from "../../services/core/src/node";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
-const CLINICIAN_DIST = resolve(REPO_ROOT, "apps/clinician-web/dist");
+const CLINICIAN_DIST = resolve(REPO_ROOT, "e2e/.dist-clinician-web");
 const PATIENT_WEB_DIST = resolve(REPO_ROOT, "e2e/.dist-patient-web");
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
