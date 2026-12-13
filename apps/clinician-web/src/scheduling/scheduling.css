@@ -60,6 +60,7 @@
   overflow: auto;
   max-height: calc(100vh - 190px);
   position: relative;
+  contain: layout style;
 }
 .sched-corner,
 .sched-colhead {

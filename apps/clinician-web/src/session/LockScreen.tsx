@@ -9,7 +9,13 @@ import { type SessionState, useSession } from "./session";
  * Nothing about any patient is rendered here. Unlocking means authenticating again: a new
  * development sign-in for the same account, or the identity provider with `prompt=login`.
  */
-export function LockScreen({ state }: { state: Extract<SessionState, { status: "locked" }> }) {
+export function LockScreen({
+  state,
+  onPreloadWorkspace,
+}: {
+  state: Extract<SessionState, { status: "locked" }>;
+  onPreloadWorkspace?: () => void;
+}) {
   const { t } = useI18n();
   const { workspace, devSignIn, oidcSignIn, resumeOidc, signOut } = useSession();
   useSyncExternalStore(workspace.subscribe, workspace.snapshot);
@@ -46,7 +52,15 @@ export function LockScreen({ state }: { state: Extract<SessionState, { status: "
           {error}
         </p>
       )}
-      <button ref={unlockButton} type="button" className="primary" onClick={unlock} disabled={busy}>
+      <button
+        ref={unlockButton}
+        type="button"
+        className="primary"
+        onPointerEnter={onPreloadWorkspace}
+        onFocus={onPreloadWorkspace}
+        onClick={unlock}
+        disabled={busy}
+      >
         {t("lock.unlockAs", { name: state.clinician.displayName })}
       </button>
       {separateTab && (

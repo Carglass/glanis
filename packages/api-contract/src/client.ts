@@ -91,6 +91,33 @@ const ClientApi = GlanisApi.annotate(HttpApi.SuccessParseOptions, { onExcessProp
 );
 
 /**
+ * Cached `(group, endpoints)` manifest of `ClientApi` so `makeClient` does not eagerly compile
+ * Effect Schema codecs for all 79 endpoints up front (which blocks initial page load and wallet
+ * boot). Each endpoint compiles once on its first call via `HttpApiClient.endpoint`.
+ */
+let cachedManifest: ReadonlyArray<readonly [group: string, endpoints: readonly string[]]> | undefined;
+function getApiManifest(): ReadonlyArray<readonly [group: string, endpoints: readonly string[]]> {
+  if (cachedManifest !== undefined) return cachedManifest;
+  const byGroup = new Map<string, string[]>();
+  HttpApi.reflect(ClientApi, {
+    onGroup({ group }) {
+      if (!group.topLevel && !byGroup.has(group.identifier)) byGroup.set(group.identifier, []);
+    },
+    onEndpoint({ group, endpoint }) {
+      if (group.topLevel) return;
+      let list = byGroup.get(group.identifier);
+      if (!list) {
+        list = [];
+        byGroup.set(group.identifier, list);
+      }
+      list.push(endpoint.identifier);
+    },
+  });
+  cachedManifest = [...byGroup.entries()];
+  return cachedManifest;
+}
+
+/**
  * Every response body must be strict I-JSON before the contract decodes it: duplicate
  * member names and invalid UTF-8 are refused, never resolved last-wins or replaced with U+FFFD.
  * The bytes are cached on the response, so the decoder later reads the same body.
@@ -194,79 +221,108 @@ const requestFullUrl = (request: HttpClientRequest.HttpClientRequest): string =>
     onSome: (u) => u.toString(),
   });
 
-/** Builds the generated client for one node and credential. */
+/** Builds the generated client for one node and credential, compiling each endpoint lazily on first call. */
 export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> => {
   const cache = options.conditionalCache;
   const cacheScope = options.token ?? "";
   const cacheKeyFor = (url: string) => `${cacheScope}\u0000${url}`;
+  const baseUrl = options.baseUrl.replace(/\/$/, "");
 
-  return HttpApiClient.make(ClientApi, {
-    baseUrl: options.baseUrl.replace(/\/$/, ""),
-    transformClient: (client) => {
-      let c = client.pipe(
-        HttpClient.mapRequest((request) =>
-          options.token === undefined ? request : HttpClientRequest.bearerToken(request, options.token),
-        ),
-        HttpClient.mapRequest((request) => {
-          const session = options.sessionBinding?.() ?? null;
-          return session === null ? request : HttpClientRequest.setHeader(request, SESSION_BINDING_HEADER, session);
-        }),
-        HttpClient.mapRequestEffect(compressRequest),
-      );
-      if (cache) {
-        const baseExecute = c.execute;
-        c = HttpClient.makeWith<HttpClientError.HttpClientError, never, HttpClientError.HttpClientError, never>(
-          (requestEffect) =>
-            Effect.flatMap(requestEffect, (request) => {
-              if (request.method !== "GET" || request.headers["if-none-match"] !== undefined) {
-                return baseExecute(request).pipe(Effect.flatMap(strictJson));
+  const transformClient = (client: HttpClient.HttpClient) => {
+    let c = client.pipe(
+      HttpClient.mapRequest((request) =>
+        options.token === undefined ? request : HttpClientRequest.bearerToken(request, options.token),
+      ),
+      HttpClient.mapRequest((request) => {
+        const session = options.sessionBinding?.() ?? null;
+        return session === null ? request : HttpClientRequest.setHeader(request, SESSION_BINDING_HEADER, session);
+      }),
+      HttpClient.mapRequestEffect(compressRequest),
+    );
+    if (cache) {
+      const baseExecute = c.execute;
+      c = HttpClient.makeWith<HttpClientError.HttpClientError, never, HttpClientError.HttpClientError, never>(
+        (requestEffect) =>
+          Effect.flatMap(requestEffect, (request) => {
+            if (request.method !== "GET" || request.headers["if-none-match"] !== undefined) {
+              return baseExecute(request).pipe(Effect.flatMap(strictJson));
+            }
+            const fullUrl = requestFullUrl(request);
+            const key = cacheKeyFor(fullUrl);
+            const skip = options.skipConditionalGet?.(fullUrl) ?? false;
+            const cached = skip ? undefined : cache.get(key);
+            const outgoing = cached ? HttpClientRequest.setHeader(request, "if-none-match", cached.etag) : request;
+            return Effect.flatMap(baseExecute(outgoing), (response) => {
+              if (response.status === 304 && cached) {
+                const bodyCopy = new Uint8Array(cached.body.byteLength);
+                bodyCopy.set(cached.body);
+                const replay = HttpClientResponse.fromWeb(
+                  request,
+                  new Response(bodyCopy, {
+                    status: 200,
+                    headers: {
+                      "content-type": cached.contentType,
+                      etag: response.headers.etag ?? cached.etag,
+                    },
+                  }),
+                );
+                return Effect.succeed(replay);
               }
-              const fullUrl = requestFullUrl(request);
-              const key = cacheKeyFor(fullUrl);
-              const skip = options.skipConditionalGet?.(fullUrl) ?? false;
-              const cached = skip ? undefined : cache.get(key);
-              const outgoing = cached ? HttpClientRequest.setHeader(request, "if-none-match", cached.etag) : request;
-              return Effect.flatMap(baseExecute(outgoing), (response) => {
-                if (response.status === 304 && cached) {
-                  const bodyCopy = new Uint8Array(cached.body.byteLength);
-                  bodyCopy.set(cached.body);
-                  const replay = HttpClientResponse.fromWeb(
-                    request,
-                    new Response(bodyCopy, {
-                      status: 200,
-                      headers: {
-                        "content-type": cached.contentType,
-                        etag: response.headers.etag ?? cached.etag,
-                      },
-                    }),
-                  );
-                  return Effect.succeed(replay);
-                }
-                return Effect.flatMap(strictJson(response), (validated) => {
-                  const etag = validated.headers.etag;
-                  if (validated.status === 200 && etag) {
-                    return Effect.map(validated.arrayBuffer, (buf) => {
-                      cache.set(key, {
-                        etag,
-                        body: new Uint8Array(buf),
-                        contentType: validated.headers["content-type"] ?? "application/json",
-                      });
-                      return validated;
+              return Effect.flatMap(strictJson(response), (validated) => {
+                const etag = validated.headers.etag;
+                if (validated.status === 200 && etag) {
+                  return Effect.map(validated.arrayBuffer, (buf) => {
+                    cache.set(key, {
+                      etag,
+                      body: new Uint8Array(buf),
+                      contentType: validated.headers["content-type"] ?? "application/json",
                     });
-                  }
-                  return Effect.succeed(validated);
-                });
+                    return validated;
+                  });
+                }
+                return Effect.succeed(validated);
               });
-            }),
-          (req) => Effect.succeed(req),
-        );
-      } else {
-        c = c.pipe(HttpClient.transformResponse(Effect.flatMap(strictJson)));
+            });
+          }),
+        (req) => Effect.succeed(req),
+      );
+    } else {
+      c = c.pipe(HttpClient.transformResponse(Effect.flatMap(strictJson)));
+    }
+    // Disable W3C/B3 trace header injection so cross-origin browser requests only send
+    // headers allowed by the node's CORS preflight policy.
+    return c.pipe(HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
+  };
+
+  return Effect.gen(function* () {
+    const rawHttpClient = yield* HttpClient.HttpClient;
+    const services = yield* Effect.context<never>();
+    const httpClient = transformClient(rawHttpClient);
+    const client: Record<string, Record<string, (request?: unknown) => Effect.Effect<unknown, unknown>>> = {};
+    for (const [groupId, endpoints] of getApiManifest()) {
+      const groupObj: Record<string, (request?: unknown) => Effect.Effect<unknown, unknown>> = {};
+      for (const endpointId of endpoints) {
+        let compiled: ((request?: unknown) => Effect.Effect<unknown, unknown>) | undefined;
+        groupObj[endpointId] = (request?: unknown) =>
+          Effect.suspend(() => {
+            if (compiled !== undefined) return compiled(request);
+            return HttpApiClient.endpoint(ClientApi, {
+              httpClient,
+              baseUrl,
+              group: groupId as never,
+              endpoint: endpointId as never,
+            }).pipe(
+              Effect.provideContext(services),
+              Effect.flatMap((fn) => {
+                compiled = fn as (request?: unknown) => Effect.Effect<unknown, unknown>;
+                return compiled(request);
+              }),
+            );
+          });
       }
-      // Disable W3C/B3 trace header injection so cross-origin browser requests only send
-      // headers allowed by the node's CORS preflight policy.
-      return c.pipe(HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
-    },
+      client[groupId] = groupObj;
+    }
+    return client as unknown as GlanisClient;
   }).pipe(Effect.provide(httpLayer(options))) as Effect.Effect<GlanisClient>;
 };
 

@@ -3,6 +3,33 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react-vendor", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+            { name: "effect-vendor", test: /[\\/]node_modules[\\/]effect[\\/]/, priority: 20 },
+            {
+              name: "query-vendor",
+              test: /[\\/]node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/,
+              priority: 15,
+            },
+            {
+              name: "router-vendor",
+              test: /[\\/]node_modules[\\/]@tanstack[\\/](react-router|router-core|history|store)[\\/]/,
+              priority: 12,
+            },
+            {
+              name: "table-vendor",
+              test: /[\\/]node_modules[\\/]@tanstack[\\/](react-table|table-core|react-virtual|virtual-core)[\\/]/,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     // Same-origin API in development: the browser talks to Vite, which forwards `/v1` to the node,

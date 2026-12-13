@@ -1,14 +1,19 @@
 import { Outlet } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { call } from "../api/runtime";
 import { useI18n } from "../i18n/context";
 import { idleLockMs, useIdleLock } from "../session/idle";
 import { useSignedIn } from "../session/session";
-import { CommandPalette } from "./CommandPalette";
 import { isMac, modKey } from "./keys";
 import { OfflineBanner } from "./OfflineBanner";
 import { PatientSidebar } from "./PatientSidebar";
 import { TabStrip } from "./TabStrip";
+
+const loadCommandPalette = () => import("./CommandPalette");
+const LazyCommandPalette = lazy(() => loadCommandPalette().then((m) => ({ default: m.CommandPalette })));
+const preloadCommandPalette = () => {
+  void loadCommandPalette();
+};
 
 export function Shell() {
   const { t } = useI18n();
@@ -70,7 +75,13 @@ export function Shell() {
         <header className="topbar">
           <TabStrip />
           <div className="topbar-actions">
-            <button type="button" className="small" onClick={() => setPaletteOpen(true)}>
+            <button
+              type="button"
+              className="small"
+              onPointerEnter={preloadCommandPalette}
+              onFocus={preloadCommandPalette}
+              onClick={() => setPaletteOpen(true)}
+            >
               {t("shell.commands")} <kbd>{modKey}K</kbd>
             </button>
             <button type="button" className="small" onClick={() => lock("manual")}>
@@ -86,7 +97,11 @@ export function Shell() {
           <Outlet />
         </main>
       </div>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onSignOut={confirmSignOut} />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <LazyCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onSignOut={confirmSignOut} />
+        </Suspense>
+      )}
     </div>
   );
 }

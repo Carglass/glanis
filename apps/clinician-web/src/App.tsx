@@ -1,12 +1,17 @@
-import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import type { QueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect } from "react";
 import { I18nProvider, useI18n } from "./i18n/context";
 import { watchExpiry } from "./phi/expiring-store";
-import { createAppRouter } from "./router";
 import { LockScreen } from "./session/LockScreen";
-import { SignInPage } from "./session/SignInPage";
-import { SessionProvider, useSession, useSignedIn } from "./session/session";
+import { AuthCard, SignInPage } from "./session/SignInPage";
+import { onInitialSessionReady, SessionProvider, useSession } from "./session/session";
+
+const loadSignedIn = () => import("./SignedIn");
+const SignedIn = lazy(loadSignedIn);
+const preloadSignedIn = () => {
+  void loadSignedIn();
+};
+onInitialSessionReady(preloadSignedIn);
 
 export function App() {
   return (
@@ -29,14 +34,22 @@ function Root() {
   useEffect(() => watchExpiry(workspace.opened, window), [workspace]);
   switch (state.status) {
     case "loading":
-      return <div className="empty">{t("signin.loading")}</div>;
+      return (
+        <AuthCard>
+          <p className="muted">{t("signin.loading")}</p>
+        </AuthCard>
+      );
     case "signed-out":
-      return <SignInPage error={state.error} />;
+      return <SignInPage error={state.error} onPreloadWorkspace={preloadSignedIn} />;
     case "locked":
-      return <LockScreen state={state} />;
+      return <LockScreen state={state} onPreloadWorkspace={preloadSignedIn} />;
     case "signed-in":
       // A new query client remounts every view: an observer never outlives the cache it reads.
-      return <SignedIn key={mountKey(state.queries)} />;
+      return (
+        <Suspense fallback={<div className="empty">{t("signin.loading")}</div>}>
+          <SignedIn key={mountKey(state.queries)} />
+        </Suspense>
+      );
   }
 }
 
@@ -50,14 +63,3 @@ const mountKey = (client: QueryClient): number => {
   }
   return key;
 };
-
-/** Mounted only while signed in: locking or signing out unmounts every view, router included. */
-function SignedIn() {
-  const { queries } = useSignedIn();
-  const [router] = useState(createAppRouter);
-  return (
-    <QueryClientProvider client={queries}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  );
-}

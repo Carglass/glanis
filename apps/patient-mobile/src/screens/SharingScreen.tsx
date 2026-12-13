@@ -1,7 +1,9 @@
 import { LABEL_DISPLAY_NAMES } from "@glanis/domain";
 import type { GrantStatus } from "@glanis/patient-core";
+import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { Badge, Button, Card, categoryName, formatDateTime, Muted, s } from "../ui";
+import { categoryName } from "../categoryName";
+import { Badge, Button, Card, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 
 const STATUS: Record<GrantStatus, { label: string; tone: "ok" | "warn" | "off" | "danger" }> = {
@@ -14,9 +16,14 @@ const STATUS: Record<GrantStatus, { label: string; tone: "ok" | "warn" | "off" |
 };
 
 export function SharingScreen() {
-  const { wallet, run } = useWallet();
-  const grants = wallet.grants().sort((a, b) => b.grant.body.issuedAt.localeCompare(a.grant.body.issuedAt));
-  const orgName = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
+  const { wallet, revision, run } = useWallet();
+  const { grants, orgName } = useMemo(() => {
+    void revision;
+    return {
+      grants: wallet.grants().sort((a, b) => b.grant.body.issuedAt.localeCompare(a.grant.body.issuedAt)),
+      orgName: Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName])),
+    };
+  }, [wallet, revision]);
   if (grants.length === 0) {
     return (
       <Card>

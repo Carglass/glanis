@@ -1,9 +1,19 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useDeferredValue, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
 import { useI18n } from "../i18n/context";
+import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
 import { usePatients } from "./queries";
-import { Registration } from "./Registration";
+
+const loadRegistration = () => import("./Registration");
+const LazyRegistration = lazy(() => loadRegistration().then((m) => ({ default: m.Registration })));
+const preloadRegistration = () => {
+  void loadRegistration();
+};
+
+const PHONE_QUERY_RE = /^[+() .0-9-]+$/;
+const HAS_DIGIT_RE = /\d/;
+const NON_DIGIT_RE = /\D/g;
 
 export function PatientSidebar() {
   const { t, date } = useI18n();
@@ -16,17 +26,21 @@ export function PatientSidebar() {
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [adding, setAdding] = useState(false);
   const list = patients.data?.patients ?? [];
-  const shown = deferredQuery
-    ? list.filter(
-        (p) =>
-          [p.displayName, p.birthDate, p.email, p.phone, p.mrn].some((value) =>
-            value.toLowerCase().includes(deferredQuery),
-          ) ||
-          (/^[+() .0-9-]+$/.test(deferredQuery) &&
-            /\d/.test(deferredQuery) &&
-            p.phone.replace(/\D/g, "").includes(deferredQuery.replace(/\D/g, ""))),
-      )
-    : list;
+  const shown = useMemo(() => {
+    if (!deferredQuery) return list;
+    const isPhoneQuery = PHONE_QUERY_RE.test(deferredQuery) && HAS_DIGIT_RE.test(deferredQuery);
+    const digits = isPhoneQuery ? deferredQuery.replace(NON_DIGIT_RE, "") : "";
+    return list.filter(
+      (p) =>
+        p.displayName.toLowerCase().includes(deferredQuery) ||
+        p.birthDate.toLowerCase().includes(deferredQuery) ||
+        p.email.toLowerCase().includes(deferredQuery) ||
+        p.phone.toLowerCase().includes(deferredQuery) ||
+        p.mrn.toLowerCase().includes(deferredQuery) ||
+        (isPhoneQuery && p.phone.replace(NON_DIGIT_RE, "").includes(digits)),
+    );
+  }, [list, deferredQuery]);
+  const preloadSchedule = session.clinician.role === "admin" ? preloadRoute.schedulingAdmin : preloadRoute.deskCalendar;
 
   return (
     <aside className="sidebar">
@@ -41,28 +55,47 @@ export function PatientSidebar() {
         </span>
       </div>
       <nav className="clinic-links" aria-label="Clinic day">
-        <Link to="/schedule">{session.clinician.role === "admin" ? "Scheduling" : "Calendar"}</Link>
-        {session.clinician.role !== "receptionist" && <Link to="/clinic/tracker">Unsigned encounters</Link>}
-        {session.clinician.role === "admin" && <Link to="/practice">Practice</Link>}
+        <Link to="/schedule" onPointerEnter={preloadSchedule} onFocus={preloadSchedule}>
+          {session.clinician.role === "admin" ? "Scheduling" : "Calendar"}
+        </Link>
+        {session.clinician.role !== "receptionist" && (
+          <Link to="/clinic/tracker" onPointerEnter={preloadRoute.tracker} onFocus={preloadRoute.tracker}>
+            Unsigned encounters
+          </Link>
+        )}
+        {session.clinician.role === "admin" && (
+          <Link to="/practice" onPointerEnter={preloadRoute.practice} onFocus={preloadRoute.practice}>
+            Practice
+          </Link>
+        )}
       </nav>
       {session.clinician.role !== "admin" && (
         <>
           <div className="sidebar-head">
             <h2>{t("patients.heading")}</h2>
             {session.clinician.role !== "nurse" && (
-              <button type="button" className="small" onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
+              <button
+                type="button"
+                className="small"
+                onPointerEnter={preloadRegistration}
+                onFocus={preloadRegistration}
+                onClick={() => setAdding((a) => !a)}
+                aria-expanded={adding}
+              >
                 {adding ? t("patients.cancel") : t("patients.register")}
               </button>
             )}
           </div>
           {adding && (
-            <Registration
-              onSaved={(p) => {
-                setAdding(false);
-                setQuery("");
-                void navigate({ to: "/patients/$subject", params: { subject: p.subject } });
-              }}
-            />
+            <Suspense fallback={null}>
+              <LazyRegistration
+                onSaved={(p) => {
+                  setAdding(false);
+                  setQuery("");
+                  void navigate({ to: "/patients/$subject", params: { subject: p.subject } });
+                }}
+              />
+            </Suspense>
           )}
           <input
             type="search"
@@ -81,6 +114,8 @@ export function PatientSidebar() {
                     params={{ subject: p.subject }}
                     className={p.subject === params.subject ? "active" : ""}
                     aria-current={p.subject === params.subject ? "page" : undefined}
+                    onPointerEnter={preloadRoute.chart}
+                    onFocus={preloadRoute.chart}
                   >
                     <span>{p.displayName}</span>
                     <small>

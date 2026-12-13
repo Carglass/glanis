@@ -212,7 +212,7 @@ export function WalletProvider({
   const unlock = useCallback(async () => {
     if (appStateRef.current === "background") return;
     const opEpoch = ++epochRef.current;
-    setPhase("unlocking");
+    setPhase((prev) => (prev === "booting" ? prev : "unlocking"));
     setError(null);
     try {
       const opened = await custody.unlock();
@@ -454,7 +454,51 @@ export function WalletProvider({
     [adoptSessionIfCurrent, lock, startSyncFor, stopSync],
   );
 
-  if (phase !== "unlocked" || !session) {
+  const contextValue = useMemo<WalletContextValue | null>(
+    () =>
+      session
+        ? {
+            wallet: session.wallet,
+            encrypted: session.encrypted,
+            hasRecoveryCode,
+            recoveryEnvelopeNeedsRepair,
+            recoveryActivated,
+            revision,
+            syncing,
+            error,
+            sync,
+            lock,
+            prepareRecovery,
+            confirmRecovery,
+            repairRecoveryEnvelope,
+            exportBackup,
+            restoreFromBackup,
+            pendingRestoreFile,
+            setPendingRestoreFile,
+            run,
+          }
+        : null,
+    [
+      session,
+      hasRecoveryCode,
+      recoveryEnvelopeNeedsRepair,
+      recoveryActivated,
+      revision,
+      syncing,
+      error,
+      sync,
+      lock,
+      prepareRecovery,
+      confirmRecovery,
+      repairRecoveryEnvelope,
+      exportBackup,
+      restoreFromBackup,
+      pendingRestoreFile,
+      run,
+    ],
+  );
+
+  if (phase !== "unlocked" || !contextValue) {
     return (
       <Fragment key={lockEpoch}>
         {renderLocked({
@@ -473,30 +517,5 @@ export function WalletProvider({
     );
   }
 
-  return (
-    <Ctx.Provider
-      value={{
-        wallet: session.wallet,
-        encrypted: session.encrypted,
-        hasRecoveryCode,
-        recoveryEnvelopeNeedsRepair,
-        recoveryActivated,
-        revision,
-        syncing,
-        error,
-        sync,
-        lock,
-        prepareRecovery,
-        confirmRecovery,
-        repairRecoveryEnvelope,
-        exportBackup,
-        restoreFromBackup,
-        pendingRestoreFile,
-        setPendingRestoreFile,
-        run,
-      }}
-    >
-      {children}
-    </Ctx.Provider>
-  );
+  return <Ctx.Provider value={contextValue}>{children}</Ctx.Provider>;
 }

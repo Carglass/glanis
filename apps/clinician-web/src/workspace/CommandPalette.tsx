@@ -2,9 +2,8 @@ import type { Subject } from "@glanis/domain";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Command } from "cmdk";
 import { useSyncExternalStore } from "react";
-import { SECTION_LABELS } from "../chart/PatientChart";
 import { useI18n } from "../i18n/context";
-import { SECTIONS, type Section } from "../search";
+import { SECTION_LABELS, SECTIONS, type Section } from "../search";
 import { useSignedIn } from "../session/session";
 import { usePatients } from "./queries";
 

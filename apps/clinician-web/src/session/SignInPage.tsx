@@ -30,7 +30,7 @@ function useSignInMethods(): { methods: Methods | null; failed: boolean } {
   return { methods, failed };
 }
 
-export function AuthCard({ title, children }: { title: string; children: ReactNode }) {
+export function AuthCard({ title, children }: { title?: string; children: ReactNode }) {
   const { t } = useI18n();
   return (
     <main className="signin">
@@ -39,14 +39,20 @@ export function AuthCard({ title, children }: { title: string; children: ReactNo
           <span className="brand-mark" aria-hidden />
           {t("app.brand")}
         </div>
-        <h1>{title}</h1>
+        {title && <h1>{title}</h1>}
         {children}
       </div>
     </main>
   );
 }
 
-export function SignInPage({ error }: { error: SignInError | null }) {
+export function SignInPage({
+  error,
+  onPreloadWorkspace,
+}: {
+  error: SignInError | null;
+  onPreloadWorkspace?: () => void;
+}) {
   const { t } = useI18n();
   const { devSignIn, oidcSignIn } = useSession();
   const { methods, failed } = useSignInMethods();
@@ -70,6 +76,8 @@ export function SignInPage({ error }: { error: SignInError | null }) {
         <button
           type="button"
           className="primary"
+          onPointerEnter={onPreloadWorkspace}
+          onFocus={onPreloadWorkspace}
           onClick={() => {
             setDevError(null);
             oidcSignIn().catch((e: unknown) => setDevError(classify(e).message));
@@ -87,7 +95,10 @@ export function SignInPage({ error }: { error: SignInError | null }) {
                 <button
                   type="button"
                   disabled={busy !== null}
+                  onPointerEnter={onPreloadWorkspace}
+                  onFocus={onPreloadWorkspace}
                   onClick={() => {
+                    onPreloadWorkspace?.();
                     setBusy(c.id);
                     setDevError(null);
                     devSignIn(c.id)

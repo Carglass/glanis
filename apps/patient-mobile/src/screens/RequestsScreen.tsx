@@ -6,17 +6,23 @@ import {
   PURPOSE_DISPLAY_NAMES,
 } from "@glanis/domain";
 import type { ApprovalChoices } from "@glanis/patient-core";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
-import { Badge, Button, Card, Chip, categoryName, formatDateTime, Muted, s } from "../ui";
+import { categoryName } from "../categoryName";
+import { Badge, Button, Card, Chip, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 
 export function RequestsScreen() {
-  const { wallet } = useWallet();
+  const { wallet, revision } = useWallet();
   const [open, setOpen] = useState<string | null>(null);
-  const pending = wallet.pendingRequests();
-  const decided = Object.values(wallet.snapshot.requests).filter((r) => r.state !== "pending");
-  const orgName = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
+  const { pending, decided, orgName } = useMemo(() => {
+    void revision;
+    return {
+      pending: wallet.pendingRequests(),
+      decided: Object.values(wallet.snapshot.requests).filter((r) => r.state !== "pending"),
+      orgName: Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName])),
+    };
+  }, [wallet, revision]);
 
   if (open) return <Approval requestId={open} onDone={() => setOpen(null)} />;
 
