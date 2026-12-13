@@ -1016,6 +1016,18 @@ kbd {
 .summary-list .badge {
   margin-left: 6px;
 }
+.held-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+.held-result .badge {
+  margin: 0;
+  white-space: normal;
+  border-radius: var(--radius);
+}
 .request-prompt {
   display: flex;
   flex-wrap: wrap;
