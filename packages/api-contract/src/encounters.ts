@@ -750,6 +750,8 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
     /** A physician releases a held result to the patient now: every held version of the record. */
     HttpApiEndpoint.post("releaseResult", "/records/:recordId/release", {
       params: { recordId: RecordId },
+      /** The newest held version the physician reviewed; a version signed since then is refused with 409. */
+      payload: Schema.Struct({ expectedVersionId: VersionId }),
       success: Schema.Struct({ released: Schema.Array(VersionId) }),
       error: DomainErrors,
     }),

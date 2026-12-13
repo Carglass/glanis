@@ -65,10 +65,18 @@ Preconditions:
   - As `Dr. Lucas Brandt`, sign off a second `Laboratory results` note as in **Flagged result**.
   - `Summary` → `Recent results` shows that note with `Not yet released to the patient · releases <now + 2 days>` and a `Release now` button. The `Record` row shows the same badge and button.
   - In the Patient App, `click` button `"Sync now"`. `Records` does not list the new result, and `Activity` shows `A clinician signed off a record`.
-  - `as dev-moreau -X POST "$base/records/$recordId/release"` (nurse) returns `403`.
+  - Read the hold and try releasing it as the nurse:
+
+    ```bash
+    read -r recordId versionId < <(as dev-brandt "$base/patients/$subject/chart" | jq -er '.resultHolds[0] | "\(.recordId) \(.versionId)"')
+    release() { as "$1" -X POST "$base/records/$recordId/release" -d "{\"expectedVersionId\":\"$versionId\"}" -o /dev/null -w '%{http_code}\n'; }
+    release dev-moreau
+    ```
+
+    It prints `403`.
   - `click` `"Release now"`. The badge disappears, and `GET $base/patients/$subject/chart` returns `"resultHolds":[]`.
   - `click` `"Sync now"` in the Patient App. `Records` lists the result, and `Activity` shows `A result your clinic held for review was released to you`.
-  - Releasing the same record again returns `404` `Held result not found`.
+  - `release dev-brandt` prints `404` (no longer held).
 - **Restore defaults.** As `Alex Chen`, `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
   - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;
@@ -87,7 +95,7 @@ Preconditions:
 - `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.
 - The release policy in force at sign-off decides. Switching back to `Immediately on sign-off` does not release results already held.
 - The Patient App can see that a record was signed off before it is released, because the `A clinician signed off a record` audit event is not held.
-- A correction to a held result joins its hold, and `Release now` releases both versions. A correction to a released result goes out at once.
+- A correction to a held result joins its hold, and `Release now` releases both versions. A correction to a released result goes out at once. `Release now` on a chart loaded before a newer held correction returns `409`: refresh and review it first.
 - Marking a held version entered in error withdraws it and every earlier held version of the record. A later correction is new to the patient, so it is held again.
 - `.results` leaves out results that are still held, because the visit note reaches the patient at once. The `Recent results` card still shows them with the badge.
 - A held result past its release time goes out at the patient's next sync. There is no timer: until that sync the badge reads `Not yet released to the patient · releases at their next sync`, and `.results` still leaves it out.

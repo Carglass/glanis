@@ -1,4 +1,4 @@
-import type { RecordId, Subject } from "@glanis/domain";
+import type { RecordId, Subject, VersionId } from "@glanis/domain";
 import { useMutation } from "@tanstack/react-query";
 import { call, classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
@@ -12,17 +12,21 @@ import { useRefreshChart } from "../workspace/queries";
 export function HeldResult({
   subject,
   recordId,
+  versionId,
   releaseAt,
 }: {
   subject: Subject;
   recordId: RecordId;
+  /** The version shown, which the physician reviews before releasing. */
+  versionId: VersionId;
   releaseAt: string;
 }) {
   const { session } = useSignedIn();
   const { t, dateTime } = useI18n();
   const refresh = useRefreshChart(subject);
   const release = useMutation({
-    mutationFn: () => call((api) => api.encounters.releaseResult({ params: { recordId } })),
+    mutationFn: () =>
+      call((api) => api.encounters.releaseResult({ params: { recordId }, payload: { expectedVersionId: versionId } })),
     onSuccess: refresh,
   });
   return (

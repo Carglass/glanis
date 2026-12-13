@@ -7,7 +7,7 @@ import {
   VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { notFound } from "../errors";
+import { conflict, notFound } from "../errors";
 import { appendAuditBatch } from "../repos/audit";
 import { getClinicalSettings } from "../repos/clinical-settings";
 import { appendFeedBatch, recordsInFeed } from "../repos/feed";
@@ -120,8 +120,11 @@ export const releaseDueResults = (organizationId: OrganizationId, subject: strin
     release(organizationId, subject, holds, at, { kind: "system", id: "result-release" }),
   );
 
-/** A physician releases one held result now: every held version of the record, oldest first. */
-export const releaseResult = (c: ClinicianPrincipal, recordId: string) =>
+/**
+ * A physician releases one held result now: every held version of the record, oldest first. The newest
+ * held version must be the one they reviewed, so a correction signed meanwhile is not released unseen.
+ */
+export const releaseResult = (c: ClinicianPrincipal, recordId: string, expectedVersionId: string) =>
   Effect.gen(function* () {
     yield* requireRole(c, PHYSICIAN);
     return yield* orgTransaction(
@@ -131,6 +134,8 @@ export const releaseResult = (c: ClinicianPrincipal, recordId: string) =>
         const holds = yield* listResultHolds(c.organizationId, { recordId });
         const subject = holds[0]?.subject;
         if (subject === undefined) return yield* notFound("Held result");
+        if (holds.at(-1)?.versionId !== expectedVersionId)
+          return yield* conflict("This result changed since you opened it. Refresh and review it before releasing.");
         const at = yield* nowIso;
         return { released: yield* release(c.organizationId, subject, holds, at, actorOf(c)) };
       }),

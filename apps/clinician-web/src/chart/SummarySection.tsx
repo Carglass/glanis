@@ -126,7 +126,9 @@ function Entries({ records, subject }: { records: readonly ActiveRecord[]; subje
           <strong>{r.title}</strong>
           {r.abnormal && <span className="badge warn">Abnormal</span>}
           <RecordDetails category={r.category} content={r} />
-          {subject && r.releaseAt && <HeldResult subject={subject} recordId={r.recordId} releaseAt={r.releaseAt} />}
+          {subject && r.releaseAt && (
+            <HeldResult subject={subject} recordId={r.recordId} versionId={r.versionId} releaseAt={r.releaseAt} />
+          )}
         </li>
       ))}
     </ul>

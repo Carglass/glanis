@@ -39,6 +39,7 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
     putTemplate: ({ params, payload }) => asClinician((p) => putNoteTemplate(p, params.templateId, payload)),
     correctRecord: ({ params, payload }) => asClinician((p) => correctRecord(p, params.recordId, payload)),
     retractRecord: ({ params, payload }) => asClinician((p) => retractRecord(p, params.recordId, payload)),
-    releaseResult: ({ params }) => asClinician((p) => releaseResult(p, params.recordId)),
+    releaseResult: ({ params, payload }) =>
+      asClinician((p) => releaseResult(p, params.recordId, payload.expectedVersionId)),
   }),
 );

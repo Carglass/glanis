@@ -1,4 +1,4 @@
-import type { ClinicalSettings, ClinicalSettingsInput } from "@glanis/api-contract";
+import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
 import {
   RESULT_HOLD_DAYS_MAX,
   RESULT_RELEASE_POLICIES,
@@ -110,7 +110,16 @@ export function ClinicalSettingsCard() {
             Release results to the patient
             <select
               value={draft.resultRelease}
-              onChange={(e) => setDraft({ ...draft, resultRelease: e.target.value as ResultRelease })}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  resultRelease: e.target.value as ResultRelease,
+                  // The hold period is saved under either policy; never keep a blank one behind a hidden field.
+                  resultHoldDays: validHold
+                    ? draft.resultHoldDays
+                    : (saved?.resultHoldDays ?? DEFAULT_CLINICAL_SETTINGS.resultHoldDays),
+                })
+              }
             >
               {RESULT_RELEASE_POLICIES.map((r) => (
                 <option key={r} value={r}>

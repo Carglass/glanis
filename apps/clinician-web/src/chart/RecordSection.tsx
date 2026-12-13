@@ -73,6 +73,7 @@ export function RecordSection({
                 <HeldResult
                   subject={subject}
                   recordId={r.header.body.recordId}
+                  versionId={version}
                   releaseAt={held.get(version)?.releaseAt ?? ""}
                 />
               )}

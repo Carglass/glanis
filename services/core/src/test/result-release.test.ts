@@ -120,20 +120,20 @@ describe("result release policy", () => {
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual([]);
 
-    await expect(nurse().encounters.releaseResult({ params: { recordId: result.recordId } })).rejects.toMatchObject({
-      status: 403,
-    });
-    const released = await physician().encounters.releaseResult({ params: { recordId: result.recordId } });
+    const release = (expectedVersionId: VersionId, who = physician()) =>
+      who.encounters.releaseResult({ params: { recordId: result.recordId }, payload: { expectedVersionId } });
+    await expect(release(corrected.header.body.versionId, nurse())).rejects.toMatchObject({ status: 403 });
+    // The physician reviewed the original; the correction signed since then must not go out unseen.
+    await expect(release(result.versionId)).rejects.toMatchObject({ status: 409 });
+    await wallet.sync();
+    expect(titlesIn(wallet)).toEqual([]);
+    const released = await release(corrected.header.body.versionId);
     expect(released.released).toEqual([result.versionId, corrected.header.body.versionId]);
     await wallet.sync();
     // The wallet lists current versions; both versions were fed in chain order.
     expect(titlesIn(wallet)).toEqual(["HbA1c (repeat)"]);
     expect(await fedVersions(subject)).toEqual([result.versionId, corrected.header.body.versionId]);
-    await expect(physician().encounters.releaseResult({ params: { recordId: result.recordId } })).rejects.toMatchObject(
-      {
-        status: 404,
-      },
-    );
+    await expect(release(corrected.header.body.versionId)).rejects.toMatchObject({ status: 404 });
 
     // A correction to a result the patient already has is not held again.
     await physician().encounters.correctRecord({
@@ -232,7 +232,10 @@ describe("result release policy", () => {
         releaseAt: new Date(Date.parse(v3.header.body.signedOffAt) + 3 * DAY).toISOString(),
       },
     ]);
-    await physician().encounters.releaseResult({ params: { recordId: v1.recordId } });
+    await physician().encounters.releaseResult({
+      params: { recordId: v1.recordId },
+      payload: { expectedVersionId: v3.header.body.versionId },
+    });
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual(["Sodium (final)"]);
     expect(await fedVersions(subject)).toEqual([v3.header.body.versionId]);
@@ -250,7 +253,10 @@ describe("result release policy", () => {
     expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toMatchObject([
       { versionId: v2.header.body.versionId },
     ]);
-    await physician().encounters.releaseResult({ params: { recordId: v1.recordId } });
+    await physician().encounters.releaseResult({
+      params: { recordId: v1.recordId },
+      payload: { expectedVersionId: v2.header.body.versionId },
+    });
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual(["Calcium (corrected)"]);
   });
