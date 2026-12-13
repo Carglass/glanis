@@ -187,18 +187,23 @@ export const planSignOff = (
   // Medications. Rooming reconciliation "stopped" and documented stops end the medication; "not
   // taking as prescribed" flags it and "taking" clears that flag; starts add one.
   const stops = new Map<string, string | undefined>();
+  // A patient-reported stop happened at an unknown date before this visit, so it records none.
+  const reported = new Set<string>();
   const flags = new Map<string, { status: "active" | "not-taking"; note: string | undefined }>();
   for (const m of r.medicationReconciliation) {
-    if (m.status === "stopped")
+    if (m.status === "stopped") {
       stops.set(m.recordId, m.note ? `Patient reports stopped: ${m.note}` : "Patient reports stopped");
-    else {
+      reported.add(m.recordId);
+    } else {
       head(m.recordId, "medications", "medication");
       flags.set(m.recordId, { status: m.status === "taking" ? "active" : "not-taking", note: m.note });
     }
   }
   for (const m of d.medicationChanges) {
-    if (m.action === "stop") stops.set(m.recordId, m.reason ? `Stopped: ${m.reason}` : "Stopped");
-    else {
+    if (m.action === "stop") {
+      stops.set(m.recordId, m.reason ? `Stopped: ${m.reason}` : "Stopped");
+      reported.delete(m.recordId);
+    } else {
       const dosage = dosageOf(m);
       pubs.push(
         newRecord("medications", withItem(m.labels), {
@@ -235,7 +240,7 @@ export const planSignOff = (
           ...(previous ? withoutReason(previous) : {}),
           status: "stopped",
           source: previous?.source ?? "prescribed",
-          stoppedAt: effectiveAt,
+          ...(reported.has(recordId) ? {} : { stoppedAt: effectiveAt }),
         },
         ...(text ? { stopReason: text } : {}),
         encounterId: row.id,

@@ -367,6 +367,9 @@ describe("encounters", () => {
       text: "Daily",
       stopReason: "Patient reports stopped: muscle aches",
     });
+    // The patient stopped it before the visit, on a date the visit did not record.
+    expect(stopped[0]?.content.medication).toMatchObject({ status: "stopped" });
+    expect(stopped[0]?.content.medication?.stoppedAt).toBeUndefined();
     expect(byCategory("allergies").map((v) => v.content.title)).toEqual(["Latex"]);
     expect(byCategory("care-plan")).toHaveLength(1);
     expect(signed.encounter.publishedVersionIds).toHaveLength(signed.published.length);

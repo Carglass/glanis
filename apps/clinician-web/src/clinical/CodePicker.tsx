@@ -81,11 +81,11 @@ export function CodePicker({
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setActive((i) => Math.max(i - 1, 0));
-            } else if (e.key === "Enter" && expanded) {
+            } else if (e.key === "Enter" && expanded && !e.nativeEvent.isComposing) {
               e.preventDefault();
               const pick = options[active];
-              // Uncoded is a choice made after seeing the matches, not a default for a fast Enter.
-              if (pick?.kind === "uncoded" && query.length >= MIN_QUERY && !search.isSuccess) return;
+              // Uncoded is a choice made after seeing the matches (or a failed search), not a default for a fast Enter.
+              if (pick?.kind === "uncoded" && query.length >= MIN_QUERY && search.isPending) return;
               choose(pick);
             } else if (e.key === "Escape") setOpen(false);
           }}

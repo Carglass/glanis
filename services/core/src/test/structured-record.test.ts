@@ -235,7 +235,8 @@ describe("structured sign-off", () => {
               frequency: { system: CODE_SYSTEMS.timing, code: "QD", display: "Once daily" },
               instructions: "Take in the morning",
             },
-            { action: "start", title: "Herbal tea blend" },
+            // Long instructions fit the published dosage text (2,000 characters).
+            { action: "start", title: "Herbal tea blend", instructions: "Steep for five minutes. ".repeat(70) },
           ],
           procedures: [{ title: "ECG", code: { system: CODE_SYSTEMS.snomed, code: "29303009" } }],
           orders: [
@@ -290,7 +291,9 @@ describe("structured sign-off", () => {
         dosage: { dose: { value: 10, unit: "mg" }, text: "Take in the morning", frequency: { code: "QD" } },
       },
     });
-    expect(meds.find((v) => v.content.title === "Herbal tea blend")?.content.code).toBeUndefined();
+    const tea = meds.find((v) => v.content.title === "Herbal tea blend")?.content;
+    expect(tea?.code).toBeUndefined();
+    expect(tea?.medication?.dosage?.text).toHaveLength(1680);
     expect(meds.find((v) => v.content.title === "Sertraline")?.content).toMatchObject({
       clinicalStatus: "active",
       medication: { status: "not-taking", source: "external", prescriber: "Dr Outside", statusReason: "Skips doses" },

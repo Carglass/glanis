@@ -626,7 +626,7 @@ function MedicationChangesCard({
           <Field label={et("doc.meds.instructions")}>
             <input
               value={draft.instructions}
-              maxLength={1000}
+              maxLength={2000}
               onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {

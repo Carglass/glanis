@@ -12143,7 +12143,7 @@
                                   },
                                   "instructions": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   },
                                   "dose": {
                                     "type": "object",
@@ -13372,7 +13372,7 @@
                                   },
                                   "instructions": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   },
                                   "dose": {
                                     "type": "object",
@@ -14873,7 +14873,7 @@
                                   },
                                   "instructions": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   },
                                   "dose": {
                                     "type": "object",
@@ -16123,7 +16123,7 @@
                                   },
                                   "instructions": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   },
                                   "dose": {
                                     "type": "object",
@@ -16959,7 +16959,7 @@
                                 },
                                 "instructions": {
                                   "type": "string",
-                                  "maxLength": 1000
+                                  "maxLength": 2000
                                 },
                                 "dose": {
                                   "type": "object",
@@ -17883,7 +17883,7 @@
                                   },
                                   "instructions": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   },
                                   "dose": {
                                     "type": "object",
@@ -19275,7 +19275,7 @@
                                       },
                                       "instructions": {
                                         "type": "string",
-                                        "maxLength": 1000
+                                        "maxLength": 2000
                                       },
                                       "dose": {
                                         "type": "object",
@@ -21214,7 +21214,7 @@
                                   },
                                   "instructions": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   },
                                   "dose": {
                                     "type": "object",

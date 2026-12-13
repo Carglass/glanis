@@ -208,8 +208,8 @@ export const MedicationChange = Schema.Union([
     title: NonEmpty(500),
     /** Without `code`, the medication is recorded as uncoded. */
     code: Schema.optionalKey(Coding),
-    /** Instructions for the patient; published as the dosage text. */
-    instructions: Schema.optionalKey(Text(1000)),
+    /** Instructions for the patient; published as the dosage text, so they share its limit. */
+    instructions: Dosage.fields.text,
     dose: Dosage.fields.dose,
     route: Dosage.fields.route,
     frequency: Dosage.fields.frequency,
