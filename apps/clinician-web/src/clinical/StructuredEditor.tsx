@@ -53,10 +53,10 @@ const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
 
 /**
  * A decimal input that keeps what is typed (`3.`, `0,`) while it still means the stored number, so the
- * next digit lands after the separator. Keystrokes that cannot form a number are ignored, so the field
- * never shows text that was not stored.
+ * next digit lands after the separator. Keystrokes that cannot form a number are ignored, and leaving
+ * the field shows the stored number, so an unfinished `-` or `.` never looks like an entered value.
  */
-function DecimalInput({ value, onChange }: { value: number | undefined; onChange: (n: number | undefined) => void }) {
+export function DecimalInput({ value, onChange }: { value: number | undefined; onChange: (n: number | undefined) => void }) {
   const [raw, setRaw] = useState("");
   return (
     <input
@@ -67,6 +67,7 @@ function DecimalInput({ value, onChange }: { value: number | undefined; onChange
         setRaw(e.target.value);
         onChange(numberOrUndefined(e.target.value));
       }}
+      onBlur={() => setRaw("")}
     />
   );
 }
