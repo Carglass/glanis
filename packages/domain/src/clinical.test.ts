@@ -13,7 +13,6 @@ import {
   isUncoded,
   LabObservation,
   medicationStatus,
-  narrativeOf,
   RecordContent,
   suggestLabels,
   toDisplay,
@@ -127,10 +126,6 @@ describe("structured record content", () => {
     expect(isUncoded("medications", {})).toBe(true);
     expect(isUncoded("medications", { code: { system: CODE_SYSTEMS.rxnorm, code: "6809" } })).toBe(false);
     expect(isUncoded("encounters", {})).toBe(false);
-    const temp = { code: { system: CODE_SYSTEMS.loinc, code: "8310-5" }, value: 37, unit: "Cel" };
-    expect(narrativeOf("vitals", { text: "Temp 98.6 °F", components: [temp] })).toBeUndefined();
-    expect(narrativeOf("vitals", { text: "Taken seated" })).toBe("Taken seated");
-    expect(narrativeOf("encounters", { text: "Seen today" })).toBe("Seen today");
     const order = { kind: "imaging", title: "Chest X-ray", instructions: "PA and lateral" } as const;
     expect(isUncoded("care-plan", { order })).toBe(true);
     expect(isUncoded("care-plan", { order, code: { system: CODE_SYSTEMS.snomed, code: "399208008" } })).toBe(false);

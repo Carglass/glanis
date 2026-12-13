@@ -683,30 +683,27 @@ const ORDER_FIND = {
 /** Labs, imaging, referrals and prescriptions: published at sign-off (prescriptions as medications). */
 function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
   const { et } = useEncounterText();
-  const [draft, setDraft] = useState<{ kind: OrderKind; title: string; instructions: string; code?: Coding }>({
-    kind: "lab",
-    title: "",
-    instructions: "",
-  });
+  const [kind, setKind] = useState<OrderKind>("lab");
+  // Picked from the terminology or explicitly recorded as Uncoded.
+  const [draft, setDraft] = useState<{ title: string; code?: Coding; instructions: string } | null>(null);
   const orders = doc.orders ?? [];
   const keys = occurrenceKeys(orders, (o) => `${o.kind}:${o.title}`);
   const ready =
+    draft !== null &&
     orders.length < 50 &&
-    draft.title.trim() !== "" &&
+    draft.title !== "" &&
     draft.instructions.trim() !== "" &&
-    !orders.some(
-      (o) => o.kind === draft.kind && o.title === draft.title.trim() && o.instructions === draft.instructions.trim(),
-    );
+    !orders.some((o) => o.kind === kind && o.title === draft.title && o.instructions === draft.instructions.trim());
   const add = () => {
     if (!ready) return;
     const order = {
-      kind: draft.kind,
-      title: draft.title.trim(),
+      kind,
+      title: draft.title,
       instructions: draft.instructions.trim(),
       ...(draft.code ? { code: draft.code } : {}),
     };
     set((d) => ({ ...d, orders: [...(d.orders ?? []), order] }));
-    setDraft({ kind: draft.kind, title: "", instructions: "" });
+    setDraft(null);
   };
   return (
     <section className="card">
@@ -741,10 +738,11 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       <div className="enc-add-row">
         <Field label={et("doc.orders.kind")}>
           <select
-            value={draft.kind}
-            onChange={(e) =>
-              setDraft({ kind: e.target.value as OrderKind, title: "", instructions: draft.instructions })
-            }
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value as OrderKind);
+              setDraft(null);
+            }}
           >
             {ORDER_KINDS.map((k) => (
               <option key={k} value={k}>
@@ -753,49 +751,46 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
             ))}
           </select>
         </Field>
-        <Field label={et("doc.orders.title")}>
-          <input
-            value={draft.title}
-            maxLength={500}
-            onChange={(e) => {
-              // Editing the name by hand leaves the picked code behind: the order becomes uncoded.
-              const { code: _, ...rest } = draft;
-              setDraft({ ...rest, title: e.target.value });
-            }}
-          />
-        </Field>
-        <Field label={et("doc.orders.instructions")}>
-          <input
-            value={draft.instructions}
-            maxLength={2000}
-            onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                add();
-              }
-            }}
-          />
-        </Field>
-        <button type="button" onClick={add} disabled={!ready}>
-          {et("doc.add")}
-        </button>
-      </div>
-      <div className="enc-order-code">
-        {draft.code ? (
-          <p className="small-text">
-            <CodeTag code={draft.code} /> {draft.code.display}
-          </p>
-        ) : (
+        {draft === null ? (
           <CodePicker
-            domain={ORDER_DOMAINS[draft.kind]}
-            label={et(ORDER_FIND[draft.kind])}
-            allowUncoded={false}
-            onPick={(pick) => {
-              if (pick.kind === "coded")
-                setDraft({ ...draft, title: pick.concept.display, code: codingOf(pick.concept) });
-            }}
+            key={kind}
+            domain={ORDER_DOMAINS[kind]}
+            label={et(ORDER_FIND[kind])}
+            allowUncoded
+            onPick={(pick) =>
+              setDraft(
+                pick.kind === "coded"
+                  ? { title: pick.concept.display, code: codingOf(pick.concept), instructions: "" }
+                  : { title: pick.text.trim(), instructions: "" },
+              )
+            }
           />
+        ) : (
+          <>
+            <p>
+              <strong>{draft.title}</strong>{" "}
+              {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
+            </p>
+            <Field label={et("doc.orders.instructions")}>
+              <input
+                value={draft.instructions}
+                maxLength={2000}
+                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    add();
+                  }
+                }}
+              />
+            </Field>
+            <button type="button" onClick={() => setDraft(null)}>
+              {et("doc.cancel")}
+            </button>
+            <button type="button" onClick={add} disabled={!ready}>
+              {et("doc.add")}
+            </button>
+          </>
         )}
       </div>
     </section>

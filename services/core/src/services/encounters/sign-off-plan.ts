@@ -143,9 +143,9 @@ export const planSignOff = (
   const components = vitalsComponents(r.vitals);
   if (components.length > 0) {
     pubs.push(
+      // No generated text: readers show the components in their own units, and text stays authored.
       newRecord("vitals", labels, {
         title: "Vital signs",
-        text: formatVitals(vitalsView(r.vitals), ctx.units),
         components,
         encounterId: row.id,
         effectiveAt: row.roomedAt ?? row.arrivedAt,

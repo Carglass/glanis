@@ -48,9 +48,13 @@ const numberOrUndefined = (raw: string): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
+/** What a decimal looks like part-way through typing: `-`, `3.`, `0,5`. */
+const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
+
 /**
  * A decimal input that keeps what is typed (`3.`, `0,`) while it still means the stored number, so the
- * next digit lands after the separator instead of the stored value being re-rendered without it.
+ * next digit lands after the separator. Keystrokes that cannot form a number are ignored, so the field
+ * never shows text that was not stored.
  */
 function DecimalInput({ value, onChange }: { value: number | undefined; onChange: (n: number | undefined) => void }) {
   const [raw, setRaw] = useState("");
@@ -59,6 +63,7 @@ function DecimalInput({ value, onChange }: { value: number | undefined; onChange
       inputMode="decimal"
       value={numberOrUndefined(raw) === value ? raw : (value?.toString() ?? "")}
       onChange={(e) => {
+        if (!PARTIAL_DECIMAL.test(e.target.value)) return;
         setRaw(e.target.value);
         onChange(numberOrUndefined(e.target.value));
       }}

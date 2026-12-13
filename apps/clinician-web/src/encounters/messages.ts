@@ -201,7 +201,6 @@ const en = {
   "doc.orders.kind.imaging": "Imaging",
   "doc.orders.kind.referral": "Referral",
   "doc.orders.kind.prescription": "Prescription",
-  "doc.orders.title": "Order",
   "doc.orders.instructions": "Instructions",
   "doc.orders.findLab": "Find a lab test",
   "doc.orders.findMedication": "Find a medication",

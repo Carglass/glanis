@@ -270,9 +270,10 @@ describe("structured sign-off", () => {
     expect(depression?.content.onsetAt).toBe("2026-01-10");
     expect(hypertension?.header.body.labels).toEqual([]);
     expect(by("encounters")[0]?.header.body.labels).toContain("mental-health");
-    // Vitals stay canonical; the note shows the clinic's unit system.
+    // Vitals stay canonical with no text in the signer's units; the note shows the clinic's unit system.
     expect(by("vitals")[0]?.content.components?.[0]).toMatchObject({ value: 37, unit: "Cel" });
-    expect(by("vitals")[0]?.content.text).toBe("Temp 98.6 °F");
+    expect(by("vitals")[0]?.content.text).toBeUndefined();
+    expect(by("encounters")[0]?.content.text).toContain("Temp 98.6 °F");
     const migraine = by("conditions").find((v) => v.content.title === "Migraine");
     expect(migraine?.content).toMatchObject({ clinicalStatus: "resolved", resolvedAt: roomed.arrivedAt });
     const meds = by("medications");

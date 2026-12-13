@@ -8,7 +8,6 @@ import {
   interpretationOf,
   LABEL_DISPLAY_NAMES,
   medicationStatus,
-  narrativeOf,
   type RecordContent,
   type UnitSystem,
 } from "@glanis/domain";
@@ -58,9 +57,7 @@ export function RecordsScreen() {
               <Card key={h.versionId}>
                 <Text style={s.title}>{r.version.content.title}</Text>
                 <RecordFacts category={h.category} content={r.version.content} units={units} />
-                {narrativeOf(h.category, r.version.content) ? (
-                  <Text style={s.body}>{narrativeOf(h.category, r.version.content)}</Text>
-                ) : null}
+                {r.version.content.text ? <Text style={s.body}>{r.version.content.text}</Text> : null}
                 {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}
                 <Muted>
                   {orgName[h.organizationId] ?? h.organizationId} · {formatDate(h.signedOffAt)}

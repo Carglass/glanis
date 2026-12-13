@@ -16,13 +16,6 @@ export const isNkaContent = (content: Pick<RecordContent, "code">): boolean =>
 export const isUncoded = (category: CategoryId, content: Pick<RecordContent, "code" | "order">): boolean =>
   content.code === undefined && (CODED_CATEGORIES.includes(category) || content.order !== undefined);
 
-/**
- * The narrative to show with a record. Vitals text restates the components in the signer's units, so
- * readers show the components in their own units instead.
- */
-export const narrativeOf = (category: string, content: Pick<RecordContent, "text" | "components">) =>
-  category === "vitals" && content.components?.length ? undefined : content.text;
-
 /** A medication's reconciliation status; older versions without details derive it from `clinicalStatus`. */
 export const medicationStatus = (content: Pick<RecordContent, "medication" | "clinicalStatus">): MedicationStatus =>
   content.medication?.status ?? (content.clinicalStatus === "inactive" ? "stopped" : "active");

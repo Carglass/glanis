@@ -1,5 +1,5 @@
 import type { Chart, ReceivedSummary } from "@glanis/api-contract";
-import { type CategoryId, narrativeOf, type Subject, type VersionId } from "@glanis/domain";
+import type { CategoryId, Subject, VersionId } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
@@ -122,7 +122,7 @@ export function ReceivedContent({
       <div className="entry opened">
         <strong>{content.title}</strong>
         <RecordDetails category={category} content={content} />
-        {narrativeOf(category, content) && <p className="muted">{narrativeOf(category, content)}</p>}
+        {content.text && <p className="muted">{content.text}</p>}
         {content.stopReason && <p>{content.stopReason}</p>}
         <span className="muted small-text">
           {expiresAt !== undefined && t("received.expires", { time: time(expiresAt) })} ·{" "}
