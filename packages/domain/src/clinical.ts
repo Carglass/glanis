@@ -58,8 +58,8 @@ export function contentIssues(category: CategoryId, content: RecordContent): str
   only("resolvedAt", "conditions");
   const med = content.medication;
   if (med) {
-    const inactive = content.clinicalStatus === "inactive";
-    if ((med.status === "stopped") !== inactive) issues.push("medication-status-mismatch");
+    const expected = med.status === "stopped" ? "inactive" : "active";
+    if ((content.clinicalStatus ?? "active") !== expected) issues.push("medication-status-mismatch");
     if (med.status !== "stopped" && med.stoppedAt !== undefined) issues.push("medication-stopped-at-while-active");
   }
   if (content.resolvedAt !== undefined && content.clinicalStatus === "active") issues.push("resolved-while-active");

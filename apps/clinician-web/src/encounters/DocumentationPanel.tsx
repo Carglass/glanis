@@ -784,12 +784,14 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
                 }}
               />
             </Field>
-            <button type="button" onClick={() => setDraft(null)}>
-              {et("doc.cancel")}
-            </button>
-            <button type="button" onClick={add} disabled={!ready}>
-              {et("doc.add")}
-            </button>
+            <div className="row-actions">
+              <button type="button" onClick={() => setDraft(null)}>
+                {et("doc.cancel")}
+              </button>
+              <button type="button" onClick={add} disabled={!ready}>
+                {et("doc.add")}
+              </button>
+            </div>
           </>
         )}
       </div>

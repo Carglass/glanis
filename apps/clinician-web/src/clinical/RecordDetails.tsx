@@ -32,7 +32,8 @@ export function CodeTag({ code }: { code: Coding }) {
 /** A clinical date as entered: a calendar date, or a date-time in the viewer's time zone. */
 export function useClinicalDate() {
   const { date, dateTime } = useI18n();
-  return (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? date(value) : dateTime(value));
+  return (value: string) =>
+    Number.isNaN(Date.parse(value)) ? value : /^\d{4}-\d{2}-\d{2}$/.test(value) ? date(value) : dateTime(value);
 }
 
 /**

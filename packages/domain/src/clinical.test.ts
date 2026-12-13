@@ -58,6 +58,8 @@ describe("unit localization", () => {
     expect(formatMeasurement(177.8, "cm", "us-customary")).toBe("70 in");
     expect(formatMeasurement(37, "Cel", "metric")).toBe("37 °C");
     expect(formatMeasurement(97, "%", "us-customary")).toBe("97%");
+    // A stored unit is free text: a name from Object.prototype is just an unknown unit.
+    expect(formatMeasurement(2, "constructor", "us-customary")).toBe("2 constructor");
     const pounds = 154.3;
     expect(toDisplay(fromDisplay(pounds, "kg", "us-customary"), "kg", "us-customary").value).toBeCloseTo(pounds, 10);
   });
@@ -97,6 +99,11 @@ describe("structured record content", () => {
     expect(contentIssues("medications", med)).toEqual([]);
     expect(contentIssues("conditions", med)).toEqual(["medication-not-for-conditions"]);
     expect(contentIssues("medications", { ...med, clinicalStatus: "inactive" })).toEqual([
+      "medication-status-mismatch",
+    ]);
+    // Not taking is still active: it stays on the medication list, flagged.
+    const notTaking = { ...med, medication: { ...med.medication, status: "not-taking" } } as RecordContent;
+    expect(contentIssues("medications", { ...notTaking, clinicalStatus: "resolved" })).toEqual([
       "medication-status-mismatch",
     ]);
     expect(

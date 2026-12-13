@@ -207,7 +207,7 @@ const LABS: readonly [string, string, string, string | undefined][] = [
   ["6301-6", "INR in Platelet poor plasma by Coagulation assay", "inr coagulation warfarin", "{INR}"],
   ["2132-9", "Cobalamin (Vitamin B12) [Mass/volume] in Serum or Plasma", "b12", "pg/mL"],
   ["2276-4", "Ferritin [Mass/volume] in Serum or Plasma", "iron", "ng/mL"],
-  ["1989-3", "25-Hydroxyvitamin D3+25-Hydroxyvitamin D2 [Mass/volume] in Serum or Plasma", "vitamin d", "ng/mL"],
+  ["62292-8", "25-Hydroxyvitamin D2+25-Hydroxyvitamin D3 [Mass/volume] in Serum or Plasma", "vitamin d", "ng/mL"],
   ["2857-1", "Prostate specific Ag [Mass/volume] in Serum or Plasma", "psa", "ng/mL"],
   ["14957-5", "Microalbumin [Mass/volume] in Urine", "albuminuria", "mg/L"],
   ["2106-3", "Choriogonadotropin (pregnancy test) [Presence] in Urine", "hcg pregnancy", undefined],

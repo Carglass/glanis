@@ -7,9 +7,10 @@ import {
   type MedicationDetails,
   medicationStatus,
   NKA_CODE,
-  type RecordContent,
+  RecordContent,
   type UnitSystem,
 } from "@glanis/domain";
+import * as Schema from "effect/Schema";
 import type { EncounterRow } from "../../repos/encounters";
 import { isActiveStatus, isNka, type RecordState, vitalsComponents } from "./chart";
 import { newRecord, type Publication } from "./publication";
@@ -376,5 +377,7 @@ export const planSignOff = (
     );
   }
   if (new Set(pubs.map((p) => p.recordId)).size !== pubs.length) missing.push("duplicate-record-update");
+  // Signed content must decode for every reader of the feed; never sign what the schema rejects.
+  if (pubs.some((p) => !Schema.is(RecordContent)(p.content))) missing.push("invalid-record");
   return { missing: [...new Set(missing)], pubs };
 };

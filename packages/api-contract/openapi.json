@@ -4549,7 +4549,7 @@
                                 },
                                 "text": {
                                   "type": "string",
-                                  "maxLength": 1000
+                                  "maxLength": 2000
                                 }
                               },
                               "additionalProperties": false
@@ -5168,7 +5168,7 @@
                               },
                               "text": {
                                 "type": "string",
-                                "maxLength": 1000
+                                "maxLength": 2000
                               }
                             },
                             "additionalProperties": false
@@ -5747,7 +5747,7 @@
                                 },
                                 "text": {
                                   "type": "string",
-                                  "maxLength": 1000
+                                  "maxLength": 2000
                                 }
                               },
                               "additionalProperties": false
@@ -6366,7 +6366,7 @@
                               },
                               "text": {
                                 "type": "string",
-                                "maxLength": 1000
+                                "maxLength": 2000
                               }
                             },
                             "additionalProperties": false
@@ -7079,7 +7079,7 @@
                                 },
                                 "text": {
                                   "type": "string",
-                                  "maxLength": 1000
+                                  "maxLength": 2000
                                 }
                               },
                               "additionalProperties": false
@@ -7982,7 +7982,7 @@
                                       },
                                       "text": {
                                         "type": "string",
-                                        "maxLength": 1000
+                                        "maxLength": 2000
                                       }
                                     },
                                     "additionalProperties": false
@@ -8616,7 +8616,7 @@
                                       },
                                       "text": {
                                         "type": "string",
-                                        "maxLength": 1000
+                                        "maxLength": 2000
                                       }
                                     },
                                     "additionalProperties": false
@@ -10078,7 +10078,7 @@
                                     },
                                     "text": {
                                       "type": "string",
-                                      "maxLength": 1000
+                                      "maxLength": 2000
                                     }
                                   },
                                   "additionalProperties": false
@@ -20154,7 +20154,7 @@
                                       },
                                       "text": {
                                         "type": "string",
-                                        "maxLength": 1000
+                                        "maxLength": 2000
                                       }
                                     },
                                     "additionalProperties": false
@@ -22245,7 +22245,7 @@
                                   },
                                   "text": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   }
                                 },
                                 "additionalProperties": false
@@ -22649,7 +22649,7 @@
                                   },
                                   "text": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   }
                                 },
                                 "additionalProperties": false
@@ -23053,7 +23053,7 @@
                                   },
                                   "text": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   }
                                 },
                                 "additionalProperties": false
@@ -23541,7 +23541,7 @@
                                   },
                                   "text": {
                                     "type": "string",
-                                    "maxLength": 1000
+                                    "maxLength": 2000
                                   }
                                 },
                                 "additionalProperties": false
@@ -24889,7 +24889,7 @@
                                 },
                                 "text": {
                                   "type": "string",
-                                  "maxLength": 1000
+                                  "maxLength": 2000
                                 }
                               },
                               "additionalProperties": false
@@ -25469,7 +25469,7 @@
                               },
                               "text": {
                                 "type": "string",
-                                "maxLength": 1000
+                                "maxLength": 2000
                               }
                             },
                             "additionalProperties": false
@@ -33169,7 +33169,7 @@
                                               },
                                               "text": {
                                                 "type": "string",
-                                                "maxLength": 1000
+                                                "maxLength": 2000
                                               }
                                             },
                                             "additionalProperties": false
@@ -36214,7 +36214,7 @@
                                         },
                                         "text": {
                                           "type": "string",
-                                          "maxLength": 1000
+                                          "maxLength": 2000
                                         }
                                       },
                                       "additionalProperties": false

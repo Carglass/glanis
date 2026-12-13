@@ -488,6 +488,11 @@
 .enc-add-row-wide {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+@media (max-width: 900px) {
+  .enc-add-row-wide {
+    grid-template-columns: 1fr;
+  }
+}
 .enc-outputs .badge {
   margin-left: 6px;
 }

@@ -222,6 +222,7 @@ const en = {
   "review.missing.order": "A title and instructions for every order",
   "review.missing.note-too-long": "A shorter note (over 50,000 characters)",
   "review.missing.duplicate-record-update": "One change per chart entry (the same entry is changed twice)",
+  "review.missing.invalid-record": "Entries the record format accepts (a value or date is too long or malformed)",
   "review.missing.vitals-unparsed": "Every vital sign a number (Rooming)",
   "review.missing.stale": "{what}: the chart entry changed or was retracted. Remove and re-add it.",
   "review.publishes": "Signing publishes to the patient’s record",

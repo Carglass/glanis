@@ -252,6 +252,8 @@ describe("structured sign-off", () => {
               instructions: "5 mg once daily",
             },
             { kind: "lab", title: "HIV screen", instructions: "Consented", labels: ["hiv-sti"] },
+            // Prescription instructions become the medication's dosage text, up to the order's 2,000.
+            { kind: "prescription", title: "Prednisolone taper", instructions: "Taper as written. ".repeat(80) },
           ],
         },
       },
@@ -310,10 +312,40 @@ describe("structured sign-off", () => {
     expect(hiv?.header.body.labels).toEqual(["hiv-sti"]);
     expect(hiv?.content.order).toEqual({ kind: "lab", title: "HIV screen", instructions: "Consented" });
     expect(by("encounters")[0]?.header.body.labels).toContain("hiv-sti");
+    expect(meds.find((v) => v.content.title === "Prednisolone taper")?.content.medication?.dosage?.text).toHaveLength(
+      1440,
+    );
 
     const summary = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(summary.medications.find((m) => m.title === "Sertraline")?.medication?.status).toBe("not-taking");
     expect(summary.problems.find((p) => p.title === "Depression")?.labels).toEqual(["mental-health"]);
+  });
+
+  it("refuses to sign a visit whose generated records the record format rejects", async () => {
+    const { params, roomed } = await roomedVisit();
+    const draft = await physician().encounters.saveDocumentation({
+      params,
+      payload: {
+        expectedRevision: roomed.revision,
+        documentation: {
+          ...roomed.documentation,
+          sections: roomed.documentation.sections.map((s) => ({ ...s, text: s.text || "Reviewed" })),
+          diagnoses: [
+            {
+              code: { system: CODE_SYSTEMS.icd10cm, code: "I10" },
+              title: "Hypertension",
+              primary: true,
+              addToProblemList: false,
+            },
+          ],
+          // A valid RFC 3339 time whose fractional seconds overrun the record's 40-character date.
+          procedures: [{ title: "ECG", performedAt: "2026-02-28T12:00:00.12345678901234567890Z" }],
+        },
+      },
+    });
+    await expect(
+      physician().encounters.sign({ params, payload: { expectedRevision: draft.revision, reviewedVersions: [] } }),
+    ).rejects.toMatchObject({ status: 422, details: { missing: ["invalid-record"] } });
   });
 
   it("refuses a draft or correction whose structured fields do not fit its category", async () => {

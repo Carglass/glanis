@@ -78,8 +78,8 @@ export const Dosage = Schema.Struct({
   route: Schema.optionalKey(Coding),
   frequency: Schema.optionalKey(Coding),
   asNeeded: Schema.optionalKey(Schema.Boolean),
-  /** Instructions as written for the patient. */
-  text: Schema.optionalKey(Text(1000)),
+  /** Instructions as written for the patient; a prescription's order instructions (up to 2,000). */
+  text: Schema.optionalKey(Text(2000)),
 });
 export type Dosage = typeof Dosage.Type;
 

@@ -83,7 +83,10 @@ export function CodePicker({
               setActive((i) => Math.max(i - 1, 0));
             } else if (e.key === "Enter" && expanded) {
               e.preventDefault();
-              choose(options[active]);
+              const pick = options[active];
+              // Uncoded is a choice made after seeing the matches, not a default for a fast Enter.
+              if (pick?.kind === "uncoded" && query.length >= MIN_QUERY && !search.isSuccess) return;
+              choose(pick);
             } else if (e.key === "Escape") setOpen(false);
           }}
         />

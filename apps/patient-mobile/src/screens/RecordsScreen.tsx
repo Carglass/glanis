@@ -94,6 +94,8 @@ function RecordFacts({ category, content: c, units }: { category: string; conten
     if (dosage) lines.push(dosage);
     const status = medicationStatus(c);
     if (status === "not-taking") lines.push("Not taking as prescribed");
+    if (status === "stopped")
+      lines.push(c.medication?.stoppedAt ? `Stopped ${formatDate(c.medication.stoppedAt)}` : "Stopped");
     if (c.medication) {
       const m = c.medication;
       lines.push(

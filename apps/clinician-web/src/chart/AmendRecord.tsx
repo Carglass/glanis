@@ -24,7 +24,8 @@ export function AmendRecord({ record, close }: { record: RecordVersion; close: (
   const [labels, setLabels] = useState<ClinicianLabel[]>([...h.labels]);
   const addedLabels = labels.filter((l) => !h.labels.includes(l));
   const [stopReason, setStopReason] = useState(record.content.stopReason ?? "");
-  const stopped = h.category === "medications" && record.content.clinicalStatus === "inactive";
+  const stopped =
+    h.category === "medications" && (structured.clinicalStatus ?? record.content.clinicalStatus) === "inactive";
   const [reason, setReason] = useState("");
   const save = useMutation({
     mutationFn: async () => {

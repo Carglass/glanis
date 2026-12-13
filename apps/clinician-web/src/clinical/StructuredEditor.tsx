@@ -7,6 +7,7 @@ import {
   type LabObservation,
   type MedicationDetails,
   MODALITIES,
+  medicationStatus,
   type RecordContent,
   ROUTES,
   type TerminologyDomain,
@@ -257,7 +258,8 @@ function AllergyFields({ value, onChange }: FieldsProps) {
 const MED_STATUS_CLINICAL = { active: "active", "not-taking": "active", stopped: "inactive" } as const;
 
 function MedicationFields({ value, onChange }: FieldsProps) {
-  const m: MedicationDetails = value.medication ?? { status: "active", source: "patient-reported" };
+  // An older entry without details starts from the status its clinical status implies.
+  const m: MedicationDetails = value.medication ?? { status: medicationStatus(value), source: "patient-reported" };
   const d = m.dosage ?? {};
   const set = (next: MedicationDetails) => {
     const clean = next.status === "stopped" ? next : without(next, "stoppedAt");
@@ -450,7 +452,7 @@ function ResultFields({ value, onChange }: FieldsProps) {
 const complete = (o: LabObservation) =>
   [o.value, o.valueCode, o.valueText || undefined].filter((v) => v !== undefined).length === 1;
 
-function ObservationRow({
+export function ObservationRow({
   value,
   onChange,
   onRemove,
@@ -462,7 +464,12 @@ function ObservationRow({
   const range = value.referenceRange ?? {};
   const setRange = (next: typeof range) =>
     onChange(Object.keys(next).length ? { ...value, referenceRange: next } : without(value, "referenceRange"));
-  const shownValue = value.value !== undefined ? String(value.value) : (value.valueText ?? "");
+  // Like DecimalInput: keep the typed text (`5.0`, `4,`) while it still means the stored value.
+  const [raw, setRaw] = useState("");
+  const stored = value.value !== undefined ? String(value.value) : (value.valueText ?? "");
+  const rawMeansStored =
+    value.value !== undefined ? numberOrUndefined(raw) === value.value : raw === (value.valueText ?? "");
+  const shownValue = raw !== "" && rawMeansStored ? raw : stored;
   return (
     <fieldset className="structured-row observation-row">
       <legend className="observation-name">
@@ -473,11 +480,13 @@ function ObservationRow({
           value={shownValue}
           maxLength={500}
           onChange={(e) => {
-            const raw = e.target.value;
-            const n = /^-?\d+([.,]\d+)?$/.test(raw.trim()) ? numberOrUndefined(raw) : undefined;
-            const base = without(without(value, "value"), "valueText");
-            onChange(n !== undefined ? { ...base, value: n } : { ...base, valueText: raw });
+            const typed = e.target.value;
+            setRaw(typed);
+            const n = /^-?\d+([.,]\d+)?$/.test(typed.trim()) ? numberOrUndefined(typed) : undefined;
+            const base = without(without(without(value, "value"), "valueText"), "valueCode");
+            onChange(n !== undefined ? { ...base, value: n } : { ...base, valueText: typed });
           }}
+          onBlur={() => setRaw("")}
         />
       </Labeled>
       <Labeled label="Unit">

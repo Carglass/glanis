@@ -14,6 +14,7 @@ const SIMPLE = [
   "order",
   "note-too-long",
   "duplicate-record-update",
+  "invalid-record",
   "vitals-unparsed",
 ] as const;
 

@@ -52,21 +52,24 @@ export const UNIT_SYMBOLS: Readonly<Record<string, string>> = {
   "1": "",
 };
 
-export const unitSymbol = (ucum: string): string => UNIT_SYMBOLS[ucum] ?? ucum;
+const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
+export const unitSymbol = (ucum: string): string => own(UNIT_SYMBOLS, ucum) ?? ucum;
 
 /** The unit a canonical measurement displays in for a unit system. */
 export const displayUnit = (canonicalUnit: string, system: UnitSystem): string =>
-  system === "us-customary" ? (US_CUSTOMARY[canonicalUnit]?.unit ?? canonicalUnit) : canonicalUnit;
+  system === "us-customary" ? (own(US_CUSTOMARY, canonicalUnit)?.unit ?? canonicalUnit) : canonicalUnit;
 
 /** A canonical measurement converted for display in `system`, unrounded. */
 export function toDisplay(value: number, canonicalUnit: string, system: UnitSystem): { value: number; unit: string } {
-  const c = system === "us-customary" ? US_CUSTOMARY[canonicalUnit] : undefined;
+  const c = system === "us-customary" ? own(US_CUSTOMARY, canonicalUnit) : undefined;
   return c ? { value: c.fromCanonical(value), unit: c.unit } : { value, unit: canonicalUnit };
 }
 
 /** A value entered in `system`'s unit for a canonical measurement, converted back to the canonical unit. */
 export function fromDisplay(value: number, canonicalUnit: string, system: UnitSystem): number {
-  const c = system === "us-customary" ? US_CUSTOMARY[canonicalUnit] : undefined;
+  const c = system === "us-customary" ? own(US_CUSTOMARY, canonicalUnit) : undefined;
   return c ? c.toCanonical(value) : value;
 }
 
