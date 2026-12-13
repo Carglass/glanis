@@ -48,9 +48,7 @@ export const feedOrHold = (
     const reviewed = versions.filter((v) => RELEASE_REVIEWED_CATEGORIES.includes(v.category));
     const holds: ResultHold[] = [];
     if (reviewed.length > 0) {
-      const open = new Map(
-        (yield* listResultHolds(organizationId, { subject })).map((h) => [h.recordId, h.releaseAt]),
-      );
+      const open = new Map((yield* listResultHolds(organizationId, { subject })).map((h) => [h.recordId, h.releaseAt]));
       const settings = yield* getClinicalSettings(organizationId);
       const releaseAt =
         settings.resultRelease === "clinician-review"

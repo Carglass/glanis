@@ -88,4 +88,6 @@ Preconditions:
 - The release policy in force at sign-off decides. Switching back to `Immediately on sign-off` does not release results already held.
 - The Patient App can see that a record was signed off before it is released, because the `A clinician signed off a record` audit event is not held.
 - A correction to a held result joins its hold, and `Release now` releases both versions. A correction to a released result goes out at once.
+- Marking a held version entered in error withdraws it and every earlier held version of the record. A later correction is new to the patient, so it is held again.
+- `.results` leaves out results that are still held, because the visit note reaches the patient at once. The `Recent results` card still shows them with the badge.
 - A held result past its release time goes out at the patient's next sync. There is no timer, and the chart already drops the badge once that time has passed.

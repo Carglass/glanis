@@ -1,5 +1,5 @@
 import { expandSmartText, type FeedEntry } from "@glanis/api-contract";
-import { ClinicianId, OrganizationId, type RecordId, Subject } from "@glanis/domain";
+import { ClinicianId, OrganizationId, type RecordId, Subject, type VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
@@ -52,7 +52,7 @@ const sign = async (subject: Subject, category: string, title: string) => {
   };
 };
 
-const correct = (recordId: RecordId, expectedVersionId: string, title: string) =>
+const correct = (recordId: RecordId, expectedVersionId: VersionId, title: string) =>
   physician().encounters.correctRecord({
     params: { recordId },
     payload: { expectedVersionId, content: { title }, labels: [], reason: "Correction" },
