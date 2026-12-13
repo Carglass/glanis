@@ -11,6 +11,7 @@ import { RequestsScreen } from "./screens/RequestsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { SharingScreen } from "./screens/SharingScreen";
 import { Button, Card, colors, Muted, s } from "./ui";
+import { UnitsProvider } from "./units";
 import { type LockGateState, useWallet, WalletProvider } from "./WalletContext";
 import type { PendingRecovery } from "./walletCustody";
 
@@ -26,9 +27,11 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function WalletApp() {
   return (
-    <WalletProvider renderLocked={(gate) => <LockGate gate={gate} />}>
-      <Shell />
-    </WalletProvider>
+    <UnitsProvider>
+      <WalletProvider renderLocked={(gate) => <LockGate gate={gate} />}>
+        <Shell />
+      </WalletProvider>
+    </UnitsProvider>
   );
 }
 

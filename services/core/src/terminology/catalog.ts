@@ -37,6 +37,7 @@ const CONDITIONS: readonly [string, string, string, string, string | null][] = [
   ["Chronic kidney disease", "ckd renal", "N18.9", "N18.9", "709044004"],
   ["Obesity", "", "E66.9", "E66.9", "414916001"],
   ["Migraine", "", "G43.9", "G43.909", "37796009"],
+  ["Tension-type headache", "headache tth", "G44.2", "G44.209", "398057008"],
   ["Low back pain", "lumbago backache", "M54.5", "M54.50", "279039007"],
   ["Osteoarthritis", "oa degenerative joint disease", "M19.9", "M19.90", "396275006"],
   ["Rheumatoid arthritis", "ra", "M06.9", "M06.9", "69896004"],

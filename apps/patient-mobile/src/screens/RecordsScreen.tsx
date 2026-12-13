@@ -1,12 +1,26 @@
-import { CATEGORY_IDS, LABEL_DISPLAY_NAMES } from "@glanis/domain";
+import {
+  CATEGORY_IDS,
+  codeSystemName,
+  describeAllergy,
+  describeDosage,
+  describeObservation,
+  formatMeasurement,
+  interpretationOf,
+  LABEL_DISPLAY_NAMES,
+  medicationStatus,
+  type RecordContent,
+  type UnitSystem,
+} from "@glanis/domain";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { categoryName } from "../categoryName";
-import { Badge, Card, formatDate, Muted, s } from "../ui";
+import { Badge, Card, colors, formatDate, Muted, s } from "../ui";
+import { useUnits } from "../units";
 import { useWallet } from "../WalletContext";
 
 export function RecordsScreen() {
   const { wallet, revision } = useWallet();
+  const { units } = useUnits();
   const { records, orgName, grouped } = useMemo(() => {
     void revision;
     const all = wallet.records();
@@ -42,6 +56,7 @@ export function RecordsScreen() {
             return (
               <Card key={h.versionId}>
                 <Text style={s.title}>{r.version.content.title}</Text>
+                <RecordFacts category={h.category} content={r.version.content} units={units} />
                 {r.version.content.text ? <Text style={s.body}>{r.version.content.text}</Text> : null}
                 {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}
                 <Muted>
@@ -61,6 +76,74 @@ export function RecordsScreen() {
           })}
         </View>
       ))}
+    </View>
+  );
+}
+
+const MEDICATION_SOURCES = {
+  prescribed: "Prescribed",
+  "patient-reported": "Reported by you",
+  external: "Outside prescriber",
+} as const;
+
+/** The structured facts of a record: its code, dosage, reaction, results with flags, measurements in your units. */
+function RecordFacts({ category, content: c, units }: { category: string; content: RecordContent; units: UnitSystem }) {
+  const lines: string[] = [];
+  if (category === "medications") {
+    const dosage = describeDosage(c);
+    if (dosage) lines.push(dosage);
+    const status = medicationStatus(c);
+    if (status === "not-taking") lines.push("Not taking as prescribed");
+    if (c.medication) {
+      const m = c.medication;
+      lines.push(
+        [MEDICATION_SOURCES[m.source], m.prescriber, m.startedAt && `since ${formatDate(m.startedAt)}`]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    }
+  }
+  if (category === "allergies") {
+    const allergy = describeAllergy(c);
+    if (allergy) lines.push(allergy);
+  }
+  if (category === "conditions" && (c.onsetAt || c.resolvedAt))
+    lines.push(
+      [c.onsetAt && `Since ${formatDate(c.onsetAt)}`, c.resolvedAt && `resolved ${formatDate(c.resolvedAt)}`]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  if (category === "procedures" && c.performer) lines.push(`By ${c.performer}`);
+  if (c.imaging)
+    lines.push([c.imaging.modality.display ?? c.imaging.modality.code, c.imaging.bodySite].filter(Boolean).join(" · "));
+  if (c.components?.length)
+    lines.push(
+      c.components
+        .map((x) => `${x.code.display ?? x.code.code} ${formatMeasurement(x.value, x.unit, units)}`)
+        .join(", "),
+    );
+  return (
+    <View style={{ gap: 2 }}>
+      {c.code ? (
+        <Muted>
+          {codeSystemName(c.code.system)} {c.code.code}
+        </Muted>
+      ) : null}
+      {lines.map((line) => (
+        <Text key={line} style={s.body}>
+          {line}
+        </Text>
+      ))}
+      {c.observations?.map((o, i) => {
+        const flag = interpretationOf(o);
+        const flagged = flag !== undefined && flag !== "normal";
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: observations are immutable signed content
+          <Text key={i} style={[s.body, flagged ? { color: colors.danger, fontWeight: "600" } : null]}>
+            {describeObservation(o)}
+          </Text>
+        );
+      })}
     </View>
   );
 }
