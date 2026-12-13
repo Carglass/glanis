@@ -1,14 +1,20 @@
 import {
+  AllergyDetails,
   ClinicianId,
   ClinicianLabel,
   Coding,
+  Dosage,
+  describeDosage,
+  formatMeasurement,
   Identifier,
   IsoDate,
   IsoDateTime,
   RecordContent,
+  RecordContent as RecordContentSchema,
   RecordId,
   RecordVersion,
   Subject,
+  type UnitSystem,
   VersionId,
   VisitOrder,
 } from "@glanis/domain";
@@ -101,13 +107,25 @@ export const MedicationReconciliationItem = Schema.Struct({
 });
 export type MedicationReconciliationItem = typeof MedicationReconciliationItem.Type;
 
-export const AllergySeverity = Schema.Literals(["mild", "moderate", "severe"]);
+export const AllergySeverity = AllergyDetails.fields.severity.schema;
 
+/** Item sensitivity labels: each published record carries its own, plus the visit-wide ones. */
+const ItemLabels = Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10)));
+/** An ISO date (or date-time) a clinician entered. */
+const ClinicalDate = Text(40);
+
+/** A newly recorded allergy or intolerance. Without `code`, it is recorded as uncoded. */
 export const NewAllergy = Schema.Struct({
   title: NonEmpty(500),
   code: Schema.optionalKey(Coding),
+  /** Defaults to `allergy`. */
+  type: Schema.optionalKey(AllergyDetails.fields.type),
+  /** Defaults to `medication`. */
+  category: Schema.optionalKey(AllergyDetails.fields.category),
+  criticality: AllergyDetails.fields.criticality,
   reaction: Schema.optionalKey(Text(1000)),
   severity: Schema.optionalKey(AllergySeverity),
+  labels: ItemLabels,
 });
 export type NewAllergy = typeof NewAllergy.Type;
 
@@ -168,6 +186,9 @@ export const Diagnosis = Schema.Struct({
   primary: Schema.Boolean,
   /** Publish as a new active problem (`conditions`) at sign-off. */
   addToProblemList: Schema.Boolean,
+  /** When the problem began, for the problem list. */
+  onsetAt: Schema.optionalKey(ClinicalDate),
+  labels: ItemLabels,
 });
 export type Diagnosis = typeof Diagnosis.Type;
 
@@ -177,6 +198,8 @@ export const ProblemUpdate = Schema.Struct({
   versionId: VersionId,
   clinicalStatus: Schema.Literals(["active", "resolved", "inactive"]),
   note: Schema.optionalKey(Text(2000)),
+  /** When it resolved; defaults to the visit date when the status becomes `resolved`. */
+  resolvedAt: Schema.optionalKey(ClinicalDate),
 });
 export type ProblemUpdate = typeof ProblemUpdate.Type;
 
@@ -184,8 +207,15 @@ export const MedicationChange = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("start"),
     title: NonEmpty(500),
+    /** Without `code`, the medication is recorded as uncoded. */
     code: Schema.optionalKey(Coding),
-    instructions: Schema.optionalKey(Text(2000)),
+    /** Instructions for the patient; published as the dosage text. */
+    instructions: Schema.optionalKey(Text(1000)),
+    dose: Dosage.fields.dose,
+    route: Dosage.fields.route,
+    frequency: Dosage.fields.frequency,
+    asNeeded: Dosage.fields.asNeeded,
+    labels: ItemLabels,
   }),
   Schema.Struct({
     action: Schema.Literal("stop"),
@@ -198,8 +228,12 @@ export type MedicationChange = typeof MedicationChange.Type;
 
 export const Procedure = Schema.Struct({
   title: NonEmpty(500),
+  /** Without `code`, the procedure is recorded as uncoded. */
   code: Schema.optionalKey(Coding),
-  performedAt: Schema.optionalKey(Text(40)),
+  performedAt: Schema.optionalKey(ClinicalDate),
+  /** Who performed it; defaults to the signing clinician. */
+  performer: Schema.optionalKey(Text(200)),
+  labels: ItemLabels,
 });
 export type Procedure = typeof Procedure.Type;
 
@@ -375,6 +409,8 @@ export type SignedEncounter = typeof SignedEncounter.Type;
 export const SignValidation = Schema.Struct({ ok: Schema.Boolean, missing: Schema.Array(Schema.String) });
 export type SignValidation = typeof SignValidation.Type;
 
+const content = RecordContentSchema.fields;
+
 /** The current version of one longitudinal record that is neither superseded nor retracted. */
 export const ActiveRecord = Schema.Struct({
   recordId: RecordId,
@@ -385,6 +421,14 @@ export const ActiveRecord = Schema.Struct({
   clinicalStatus: Schema.optionalKey(Schema.Literals(["active", "resolved", "inactive"])),
   text: Schema.optionalKey(Schema.String),
   effectiveAt: Schema.optionalKey(Schema.String),
+  onsetAt: content.onsetAt,
+  allergy: content.allergy,
+  medication: content.medication,
+  observations: content.observations,
+  imaging: content.imaging,
+  /** A result with an observation flagged outside normal. */
+  abnormal: Schema.optionalKey(Schema.Boolean),
+  labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,
 });
 export type ActiveRecord = typeof ActiveRecord.Type;
@@ -412,7 +456,7 @@ export const ClinicalSummary = Schema.Struct({
   /** The latest allergy statement is No Known Allergies and no allergy is active. */
   noKnownAllergies: Schema.Boolean,
   latestVitals: Schema.NullOr(Schema.Struct({ vitals: VitalsView, recordedAt: IsoDateTime })),
-  /** The most recent results, newest first. */
+  /** The most recent laboratory results and imaging reports, newest first. */
   recentResults: Schema.Array(ActiveRecord),
   /** Every entered-in-error and wrong-patient retraction of this patient's records, oldest first. */
   retractions: Schema.Array(RecordRetraction),
@@ -460,9 +504,10 @@ export const withoutWrongPatientItems = (rooming: RoomingInput, wrong: ReadonlyS
   },
 });
 
-const fmt = (n: number | undefined, unit: string) => (n === undefined ? null : `${n} ${unit}`);
-
-export function formatVitals(v: VitalsView): string {
+/** Vitals in a clinic's unit system; stored values stay metric and unrounded. */
+export function formatVitals(v: VitalsView, units: UnitSystem = "metric"): string {
+  const m = (value: number | undefined, unit: string) =>
+    value === undefined ? null : formatMeasurement(value, unit, units);
   const parts = [
     v.systolicMmHg !== undefined && v.diastolicMmHg !== undefined
       ? `BP ${v.systolicMmHg}/${v.diastolicMmHg} mmHg`
@@ -472,18 +517,25 @@ export function formatVitals(v: VitalsView): string {
           ? `Diastolic ${v.diastolicMmHg} mmHg`
           : null,
     v.heartRateBpm !== undefined ? `HR ${v.heartRateBpm} bpm` : null,
-    v.temperatureC !== undefined ? `Temp ${v.temperatureC} °C` : null,
+    v.temperatureC !== undefined ? `Temp ${m(v.temperatureC, "Cel")}` : null,
     v.respiratoryRate !== undefined ? `RR ${v.respiratoryRate}/min` : null,
     v.spo2Pct !== undefined ? `SpO2 ${v.spo2Pct}%` : null,
-    fmt(v.heightCm, "cm") && `Height ${v.heightCm} cm`,
-    fmt(v.weightKg, "kg") && `Weight ${v.weightKg} kg`,
+    v.heightCm !== undefined ? `Height ${m(v.heightCm, "cm")}` : null,
+    v.weightKg !== undefined ? `Weight ${m(v.weightKg, "kg")}` : null,
     v.bmi !== null ? `BMI ${v.bmi}` : null,
   ];
   return parts.filter((p): p is string => typeof p === "string").join(", ");
 }
 
 const listOf = (records: readonly ActiveRecord[], none: string) =>
-  records.length === 0 ? none : records.map((r) => `- ${r.title}`).join("\n");
+  records.length === 0
+    ? none
+    : records
+        .map((r) => {
+          const dosage = describeDosage(r);
+          return `- ${r.title}${dosage ? ` · ${dosage}` : ""}${r.abnormal ? " (abnormal)" : ""}`;
+        })
+        .join("\n");
 
 /**
  * Expands smart-text tokens with live patient data: `.cc` (chief complaint), `.vitals`
@@ -497,6 +549,8 @@ export function expandSmartText(
     readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
     readonly rooming?: RoomingView;
     readonly phrases?: readonly Phrase[];
+    /** The clinic's unit system for `.vitals`. */
+    readonly units?: UnitSystem;
   },
 ): string {
   const { summary, rooming } = data;
@@ -504,7 +558,7 @@ export function expandSmartText(
   const vitals = visitVitals ?? summary.latestVitals?.vitals ?? null;
   const tokens: Record<string, () => string> = {
     ".cc": () => rooming?.chiefComplaint ?? "",
-    ".vitals": () => (vitals ? formatVitals(vitals) : "No vitals recorded."),
+    ".vitals": () => (vitals ? formatVitals(vitals, data.units) : "No vitals recorded."),
     ".results": () => listOf(summary.recentResults, "No recent results."),
     ".problems": () => listOf(summary.problems, "No active problems."),
     ".meds": () => listOf(summary.medications, "No active medications."),

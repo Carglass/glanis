@@ -1,25 +1,39 @@
 import { formatVitals, type NoteTemplate, signOffBlockers, vitalsView } from "@glanis/api-contract";
-import type { CategoryId } from "@glanis/domain";
+import {
+  type CategoryId,
+  type ClinicianLabel,
+  codeSystemName,
+  describeDosage,
+  type MedicationDetails,
+  medicationStatus,
+  NKA_CODE,
+  type RecordContent,
+  type UnitSystem,
+} from "@glanis/domain";
 import type { EncounterRow } from "../../repos/encounters";
-import { isActiveStatus, isNka, NKA_CODE, type RecordState, vitalsComponents } from "./chart";
+import { isActiveStatus, isNka, type RecordState, vitalsComponents } from "./chart";
 import { newRecord, type Publication } from "./publication";
 import { inspectSources } from "./sources";
 
-const renderNote = (row: EncounterRow, state: RecordState): string => {
+/** What sign-off needs beyond the encounter: the clinic's unit system and who signs. */
+export interface SignOffContext {
+  readonly units: UnitSystem;
+  /** The signing clinician's name: the default performer of a procedure done in the visit. */
+  readonly signer: string;
+}
+
+const renderNote = (row: EncounterRow, state: RecordState, units: UnitSystem): string => {
   const d = row.documentation;
   const r = row.rooming;
   const parts: string[] = [];
   if (r.chiefComplaint.trim()) parts.push(`Chief complaint: ${r.chiefComplaint.trim()}`);
-  const vitals = formatVitals(vitalsView(r.vitals));
+  const vitals = formatVitals(vitalsView(r.vitals), units);
   if (vitals) parts.push(`Vitals: ${vitals}`);
   for (const s of d.sections) if (s.text.trim()) parts.push(`## ${s.title}\n${s.text.trim()}`);
   if (d.diagnoses.length > 0) {
     parts.push(
       `## Diagnoses\n${d.diagnoses
-        .map(
-          (x) =>
-            `- ${x.title} (${x.code.system === "http://hl7.org/fhir/sid/icd-10" ? "ICD-10 " : ""}${x.code.code})${x.primary ? " [primary]" : ""}`,
-        )
+        .map((x) => `- ${x.title} (${codeSystemName(x.code.system)} ${x.code.code})${x.primary ? " [primary]" : ""}`)
         .join("\n")}`,
     );
   }
@@ -29,16 +43,56 @@ const renderNote = (row: EncounterRow, state: RecordState): string => {
       `## Medication reconciliation\n${medRec.map((m) => `- ${state.active.get(m.recordId)?.content.title ?? ""}: ${m.status}${m.note ? ` — ${m.note}` : ""}`).join("\n")}`,
     );
   }
+  const starts = d.medicationChanges.flatMap((m) => (m.action === "start" ? [m] : []));
+  if (starts.length > 0) {
+    parts.push(
+      `## Medications started\n${starts
+        .map((m) => {
+          const dosage = describeDosage({
+            medication: { status: "active", source: "prescribed", dosage: dosageOf(m) },
+          });
+          return `- ${m.title}${dosage ? ` · ${dosage}` : ""}`;
+        })
+        .join("\n")}`,
+    );
+  }
   for (const o of d.orders ?? []) parts.push(`${o.kind}: ${o.title} — ${o.instructions}`);
   if (d.carePlan.trim()) parts.push(`## Care plan\n${d.carePlan.trim()}`);
   return parts.join("\n\n");
 };
 
+type Start = Extract<EncounterRow["documentation"]["medicationChanges"][number], { action: "start" }>;
+
+const dosageOf = (m: Start) => ({
+  ...(m.dose ? { dose: m.dose } : {}),
+  ...(m.route ? { route: m.route } : {}),
+  ...(m.frequency ? { frequency: m.frequency } : {}),
+  ...(m.asNeeded ? { asNeeded: true } : {}),
+  ...(m.instructions ? { text: m.instructions } : {}),
+});
+
+const withoutReason = ({ statusReason: _, ...rest }: MedicationDetails) => rest;
+
+/** Content without the named keys. */
+const without = (content: RecordContent, ...keys: (keyof RecordContent)[]): RecordContent => {
+  const copy: Record<string, unknown> = { ...content };
+  for (const k of keys) delete copy[k];
+  return copy as RecordContent;
+};
+
 /**
  * Everything sign-off would publish, or what blocks it. Chart changes must name current,
  * non-retracted records of the right category for this patient.
+ *
+ * Each published record carries the visit-wide sensitivity labels plus its own item labels; the
+ * visit note carries every label of the visit, since it mentions every output.
  */
-export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, state: RecordState) => {
+export const planSignOff = (
+  row: EncounterRow,
+  template: NoteTemplate | null,
+  state: RecordState,
+  ctx: SignOffContext = { units: "metric", signer: "" },
+) => {
   const missing = signOffBlockers(row.rooming, row.documentation, template);
   const sources = inspectSources(row, state);
   if (sources.blocked) missing.push("withdrawn-source");
@@ -49,6 +103,7 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
   const r = row.rooming;
   // Visit-wide sensitivity labels follow every published output, including prescriptions.
   const labels = d.labels;
+  const withItem = (item: readonly ClinicianLabel[] = []) => [...new Set([...labels, ...item])];
   const pubs: Publication[] = [];
   const head = (recordId: string, category: CategoryId, what: string) => {
     const v = state.active.get(recordId);
@@ -64,14 +119,24 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
   const medicationLabels = r.medicationReconciliation.flatMap((m) =>
     m.status === "taking" ? [] : (state.active.get(m.recordId)?.header.body.labels ?? []),
   );
-  const note = renderNote(row, state);
+  const itemLabels = [
+    ...d.diagnoses.flatMap((x) => x.labels ?? []),
+    ...d.medicationChanges.flatMap((m) => (m.action === "start" ? (m.labels ?? []) : [])),
+    ...d.procedures.flatMap((p) => p.labels ?? []),
+    ...(r.allergyReview.state === "no-known-allergies" ? [] : r.allergyReview.added.flatMap((a) => a.labels ?? [])),
+  ];
+  const note = renderNote(row, state, ctx.units);
   if (note.length > 50_000) missing.push("note-too-long");
   pubs.push(
-    newRecord("encounters", [...labels, ...sources.labels, ...(d.sourceLabels ?? []), ...medicationLabels], {
-      title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
-      text: note || "(empty)",
-      ...base,
-    }),
+    newRecord(
+      "encounters",
+      [...labels, ...sources.labels, ...(d.sourceLabels ?? []), ...medicationLabels, ...itemLabels],
+      {
+        title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
+        text: note || "(empty)",
+        ...base,
+      },
+    ),
   );
 
   const components = vitalsComponents(r.vitals);
@@ -79,7 +144,7 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
     pubs.push(
       newRecord("vitals", labels, {
         title: "Vital signs",
-        text: formatVitals(vitalsView(r.vitals)),
+        text: formatVitals(vitalsView(r.vitals), ctx.units),
         components,
         encounterId: row.id,
         effectiveAt: row.roomedAt ?? row.arrivedAt,
@@ -88,55 +153,112 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
   }
 
   for (const dx of d.diagnoses.filter((x) => x.addToProblemList)) {
-    pubs.push(newRecord("conditions", labels, { title: dx.title, code: dx.code, clinicalStatus: "active", ...base }));
+    pubs.push(
+      newRecord("conditions", withItem(dx.labels), {
+        title: dx.title,
+        code: dx.code,
+        clinicalStatus: "active",
+        ...(dx.onsetAt ? { onsetAt: dx.onsetAt } : {}),
+        ...base,
+      }),
+    );
   }
   for (const u of d.problemUpdates) {
     const v = head(u.recordId, "conditions", "problem");
     if (!v || v.content.clinicalStatus === u.clinicalStatus) continue;
+    const resolvedAt = u.clinicalStatus === "resolved" ? (u.resolvedAt ?? effectiveAt) : undefined;
     pubs.push({
       recordId: v.header.body.recordId,
       previous: v,
       category: "conditions",
       labels,
       content: {
-        ...v.content,
+        ...without(v.content, "resolvedAt"),
         clinicalStatus: u.clinicalStatus,
+        ...(resolvedAt ? { resolvedAt } : {}),
         ...(u.note ? { text: u.note } : {}),
         encounterId: row.id,
       },
     });
   }
 
-  // Medications: rooming reconciliation "stopped" and documented stops end the medication; starts add one.
+  // Medications. Rooming reconciliation "stopped" and documented stops end the medication; "not
+  // taking as prescribed" flags it and "taking" clears that flag; starts add one.
   const stops = new Map<string, string | undefined>();
+  const flags = new Map<string, { status: "active" | "not-taking"; note: string | undefined }>();
   for (const m of r.medicationReconciliation) {
     if (m.status === "stopped")
       stops.set(m.recordId, m.note ? `Patient reports stopped: ${m.note}` : "Patient reports stopped");
-    else head(m.recordId, "medications", "medication");
+    else {
+      head(m.recordId, "medications", "medication");
+      flags.set(m.recordId, { status: m.status === "taking" ? "active" : "not-taking", note: m.note });
+    }
   }
   for (const m of d.medicationChanges) {
     if (m.action === "stop") stops.set(m.recordId, m.reason ? `Stopped: ${m.reason}` : "Stopped");
     else {
+      const dosage = dosageOf(m);
       pubs.push(
-        newRecord("medications", labels, {
+        newRecord("medications", withItem(m.labels), {
           title: m.title,
           ...(m.code ? { code: m.code } : {}),
           ...(m.instructions ? { text: m.instructions } : {}),
           clinicalStatus: "active",
+          medication: {
+            status: "active",
+            source: "prescribed",
+            ...(ctx.signer ? { prescriber: ctx.signer } : {}),
+            ...(Object.keys(dosage).length > 0 ? { dosage } : {}),
+            startedAt: effectiveAt,
+          },
           ...base,
         }),
       );
     }
   }
   for (const [recordId, text] of stops) {
+    flags.delete(recordId);
     const v = head(recordId, "medications", "medication");
     if (!v || v.content.clinicalStatus === "inactive") continue;
+    const previous = v.content.medication;
     pubs.push({
       recordId: v.header.body.recordId,
       previous: v,
       category: "medications",
       labels,
-      content: { ...v.content, clinicalStatus: "inactive", ...(text ? { stopReason: text } : {}), encounterId: row.id },
+      content: {
+        ...v.content,
+        clinicalStatus: "inactive",
+        medication: {
+          ...(previous ? withoutReason(previous) : {}),
+          status: "stopped",
+          source: previous?.source ?? "prescribed",
+          stoppedAt: effectiveAt,
+        },
+        ...(text ? { stopReason: text } : {}),
+        encounterId: row.id,
+      },
+    });
+  }
+  for (const [recordId, flag] of flags) {
+    const v = state.active.get(recordId);
+    if (v?.header.body.category !== "medications" || v.content.clinicalStatus === "inactive") continue;
+    if (medicationStatus(v.content) === flag.status) continue;
+    const kept = v.content.medication ? withoutReason(v.content.medication) : { source: "prescribed" as const };
+    pubs.push({
+      recordId: v.header.body.recordId,
+      previous: v,
+      category: "medications",
+      labels,
+      content: {
+        ...v.content,
+        medication: {
+          ...kept,
+          status: flag.status,
+          ...(flag.status === "not-taking" && flag.note ? { statusReason: flag.note } : {}),
+        },
+        encounterId: row.id,
+      },
     });
   }
 
@@ -175,15 +297,18 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
     }
   } else {
     for (const a of review.added) {
-      const text = [a.reaction && `Reaction: ${a.reaction}`, a.severity && `Severity: ${a.severity}`]
-        .filter(Boolean)
-        .join(". ");
       pubs.push(
-        newRecord("allergies", labels, {
+        newRecord("allergies", withItem(a.labels), {
           title: a.title,
           ...(a.code ? { code: a.code } : {}),
-          ...(text ? { text } : {}),
           clinicalStatus: "active",
+          allergy: {
+            type: a.type ?? "allergy",
+            category: a.category ?? "medication",
+            ...(a.criticality ? { criticality: a.criticality } : {}),
+            ...(a.reaction ? { reaction: a.reaction } : {}),
+            ...(a.severity ? { severity: a.severity } : {}),
+          },
           ...base,
         }),
       );
@@ -211,15 +336,28 @@ export const planSignOff = (row: EncounterRow, template: NoteTemplate | null, st
         order,
         title: order.title,
         text: `${order.kind}: ${order.instructions}`,
-        ...(prescription ? { clinicalStatus: "active" as const } : {}),
+        ...(prescription
+          ? {
+              clinicalStatus: "active" as const,
+              medication: {
+                status: "active" as const,
+                source: "prescribed" as const,
+                ...(ctx.signer ? { prescriber: ctx.signer } : {}),
+                dosage: { text: order.instructions },
+                startedAt: effectiveAt,
+              },
+            }
+          : {}),
       }),
     );
   }
   for (const p of d.procedures) {
+    const performer = p.performer ?? (ctx.signer || undefined);
     pubs.push(
-      newRecord("procedures", labels, {
+      newRecord("procedures", withItem(p.labels), {
         title: p.title,
         ...(p.code ? { code: p.code } : {}),
+        ...(performer ? { performer } : {}),
         encounterId: row.id,
         effectiveAt: p.performedAt ?? effectiveAt,
       }),

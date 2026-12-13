@@ -59,6 +59,7 @@ import {
   SignedRevocation,
   SignedStatusAssertion,
 } from "./schemas";
+import { TerminologyApi } from "./terminology";
 
 /**
  * The Glanis v1 HTTP API. One definition gives the node's handlers, the typed client
@@ -67,7 +68,7 @@ import {
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "5.0.0";
+export const CONTRACT_VERSION = "5.1.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 
@@ -417,6 +418,7 @@ export class GlanisApi extends HttpApi.make("glanis")
   .add(PracticeApi.middleware(ClinicianAuth))
   .add(EncountersApi.middleware(ClinicianAuth))
   .add(SchedulingApi.middleware(ClinicianAuth))
+  .add(TerminologyApi.middleware(ClinicianAuth))
   .add(PatientSchedulingApi.middleware(DeviceAuth))
   .add(DeviceApi)
   .prefix("/v1")

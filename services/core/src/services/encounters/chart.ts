@@ -7,7 +7,14 @@ import {
   Vitals,
   vitalsView,
 } from "@glanis/api-contract";
-import type { CategoryId, ObservationComponent, RecordVersion, Subject } from "@glanis/domain";
+import {
+  type CategoryId,
+  isAbnormal,
+  isNkaContent,
+  type ObservationComponent,
+  type RecordVersion,
+  type Subject,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -50,12 +57,11 @@ export const recordState = (org: string, subject: string) =>
     return { versions, active, retracted, assertions } satisfies RecordState;
   });
 
-export const NKA_CODE = { system: "http://snomed.info/sct", code: "716186003", display: "No known allergy" } as const;
-export const isNka = (v: RecordVersion) =>
-  v.content.code?.system === NKA_CODE.system && v.content.code.code === NKA_CODE.code;
+export const isNka = (v: RecordVersion) => isNkaContent(v.content);
 
 const activeRecord = (v: RecordVersion): ActiveRecord => {
-  const { title, code, clinicalStatus, text, effectiveAt } = v.content;
+  const { title, code, clinicalStatus, text, effectiveAt, onsetAt, allergy, medication, observations, imaging } =
+    v.content;
   return {
     recordId: v.header.body.recordId,
     versionId: v.header.body.versionId,
@@ -65,6 +71,13 @@ const activeRecord = (v: RecordVersion): ActiveRecord => {
     ...(clinicalStatus ? { clinicalStatus } : {}),
     ...(text !== undefined ? { text } : {}),
     ...(effectiveAt !== undefined ? { effectiveAt } : {}),
+    ...(onsetAt !== undefined ? { onsetAt } : {}),
+    ...(allergy ? { allergy } : {}),
+    ...(medication ? { medication } : {}),
+    ...(observations ? { observations } : {}),
+    ...(imaging ? { imaging } : {}),
+    ...(v.header.body.category === "results" ? { abnormal: isAbnormal(v.content) } : {}),
+    labels: v.header.body.labels,
     signedOffAt: v.header.body.signedOffAt,
   };
 };
@@ -148,7 +161,10 @@ export const summarize = (state: RecordState, subject: Subject): ClinicalSummary
     });
   const problems = by("conditions").filter(isActiveStatus);
   const medications = by("medications").filter(isActiveStatus);
-  const results = by("results").slice(0, 10);
+  const results = heads
+    .filter((v) => v.header.body.category === "results" || v.header.body.category === "imaging")
+    .sort((a, b) => measured(b).localeCompare(measured(a)))
+    .slice(0, 10);
   const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,

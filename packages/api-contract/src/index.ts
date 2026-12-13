@@ -5,3 +5,4 @@ export * from "./errors";
 export * from "./practice";
 export * from "./scheduling";
 export * from "./schemas";
+export * from "./terminology";

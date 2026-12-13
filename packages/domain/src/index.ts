@@ -1,6 +1,7 @@
 export * from "./audit";
 export * from "./backup";
 export * from "./canonical";
+export * from "./clinical";
 export * from "./consent";
 export * from "./crypto";
 export * from "./crypto-noble";
@@ -12,3 +13,5 @@ export * from "./primitives";
 export * from "./records";
 export * from "./recovery";
 export * from "./taxonomy";
+export * from "./terminology";
+export * from "./units";

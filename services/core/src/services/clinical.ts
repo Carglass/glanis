@@ -1,9 +1,10 @@
-import type { Conflict, DraftInput, Forbidden, NotFound } from "@glanis/api-contract";
+import type { Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
 import {
   Crypto,
   type CryptoShape,
   canReadVerified,
   contentHash,
+  contentIssues,
   type Digest,
   hashCanonical,
   labelsAtSignOff,
@@ -18,7 +19,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
-import { conflict, forbidden, notFound } from "../errors";
+import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
@@ -155,7 +156,7 @@ export const signOff = (
   expectedRevision: Digest,
 ): Effect.Effect<
   RecordVersion,
-  Forbidden | NotFound | Conflict | SqlError | OrgSignerError,
+  Forbidden | NotFound | Conflict | Invalid | SqlError | OrgSignerError,
   SqlClient.SqlClient | Crypto | OrgSigner | NodeIdentity
 > =>
   orgTransaction(
@@ -167,6 +168,8 @@ export const signOff = (
       const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
       if (!draft) return yield* notFound("Draft");
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
+      const issues = contentIssues(draft.category, draft.content);
+      if (issues.length > 0) return yield* invalid("This note's structured fields do not fit its category", { issues });
       const org = yield* getHostedOrganization(c.organizationId);
       const at = yield* nowIso;
       const headerBody: RecordVersionHeader = {

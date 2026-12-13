@@ -5,6 +5,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSignerError } from "../../crypto/org-signer";
 import { conflict, invalid, notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
+import { getClinicalSettings } from "../../repos/clinical-settings";
 import { type EncounterRow, getEncounter, isMisfiled, updateEncounter } from "../../repos/encounters";
 import { type ClinicianPrincipal, nowIso, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
@@ -39,7 +40,8 @@ export const validateEncounter = (
         if (yield* isMisfiled(row)) return yield* notFound("Visit retracted as wrong patient");
         const state = yield* recordState(row.organizationId, row.subject);
         if (inspectSources(row, state).blocked) return { ok: false, missing: ["withdrawn-source"] };
-        const { missing } = planSignOff(row, yield* resolveTemplate(row), state);
+        const units = (yield* getClinicalSettings(c.organizationId)).unitSystem;
+        const { missing } = planSignOff(row, yield* resolveTemplate(row), state, { units, signer: c.displayName });
         for (const ref of changedReferences(row, state)) missing.push(`chart:${ref.recordId}`);
         return { ok: missing.length === 0, missing };
       }),
@@ -76,7 +78,11 @@ export const signEncounter = (
           return yield* invalid("Start a clean note after a source was withdrawn.", { missing: ["withdrawn-source"] });
         if (changedReferences(row, state).length)
           return yield* conflict("Chart entry changed. Refresh and review the visit before signing.");
-        const { missing, pubs } = planSignOff(row, yield* resolveTemplate(row), state);
+        const units = (yield* getClinicalSettings(c.organizationId)).unitSystem;
+        const { missing, pubs } = planSignOff(row, yield* resolveTemplate(row), state, {
+          units,
+          signer: c.displayName,
+        });
         if (missing.length > 0) return yield* invalid("This encounter is not ready to sign", { missing });
         const at = yield* nowIso;
         const reviewed = new Set(reviewedVersions);
