@@ -61,6 +61,7 @@ import {
   orgTransaction,
 } from "./context";
 import { signAsOrganization } from "./org-keys";
+import { requireCurrentActor } from "./staff-authority";
 
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
 /** How far ahead of the node's clock a patient-signed `issuedAt` may be. */
@@ -72,10 +73,15 @@ const clinicianActor = (c: ClinicianPrincipal) => ({ kind: "clinician" as const,
 export const issueLinkCode = (
   clinician: ClinicianPrincipal,
   subject: string,
-): Effect.Effect<{ code: string; expiresAt: string }, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
+): Effect.Effect<
+  { code: string; expiresAt: string },
+  Forbidden | NotFound | Conflict | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
   orgTransaction(
     clinician.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(clinician);
       const crypto = yield* Crypto;
       const patient = yield* getPatient(clinician.organizationId, subject);
       if (!patient) return yield* notFound("Patient");
@@ -192,10 +198,15 @@ export const linkDevice = (input: {
 export const issueRelinkCode = (
   clinician: ClinicianPrincipal,
   subject: string,
-): Effect.Effect<{ code: string; expiresAt: string }, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
+): Effect.Effect<
+  { code: string; expiresAt: string },
+  Forbidden | NotFound | Conflict | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
   orgTransaction(
     clinician.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(clinician);
       const crypto = yield* Crypto;
       const patient = yield* getPatient(clinician.organizationId, subject);
       if (!patient) return yield* notFound("Patient");
@@ -465,10 +476,10 @@ const revokeLinkDevice = (
   organizationId: OrganizationId,
   subject: string,
   actor: { kind: "clinician" | "patient"; id: string },
-  check: (link: PatientLink) => Effect.Effect<void, Invalid | Conflict>,
+  check: (link: PatientLink) => Effect.Effect<void, Invalid | Conflict | Forbidden | SqlError, SqlClient.SqlClient>,
 ): Effect.Effect<
   { revokedAt: string; linkGeneration: number },
-  NotFound | Invalid | Conflict | SqlError,
+  NotFound | Invalid | Conflict | Forbidden | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
   orgTransaction(
@@ -499,13 +510,15 @@ export const revokeDeviceForPatient = (
   expectedGeneration: number,
 ): Effect.Effect<
   { revokedAt: string; linkGeneration: number },
-  NotFound | Invalid | Conflict | SqlError,
+  NotFound | Invalid | Conflict | Forbidden | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
   revokeLinkDevice(clinician.organizationId, subject, clinicianActor(clinician), (link) =>
-    link.linkGeneration !== expectedGeneration
-      ? Effect.fail(conflict("The patient's linked device changed since this chart was loaded"))
-      : Effect.void,
+    Effect.gen(function* () {
+      yield* requireCurrentActor(clinician);
+      if (link.linkGeneration !== expectedGeneration)
+        return yield* conflict("The patient's linked device changed since this chart was loaded");
+    }),
   );
 
 /**

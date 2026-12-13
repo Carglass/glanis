@@ -5,6 +5,7 @@ import { conflict, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import * as repo from "../repos/patients";
 import { type ClinicianPrincipal, nowIso, orgRead, orgTransaction } from "./context";
+import { requireCurrentActor } from "./staff-authority";
 
 export const listPatients = (p: ClinicianPrincipal) =>
   Effect.map(orgRead(p.organizationId, repo.listPatients(p.organizationId)), (patients) => ({ patients }));
@@ -28,6 +29,7 @@ const savePatient = (
   orgTransaction(
     p.organizationId,
     Effect.gen(function* () {
+      yield* requireCurrentActor(p);
       const organizationId = p.organizationId;
       const subject = edit?.subject ?? Subject.make(newId());
       const previous = edit ? yield* repo.getPatient(organizationId, subject) : undefined;

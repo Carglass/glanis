@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
 import { useI18n } from "../i18n/context";
 import { createRetryableLazy, LazyChunk } from "../LazyBoundary";
 import { preloadRoute } from "../routes";
@@ -16,7 +16,8 @@ const NON_DIGIT_RE = /\D/g;
 
 export function PatientSidebar() {
   const { t, date } = useI18n();
-  const { session } = useSignedIn();
+  const { session, workspace } = useSignedIn();
+  useSyncExternalStore(workspace.subscribe, workspace.snapshot);
 
   const navigate = useNavigate();
   const params = useParams({ strict: false });
@@ -113,6 +114,7 @@ export function PatientSidebar() {
                   <Link
                     to="/patients/$subject"
                     params={{ subject: p.subject }}
+                    search={workspace.tabView(p.subject)}
                     className={p.subject === params.subject ? "active" : ""}
                     aria-current={p.subject === params.subject ? "page" : undefined}
                     onPointerEnter={preloadRoute.chart}

@@ -3,6 +3,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { Link } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
+import { useSignedIn } from "../session/session";
 import { chartKey, patientsKey } from "../workspace/queries";
 import {
   cancelEncounter,
@@ -110,13 +111,18 @@ function BlockedNote({
   const qc = useQueryClient();
   const { id, revision } = encounter;
   const closed = encounter.status === "cancelled";
+  const { et } = useEncounterText();
+  useSyncExternalStore(docs.subscribe, docs.snapshot);
   useLayoutEffect(() => {
-    docs.close(id);
-  }, [docs, id]);
+    docs.blockDocumentation(encounter);
+  }, [docs, encounter]);
   const reset = useMutation({
-    mutationFn: () =>
+    mutationFn: (planOnly: boolean) =>
       call((api) =>
-        api.encounters.resetDocumentation({ params: { encounterId: id }, payload: { expectedRevision: revision } }),
+        api.encounters.resetDocumentation({
+          params: { encounterId: id },
+          payload: { expectedRevision: revision, planOnly },
+        }),
       ),
     onSuccess: (fresh) => {
       qc.setQueryData(encounterKey(id), fresh);
@@ -139,20 +145,41 @@ function BlockedNote({
       <div className="card stack">
         <h2>{closed ? "Cancelled visit" : "Note unavailable"}</h2>
         <p>This note used a chart entry that was withdrawn or could not be verified. Its contents are hidden.</p>
+        {closed && docs.hasUnsaved(id) && (
+          <>
+            <p className="notice">{et("save.closed")}</p>
+            <button type="button" className="small" onClick={() => docs.close(id)}>
+              {et("save.copyDiscard")}
+            </button>
+          </>
+        )}
         {!closed &&
           (canReset ? (
             <>
+              {encounter.canRemoveWithdrawnPlan && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={reset.isPending}
+                  onClick={() => {
+                    if (window.confirm("Remove the withdrawn care plan and keep the rest of the saved documentation?"))
+                      reset.mutate(true);
+                  }}
+                >
+                  Remove withdrawn care plan
+                </button>
+              )}
               <p>
                 Starting a clean note discards all unsigned documentation, including diagnoses and orders. The
                 appointment and valid rooming data stay linked to this visit.
               </p>
               <button
                 type="button"
-                className="primary"
+                className={encounter.canRemoveWithdrawnPlan ? "secondary" : "primary"}
                 disabled={reset.isPending}
                 onClick={() => {
                   if (window.confirm("Discard the blocked documentation and start a blank note for this appointment?"))
-                    reset.mutate();
+                    reset.mutate(false);
                 }}
               >
                 Start a clean note
@@ -182,6 +209,7 @@ function Loaded({
   const qc = useQueryClient();
   const id = encounter.id;
   const subject = encounter.subject as Subject;
+  const { workspace } = useSignedIn();
   const open = encounter.status !== "signed" && encounter.status !== "cancelled";
   // Re-render when parts are dropped (signed, cancelled, or a retained copy discarded).
   useSyncExternalStore(docs.subscribe, docs.snapshot);
@@ -425,7 +453,7 @@ function Loaded({
           })}
           {encounter.clinician && ` · ${et("enc.with", { name: encounter.clinician.displayName })}`}
           {" · "}
-          <Link to="/patients/$subject" params={{ subject }}>
+          <Link to="/patients/$subject" params={{ subject }} search={workspace.tabView(subject)}>
             {et("enc.openChart")}
           </Link>
         </p>

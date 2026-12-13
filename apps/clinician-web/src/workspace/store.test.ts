@@ -18,6 +18,20 @@ const store = () =>
       }),
   );
 
+it("remembers chart views independently until close or sign-out", () => {
+  const w = store();
+  w.openTab(maya, { section: "shared" });
+  w.openTab(jonas, { section: "notes" });
+  w.openTab(maya, { section: "record", cat: "allergies", sort: "oldest" });
+  expect(w.openTabs()).toEqual([maya, jonas]);
+  expect(w.tabView(maya)).toEqual({ section: "record", cat: "allergies", sort: "oldest" });
+  expect(w.tabView(jonas)).toEqual({ section: "notes" });
+  w.closeTab(maya);
+  expect(w.tabView(maya)).toEqual({});
+  w.wipe();
+  expect(w.tabView(jonas)).toEqual({});
+});
+
 describe("WorkspaceStore.openGuard", () => {
   it("lets a response store content while nothing was forgotten meanwhile", () => {
     const w = store();

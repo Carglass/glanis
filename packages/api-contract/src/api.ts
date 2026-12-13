@@ -57,6 +57,7 @@ import {
   SignedGrant,
   SignedRequestDecline,
   SignedRevocation,
+  SignedStatusAssertion,
 } from "./schemas";
 
 /**
@@ -66,7 +67,7 @@ import {
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "4.1.0";
+export const CONTRACT_VERSION = "5.0.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 
@@ -384,6 +385,13 @@ export class DeviceApi extends HttpApiGroup.make("device")
   .add(
     HttpApiEndpoint.post("submitDecline", "/declines", {
       payload: Schema.Struct({ decline: SignedRequestDecline }),
+      success: Applied,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("receiveStatus", "/received-status", {
+      payload: SignedStatusAssertion,
       success: Applied,
       error: DomainErrors,
     }),

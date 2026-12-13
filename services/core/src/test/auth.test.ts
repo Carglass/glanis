@@ -10,7 +10,10 @@ import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
 import { setClinicianOidcIdentity } from "../repos/sessions";
-import { orgRead, setOrgContext } from "../services/context";
+import { createDraft } from "../services/clinical";
+import { orgRead, orgTransaction, setOrgContext } from "../services/context";
+import { authenticateSession, CurrentClinicianSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
+import { requireCurrentActor } from "../services/staff-authority";
 import { startTestNode, type TestNode } from "./testing";
 import { type MockIdp, startMockIdp } from "./testing-oidc";
 
@@ -61,6 +64,57 @@ describe("clinician BFF sessions (development sign-in)", () => {
 
   const devLogin = (clinicianId: string, origin?: string | null) =>
     call(t, "/v1/auth/dev-login", { method: "POST", body: JSON.stringify({ clinicianId }), origin });
+
+  it("refuses a queued write after suspension and reactivation with the same role", async () => {
+    const login = await devLogin("clin-desk");
+    const token = setCookie(login, "glanis_session")?.value ?? "";
+    const { principal, info } = await t.node.runEffect(authenticateSession(token, DEFAULT_SESSION_POLICY));
+    const admin = t.clinician("dev-admin").practice;
+    for (const active of [false, true]) {
+      await admin.updateStaff({
+        params: { id: principal.clinicianId },
+        payload: { role: "receptionist", previousRole: "receptionist", active, previousActive: !active },
+      });
+    }
+    await expect(
+      t.node.runEffect(
+        orgTransaction(principal.organizationId, requireCurrentActor(principal)).pipe(
+          Effect.provideService(CurrentClinicianSession, info),
+        ),
+      ),
+    ).rejects.toThrow(/Staff session ended/);
+  });
+
+  it("rejects a previously authenticated writer after logout even when the same staff member signs back in", async () => {
+    const login = await devLogin("clin-okafor");
+    const token = setCookie(login, "glanis_session")?.value ?? "";
+    const { principal, info } = await t.node.runEffect(authenticateSession(token, DEFAULT_SESSION_POLICY));
+    const check = () =>
+      t.node.runEffect(
+        orgTransaction(principal.organizationId, requireCurrentActor(principal)).pipe(
+          Effect.provideService(CurrentClinicianSession, info),
+        ),
+      );
+    await check();
+    const logout = await call(t, "/v1/auth/logout", {
+      method: "POST",
+      cookie: `glanis_session=${token}`,
+      headers: { "x-glanis-session": info.sessionId },
+    });
+    expect(logout.ok).toBe(true);
+    expect((await devLogin("clin-okafor")).ok).toBe(true);
+    await expect(check()).rejects.toThrow(/Staff session ended/);
+    await expect(
+      t.node.runEffect(
+        createDraft(principal, "patient", {
+          clientDraftId: crypto.randomUUID(),
+          category: "allergies",
+          labels: [],
+          content: { title: "Latex" },
+        }).pipe(Effect.provideService(CurrentClinicianSession, info)),
+      ),
+    ).rejects.toThrow(/Staff session ended/);
+  });
 
   it("signs in with an HttpOnly SameSite=Strict cookie and never returns a token", async () => {
     const providers = await (await call(t, "/v1/auth/providers")).json();

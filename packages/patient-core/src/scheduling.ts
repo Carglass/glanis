@@ -22,8 +22,11 @@ export interface PatientScheduling {
   }): Promise<Slot[]>;
   appointments(): Promise<PatientAppointment[]>;
   book(input: PatientBookInput): Promise<PatientAppointment>;
-  reschedule(appointmentId: string, input: { start: string; clinicianId?: string }): Promise<PatientAppointment>;
-  cancel(appointmentId: string, reason?: string): Promise<PatientAppointment>;
+  reschedule(
+    appointmentId: string,
+    input: { expectedRevision: number; start: string; clinicianId?: string },
+  ): Promise<PatientAppointment>;
+  cancel(appointmentId: string, expectedRevision: number, reason?: string): Promise<PatientAppointment>;
   checkIn(appointmentId: string, input: PatientCheckInInput): Promise<PatientAppointment>;
 }
 
@@ -52,13 +55,16 @@ export function makePatientScheduling(run: <A>(call: (api: Group) => Promise<A>)
         api.reschedule({
           params: { appointmentId },
           payload: {
+            expectedRevision: input.expectedRevision,
             start: input.start,
             ...(input.clinicianId === undefined ? {} : { clinicianId: input.clinicianId as never }),
           },
         }),
       ),
-    cancel: (appointmentId, reason) =>
-      run((api) => api.cancel({ params: { appointmentId }, payload: reason ? { reason } : {} })),
+    cancel: (appointmentId, expectedRevision, reason) =>
+      run((api) =>
+        api.cancel({ params: { appointmentId }, payload: { expectedRevision, ...(reason ? { reason } : {}) } }),
+      ),
     checkIn: (appointmentId, input) => run((api) => api.checkIn({ params: { appointmentId }, payload: input })),
   };
 }

@@ -4,6 +4,7 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 
 ## Sub-features
 
+- `blocked-note` retains unfinished rooming work and lets a physician remove a withdrawn plan independently.
 - `tracker` lists open encounters oldest first (`Unsigned encounters`), with status filter, and `Only mine` for physicians.
 - `rooming-autosave` autosaves rooming (`Saved <time>`).
 - `bmi` computes BMI from height and weight.
@@ -41,6 +42,41 @@ Preconditions:
 - **Patient wallet receives the records.** On `patientTabId`, `click` button `"Sync now"`, then tab `role=tab[name=/^Records/]`, and `preview_wait_for` `text: "Tension-type headache"`. Expect `No known allergies`, `Tension-type headache`, `Vital signs`, `Basic metabolic panel`, `Care plan` and `Visit note — Follow-up visit`, all from `Northside Hospital`.
 - **Verify the chart over the API.** `curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients/<subject>/chart"` returns `200` with 6 `records` (categories `encounters`, `vitals`, `conditions`, `allergies` and 2× `care-plan`).
 - **Proof.** Save `rooming.png` + `.aria.txt`, `review.png` + `.aria.txt`, `signed.png` + `.aria.txt`, `wallet-records.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/encounter-rooming-documentation-and-signing/<run-id>/`.
+
+- **Blocked draft.** In a separate run stop before signing, after saving the diagnosis, order and plan. Set `ENCOUNTER_ID` from the visit URL. Create an independent Northside source and cite it only in the plan. These commands use Bash and jq.
+
+  ```bash
+  base="http://127.0.0.1:$CORE_PORT/v1"
+  visit="$base/encounters/$ENCOUNTER_ID"
+  doctor() { curl -fsS -H 'Authorization: Bearer dev-brandt' -H 'Content-Type: application/json' "$@"; }
+  current=$(doctor "$visit")
+  subject=$(jq -er .subject <<<"$current")
+  draft=$(doctor "$base/patients/$subject/drafts" -d "$(jq -nc --arg id "$(node -p 'crypto.randomUUID()')" '{clientDraftId:$id,"category":"conditions","labels":[],"content":{"title":"Test condition"}}')")
+  source=$(doctor "$base/drafts/$(jq -er .id <<<"$draft")/sign-off" -d "$(jq -c '{expectedRevision:.revision}' <<<"$draft")")
+  version=$(jq -er .header.body.versionId <<<"$source")
+  record=$(jq -er .header.body.recordId <<<"$source")
+  doctor -X PUT "$visit/documentation" -d "$(jq -c --arg v "$version" '{expectedRevision:.revision,documentation:(.documentation + {carePlanSourceVersionIds:[$v]})}' <<<"$current")" | jq -e '.revision'
+  ```
+
+  On `clinicianTabId`, `click` tab `Rooming` and `type` `12.` with `clear: true` in textbox `Height (cm)`. Run the following withdrawal.
+
+  ```bash
+  doctor "$base/records/$record/retractions" -d '{"status":"retracted-wrong-patient","reason":"Test correction"}'
+  doctor "$visit" | jq -e '.requiresNoteReset and .canRemoveWithdrawnPlan and (.documentation.carePlan == "")'
+  ```
+
+  `click` link `Unsigned encounters`, wait at least five seconds for the cached visit to go stale, then `Open` this visit. Wait for `Note unavailable`. Use `preview_evaluate` with `window.savedConfirm = window.confirm; window.confirm = () => false`, `click` `Start a clean note` and verify the blocked screen remains. Use `preview_evaluate` with `window.confirm = () => true`, `click` `Remove withdrawn care plan` and restore `window.confirm = window.savedConfirm`. Click `Rooming` and verify height still reads `12.`. Check the saved fields with a fresh read.
+
+  ```bash
+  doctor "$visit" | jq -e --argjson before "$current" '(.requiresNoteReset != true) and (.documentation == ($before.documentation + {carePlan:""}))'
+  ```
+
+- **Note citation.** On a separate unsigned visit repeat the blocked draft steps with `sourceVersionIds` in place of `carePlanSourceVersionIds`. After retraction, expect `.requiresNoteReset == true` and `.canRemoveWithdrawnPlan != true`. Reopen the visit and verify that only `Start a clean note` is offered. `Remove withdrawn care plan` must be absent.
+- **Cancelled visit.** After the note citation check, click `Calendar` with the unfinished height still retained. Run the following command from the same shell. Wait at least five seconds, then use browser Back in the same tab and verify that `Cancelled visit` hides the note. Click `Discard my unsaved copy` and verify the button and unsaved warning disappear.
+
+  ```bash
+  doctor "$visit/cancel" -d "$(doctor "$visit" | jq -c '{expectedRevision:.revision,reason:"Patient left"}')" | jq -e '.status=="cancelled"'
+  ```
 
 ## Gotchas
 

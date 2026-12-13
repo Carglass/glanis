@@ -26,7 +26,7 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
       asClinician((p) => completeRooming(p, params.encounterId, payload.expectedRevision)),
     saveDocumentation: ({ params, payload }) => asClinician((p) => saveDocumentation(p, params.encounterId, payload)),
     resetDocumentation: ({ params, payload }) =>
-      asClinician((p) => resetDocumentation(p, params.encounterId, payload.expectedRevision)),
+      asClinician((p) => resetDocumentation(p, params.encounterId, payload.expectedRevision, payload.planOnly)),
     validate: ({ params }) => asClinician((p) => validateEncounter(p, params.encounterId)),
     sign: ({ params, payload }) =>
       asClinician((p) => signEncounter(p, params.encounterId, payload.expectedRevision, payload.reviewedVersions)),

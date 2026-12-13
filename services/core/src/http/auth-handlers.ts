@@ -141,7 +141,7 @@ export const sessionView = (p: ClinicianPrincipal, info: SessionInfo | undefined
     method: info?.method ?? ("bearer" as const),
     sessionId: info?.sessionId ?? null,
     expiresAt: info?.expiresAt ?? null,
-    idleTimeoutSeconds: info?.idleTimeoutSeconds ?? null,
+    idleTimeoutSeconds: info ? Math.round(info.idleMs / 1000) : null,
   }));
 
 const randomValue = Effect.gen(function* () {

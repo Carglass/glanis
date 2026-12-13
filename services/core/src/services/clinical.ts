@@ -16,7 +16,7 @@ import {
   VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, forbidden, notFound } from "../errors";
@@ -38,7 +38,7 @@ import {
   updateDraft,
   wasSignedOff,
 } from "../repos/records";
-import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, setOrgContext } from "./context";
+import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction } from "./context";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { requireCurrentActor } from "./staff-authority";
@@ -71,67 +71,73 @@ export const createDraft = (
   c: ClinicianPrincipal,
   subject: string,
   { clientDraftId, ...input }: DraftInput & { readonly clientDraftId: string },
-): Effect.Effect<ReturnType<typeof draftView>, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        yield* setOrgContext(c.organizationId);
-        const patient = yield* getPatient(c.organizationId, subject);
-        if (!patient) return yield* notFound("Patient");
-        const at = yield* nowIso;
-        const crypto = yield* Crypto;
-        // An idempotency key is local to this author and patient. A caller cannot choose a record id.
-        const draft: Draft = {
-          id: RecordId.make(
-            hashCanonical(crypto, {
-              type: "draft-id",
-              organizationId: c.organizationId,
-              subject,
-              authorId: c.clinicianId,
-              clientDraftId,
-            }),
-          ),
-          organizationId: c.organizationId,
-          subject: patient.subject,
-          authorId: c.clinicianId,
-          ...input,
-          createdAt: at,
-          updatedAt: at,
-        };
-        if (!(yield* insertDraft(draft))) {
-          const existing = yield* getDraft(c.organizationId, draft.id, { lock: true });
-          if (!existing || revision(crypto, existing) !== revision(crypto, draft)) return yield* staleDraft();
-          return draftView(crypto, existing);
-        }
-        // Check after claiming the primary key. A concurrent sign-off deleting that key has
-        // committed its immutable version by the time INSERT can succeed. Roll back a late retry.
-        if (yield* wasSignedOff(draft)) return yield* conflict("This note was already signed off.");
-        return draftView(crypto, draft);
-      }),
-    ),
+): Effect.Effect<
+  ReturnType<typeof draftView>,
+  Forbidden | NotFound | Conflict | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  orgTransaction(
+    c.organizationId,
+    Effect.gen(function* () {
+      yield* requireCurrentActor(c);
+      const patient = yield* getPatient(c.organizationId, subject);
+      if (!patient) return yield* notFound("Patient");
+      const at = yield* nowIso;
+      const crypto = yield* Crypto;
+      // An idempotency key is local to this author and patient. A caller cannot choose a record id.
+      const draft: Draft = {
+        id: RecordId.make(
+          hashCanonical(crypto, {
+            type: "draft-id",
+            organizationId: c.organizationId,
+            subject,
+            authorId: c.clinicianId,
+            clientDraftId,
+          }),
+        ),
+        organizationId: c.organizationId,
+        subject: patient.subject,
+        authorId: c.clinicianId,
+        ...input,
+        createdAt: at,
+        updatedAt: at,
+      };
+      if (!(yield* insertDraft(draft))) {
+        const existing = yield* getDraft(c.organizationId, draft.id, { lock: true });
+        if (!existing || revision(crypto, existing) !== revision(crypto, draft)) return yield* staleDraft();
+        return draftView(crypto, existing);
+      }
+      // Check after claiming the primary key. A concurrent sign-off deleting that key has
+      // committed its immutable version by the time INSERT can succeed. Roll back a late retry.
+      if (yield* wasSignedOff(draft)) return yield* conflict("This note was already signed off.");
+      return draftView(crypto, draft);
+    }),
   );
 
 export const editDraft = (
   c: ClinicianPrincipal,
   draftId: string,
   { expectedRevision, ...input }: DraftInput & { readonly expectedRevision: Digest },
-): Effect.Effect<ReturnType<typeof draftView>, NotFound | Conflict | SqlError, SqlClient.SqlClient | Crypto> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        yield* setOrgContext(c.organizationId);
-        const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
-        if (!draft) return yield* notFound("Draft");
-        const crypto = yield* Crypto;
-        const updated = { ...draft, ...input, updatedAt: yield* nowIso };
-        const current = revision(crypto, draft);
-        // A lost response to an already committed PUT is safe to acknowledge.
-        if (revision(crypto, updated) === current) return draftView(crypto, draft);
-        if (expectedRevision !== current) return yield* staleDraft();
-        yield* updateDraft(updated);
-        return draftView(crypto, updated);
-      }),
-    ),
+): Effect.Effect<
+  ReturnType<typeof draftView>,
+  Forbidden | NotFound | Conflict | SqlError,
+  SqlClient.SqlClient | Crypto
+> =>
+  orgTransaction(
+    c.organizationId,
+    Effect.gen(function* () {
+      yield* requireCurrentActor(c);
+      const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
+      if (!draft) return yield* notFound("Draft");
+      const crypto = yield* Crypto;
+      const updated = { ...draft, ...input, updatedAt: yield* nowIso };
+      const current = revision(crypto, draft);
+      // A lost response to an already committed PUT is safe to acknowledge.
+      if (revision(crypto, updated) === current) return draftView(crypto, draft);
+      if (expectedRevision !== current) return yield* staleDraft();
+      yield* updateDraft(updated);
+      return draftView(crypto, updated);
+    }),
   );
 
 /**
@@ -203,6 +209,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
   return orgTransaction(
     org,
     Effect.gen(function* () {
+      yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
       const patient = yield* getPatient(org, subject);
@@ -311,6 +318,7 @@ export const openReceived = (
     const outcome = yield* orgTransaction(
       c.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(c);
         const at = yield* nowIso;
         const r = yield* getReceived(c.organizationId, versionId, { lock: true });
         // Sealed versions are hidden from every clinical view.
@@ -340,7 +348,7 @@ export const openReceived = (
           return { kind: "denied" as const };
         }
         yield* markAccessed(c.organizationId, versionId, at);
-        yield* insertDisclosure(c.organizationId, grant.grant.body.id, versionId, at);
+        yield* insertDisclosure(c.organizationId, grant.grant.body.id, r.bundle.version.header.body, at);
         yield* appendAudit(c.organizationId, {
           type: "record-accessed",
           at,

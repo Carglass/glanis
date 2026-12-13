@@ -347,15 +347,26 @@ describe("scheduling & check-in", () => {
   it("checks in walk-ins at once", async () => {
     const p = await register("Dara Okoye");
     await expect(
-      admin.scheduling.walkIn({ payload: { subject: p.subject, clinicianId: BRANDT, appointmentTypeId: followUp } }),
+      admin.scheduling.walkIn({
+        payload: {
+          submissionId: crypto.randomUUID(),
+          subject: p.subject,
+          clinicianId: BRANDT,
+          appointmentTypeId: followUp,
+        },
+      }),
     ).rejects.toMatchObject({ status: 403 });
-    const r = await desk.scheduling.walkIn({
-      payload: {
-        subject: p.subject,
-        clinicianId: BRANDT,
-        appointmentTypeId: followUp,
-        reasonForVisit: "Sprained ankle",
-      },
+    const retry = {
+      submissionId: crypto.randomUUID(),
+      subject: p.subject,
+      clinicianId: BRANDT,
+      appointmentTypeId: followUp,
+      reasonForVisit: "Sprained ankle",
+    };
+    const r = await desk.scheduling.walkIn({ payload: retry });
+    expect(await desk.scheduling.walkIn({ payload: retry })).toEqual(r);
+    await expect(desk.scheduling.walkIn({ payload: { ...retry, reasonForVisit: "Other" } })).rejects.toMatchObject({
+      status: 409,
     });
     expect(r.appointment).toMatchObject({ walkIn: true, status: "checked_in", start: "2026-06-01T09:00:00.000Z" });
     expect(r.encounterId).toEqual(expect.any(String));
@@ -443,8 +454,13 @@ describe("scheduling & check-in", () => {
     const moving = { appointmentTypeId: followUp, from: mine.start, to: mine.end };
     expect(await app.slots(moving)).toEqual([]);
     expect(await app.slots({ ...moving, movingId: mine.id })).toHaveLength(1);
-    const moved = await app.reschedule(mine.id, { start: secondSlot.start });
+    const moved = await app.reschedule(mine.id, { expectedRevision: mine.revision, start: secondSlot.start });
     expect(moved.start).toBe(secondSlot.start);
+    await expect(app.cancel(mine.id, mine.revision)).rejects.toMatchObject({ status: 409 });
+    await expect(app.reschedule(mine.id, { start: mine.start, expectedRevision: mine.revision })).rejects.toMatchObject(
+      { status: 409 },
+    );
+    expect(await app.appointments()).toContainEqual(moved);
     const { events } = await desk.scheduling.history({ params: { appointmentId: mine.id } });
     expect(events.map((e) => [e.action, e.actor.kind, e.actor.displayName])).toEqual([
       ["booked", "patient", "Eli Novak"],
@@ -461,30 +477,37 @@ describe("scheduling & check-in", () => {
       },
     });
     await expect(app.slots({ ...moving, movingId: theirs.id })).rejects.toMatchObject({ status: 404 });
-    await expect(app.cancel(theirs.id)).rejects.toMatchObject({ status: 404 });
+    await expect(app.cancel(theirs.id, theirs.revision)).rejects.toMatchObject({ status: 404 });
     expect((await app.appointments()).map((x) => x.id)).toEqual([mine.id]);
 
     // Within the cutoff the app can no longer cancel; the front desk can.
     t.clock.set("2026-06-03T12:00:00.000Z");
     try {
-      await expect(app.cancel(mine.id)).rejects.toMatchObject({ status: 409 });
+      await expect(app.cancel(mine.id, moved.revision)).rejects.toMatchObject({ status: 409 });
       expect((await app.appointments())[0]?.changeableUntil).toBeNull();
       // Check-in opens an hour before the start, needs the desk's code once the clinic asks for it.
-      await expect(app.checkIn(mine.id, {})).rejects.toMatchObject({ status: 409 });
+      await expect(app.checkIn(mine.id, { expectedRevision: moved.revision })).rejects.toMatchObject({ status: 409 });
       t.clock.set(new Date(Date.parse(moved.start) - 30 * 60_000));
       const current = await admin.scheduling.settings();
       await admin.scheduling.updateSettings({ payload: { ...current, selfCheckInRequiresCode: true } });
       const { code, required, date } = await desk.scheduling.checkInCode();
+      await expect(app.checkIn(mine.id, { expectedRevision: mine.revision, checkInCode: code })).rejects.toMatchObject({
+        status: 409,
+      });
       expect({ required, date, code: code.length }).toEqual({ required: true, date: "2026-06-04", code: 6 });
       expect((await desk.scheduling.checkInCode()).code).toBe(code);
-      await expect(app.checkIn(mine.id, { checkInCode: "nope" })).rejects.toMatchObject({ status: 403 });
+      await expect(
+        app.checkIn(mine.id, { expectedRevision: moved.revision, checkInCode: "nope" }),
+      ).rejects.toMatchObject({ status: 403 });
       await expect(
         app.checkIn(mine.id, {
+          expectedRevision: moved.revision,
           checkInCode: code,
           contact: { phone: "555", email: "", expectedRevision: overview.contact.revision + 1 },
         }),
       ).rejects.toMatchObject({ status: 409 });
       const done = await app.checkIn(mine.id, {
+        expectedRevision: moved.revision,
         checkInCode: code,
         reasonForVisit: "BP check and refill",
         contact: { phone: "+33 6 12 34 56 78", email: "eli@example.org", expectedRevision: overview.contact.revision },

@@ -10,6 +10,7 @@ import {
   type NotFound,
   type RoomingInput,
   vitalsView,
+  withoutWrongPatientItems,
 } from "@glanis/api-contract";
 import { bytesEqual, type ClinicianLabel, canonicalBytes, type RecordId, type VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,7 @@ import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { recordState, summarize } from "./chart";
 import { actorOf, CLINICAL, isOpen, PHYSICIAN, requireRole, type Services, stale } from "./context";
-import { checkDraftSources, inspectSources, withoutWrongPatientItems } from "./sources";
+import { checkDraftSources, inspectSources, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate, templateById } from "./templates";
 import { encounterView } from "./views";
 
@@ -228,7 +229,12 @@ export const saveDocumentation = (
   });
 
 /** A withdrawn source cannot be removed independently of the text it supplied. */
-export const resetDocumentation = (c: ClinicianPrincipal, encounterId: string, expectedRevision: number) =>
+export const resetDocumentation = (
+  c: ClinicianPrincipal,
+  encounterId: string,
+  expectedRevision: number,
+  planOnly = false,
+) =>
   Effect.gen(function* () {
     yield* requireRole(c, PHYSICIAN);
     return yield* orgTransaction(
@@ -239,11 +245,19 @@ export const resetDocumentation = (c: ClinicianPrincipal, encounterId: string, e
         if (row.revision !== expectedRevision) return yield* stale();
         const sources = yield* checkDraftSources(row);
         if (!sources.blocked || !row.roomedAt) return yield* conflict("Only a blocked unsigned note can be reset.");
+        if (planOnly && !sources.planOnly)
+          return yield* conflict("The note also has a withdrawn source. Review the visit again.");
         const at = yield* nowIso;
         const next: EncounterRow = {
           ...row,
           rooming: withoutWrongPatientItems(row.rooming, sources.wrong),
-          documentation: emptyDocumentation((yield* resolveTemplate(row)) ?? BUILTIN_SOAP_TEMPLATE),
+          documentation: planOnly
+            ? {
+                ...withoutWrongPatientUpdates(row.documentation, sources.wrong),
+                carePlan: "",
+                carePlanSourceVersionIds: [],
+              }
+            : emptyDocumentation((yield* resolveTemplate(row)) ?? BUILTIN_SOAP_TEMPLATE),
           status: "in_progress",
           clinicianId: row.clinicianId ?? c.clinicianId,
           startedAt: row.startedAt ?? at,
@@ -256,7 +270,7 @@ export const resetDocumentation = (c: ClinicianPrincipal, encounterId: string, e
           at,
           actor: actorOf(c),
           subject: row.subject,
-          details: { encounterId, previousRevision: row.revision },
+          details: { encounterId, previousRevision: row.revision, planOnly },
         });
         return yield* encounterView(next);
       }),

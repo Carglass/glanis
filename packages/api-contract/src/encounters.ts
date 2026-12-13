@@ -327,6 +327,9 @@ export const Encounter = Schema.Struct({
   revision: Revision,
   clinician: Schema.NullOr(StaffRef),
   requiresNoteReset: Schema.optionalKey(Schema.Boolean),
+  /** Remove these wrong-patient references from retained rooming edits before recovery. */
+  withdrawnRecordIds: Schema.optionalKey(Schema.Array(RecordId)),
+  canRemoveWithdrawnPlan: Schema.optionalKey(Schema.Boolean),
   rooming: RoomingView,
   documentation: DocumentationView,
   arrivedAt: IsoDateTime,
@@ -447,6 +450,15 @@ export const RecordRetractionInput = Schema.Struct({
 export type RecordRetractionInput = typeof RecordRetractionInput.Type;
 
 // ── Pure helpers shared by the node and the web app ─────────────────────
+
+export const withoutWrongPatientItems = (rooming: RoomingInput, wrong: ReadonlySet<string>): RoomingInput => ({
+  ...rooming,
+  medicationReconciliation: rooming.medicationReconciliation.filter((item) => !wrong.has(item.recordId)),
+  allergyReview: {
+    ...rooming.allergyReview,
+    items: rooming.allergyReview.items.filter((item) => !wrong.has(item.recordId)),
+  },
+});
 
 const fmt = (n: number | undefined, unit: string) => (n === undefined ? null : `${n} ${unit}`);
 
@@ -591,7 +603,7 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
   .add(
     HttpApiEndpoint.post("resetDocumentation", "/encounters/:encounterId/documentation/reset", {
       params: encounterParam,
-      payload: RevisionInput,
+      payload: Schema.Struct({ expectedRevision: Revision, planOnly: Schema.optionalKey(Schema.Boolean) }),
       success: Encounter,
       error: DomainErrors,
     }),

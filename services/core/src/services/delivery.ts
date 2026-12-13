@@ -12,7 +12,9 @@ import {
   canonicalBytes,
   type DeliveryBundle,
   type Digest,
+  deliveryReceipt,
   digest,
+  disclosureKeys,
   evaluateVerifiedGrant,
   hashCanonical,
   type KeyId,
@@ -22,7 +24,9 @@ import {
   type PublicKey,
   type RecordVersion,
   type Signed,
+  type StatusAssertion,
   signingInput,
+  statusKey,
   type VerifiedBundle,
   verifySignedBytes,
   verifySignedBytesWithKeys,
@@ -42,8 +46,10 @@ import {
   insertVerifiedAttachments,
   listReceived,
   type PrecomputedAttachment,
+  receivedStatusKeys,
+  storeReceivedStatus,
 } from "../repos/received";
-import { expireDue } from "./consent";
+import { assertCurrentDeviceLink, expireDue } from "./consent";
 import { CurrentDeviceTokenHash, type DevicePrincipal, nowIso, orgRead, orgTransaction } from "./context";
 import { nodeVerifiedEvaluationContext } from "./evaluation-context";
 import { reconcileHoldings } from "./retention";
@@ -420,6 +426,8 @@ export const ingestDelivery = (
           verifiedBatchVersions,
         );
 
+        const withdrawn = yield* receivedStatusKeys(device.organizationId, device.subject);
+        const receipts: string[] = [];
         const accepted: string[] = [];
         const rejected: { versionId: string; reasons: string[] }[] = [];
         const existingStates = yield* getReceivedStates(
@@ -459,6 +467,13 @@ export const ingestDelivery = (
             rejected.push({ versionId, reasons: evaluation.reasons });
             continue;
           }
+          const header = pb.raw.version.header.body;
+          const keys = disclosureKeys(header);
+          if (keys.some((key) => withdrawn.has(key))) {
+            rejected.push({ versionId, reasons: ["record-retracted"] });
+            continue;
+          }
+          receipts.push(deliveryReceipt(crypto, grantId, pb.raw.version.header));
           if (!existing) {
             const cleanBundle: DeliveryBundle = {
               version: pb.raw.version,
@@ -477,7 +492,7 @@ export const ingestDelivery = (
             // Disclosed under every active grant that covers it, not only the one delivering it.
             reconcile = true;
           }
-          yield* insertDisclosure(device.organizationId, grantId, versionId, at);
+          yield* insertDisclosure(device.organizationId, grantId, header, at);
           accepted.push(versionId);
         }
 
@@ -488,7 +503,7 @@ export const ingestDelivery = (
             at,
             actor,
             subject: device.subject,
-            details: { grantId, versionIds: accepted },
+            details: { grantId, versionIds: accepted, receipts },
           });
         }
         if (rejected.length) {
@@ -507,6 +522,44 @@ export const ingestDelivery = (
           });
         }
         return { accepted, rejected };
+      }),
+    );
+  });
+
+/** The issuer signs the notice. A prior disclosure authorizes it even after grant expiry. */
+export const receiveStatus = (device: DevicePrincipal, assertion: Signed<StatusAssertion>) =>
+  Effect.gen(function* () {
+    const keys = (yield* listOrganizationKeys).filter(
+      (k) => k.organizationId === assertion.body.organizationId && k.status !== "revoked",
+    );
+    const keyId = verifySignedBytesWithKeys(
+      yield* Crypto,
+      signingInput(assertion.body),
+      assertion.signatures,
+      keys.map((k) => k.publicKey),
+    );
+    if (!keyId) return yield* invalid("Invalid issuer signature on record status");
+    return yield* orgTransaction(
+      device.organizationId,
+      Effect.gen(function* () {
+        yield* assertCurrentDeviceLink(device);
+        const status = (yield* lockOrganizationKeysForShare([keyId])).get(keyId);
+        if (status !== "active" && status !== "retired") return yield* invalid("Issuer key is no longer valid");
+        const at = yield* nowIso;
+        const result = yield* storeReceivedStatus(device.organizationId, device.subject, assertion, at);
+        if (result === "unknown") return yield* notFound("Disclosure");
+        if (result === "stored") {
+          const actor = { kind: "patient" as const, id: device.subject };
+          yield* appendAudit(device.organizationId, {
+            type: "record-status-received",
+            at,
+            actor,
+            subject: device.subject,
+            details: { statusKey: statusKey(assertion.body), status: assertion.body.status },
+          });
+          yield* reconcileHoldings(device.organizationId, device.subject, at, actor, { reason: "record-status" });
+        }
+        return { appliedAt: at };
       }),
     );
   });

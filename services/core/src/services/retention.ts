@@ -1,9 +1,22 @@
-import { type AuditActor, type Crypto, type OrganizationId, type Subject, verifiedGrantCovers } from "@glanis/domain";
+import {
+  type AuditActor,
+  type Crypto,
+  disclosureKeys,
+  type OrganizationId,
+  type Subject,
+  verifiedGrantCovers,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { appendAudit } from "../repos/audit";
-import { deleteReceived, insertDisclosure, listReceived, setReceivedState } from "../repos/received";
+import {
+  deleteReceived,
+  insertDisclosure,
+  listReceived,
+  receivedStatusKeys,
+  setReceivedState,
+} from "../repos/received";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldBundle } from "./evaluation-context";
 
 export interface HoldingChanges {
@@ -25,7 +38,7 @@ export const reconcileHoldings = (
   subject: Subject,
   now: string,
   actor: AuditActor,
-  cause: { readonly grantId: string; readonly reason: string },
+  cause: { readonly grantId?: string; readonly reason: string },
 ): Effect.Effect<HoldingChanges, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     const held = yield* listReceived(organizationId, subject);
@@ -37,14 +50,18 @@ export const reconcileHoldings = (
       now,
       held.map((h) => h.bundle),
     );
+    const withdrawn = yield* receivedStatusKeys(organizationId, subject);
     const active = grants.filter((g) => g.status === "active");
     for (const h of held) {
       const verifiedBundle = toVerifiedHeldBundle(h.bundle);
-      const covering = active.filter((g) => verifiedGrantCovers(g.grant, verifiedBundle, ctx, "held"));
+      const covering = disclosureKeys(h.bundle.version.header.body).some((key) => withdrawn.has(key))
+        ? []
+        : active.filter((g) => verifiedGrantCovers(g.grant, verifiedBundle, ctx, "held"));
       const covered = covering.length > 0;
       // The disclosure record names every grant a held version is available under, including
       // versions carried over to a replacement or unsealed by a new grant.
-      for (const g of covering) yield* insertDisclosure(organizationId, g.grant.body.id, h.versionId, now);
+      for (const g of covering)
+        yield* insertDisclosure(organizationId, g.grant.body.id, h.bundle.version.header.body, now);
       const details = { versionId: h.versionId, recordId: h.recordId, category: h.category, ...cause };
       if (covered && h.state === "sealed") {
         yield* setReceivedState(organizationId, h.versionId, "active");

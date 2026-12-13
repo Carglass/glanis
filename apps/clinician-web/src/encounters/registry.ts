@@ -1,3 +1,4 @@
+import { withoutWrongPatientItems } from "@glanis/api-contract";
 import type { DocAutosaver, Snapshot } from "./doc-autosaver";
 import { isOpen, roomingInput, type VitalKey } from "./model";
 import type { DocumentationInput, Encounter, RoomingInput } from "./wire";
@@ -74,9 +75,13 @@ export class EncounterDocs {
 
   /** Feeds a node response to the open parts of that encounter, then to `onObserve` listeners. */
   observe(encounter: Encounter): void {
-    for (const kind of ["rooming", "documentation"] as const) {
-      const entry = this.docs.get(`${encounter.id}/${kind}`);
-      if (entry) (entry.saver as DocAutosaver<DocFor<typeof kind>>).hydrate(snapshotOf(encounter, kind));
+    // Neither redacted placeholder represents the clinician's edits.
+    if (encounter.requiresNoteReset) this.blockDocumentation(encounter);
+    else {
+      for (const kind of ["rooming", "documentation"] as const) {
+        const entry = this.docs.get(`${encounter.id}/${kind}`);
+        if (entry) (entry.saver as DocAutosaver<DocFor<typeof kind>>).hydrate(snapshotOf(encounter, kind));
+      }
     }
     for (const observer of [...this.observers]) observer(encounter);
   }
@@ -92,6 +97,25 @@ export class EncounterDocs {
     for (const [key, { saver }] of [...this.docs]) {
       if (key.startsWith(`${encounterId}/`) && !saver.hasUnsavedChanges) this.drop(key);
     }
+  }
+
+  blockDocumentation({ id: encounterId, revision, withdrawnRecordIds }: Encounter): void {
+    const rooming = this.docs.get(`${encounterId}/rooming`)?.saver as DocAutosaver<RoomingInput> | undefined;
+    if (rooming?.hasUnsavedChanges && withdrawnRecordIds?.length) {
+      const wrong = new Set<string>(withdrawnRecordIds);
+      rooming.update((doc) =>
+        [...doc.medicationReconciliation, ...doc.allergyReview.items].some((i) => wrong.has(i.recordId))
+          ? withoutWrongPatientItems(doc, wrong)
+          : doc,
+      );
+    }
+    const key = `${encounterId}/documentation`;
+    const entry = this.docs.get(key);
+    if (!entry) return;
+    const state = entry.saver.getState();
+    if (Math.max(state.revision ?? 0, state.theirs?.revision ?? 0) > revision) return;
+    this.drop(key);
+    this.changed();
   }
 
   /** Signed or cancelled by this user: the parts can never be saved again. */

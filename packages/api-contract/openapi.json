@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "4.1.0",
+    "version": "5.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -8082,6 +8082,7 @@
                           "grant-expired",
                           "grant-replaced",
                           "records-delivered",
+                          "record-status-received",
                           "delivery-rejected",
                           "record-sealed",
                           "record-deleted",
@@ -8836,6 +8837,17 @@
                       ]
                     },
                     "requiresNoteReset": {
+                      "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
                     "rooming": {
@@ -9857,6 +9869,17 @@
                       ]
                     },
                     "requiresNoteReset": {
+                      "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
                     "rooming": {
@@ -11113,6 +11136,17 @@
                     "requiresNoteReset": {
                       "type": "boolean"
                     },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "canRemoveWithdrawnPlan": {
+                      "type": "boolean"
+                    },
                     "rooming": {
                       "type": "object",
                       "properties": {
@@ -12153,6 +12187,17 @@
                       ]
                     },
                     "requiresNoteReset": {
+                      "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
                     "rooming": {
@@ -13549,6 +13594,17 @@
                     "requiresNoteReset": {
                       "type": "boolean"
                     },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "canRemoveWithdrawnPlan": {
+                      "type": "boolean"
+                    },
                     "rooming": {
                       "type": "object",
                       "properties": {
@@ -14437,6 +14493,9 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 9007199254740991
+                  },
+                  "planOnly": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -14728,6 +14787,17 @@
                           ]
                         },
                         "requiresNoteReset": {
+                          "type": "boolean"
+                        },
+                        "withdrawnRecordIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "canRemoveWithdrawnPlan": {
                           "type": "boolean"
                         },
                         "rooming": {
@@ -16116,6 +16186,17 @@
                       ]
                     },
                     "requiresNoteReset": {
+                      "type": "boolean"
+                    },
+                    "withdrawnRecordIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "canRemoveWithdrawnPlan": {
                       "type": "boolean"
                     },
                     "rooming": {
@@ -23233,6 +23314,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "submissionId": {
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "format": "uuid"
+                  },
                   "subject": {
                     "type": "string",
                     "minLength": 1,
@@ -23261,6 +23347,7 @@
                   }
                 },
                 "required": [
+                  "submissionId",
                   "subject",
                   "clinicianId",
                   "appointmentTypeId"
@@ -24094,6 +24181,11 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "revision": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
                           "id": {
                             "type": "string",
                             "minLength": 1,
@@ -24197,6 +24289,7 @@
                           }
                         },
                         "required": [
+                          "revision",
                           "id",
                           "clinicianId",
                           "clinicianName",
@@ -24325,6 +24418,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
                     "id": {
                       "type": "string",
                       "minLength": 1,
@@ -24428,6 +24526,7 @@
                     }
                   },
                   "required": [
+                    "revision",
                     "id",
                     "clinicianId",
                     "clinicianName",
@@ -24606,6 +24705,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
                     "id": {
                       "type": "string",
                       "minLength": 1,
@@ -24709,6 +24813,7 @@
                     }
                   },
                   "required": [
+                    "revision",
                     "id",
                     "clinicianId",
                     "clinicianName",
@@ -24816,6 +24921,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "start": {
                     "type": "string",
                     "format": "date-time",
@@ -24828,6 +24938,7 @@
                   }
                 },
                 "required": [
+                  "expectedRevision",
                   "start"
                 ],
                 "additionalProperties": false
@@ -24869,6 +24980,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
                     "id": {
                       "type": "string",
                       "minLength": 1,
@@ -24972,6 +25088,7 @@
                     }
                   },
                   "required": [
+                    "revision",
                     "id",
                     "clinicianId",
                     "clinicianName",
@@ -25079,11 +25196,19 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "reason": {
                     "type": "string",
                     "maxLength": 500
                   }
                 },
+                "required": [
+                  "expectedRevision"
+                ],
                 "additionalProperties": false
               }
             }
@@ -25123,6 +25248,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
                     "id": {
                       "type": "string",
                       "minLength": 1,
@@ -25226,6 +25356,7 @@
                     }
                   },
                   "required": [
+                    "revision",
                     "id",
                     "clinicianId",
                     "clinicianName",
@@ -25333,6 +25464,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
                   "checkInCode": {
                     "type": "string",
                     "maxLength": 32
@@ -25373,6 +25509,9 @@
                     "additionalProperties": false
                   }
                 },
+                "required": [
+                  "expectedRevision"
+                ],
                 "additionalProperties": false
               }
             }
@@ -26059,6 +26198,7 @@
                                       "grant-expired",
                                       "grant-replaced",
                                       "records-delivered",
+                                      "record-status-received",
                                       "delivery-rejected",
                                       "record-sealed",
                                       "record-deleted",
@@ -27490,6 +27630,264 @@
                 },
                 "required": [
                   "decline"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/received-status": {
+      "post": {
+        "tags": [
+          "device"
+        ],
+        "operationId": "device.receiveStatus",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "appliedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                    }
+                  },
+                  "required": [
+                    "appliedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "body": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "status"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "entered-in-error"
+                            ]
+                          },
+                          "organizationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "versionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "issuedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "status",
+                          "organizationId",
+                          "recordId",
+                          "versionId",
+                          "issuedAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "status"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "retracted-wrong-patient"
+                            ]
+                          },
+                          "organizationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "issuedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "status",
+                          "organizationId",
+                          "recordId",
+                          "issuedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "signatures": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "alg": {
+                          "type": "string",
+                          "enum": [
+                            "ML-DSA-87"
+                          ]
+                        },
+                        "keyId": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z0-9_-]*$"
+                        },
+                        "sig": {
+                          "type": "string",
+                          "minLength": 6170,
+                          "maxLength": 6170,
+                          "pattern": "^[A-Za-z0-9_-]*$"
+                        }
+                      },
+                      "required": [
+                        "alg",
+                        "keyId",
+                        "sig"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "body",
+                  "signatures"
                 ],
                 "additionalProperties": false
               }

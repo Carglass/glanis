@@ -4,6 +4,7 @@ The Northside receptionist registers patients with an MRN and contact details, f
 
 ## Sub-features
 
+- `walk-in-retry` keeps one visit when the first response is lost.
 - `desk-landing` sends `Sam Patel` (receptionist) to `Schedule` (`/schedule`), with sidebar link `Calendar` only and the patient list.
 - `register-full` registers a patient with `Full name`, `Date of birth`, `MRN (optional)`, `Phone` and `Email`. A blank MRN gets a generated one.
 - `duplicate-guard` refuses a second registration matching name with birth date, email or phone (`409 possible_duplicate`) until `Confirm separate patient`. An MRN already in the clinic is always refused (`409 conflict`, `MRN already assigned in this clinic.`).
@@ -55,6 +56,8 @@ Preconditions:
   ```
   Both return `200` with three appointments: `scheduled`, `cancelled` (with `cancelReason`) and the walk-in `checked_in` (`"walkIn":true` with an `encounterId`). For `dev-desk` every `reasonForVisit` is `null`. For `dev-brandt` they read `Blood pressure follow-up` and `Headache for three days`. `GET /v1/scheduling/appointments/<id>/history` returns the same actions as `Status history`.
 - **Proof.** Save `registered.png` + `.aria.txt`, `calendar.png` + `.aria.txt` (with the history panel of the cancelled appointment), `walk-in.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/front-desk-registration-and-calendar/<run-id>/`.
+
+- **Lost response.** In a separate run before submitting the walk-in, use `preview_evaluate` with `window.originalFetch = window.fetch; window.fetch = async (...args) => { const r = await window.originalFetch(...args); if (r.ok && r.url.endsWith("/scheduling/walk-ins")) { window.fetch = window.originalFetch; throw new TypeError("Lost response") } return r }`. Submit twice without changing the form. Reload the calendar and verify one checked-in walk-in and one pair of history events.
 
 ## Gotchas
 

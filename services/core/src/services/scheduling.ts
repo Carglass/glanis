@@ -1,4 +1,4 @@
-import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
   Appointment,
   AppointmentTypeInput,
@@ -250,6 +250,7 @@ export const updateSettings = (p: ClinicianPrincipal, input: SchedulingSettings)
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         yield* repo.putSettings(p.organizationId, input, at);
         return yield* repo.getSettings(p.organizationId);
       }),
@@ -317,6 +318,7 @@ export const createScheduleTemplate = (p: ClinicianPrincipal, input: ScheduleTem
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         const others = yield* validateTemplate(p.organizationId, input);
         if (clashes(input, others)) return yield* conflict("This block overlaps another block of the provider.");
         yield* repo.insertTemplate(p.organizationId, id, input, at);
@@ -331,6 +333,7 @@ export const updateScheduleTemplate = (p: ClinicianPrincipal, id: string, input:
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         const others = yield* validateTemplate(p.organizationId, input);
         if (clashes(input, others, id)) return yield* conflict("This block overlaps another block of the provider.");
         if (!(yield* repo.updateTemplate(p.organizationId, id, input))) return yield* notFound("Schedule block");
@@ -346,6 +349,7 @@ export const deleteScheduleTemplate = (p: ClinicianPrincipal, id: string) =>
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         if (!(yield* repo.deleteTemplate(p.organizationId, id))) return yield* notFound("Schedule block");
       }),
     );
@@ -375,6 +379,7 @@ export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentT
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         if (
           t.noteTemplateId &&
           t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
@@ -398,6 +403,7 @@ export const updateAppointmentType = (p: ClinicianPrincipal, id: string, input: 
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         if (
           t.noteTemplateId &&
           t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
@@ -719,11 +725,27 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
     const now = yield* nowMillis;
     const startMs = now - (now % MINUTE_MS);
     const at = isoAt(now);
-    const id = randomUUID();
+    // Scope retries to the submitting staff member. A visible appointment ID cannot be replayed to guess its reason.
+    const id = createHash("sha256")
+      .update(JSON.stringify([p.clinicianId, input.submissionId]))
+      .digest("hex");
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
+        const existing = yield* repo.appointmentById(p.organizationId, id);
+        if (existing) {
+          if (
+            !existing.walkIn ||
+            !existing.encounterId ||
+            existing.subject !== input.subject ||
+            existing.clinicianId !== input.clinicianId ||
+            existing.appointmentTypeId !== input.appointmentTypeId ||
+            existing.reasonForVisit !== cleanReason(input.reasonForVisit)
+          )
+            return yield* conflict("This submission was already used for another visit.");
+          return { row: existing, encounterId: existing.encounterId };
+        }
         yield* requirePatient(p.organizationId, input.subject);
         yield* requireProvider(p.organizationId, input.clinicianId);
         const type = yield* requireType(p.organizationId, input.appointmentTypeId);
@@ -793,6 +815,7 @@ export const checkInCode = (p: ClinicianPrincipal) =>
     return yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {
+        yield* requireCurrentActor(p);
         const s = yield* repo.getSettings(p.organizationId);
         const date = zonedParts(now, s.timeZone).date;
         const code = yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode());
@@ -809,6 +832,7 @@ const toPatientAppointment = (a: repo.AppointmentRow, s: SchedulingSettings, now
   const changeableUntil = startMs - s.patientCancelCutoffHours * 60 * MINUTE_MS;
   return {
     id: a.id,
+    revision: a.revision,
     clinicianId: a.clinicianId,
     clinicianName: a.clinicianName,
     appointmentTypeId: a.appointmentTypeId,
@@ -975,6 +999,7 @@ export const patientReschedule = (d: DevicePrincipal, id: string, input: Patient
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
+        yield* requireRevision(a, input.expectedRevision);
         yield* requireChangeable(a, s, now, "rescheduled");
         const clinicianId = input.clinicianId ?? a.clinicianId;
         yield* requireOfferedSlot(d.organizationId, {
@@ -1005,6 +1030,7 @@ export const patientCancel = (d: DevicePrincipal, id: string, input: PatientCanc
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
+        yield* requireRevision(a, input.expectedRevision);
         yield* requireChangeable(a, s, now, "cancelled");
         const row = yield* closeAppointment(
           d.organizationId,
@@ -1041,6 +1067,7 @@ export const patientCheckIn = (
         yield* assertCurrentDeviceLink(d);
         const patient = yield* requirePatient(d.organizationId, d.subject);
         const a = yield* requireOwnAppointment(d, id);
+        yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "checked in");
         const startMs = Date.parse(a.start);
         if (now < startMs - s.selfCheckInOpensMinutesBefore * MINUTE_MS) {

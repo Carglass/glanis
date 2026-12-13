@@ -123,7 +123,23 @@ export const insertSession = (s: {
     `),
   );
 
-/** Records activity on a session. Requires the organization's RLS context. */
+/** Lock the authorizing session until the write commits. */
+export const sessionStillActive = (
+  organizationId: string,
+  clinicianId: string,
+  id: string,
+  now: number,
+  idleMs: number,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql`SELECT 1 FROM clinician_sessions
+      WHERE organization_id = ${organizationId} AND clinician_id = ${clinicianId} AND id = ${id}
+        AND revoked_at IS NULL AND expires_at > ${new Date(now).toISOString()}::timestamptz
+        AND last_seen_at > ${new Date(now - idleMs).toISOString()}::timestamptz FOR UPDATE`;
+    return rows.length > 0;
+  });
+
 export const touchSession = (sessionId: string, at: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`

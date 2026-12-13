@@ -4,6 +4,7 @@ The Clinician Workspace keeps several patient charts open as tabs, each with its
 
 ## Sub-features
 
+- `tab-view` remembers section, category and sort independently until the tab closes.
 - `tabs-banner` opens several charts as tabs; the identity banner (name, birth date, subject, custodian, link status) stays visible in every section.
 - `route-reload` keeps the open chart, section (`?section=`), category (`?cat=`) and sort (`?sort=`) across reloads. Only enumerations go in the URL: the free-text table filter never does, and unknown values are dropped.
 - `palette` (`Ctrl/Cmd+K`) searches patients, switches open charts, jumps to a section, starts a new draft or an access request, locks or signs out.
@@ -36,6 +37,9 @@ Preconditions: `scripts/doctor.sh <run-id>` passes; `clinicianTabId` is open on 
 - **Offline lock.** Simulate the lost connection as above, lock, then `(XMLHttpRequest)` `GET /v1/auth/session` still answers `200` (the logout is owed). Reload: the sign-in page shows, `/v1/auth/session` answers `401`, `localStorage.length` is `0`.
 - **Cross-tab.** Open a second preview tab on the same port. Lock in one: the other shows `Workspace locked` with `Your session ended. Sign in again to continue.` Sign in as another clinician in one: the other locks too.
 - **Sign-out.** `click` `Sign out` (with unsaved drafts the browser first asks `… will be lost if you sign out now. Sign out anyway?`): back to `Clinician sign-in`, the URL is `/`, the session probe answers `401`, and signing in again shows no tabs.
+
+- **Tab views.** Choose a category and `Oldest first` on one chart and `Notes` on another. Switch back using the tab strip and then the palette. Verify each chart restores its own settings. Close the first tab and reopen it from the patient list. Expect default settings.
+- **Session revocation.** Run `pnpm test services/core/src/test/auth.test.ts` for the queued-write cases. The original session must fail after logout or after suspension and reactivation, even with the same role.
 
 ## Gotchas
 

@@ -4,6 +4,7 @@ A patient linked to Northside Hospital sees desk-booked and self-booked visits i
 
 ## Sub-features
 
+- `stale-visit` refreshes a visit changed by the desk before a patient edit. Repeat with Check in open and the desk moving the visit within the check-in window. Submit the original form and verify the revised time appears and the visit remains scheduled.
 - `visits-list` lists every visit with its status (`Booked`, `Checked in`, `Cancelled`, `Missed`), type, clinician and reason.
 - `app-book` books a patient-bookable type with `First available` or a specific clinician, a day and a time.
 - `app-reschedule` moves a visit (`Pick a new time` → `Move visit`).
@@ -40,6 +41,8 @@ Preconditions:
   ```
   Expect HTTP `200`, the checked-in visit with `"checkInSource":"patient-app"` and an `encounterId`, and the app-booked visit (on its own day: widen `to`) with `"bookedBy":"patient"` and `"status":"cancelled"`. The `Unsigned encounters` tracker now has a second `Arrived` row.
 - **Proof.** Save `visits-booked.png` + `.aria.txt`, `check-in-refused.png` + `.aria.txt`, `checked-in.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/patient-app-visits/<run-id>/`.
+
+- **Stale visit.** In a separate run, open `Reschedule` on a future visit. Move that visit at the desk. Submit a different free slot in the app. Expect a conflict, a return to the list and the desk’s new time. Repeat with `Cancel visit` before the next automatic list refresh. Reload the calendar and confirm that the visit stays scheduled at the desk’s time.
 
 ## Gotchas
 

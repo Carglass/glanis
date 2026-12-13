@@ -1,4 +1,4 @@
-import { Subject } from "@glanis/domain";
+import { RecordId, Subject, VersionId } from "@glanis/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocAutosaver, type Snapshot } from "./doc-autosaver";
 import { EMPTY_DOCUMENTATION } from "./model";
@@ -63,6 +63,44 @@ function setup() {
 describe("EncounterDocs", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it("ignores a blocked response older than the conflicting documentation", () => {
+    const { docs, documentation } = setup();
+    documentation.update((d) => ({ ...d, carePlan: "Local edit" }));
+    docs.observe(encounter(3, { documentation: { ...EMPTY_DOCUMENTATION, carePlan: "New note" } }));
+    expect(documentation.getState().theirs?.revision).toBe(3);
+    docs.observe(encounter(2, { requiresNoteReset: true }));
+    expect(docs.get("e1", "documentation")).toBe(documentation);
+    expect(documentation.getState().doc?.carePlan).toBe("Local edit");
+  });
+
+  it("stops blocked documentation without replacing rooming or losing incomplete vitals", async () => {
+    const { docs, rooming, documentation, saves } = setup();
+    docs.keepIncompleteVitals("e1", { heightCm: "12." });
+    rooming.update((d) => ({ ...d, chiefComplaint: "Headache" }));
+    documentation.update((d) => ({ ...d, carePlan: "Blocked" }));
+    docs.observe(encounter(1, { requiresNoteReset: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(saves).toEqual([{ kind: "rooming", expected: 1 }]);
+    expect(docs.get("e1", "rooming")).toBe(rooming);
+    expect(docs.incompleteVitals("e1")).toEqual({ heightCm: "12." });
+    expect(docs.get("e1", "documentation").getState().doc).toBeNull();
+  });
+
+  it("removes withdrawn rooming references without discarding local edits", () => {
+    const { docs, rooming } = setup();
+    const recordId = RecordId.make("med");
+    rooming.update((d) => ({
+      ...d,
+      chiefComplaint: "Headache",
+      medicationReconciliation: [
+        { recordId, versionId: VersionId.make("v1"), title: "Wrong patient", status: "taking" },
+      ],
+    }));
+    docs.observe(encounter(2, { requiresNoteReset: true, withdrawnRecordIds: [recordId] }));
+    docs.observe(encounter(3));
+    expect(rooming.getState().doc).toMatchObject({ chiefComplaint: "Headache", medicationReconciliation: [] });
+  });
 
   it("drops the server-computed BMI from the editable rooming part", () => {
     const { rooming } = setup();

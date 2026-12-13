@@ -24,8 +24,11 @@ export function ChartRoute() {
 
 function OpenChart({ subject }: { subject: Subject }) {
   const { workspace, session } = useSignedIn();
+  const search = route.useSearch();
   useEffect(() => {
-    workspace.openTab(subject);
+    workspace.openTab(subject, search);
+  }, [workspace, subject, search]);
+  useEffect(() => {
     // Switching patient (or closing the chart) wipes the opened received content at once.
     return () => workspace.forgetOpened(subject);
   }, [workspace, subject]);

@@ -1,9 +1,9 @@
 import { ApiError, createClient } from "@glanis/api-contract";
 import { OrganizationId, type Signed, type SigningSeed, sign, type Typed, type VersionId } from "@glanis/domain";
-import { bindingKey } from "@glanis/patient-core";
+import { bindingKey, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { listAudit } from "../repos/audit";
 import { assertPostQuantumKeys } from "../repos/organizations";
@@ -161,6 +161,145 @@ describe("ingest re-checks everything", () => {
     );
     await expect(device.device.submitGrant({ payload: { grant: forged } })).rejects.toMatchObject({ status: 422 });
   });
+});
+
+describe("signed status notices", () => {
+  it("relays after locking between recipient acceptance and the delivery response", async () => {
+    const { wallet, versions } = await sharedPatient();
+    const recordId = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin)?.version
+      .header.body.recordId;
+    if (!recordId) throw new Error("Missing medication");
+    const original = t.node.fetch;
+    const requests = vi.spyOn(t.node, "fetch").mockImplementation(async (req) => {
+      const response = await original(req);
+      if (req.url.endsWith("/deliveries") && response.ok) {
+        await wallet.close();
+        throw new Error("Locked before response");
+      }
+      return response;
+    });
+    await wallet.share(
+      "org-northside",
+      { categories: ["medications"], includeSensitive: [], durationDays: 1 },
+      { code: "continuity-of-care", text: "Medication review" },
+    );
+    expect(wallet.isClosed).toBe(true);
+    requests.mockRestore();
+    await harbor().encounters.retractRecord({
+      params: { recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Misfiled" },
+    });
+    const reopened = await PatientWallet.open(wallet.internals.services, { now: () => t.clock.now(), fetch: t.fetch });
+    await reopened.sync();
+    expect((await auditLog("org-northside")).filter((e) => e.type === "record-status-received")).toHaveLength(1);
+  });
+
+  it("does not relay or accept a notice for an undisclosed record", async () => {
+    const { wallet, device, versions } = await sharedPatient();
+    const medication = wallet.records().find((r) => r.version.header.body.versionId === versions.Metformin);
+    if (!medication) throw new Error("Missing medication");
+    const { recordId, organizationId } = medication.version.header.body;
+    await wallet.sync();
+    // The grant expires during the durable write. Final eligibility skips dispatch.
+    const target = wallet.snapshot.connections["org-northside"];
+    const repo = wallet.internals.services.repo;
+    const commit = repo.commit;
+    const staged = () =>
+      Object.values(target?.expectedReceipts ?? {})
+        .flat()
+        .includes(JSON.stringify([organizationId, recordId, null]));
+    const writes = vi.spyOn(repo, "commit").mockImplementation((changes) => {
+      if (staged()) t.clock.advance(DAY_MS + 1000);
+      return commit(changes);
+    });
+    const requests = vi.spyOn(t.node, "fetch");
+    await wallet.share(
+      "org-northside",
+      { categories: ["medications"], includeSensitive: [], durationDays: 1 },
+      { code: "continuity-of-care", text: "Medication review" },
+    );
+    writes.mockRestore();
+    expect(staged()).toBe(true);
+    expect(requests.mock.calls.some(([req]) => req.url.endsWith("/deliveries"))).toBe(false);
+    const delivery = wallet.snapshot.activity["org-northside"]?.find((e) => e.type === "records-delivered");
+    if (!delivery || !Array.isArray(delivery.details.receipts)) throw new Error("Missing delivery");
+    // Even a recipient claiming the exact identifiers lacks the signed header.
+    delivery.details.receipts.push(JSON.stringify([organizationId, recordId, null]));
+    await harbor().encounters.retractRecord({
+      params: { recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Private" },
+    });
+    await wallet.sync();
+    const notice = wallet.snapshot.connections["org-harbor"]?.notices?.[0];
+    if (!notice) throw new Error("Missing notice");
+    expect(requests.mock.calls.some(([req]) => req.url.endsWith("/received-status"))).toBe(false);
+    await expect(device.device.receiveStatus({ payload: notice })).rejects.toMatchObject({ status: 404 });
+    expect((await auditLog("org-northside")).some((e) => e.type === "record-status-received")).toBe(false);
+  });
+
+  it.each(["active", "revoked", "expired"])(
+    "withdraws a disclosed version under an %s grant and refuses replay",
+    async (state) => {
+      const { wallet, b, versions, grantId, device } = await sharedPatient({ durationDays: 1 });
+      const version = wallet
+        .records()
+        .find((r) => r.version.header.body.versionId === versions["Latex allergy"])?.version;
+      if (!version) throw new Error("Missing version");
+      const { recordId, versionId } = version.header.body;
+      const open = () => northside().clinician.openReceived({ params: { versionId } });
+      await open();
+      if (state === "revoked") await wallet.revoke(grantId);
+      if (state === "expired") {
+        t.clock.advance(DAY_MS + 1000);
+        await t.node.sweep();
+      }
+      const status = state === "active" ? "entered-in-error" : "retracted-wrong-patient";
+      await harbor().encounters.retractRecord({
+        params: { recordId },
+        payload: { status, versionId, reason: "Private reason" },
+      });
+      await wallet.sync();
+      await wallet.sync();
+      await expect(open()).rejects.toMatchObject({ status: 404 });
+      const received = (await auditLog("org-northside")).filter((e) => e.type === "record-status-received");
+      expect(received).toHaveLength(1);
+      expect(received[0]?.details.status).toBe(status);
+      expect(JSON.stringify(received)).not.toMatch(/Private reason|Latex/);
+      const source = wallet.connections().find((c) => c.organizationId === "org-harbor");
+      const notice = source?.notices?.[0];
+      if (!source || !notice) throw new Error("Missing signed notice");
+      await device.device.receiveStatus({ payload: notice });
+      await expect(
+        device.device.receiveStatus({
+          payload: { ...notice, body: { ...notice.body, issuedAt: "2020-05-01T00:00:00.000Z" } },
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+      expect((await auditLog("org-northside")).filter((e) => e.type === "record-status-received")).toHaveLength(1);
+      const activeId =
+        state === "active"
+          ? grantId
+          : await wallet.share(
+              "org-northside",
+              { categories: ["allergies"], includeSensitive: [], durationDays: 3 },
+              { code: "continuity-of-care", text: "New grant" },
+            );
+      const replay = await device.device.deliver({
+        payload: {
+          grantId: activeId,
+          proofs: [
+            {
+              sourceLink: source.linkStatement,
+              binding: wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")] as never,
+            },
+          ],
+          bundles: [{ version, proofIndex: 0 }],
+        },
+      });
+      expect(replay.rejected).toEqual([{ versionId, reasons: ["record-retracted"] }]);
+      const chart = await northside().clinician.chart({ params: { subject: b.subject } });
+      expect(chart.received.map((r) => r.versionId)).toEqual([versions["Peanut allergy"]]);
+    },
+  );
 });
 
 describe("retention", () => {

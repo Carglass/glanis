@@ -1411,7 +1411,7 @@ describe("end-to-end backup -> staged restore -> remote kill -> re-link", () => 
       derive: async (password, salt, params) =>
         t.node.crypto.hkdf(password, salt, utf8Encode("custody-e2e-kdf"), params.length),
     };
-    const { wallet: lost, b, grantId } = await sharedPatient();
+    const { wallet: lost, a, b, grantId, versions } = await sharedPatient();
     const dmk = t.node.crypto.randomBytes(32);
     const { recoveryCode } = await setupRecoveryCode(lost.internals.services.vault, dmk, {
       crypto: t.node.crypto,
@@ -1451,6 +1451,17 @@ describe("end-to-end backup -> staged restore -> remote kill -> re-link", () => 
     expect(chartBefore.grants.find((g) => g.id === grantId)?.status).toBe("active");
     const rev = await restored.revoke(grantId);
     expect(rev.applied).toBe(true);
+    // A correction after restore and revocation still reaches the prior recipient.
+    const allergy = lost.records().find((r) => r.version.header.body.versionId === versions["Latex allergy"]);
+    if (!allergy) throw new Error("Missing shared allergy");
+    await restored.relink(t.url, (await harbor().clinician.issueRelinkCode({ params: { subject: a.subject } })).code);
+    await harbor().encounters.retractRecord({
+      params: { recordId: allergy.version.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Misfiled" },
+    });
+    await restored.sync();
+    await restored.sync();
+    expect((await auditLog("org-northside")).filter((e) => e.type === "record-status-received")).toHaveLength(1);
     const report = await t.node.runEffect(verifyStoredIntegrity(northsideId, b.subject));
     expect(report).toMatchObject({
       auditChainBreakIndex: -1,

@@ -84,8 +84,10 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
       const [o, list] = await Promise.all([api.overview(), api.appointments()]);
       setOverview(o);
       setAppointments(list);
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     }
   }, [api]);
 
@@ -102,6 +104,11 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
       setMode({ kind: "list" });
       await load();
     } catch (e) {
+      if (typeof e === "object" && e !== null && "status" in e && e.status === 409 && mode.kind !== "book") {
+        setMode({ kind: "list" });
+        setAppointments(null);
+        if (!(await load())) return;
+      }
       setError(errorText(e));
     } finally {
       setBusy(false);
@@ -147,7 +154,11 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
             void act(
               () =>
                 mode.kind === "reschedule"
-                  ? api.reschedule(mode.appointment.id, { start: slot.start, clinicianId: slot.clinicianId })
+                  ? api.reschedule(mode.appointment.id, {
+                      expectedRevision: mode.appointment.revision,
+                      start: slot.start,
+                      clinicianId: slot.clinicianId,
+                    })
                   : api.book({
                       clinicianId: slot.clinicianId,
                       appointmentTypeId: typeId,
@@ -180,7 +191,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
           }}
           onConfirm={(input) =>
             void act(
-              () => api.checkIn(mode.appointment.id, input),
+              () => api.checkIn(mode.appointment.id, { ...input, expectedRevision: mode.appointment.revision }),
               "You're checked in. Take a seat; the care team will call you.",
             )
           }
@@ -253,7 +264,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
                   kind="danger"
                   label="Cancel visit"
                   disabled={busy}
-                  onPress={() => void act(() => api.cancel(a.id), "Your visit was cancelled.")}
+                  onPress={() => void act(() => api.cancel(a.id, a.revision), "Your visit was cancelled.")}
                 />
               </View>
             )}

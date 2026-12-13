@@ -18,7 +18,9 @@ import {
   type RecordVersionHeader,
   type Signature,
   type Signed,
+  type StatusAssertion,
   type StoredAuditRow,
+  statusKey,
   type Typed,
   verifyOrgKeyRotation,
   verifySignedBytes,
@@ -451,6 +453,20 @@ export const verifyStoredIntegrity = (
               signedByKey(bytes(r.b), r.bs, sourceLink.patientKey) &&
               signedByKey(bytes(r.b), r.bs, binding.target.patientKey);
             if (!ok) invalidReceivedVersions.push(r.id);
+          }
+
+          const notices = yield* sql<{ status_key: string; signed_bytes: Uint8Array; signatures: Signature[] }>`
+            SELECT status_key, signed_bytes, signatures FROM received_status_notices
+            WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+          for (const notice of notices) {
+            const signed = bytes(notice.signed_bytes);
+            const body = decoded(() => parseSignedBytesBody<StatusAssertion>(signed, "status"));
+            if (
+              !body ||
+              statusKey(body) !== notice.status_key ||
+              !signedBy(signed, notice.signatures, keysFor(body.organizationId))
+            )
+              invalidAttachments++;
           }
 
           const attachments = yield* sql<{ kind: string; b: Uint8Array; sigs: Signature[]; key: PublicKey }>`

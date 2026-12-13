@@ -23,6 +23,8 @@ import {
   type DeliveryBundle,
   type DeviceRevocation,
   type DiscoveryManifest,
+  deliveryReceipt,
+  disclosureKeys,
   discoverableCategories,
   evaluateVerifiedGrant,
   followOrgKeyChain,
@@ -45,6 +47,7 @@ import {
   type RequestId,
   type Revocation,
   type Signed,
+  statusKey,
   TAXONOMY_VERSION,
   type Typed,
   utf8Encode,
@@ -1492,12 +1495,39 @@ export class PatientWallet {
       list.push(g);
       grantsByRecipient.set(recipientId, list);
     }
+    // Recipient audit events survive a lost delivery response, a re-link and grant expiry.
+    // Only relay a signed notice to a clinic that already knows its exact identifiers.
+    const notices = this.connections().flatMap((source) => source.notices ?? []);
     await Promise.all(
-      [...grantsByRecipient.values()].map(async (list) => {
-        for (const g of list) {
-          await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
-        }
-      }),
+      this.connections()
+        .filter((target) => target.status === "active")
+        .map(async (target) => {
+          if (notices.length && refreshed.has(target)) {
+            const disclosed = new Set<string>();
+            const acknowledged = new Set<string>();
+            for (const event of this.activityLog(target.organizationId)) {
+              if (event.type === "records-delivered" && Array.isArray(event.details.receipts)) {
+                for (const receipt of event.details.receipts) {
+                  if (typeof receipt !== "string") continue;
+                  const keys = target.expectedReceipts?.[receipt];
+                  if (Array.isArray(keys)) for (const key of keys) disclosed.add(key);
+                }
+              }
+              if (event.type === "record-status-received" && typeof event.details.statusKey === "string")
+                acknowledged.add(event.details.statusKey);
+            }
+            for (const notice of notices) {
+              const key = statusKey(notice.body);
+              if (!disclosed.has(key) || acknowledged.has(key)) continue;
+              await attempt(async () => {
+                await this.asDevice(target, () => this.deviceClient(target).device.receiveStatus({ payload: notice }));
+              });
+            }
+          }
+          for (const g of grantsByRecipient.get(target.organizationId) ?? []) {
+            await attempt(() => this.deliverFrom(g.grant.body.id, refreshed));
+          }
+        }),
     );
     if (errors.length) throw new Error([...new Set(errors)].join("; "));
   }
@@ -1530,11 +1560,14 @@ export class PatientWallet {
     return false;
   }
 
+  private feedCacheKey(conn: Connection, cursor: number): string {
+    return `${conn.deviceToken}\u0000${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
+  }
+
   /** Pre-seeds the conditional-GET cache for an idle feed poll from the last verified checkpoint. */
   private seedIdleFeedCache(conn: Connection, cursor: number, checkpoint: Signed<AuditCheckpoint>): void {
     if (!conn.deviceToken) return;
-    const url = `${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
-    const key = `${conn.deviceToken}\u0000${url}`;
+    const key = this.feedCacheKey(conn, cursor);
     const etag = `W/"${checkpoint.body.seq}:${checkpoint.body.head}"`;
     if (this.conditionalCache.get(key)?.etag === etag) return;
     this.conditionalCache.set(key, {
@@ -1576,6 +1609,23 @@ export class PatientWallet {
       // A checkpoint by a key this wallet has not seen yet: follow the rotation chain, then check again.
       if (!checkpointOk()) await this.refreshOrgKeys(conn, true);
       if (!checkpointOk()) throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+      // Verify withdrawals before applying any of the page. A bad assertion must leave the
+      // cursor retryable and the issuer out of this delivery pass.
+      const assertions = res.entries.filter((entry) => entry.kind === "status-assertion");
+      const statusesValid = () =>
+        assertions.every(
+          ({ payload }) =>
+            payload.body.organizationId === conn.organizationId && this.signedByOrg(conn.organizationId, payload),
+        );
+      if (!statusesValid()) {
+        this.conditionalCache.delete(this.feedCacheKey(conn, cursor.cursor));
+        await this.refreshOrgKeys(conn, true);
+        if (!checkpointOk() || !statusesValid())
+          throw new Error(`Status assertion from ${conn.organizationName} does not verify`);
+      }
+      if (this.state.connections[conn.organizationId] !== conn)
+        throw new Error(`${conn.organizationName} changed during sync`);
+      if (this.state.cursors[conn.organizationId] !== stored) continue;
       for (const [i, entry] of res.entries.entries()) {
         this.apply(conn, entry);
         // ML-DSA-87 verification is synchronous and slow on Hermes: let the UI run between chunks.
@@ -1630,9 +1680,13 @@ export class PatientWallet {
         return;
       }
       case "status-assertion": {
-        const assertion = entry.payload;
-        const status = assertion.body;
-        if (status.organizationId !== conn.organizationId || !this.signedByOrg(conn.organizationId, assertion)) return;
+        const status = entry.payload.body;
+        conn.notices ??= [];
+        const notices = conn.notices;
+        if (!notices.some((n) => statusKey(n.body) === statusKey(status))) {
+          notices.push(entry.payload);
+          this.touch("connections", conn.organizationId);
+        }
         for (const r of Object.values(this.state.records)) {
           const h = r.version.header.body;
           if (h.organizationId !== conn.organizationId || h.subject !== conn.subject || h.recordId !== status.recordId)
@@ -2213,8 +2267,17 @@ export class PatientWallet {
     }
     const result = { accepted: [] as string[], rejected: [] as { versionId: string; reasons: string[] }[] };
     if (bundles.length === 0) return result;
-    await this.flush();
     for (const selected of packDeliveryBatches(bundles)) {
+      // Persist the authorized batch before lock can interrupt a committed delivery.
+      // Relay still requires the recipient's acceptance of the same identifiers.
+      target.expectedReceipts ??= {};
+      for (const { version } of selected.bundles)
+        target.expectedReceipts[deliveryReceipt(this.crypto, grantId, version.header)] = disclosureKeys(
+          version.header.body,
+        );
+      this.touch("connections", target.organizationId);
+      await this.flush();
+      this.assertOpen();
       // Re-check right before sending: a revocation may have been signed, or a sync may have
       // retracted, corrected or removed a selected version meanwhile.
       if (this.grantStatus(g) !== "active" || this.state.connections[target.organizationId] !== target) break;

@@ -4,6 +4,7 @@ Grant revocation and audit trail let a patient revoke an active sharing grant fr
 
 ## Sub-features
 
+- `status-after-revocation` applies a signed withdrawal to a former recipient independently of grant status.
 - `grant-revoke` revokes an active grant from the Patient App `Sharing` tab via `Stop sharing`.
 - `retention-seal-and-delete` reports sealed (previously opened) vs. deleted (never opened) counts on the revoked grant card.
 - `clinic-access-blocked` removes revoked records from the clinic's `Received records` list and returns HTTP `404` on `/v1/received/:versionId`.
@@ -34,6 +35,33 @@ Preconditions:
   Assert HTTP `404` with body `{"_tag":"NotFound","code":"not_found","message":"Received record not found"}`.
 - **Verify patient audit activity feed.** On `patientTabId`, take a fresh snapshot, `click` button `"Sync now"`, then `click` tab `"Activity"`, and `preview_wait_for` `text: "Your revocation took effect"`. Verify the feed shows `Northside Hospital: signed audit checkpoint #<N> kept on this device` (plus a `Harbor Family Clinic` checkpoint line) and events including `A clinician viewed your record at this clinic` (one per chart view), `A clinician opened a record you shared`, `Your revocation took effect`, `A record was sealed (kept only for legal retention)`, and `A record was deleted`.
 - **Proof.** Save `sharing-revoked.png` + `sharing-revoked.aria.txt`, `activity-audit.png` + `activity-audit.aria.txt` (from `patientTabId`), `clinician-revoked.png` + `clinician-revoked.aria.txt` (from `clinicianTabId`), and `api-404.txt` under `.verify-artifacts/grant-revocation-and-audit-trail/<run-id>/`.
+
+- **Automated coverage.** Run `pnpm test services/core/src/test/core.test.ts -t "signed status notices"` from the repository root.
+
+- **After revocation.** Use the pre-revocation `CHART_JSON`, `NORTHSIDE_SUBJECT` and `ALLERGY_VERSION_ID` from the linked grant recipe. Retract the opened allergy at Harbor and sign a different allergy so the category stays discoverable.
+
+  ```bash
+  base="http://127.0.0.1:$CORE_PORT/v1"
+  harbor() { curl -fsS -H 'Authorization: Bearer dev-okafor' -H 'Content-Type: application/json' "$@"; }
+  record=$(jq -er --arg v "$ALLERGY_VERSION_ID" '.received[] | select(.versionId==$v) | .recordId' <<<"$CHART_JSON")
+  subject=$(harbor "$base/patients" | jq -er '.patients[] | select(.displayName=="Maya Lindqvist") | .subject')
+  harbor "$base/records/$record/retractions" -d '{"status":"retracted-wrong-patient","reason":"Test correction"}'
+  draft=$(harbor "$base/patients/$subject/drafts" -d "$(jq -nc --arg id "$(node -p 'crypto.randomUUID()')" '{clientDraftId:$id,"category":"allergies","labels":[],"content":{"title":"New independent allergy"}}')")
+  new=$(harbor "$base/drafts/$(jq -er .id <<<"$draft")/sign-off" -d "$(jq -c '{expectedRevision:.revision}' <<<"$draft")" | jq -er .header.body.versionId)
+  ```
+
+  On `patientTabId`, `click` button `Sync now` twice, each time using `preview_wait_for` for the button text to return to `Sync`. Click tab `Activity`. A fresh `preview_snapshot` should contain exactly one `A clinic received a correction to a shared record` for Northside. Request a fresh grant from Northside.
+
+  ```bash
+  northside() { curl -fsS -H 'Authorization: Bearer dev-brandt' -H 'Content-Type: application/json' "$@"; }
+  northside "$base/patients/$NORTHSIDE_SUBJECT/access-requests" -d '{"categories":["allergies"],"sensitivityScopes":[],"purpose":{"code":"continuity-of-care","text":"Review"},"requestedDurationDays":30}'
+  ```
+
+  On `patientTabId`, `click` `Sync now`, tab `Requests`, `Review`, then `Share`. Click tab `Sharing` and wait for `1 record delivered` on the active grant. On `clinicianTabId` at Northside, `click` `Refresh` and verify only the new allergy appears under `Shared with us`.
+
+  ```bash
+  northside "$base/patients/$NORTHSIDE_SUBJECT/chart" | jq -e --arg v "$new" '[.received[].versionId] == [$v]'
+  ```
 
 ## Gotchas
 

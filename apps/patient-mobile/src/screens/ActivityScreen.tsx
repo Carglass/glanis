@@ -18,6 +18,7 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "grant-revoked": "Your revocation took effect",
   "grant-expired": "A grant expired",
   "grant-replaced": "A grant was replaced",
+  "record-status-received": "A clinic received a correction to a shared record",
   "records-delivered": "Records were delivered from your device",
   "delivery-rejected": "The clinic refused records outside your grant",
   "record-sealed": "A record was sealed (kept only for legal retention)",

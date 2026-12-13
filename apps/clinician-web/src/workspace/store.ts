@@ -2,6 +2,7 @@ import type { ClinicianId, RecordContent, Subject } from "@glanis/domain";
 import type { DraftAutosaver } from "../drafts/autosaver";
 import type { EncounterDocs } from "../encounters/registry";
 import { ExpiringStore } from "../phi/expiring-store";
+import type { ChartSearch } from "../search";
 
 /** How long opened received content stays on screen before it must be opened (and audited) again. */
 export const OPENED_TTL_MS = 5 * 60 * 1000;
@@ -15,6 +16,7 @@ export type DraftFactory = (subject: Subject) => DraftAutosaver;
  */
 export class WorkspaceStore {
   private clinician: ClinicianId | null = null;
+  private readonly views = new Map<Subject, ChartSearch>();
   private tabs: readonly Subject[] = [];
   private readonly drafts = new Map<Subject, { autosaver: DraftAutosaver; unsubscribe: () => void }>();
   /** Opened received content, keyed by `subject/versionId`. */
@@ -57,9 +59,15 @@ export class WorkspaceStore {
     return this.tabs;
   }
 
-  openTab(subject: Subject): void {
-    if (this.tabs.includes(subject)) return;
-    this.tabs = [...this.tabs, subject];
+  tabView(subject: Subject): ChartSearch {
+    return this.views.get(subject) ?? {};
+  }
+
+  openTab(subject: Subject, view: ChartSearch = {}): void {
+    const old = this.views.get(subject);
+    if (old && old.section === view.section && old.cat === view.cat && old.sort === view.sort) return;
+    this.views.set(subject, view);
+    if (!old) this.tabs = [...this.tabs, subject];
     this.changed();
   }
 
@@ -70,6 +78,7 @@ export class WorkspaceStore {
   closeTab(subject: Subject): Subject | null {
     const index = this.tabs.indexOf(subject);
     if (index < 0) return null;
+    this.views.delete(subject);
     this.tabs = this.tabs.filter((s) => s !== subject);
     this.forgetOpened(subject);
     const draft = this.drafts.get(subject);
@@ -166,6 +175,7 @@ export class WorkspaceStore {
     this.encounters?.wipe();
     this.clearOpened();
     for (const subject of [...this.drafts.keys()]) this.dropDraft(subject);
+    this.views.clear();
     this.tabs = [];
     this.clinician = null;
     this.changed();

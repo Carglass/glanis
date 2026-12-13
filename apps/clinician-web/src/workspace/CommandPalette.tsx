@@ -32,8 +32,12 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
     props.onOpenChange(false);
     action();
   };
-  const openChart = (subject: Subject, section?: Section) =>
-    navigate({ to: "/patients/$subject", params: { subject }, search: section ? { section } : {} });
+  const openChart = (subject: Subject) =>
+    navigate({
+      to: "/patients/$subject",
+      params: { subject },
+      search: workspace.tabView(subject),
+    });
   const goToSection = (section: Section) =>
     navigate({ to: ".", search: (prev: Record<string, unknown>) => ({ ...prev, section }) });
 
