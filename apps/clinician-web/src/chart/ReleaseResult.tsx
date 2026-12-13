@@ -7,7 +7,7 @@ import { useRefreshChart } from "../workspace/queries";
 
 /**
  * A result held for review under the clinic's release policy: when it reaches the patient, and a
- * physician's `Release now`.
+ * physician's `Release now`. Past its release time it goes out at the patient's next sync.
  */
 export function HeldResult({
   subject,
@@ -27,7 +27,9 @@ export function HeldResult({
   });
   return (
     <p className="held-result">
-      <span className="badge warn">{t("result.held", { time: dateTime(releaseAt) })}</span>{" "}
+      <span className="badge warn">
+        {Date.parse(releaseAt) <= Date.now() ? t("result.heldDue") : t("result.held", { time: dateTime(releaseAt) })}
+      </span>{" "}
       {session.clinician.role === "physician" && (
         <button type="button" className="small" disabled={release.isPending} onClick={() => release.mutate()}>
           {release.isPending ? t("result.releasing") : t("result.release")}

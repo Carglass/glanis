@@ -124,6 +124,7 @@ const en = {
   "summary.results": "Recent results",
   "summary.noResults": "No results recorded.",
   "result.held": "Not yet released to the patient · releases {time}",
+  "result.heldDue": "Not yet released to the patient · releases at their next sync",
   "result.release": "Release now",
   "result.releasing": "Releasing…",
   "summary.visits": "Recent visits",

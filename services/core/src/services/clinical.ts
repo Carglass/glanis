@@ -295,8 +295,8 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           createdAt: r.request.body.createdAt,
           requester: r.request.body.requester.displayName,
         })),
-        // A hold past its release time goes out with the patient's next sync.
-        resultHolds: (yield* listResultHolds(org, { subject, pendingAt: at })).map((h) => ({
+        // A hold past its release time stays until the patient's next sync releases it.
+        resultHolds: (yield* listResultHolds(org, { subject })).map((h) => ({
           recordId: RecordId.make(h.recordId),
           versionId: VersionId.make(h.versionId),
           releaseAt: h.releaseAt,

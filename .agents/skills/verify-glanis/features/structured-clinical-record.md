@@ -90,4 +90,4 @@ Preconditions:
 - A correction to a held result joins its hold, and `Release now` releases both versions. A correction to a released result goes out at once.
 - Marking a held version entered in error withdraws it and every earlier held version of the record. A later correction is new to the patient, so it is held again.
 - `.results` leaves out results that are still held, because the visit note reaches the patient at once. The `Recent results` card still shows them with the badge.
-- A held result past its release time goes out at the patient's next sync. There is no timer, and the chart already drops the badge once that time has passed.
+- A held result past its release time goes out at the patient's next sync. There is no timer: until that sync the badge reads `Not yet released to the patient · releases at their next sync`, and `.results` still leaves it out.

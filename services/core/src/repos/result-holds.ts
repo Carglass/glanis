@@ -27,14 +27,12 @@ export const insertResultHolds = (organizationId: string, holds: readonly Result
   });
 
 /**
- * Holds, in release order: one record's, or a patient's (optionally only those due by `dueBy`, or still
- * pending at `pendingAt`). Callers hold the organization transaction, which serializes every hold change.
+ * Holds, in release order: one record's, or a patient's (optionally only those due by `dueBy`). Callers
+ * hold the organization transaction, which serializes every hold change.
  */
 export const listResultHolds = (
   organizationId: string,
-  where:
-    | { readonly subject: string; readonly dueBy?: string; readonly pendingAt?: string }
-    | { readonly recordId: string },
+  where: { readonly subject: string; readonly dueBy?: string } | { readonly recordId: string },
 ): Q<ResultHold[]> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
@@ -44,7 +42,6 @@ export const listResultHolds = (
          WHERE h.organization_id = ${organizationId}
            ${"recordId" in where ? sql`AND h.record_id = ${where.recordId}` : sql`AND h.subject = ${where.subject}`}
            ${"dueBy" in where && where.dueBy !== undefined ? sql`AND h.release_at <= ${where.dueBy}::timestamptz` : sql``}
-           ${"pendingAt" in where && where.pendingAt !== undefined ? sql`AND h.release_at > ${where.pendingAt}::timestamptz` : sql``}
          ORDER BY h.release_at, h.seq
       `,
       (rows) => rows.map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),

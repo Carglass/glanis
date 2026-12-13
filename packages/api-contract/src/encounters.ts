@@ -431,7 +431,10 @@ export const ActiveRecord = Schema.Struct({
   imaging: content.imaging,
   /** A result with an observation flagged outside normal. */
   abnormal: Schema.optionalKey(Schema.Boolean),
-  /** A result held for review: it reaches the patient at this time unless a physician releases it sooner. */
+  /**
+   * A result held for review: it reaches the patient at their first sync from this time, unless a physician
+   * releases it sooner.
+   */
   releaseAt: Schema.optionalKey(IsoDateTime),
   labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,

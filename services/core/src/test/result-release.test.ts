@@ -151,7 +151,7 @@ describe("result release policy", () => {
 
   it("keeps a held result out of smart text, since a visit note reaches the patient at once", async () => {
     await releasePolicy("clinician-review", 2);
-    const { subject } = await linkedPatient();
+    const { subject, wallet } = await linkedPatient();
     await sign(subject, "results", "Lipid panel");
     const summary = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(summary.recentResults.map((r) => r.title)).toEqual(["Lipid panel"]);
@@ -193,7 +193,14 @@ describe("result release policy", () => {
     });
     expect(roomed.documentation.sections.find((s) => s.key === "plan")?.text).toBe("No recent results.");
 
+    // Past its release time it stays out until the patient's sync actually releases it, so a retraction
+    // in between can still keep it from the patient.
     t.clock.advance(2 * DAY);
+    const due = await nurse().encounters.clinicalSummary({ params: { subject } });
+    expect(due.smartVersions?.[".results"]).toEqual([]);
+    expect(due.recentResults[0]?.releaseAt).toBeDefined();
+    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toHaveLength(1);
+    await wallet.sync();
     const released = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(released.smartVersions?.[".results"]).toHaveLength(1);
     expect(expandSmartText(".results", { summary: released })).toContain("Lipid panel");

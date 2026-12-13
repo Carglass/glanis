@@ -146,12 +146,12 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
 };
 
 /**
- * Results still held for review, by version: when each releases to the patient. A hold past its release
- * time goes out with the patient's next sync.
+ * Results not yet in the patient's feed, by version: when each is due. A hold past that time goes out with
+ * the patient's next sync and stays held until then.
  */
-export const heldResults = (organizationId: string, subject: string, at: string) =>
+export const heldResults = (organizationId: string, subject: string) =>
   Effect.map(
-    listResultHolds(organizationId, { subject, pendingAt: at }),
+    listResultHolds(organizationId, { subject }),
     (holds): ReadonlyMap<string, string> => new Map(holds.map((h) => [h.versionId, h.releaseAt])),
   );
 
@@ -234,7 +234,7 @@ export const clinicalSummary = (
         if (!patient) return yield* notFound("Patient");
         const state = yield* recordState(c.organizationId, subject);
         const at = yield* nowIso;
-        const held = yield* heldResults(c.organizationId, subject, at);
+        const held = yield* heldResults(c.organizationId, subject);
         yield* appendAudit(c.organizationId, {
           type: "chart-viewed",
           at,
