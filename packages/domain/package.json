@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./conformance/hermes-random.ts"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./conformance": "./conformance/index.ts",
