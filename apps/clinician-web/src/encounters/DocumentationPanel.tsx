@@ -666,8 +666,19 @@ const describeStart = (c: Start) =>
 
 const ORDER_KINDS = ["lab", "imaging", "referral", "prescription"] as const;
 type OrderKind = (typeof ORDER_KINDS)[number];
-/** Order kinds picked from a terminology; imaging and referrals stay free text. */
-const ORDER_DOMAINS: Partial<Record<OrderKind, TerminologyDomain>> = { lab: "lab", prescription: "medication" };
+/** Where each order kind is picked from. A name typed by hand is the uncoded escape hatch. */
+const ORDER_DOMAINS: Record<OrderKind, TerminologyDomain> = {
+  lab: "lab",
+  imaging: "procedure",
+  referral: "procedure",
+  prescription: "medication",
+};
+const ORDER_FIND = {
+  lab: "doc.orders.findLab",
+  imaging: "doc.orders.findImaging",
+  referral: "doc.orders.findReferral",
+  prescription: "doc.orders.findMedication",
+} as const;
 
 /** Labs, imaging, referrals and prescriptions: published at sign-off (prescriptions as medications). */
 function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
@@ -677,7 +688,6 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
     title: "",
     instructions: "",
   });
-  const domain = ORDER_DOMAINS[draft.kind];
   const orders = doc.orders ?? [];
   const keys = occurrenceKeys(orders, (o) => `${o.kind}:${o.title}`);
   const ready =
@@ -693,7 +703,7 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       kind: draft.kind,
       title: draft.title.trim(),
       instructions: draft.instructions.trim(),
-      ...(draft.code && domain ? { code: draft.code } : {}),
+      ...(draft.code ? { code: draft.code } : {}),
     };
     set((d) => ({ ...d, orders: [...(d.orders ?? []), order] }));
     setDraft({ kind: draft.kind, title: "", instructions: "" });
@@ -704,13 +714,20 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       <p className="muted">{et("doc.orders.delivery")}</p>
       <ul className="enc-lines">
         {orders.map((o, i) => (
-          <li key={keys[i]}>
+          <li key={keys[i]} className="enc-line-wrap">
             <span className="badge">{et(`doc.orders.kind.${o.kind}`)}</span>
             <span className="enc-line-title">
-              {o.title} {o.code && <CodeTag code={o.code} />}
-              {!o.code && ORDER_DOMAINS[o.kind] && <span className="badge warn">Uncoded</span>}
+              {o.title} {o.code ? <CodeTag code={o.code} /> : <span className="badge warn">Uncoded</span>}
               <span className="muted"> · {o.instructions}</span>
             </span>
+            <ItemLabels
+              name={o.title}
+              codings={[o.code]}
+              value={o.labels ?? []}
+              onChange={(labels) =>
+                set((d) => ({ ...d, orders: (d.orders ?? []).map((x, j) => (j === i ? { ...x, labels } : x)) }))
+              }
+            />
             <button
               type="button"
               className="small"
@@ -764,25 +781,23 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
           {et("doc.add")}
         </button>
       </div>
-      {domain && (
-        <div className="enc-order-code">
-          {draft.code ? (
-            <p className="small-text">
-              <CodeTag code={draft.code} /> {draft.code.display}
-            </p>
-          ) : (
-            <CodePicker
-              domain={domain}
-              label={et(draft.kind === "lab" ? "doc.orders.findLab" : "doc.orders.findMedication")}
-              allowUncoded={false}
-              onPick={(pick) => {
-                if (pick.kind === "coded")
-                  setDraft({ ...draft, title: pick.concept.display, code: codingOf(pick.concept) });
-              }}
-            />
-          )}
-        </div>
-      )}
+      <div className="enc-order-code">
+        {draft.code ? (
+          <p className="small-text">
+            <CodeTag code={draft.code} /> {draft.code.display}
+          </p>
+        ) : (
+          <CodePicker
+            domain={ORDER_DOMAINS[draft.kind]}
+            label={et(ORDER_FIND[draft.kind])}
+            allowUncoded={false}
+            onPick={(pick) => {
+              if (pick.kind === "coded")
+                setDraft({ ...draft, title: pick.concept.display, code: codingOf(pick.concept) });
+            }}
+          />
+        )}
+      </div>
     </section>
   );
 }

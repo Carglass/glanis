@@ -1,4 +1,5 @@
 import type { Chart } from "@glanis/api-contract";
+import { narrativeOf } from "@glanis/domain";
 import { useDeferredValue, useMemo, useState } from "react";
 import { RecordDetails } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
@@ -54,7 +55,9 @@ export function RecordSection({ records, statuses }: { records: Chart["records"]
               <strong>{r.content.title}</strong>
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
               <RecordDetails category={r.header.body.category} content={r.content} />
-              {r.content.text && <p className="muted">{r.content.text}</p>}
+              {narrativeOf(r.header.body.category, r.content) && (
+                <p className="muted">{narrativeOf(r.header.body.category, r.content)}</p>
+              )}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
               {!historical && session.clinician.role === "physician" && (
                 <button type="button" className="small" disabled={isEditing} onClick={() => setEditing(r)}>

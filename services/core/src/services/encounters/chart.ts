@@ -131,8 +131,11 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
   const values = vitalsFromComponents(components);
   if (!Schema.is(Vitals)(values)) return false;
   const seen = new Set<string>();
-  for (const { code, value } of components) {
-    if (code.system !== LOINC || !Object.values(VITAL_CODES).some((v) => v.code === code.code)) continue;
+  for (const { code, value, unit } of components) {
+    const def = code.system === LOINC ? Object.values(VITAL_CODES).find((v) => v.code === code.code) : undefined;
+    if (!def) continue;
+    // Vitals are stored in their canonical UCUM unit; anything else would be read as that unit.
+    if (unit !== def.unit) return false;
     if (seen.has(code.code)) return false;
     seen.add(code.code);
     if (code.code === VITAL_CODES.bmi.code && value !== vitalsView(values).bmi) return false;

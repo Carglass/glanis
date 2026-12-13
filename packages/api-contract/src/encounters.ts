@@ -236,6 +236,10 @@ export const Procedure = Schema.Struct({
 });
 export type Procedure = typeof Procedure.Type;
 
+/** An order with its own sensitivity labels; the signed record stores the order without them. */
+export const DocumentationOrder = Schema.Struct({ ...VisitOrder.fields, labels: ItemLabels });
+export type DocumentationOrder = typeof DocumentationOrder.Type;
+
 export const DocumentationInput = Schema.Struct({
   /** Complete set of sources for this plan. Omission keeps the stored sources, even when the text
    * changes or is blank. An empty list clears them. */
@@ -247,7 +251,7 @@ export const DocumentationInput = Schema.Struct({
   sections: defaultEmpty(NoteSection, 30),
   diagnoses: defaultEmpty(Diagnosis, 50),
   problemUpdates: defaultEmpty(ProblemUpdate, 100),
-  orders: Schema.optionalKey(Schema.Array(VisitOrder).check(Schema.isMaxLength(50))),
+  orders: Schema.optionalKey(Schema.Array(DocumentationOrder).check(Schema.isMaxLength(50))),
   medicationChanges: defaultEmpty(MedicationChange, 100),
   procedures: defaultEmpty(Procedure, 50),
   carePlan: Text(20_000).pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
@@ -263,7 +267,7 @@ export const DocumentationView = Schema.Struct({
   sections: Schema.Array(NoteSection),
   diagnoses: Schema.Array(Diagnosis),
   problemUpdates: Schema.Array(ProblemUpdate),
-  orders: Schema.optionalKey(Schema.Array(VisitOrder).check(Schema.isMaxLength(50))),
+  orders: Schema.optionalKey(Schema.Array(DocumentationOrder).check(Schema.isMaxLength(50))),
   medicationChanges: Schema.Array(MedicationChange),
   procedures: Schema.Array(Procedure),
   carePlan: Schema.String,

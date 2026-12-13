@@ -123,6 +123,7 @@ export const planSignOff = (
     ...d.diagnoses.flatMap((x) => x.labels ?? []),
     ...d.medicationChanges.flatMap((m) => (m.action === "start" ? (m.labels ?? []) : [])),
     ...d.procedures.flatMap((p) => p.labels ?? []),
+    ...(d.orders ?? []).flatMap((o) => o.labels ?? []),
     ...(r.allergyReview.state === "no-known-allergies" ? [] : r.allergyReview.added.flatMap((a) => a.labels ?? [])),
   ];
   const note = renderNote(row, state, ctx.units);
@@ -327,11 +328,11 @@ export const planSignOff = (
     }
   }
 
-  for (const order of d.orders ?? []) {
+  for (const { labels: orderLabels, ...order } of d.orders ?? []) {
     if (!order.title.trim() || !order.instructions.trim()) missing.push("order");
     const prescription = order.kind === "prescription";
     pubs.push(
-      newRecord(prescription ? "medications" : "care-plan", labels, {
+      newRecord(prescription ? "medications" : "care-plan", withItem(orderLabels), {
         ...base,
         order,
         title: order.title,

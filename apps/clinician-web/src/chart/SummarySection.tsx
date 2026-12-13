@@ -44,6 +44,10 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
           ) : (
             <p className="badge warn">{t("summary.allergiesUnknown")}</p>
           )}
+          {/* This clinic's statement covers its own record only; shared allergies are listed below. */}
+          {s && s.allergies.length === 0 && chart.received.some((r) => r.category === "allergies") && (
+            <p className="small-text">{t("summary.sharedAllergies")}</p>
+          )}
         </SummaryCard>
         <SummaryCard title={t("summary.problems")} pending={summary.isPending}>
           {s && s.problems.length > 0 ? <Entries records={s.problems} /> : <p className="muted">{t("summary.none")}</p>}

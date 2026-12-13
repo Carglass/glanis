@@ -119,7 +119,7 @@ export type ImagingStudy = typeof ImagingStudy.Type;
 export const VisitOrder = Schema.Struct({
   kind: Schema.Literals(["lab", "imaging", "referral", "prescription"]),
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
-  /** The ordered test (LOINC) or medication; absent for an uncoded order. */
+  /** The ordered test (LOINC), imaging study or referral (SNOMED CT) or medication; absent for an uncoded order. */
   code: Schema.optionalKey(Coding),
   instructions: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
 });

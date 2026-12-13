@@ -205,6 +205,8 @@ const en = {
   "doc.orders.instructions": "Instructions",
   "doc.orders.findLab": "Find a lab test",
   "doc.orders.findMedication": "Find a medication",
+  "doc.orders.findImaging": "Find an imaging study",
+  "doc.orders.findReferral": "Find a referral",
   "doc.add": "Add",
   "doc.cancel": "Cancel",
 

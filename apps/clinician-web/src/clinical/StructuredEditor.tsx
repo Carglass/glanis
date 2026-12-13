@@ -12,7 +12,7 @@ import {
   type TerminologyDomain,
   unitSymbol,
 } from "@glanis/domain";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { CodePicker, codingOf } from "./CodePicker";
 import { DateInput } from "./DateInput";
 import { CodeTag, RecordDetails } from "./RecordDetails";
@@ -47,6 +47,24 @@ const numberOrUndefined = (raw: string): number | undefined => {
   const n = Number(s);
   return Number.isFinite(n) ? n : undefined;
 };
+
+/**
+ * A decimal input that keeps what is typed (`3.`, `0,`) while it still means the stored number, so the
+ * next digit lands after the separator instead of the stored value being re-rendered without it.
+ */
+function DecimalInput({ value, onChange }: { value: number | undefined; onChange: (n: number | undefined) => void }) {
+  const [raw, setRaw] = useState("");
+  return (
+    <input
+      inputMode="decimal"
+      value={numberOrUndefined(raw) === value ? raw : (value?.toString() ?? "")}
+      onChange={(e) => {
+        setRaw(e.target.value);
+        onChange(numberOrUndefined(e.target.value));
+      }}
+    />
+  );
+}
 
 /**
  * The structured, coded fields of a composed record, by category: the coded concept, statuses and
@@ -267,13 +285,11 @@ function MedicationFields({ value, onChange }: FieldsProps) {
       </div>
       <div className="structured-row">
         <Labeled label="Dose">
-          <input
-            inputMode="decimal"
-            value={d.dose?.value ?? ""}
-            onChange={(e) => {
-              const v = numberOrUndefined(e.target.value);
-              setDosage(put(d, "dose", v === undefined ? undefined : { value: v, unit: d.dose?.unit ?? "mg" }));
-            }}
+          <DecimalInput
+            value={d.dose?.value}
+            onChange={(v) =>
+              setDosage(put(d, "dose", v === undefined ? undefined : { value: v, unit: d.dose?.unit ?? "mg" }))
+            }
           />
         </Labeled>
         <Labeled label="Dose unit">
@@ -460,18 +476,10 @@ function ObservationRow({
         />
       </Labeled>
       <Labeled label="Range low">
-        <input
-          inputMode="decimal"
-          value={range.low ?? ""}
-          onChange={(e) => setRange(put(range, "low", numberOrUndefined(e.target.value)))}
-        />
+        <DecimalInput value={range.low} onChange={(n) => setRange(put(range, "low", n))} />
       </Labeled>
       <Labeled label="Range high">
-        <input
-          inputMode="decimal"
-          value={range.high ?? ""}
-          onChange={(e) => setRange(put(range, "high", numberOrUndefined(e.target.value)))}
-        />
+        <DecimalInput value={range.high} onChange={(n) => setRange(put(range, "high", n))} />
       </Labeled>
       <button type="button" className="small" onClick={onRemove} aria-label={`Remove ${value.name}`}>
         Remove

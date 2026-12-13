@@ -9,9 +9,9 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `coded-allergy` picks a substance from `Substance`, prefills its category and records type, category, criticality, reaction and severity.
 - `coded-diagnosis` picks an ICD-10 diagnosis from `Find a diagnosis`, adds it to the problem list with an onset date, and offers a code-based label suggestion.
 - `medication-start` picks a medication from `Start medication` and records dose, unit, route, frequency, PRN and instructions.
-- `coded-order` picks a LOINC lab test from `Find a lab test` (or a medication for a prescription); typing the order by hand drops the code.
+- `coded-order` picks a LOINC lab test from `Find a lab test`, an imaging study or referral (SNOMED CT) from `Find an imaging study` / `Find a referral`, or a medication for a prescription. Typing the order by hand drops the code and badges it `Uncoded`. Each order takes its own sensitivity labels.
 - `review-labels` badges each output on `Review & sign` with its labels; the visit note carries the union of item labels.
-- `summary` shows the chart `Summary` cards with codes, criticality, dosage and vitals in the clinic's units.
+- `summary` shows the chart `Summary` cards with codes, criticality, dosage and vitals in the clinic's units. A No Known Allergies statement reads `No known allergies recorded here`; if the patient shared allergies from elsewhere, the card points to them below.
 - `results-flagged` composes a `Results` note with coded observations and a reference range; out-of-range values show `High`/`Low` and lead `Recent results`.
 - `history` keeps the `Record` tab on current versions with `Show history (N)` for superseded and entered-in-error rows.
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
@@ -70,5 +70,5 @@ Preconditions:
 - Two `+ Mental health suggested` buttons exist once both the diagnosis and the medication are added: use `>> nth=0` or a fresh snapshot.
 - Suggestions never apply themselves. A visit-wide label (`Sensitivity labels for visit records`) applies to every output; an item label applies to its record and the visit note.
 - Clinical date inputs cap the year at four digits and keep their last valid date if a browser still produces a longer year (`Enter a date with a four-digit year.`). Core refuses non-ISO dates with `400`.
-- Signed text, such as the `Vital signs` summary line and the visit note, keeps the units the clinic used when signing. Only the structured measurement line follows the viewer's unit setting.
+- The visit note's text keeps the units the clinic used when signing. A `Vital signs` record shows only its measurement line, in the viewer's unit setting: its signed summary line is hidden so one card never mixes °F and °C.
 - `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.

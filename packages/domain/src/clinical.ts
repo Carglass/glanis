@@ -12,9 +12,16 @@ export const NKA_CODE = { system: CODE_SYSTEMS.snomed, code: "716186003", displa
 export const isNkaContent = (content: Pick<RecordContent, "code">): boolean =>
   content.code?.system === NKA_CODE.system && content.code.code === NKA_CODE.code;
 
-/** A coded-category entry recorded through the uncoded escape hatch. */
-export const isUncoded = (category: CategoryId, content: Pick<RecordContent, "code">): boolean =>
-  CODED_CATEGORIES.includes(category) && content.code === undefined;
+/** A coded-category entry or an order recorded through the uncoded escape hatch. */
+export const isUncoded = (category: CategoryId, content: Pick<RecordContent, "code" | "order">): boolean =>
+  content.code === undefined && (CODED_CATEGORIES.includes(category) || content.order !== undefined);
+
+/**
+ * The narrative to show with a record. Vitals text restates the components in the signer's units, so
+ * readers show the components in their own units instead.
+ */
+export const narrativeOf = (category: string, content: Pick<RecordContent, "text" | "components">) =>
+  category === "vitals" && content.components?.length ? undefined : content.text;
 
 /** A medication's reconciliation status; older versions without details derive it from `clinicalStatus`. */
 export const medicationStatus = (content: Pick<RecordContent, "medication" | "clinicalStatus">): MedicationStatus =>

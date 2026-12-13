@@ -251,6 +251,7 @@ describe("structured sign-off", () => {
               code: { system: CODE_SYSTEMS.rxnorm, code: "17767" },
               instructions: "5 mg once daily",
             },
+            { kind: "lab", title: "HIV screen", instructions: "Consented", labels: ["hiv-sti"] },
           ],
         },
       },
@@ -303,6 +304,11 @@ describe("structured sign-off", () => {
       code: "17767",
     });
     expect(by("care-plan").find((v) => v.content.order?.kind === "lab")?.content.code?.code).toBe("24321-2");
+    // An order keeps its own labels on its record, and the note carries them too.
+    const hiv = by("care-plan").find((v) => v.content.title === "HIV screen");
+    expect(hiv?.header.body.labels).toEqual(["hiv-sti"]);
+    expect(hiv?.content.order).toEqual({ kind: "lab", title: "HIV screen", instructions: "Consented" });
+    expect(by("encounters")[0]?.header.body.labels).toContain("hiv-sti");
 
     const summary = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(summary.medications.find((m) => m.title === "Sertraline")?.medication?.status).toBe("not-taking");

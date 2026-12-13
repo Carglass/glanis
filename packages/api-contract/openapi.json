@@ -12075,6 +12075,21 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 2000
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                },
+                                "maxItems": 10
                               }
                             },
                             "required": [
@@ -13289,6 +13304,21 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 2000
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                },
+                                "maxItems": 10
                               }
                             },
                             "required": [
@@ -14775,6 +14805,21 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 2000
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                },
+                                "maxItems": 10
                               }
                             },
                             "required": [
@@ -16010,6 +16055,21 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 2000
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                },
+                                "maxItems": 10
                               }
                             },
                             "required": [
@@ -16831,6 +16891,21 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 2000
+                            },
+                            "labels": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "mental-health",
+                                  "sexual-reproductive-health",
+                                  "hiv-sti",
+                                  "substance-use",
+                                  "genetic",
+                                  "violence-abuse"
+                                ]
+                              },
+                              "maxItems": 10
                             }
                           },
                           "required": [
@@ -17740,6 +17815,21 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 2000
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                },
+                                "maxItems": 10
                               }
                             },
                             "required": [
@@ -19117,6 +19207,21 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 2000
+                                  },
+                                  "labels": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "mental-health",
+                                        "sexual-reproductive-health",
+                                        "hiv-sti",
+                                        "substance-use",
+                                        "genetic",
+                                        "violence-abuse"
+                                      ]
+                                    },
+                                    "maxItems": 10
                                   }
                                 },
                                 "required": [
@@ -21041,6 +21146,21 @@
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 2000
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                },
+                                "maxItems": 10
                               }
                             },
                             "required": [

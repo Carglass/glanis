@@ -484,6 +484,7 @@ export function pendingOutputs(
       ...doc.diagnoses.flatMap((d) => d.labels ?? []),
       ...doc.medicationChanges.flatMap((m) => (m.action === "start" ? (m.labels ?? []) : [])),
       ...doc.procedures.flatMap((p) => p.labels ?? []),
+      ...(doc.orders ?? []).flatMap((o) => o.labels ?? []),
       ...(a.state === "no-known-allergies" ? [] : a.added.flatMap((i) => i.labels ?? [])),
     ]),
   ];
@@ -516,6 +517,7 @@ export function pendingOutputs(
     out.push({
       category: order.kind === "prescription" ? "medications" : "care-plan",
       display: `${order.kind}: ${order.title} — ${order.instructions}`,
+      ...labelsOf(order.labels),
     });
   for (const p of doc.procedures) out.push({ category: "procedures", display: p.title, ...labelsOf(p.labels) });
   if (doc.carePlan.trim()) out.push({ category: "care-plan", display: "Care plan" });

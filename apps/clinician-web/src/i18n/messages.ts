@@ -114,7 +114,8 @@ const en = {
   "record.historyHint": "Previous versions and entries marked in error",
 
   "summary.allergies": "Allergies",
-  "summary.nka": "No known allergies",
+  "summary.nka": "No known allergies recorded here",
+  "summary.sharedAllergies": "The patient shared allergy records from other organizations. See below.",
   "summary.allergiesUnknown": "Allergies not documented",
   "summary.problems": "Active problems",
   "summary.medications": "Active medications",

@@ -296,11 +296,13 @@ describe("documentation", () => {
         labels: ["mental-health" as const],
       }),
       medicationChanges: [{ action: "start" as const, title: "Naltrexone", labels: ["substance-use" as const] }],
+      orders: [{ kind: "lab" as const, title: "HIV screen", instructions: "Consented", labels: ["hiv-sti" as const] }],
     };
     const labels = Object.fromEntries(
       pendingOutputs(rooming, doc, undefined).map((o) => [`${o.category}: ${o.display}`, o.labels]),
     );
-    expect(labels["encounters: Visit note"]).toEqual(["mental-health", "substance-use"]);
+    expect(labels["encounters: Visit note"]).toEqual(["mental-health", "substance-use", "hiv-sti"]);
+    expect(labels["care-plan: lab: HIV screen — Consented"]).toEqual(["hiv-sti"]);
     expect(labels["conditions: New problem: Generalized anxiety disorder"]).toEqual(["mental-health"]);
     expect(labels["medications: Start: Naltrexone"]).toEqual(["substance-use"]);
     expect(labels["vitals: BP 120/80 mmHg, HR 70 bpm"]).toBeUndefined();
