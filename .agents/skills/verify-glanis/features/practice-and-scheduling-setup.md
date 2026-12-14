@@ -17,7 +17,7 @@ A Northside Hospital administrator configures the clinic day: patient App check-
 
 - Sign in as `Alex Chen admin · Northside Hospital`. The workspace opens on `Practice` (`/practice`).
 - Sidebar link `Scheduling` (`/schedule`) opens `Scheduling setup` with the `Clinic settings`, `Appointment types` and `Provider schedules` cards.
-- `Practice` holds `Visit note templates`, `Staff accounts` and `Audit activity`.
+- `Practice` holds `Clinical coding and units` (`Terminology region`, `Unit system`, `Release results to the patient`, `Release automatically after (days)` and `Save clinical settings`; defaults `eu`, metric, immediately, 3 days; driven in [Structured clinical record](./structured-clinical-record.md)), then `Visit note templates`, `Staff accounts` and `Audit activity`.
 
 ## Driving it with the T3 preview and curl
 
@@ -53,4 +53,4 @@ Preconditions:
 - With the default 24-hour cutoff, the Patient App hides `Reschedule` and `Cancel visit` for visits less than a day away and shows `To change this visit now, call the clinic.`
 - `ChartRoute` shows `Choose a clinic view.` to an admin who opens a patient URL, and `GET /v1/encounters/:id` returns `403` for `dev-admin`.
 - A role change or suspension takes effect on the next request (`Staff authorization changed. Sign in again.`) and ends that staff member's session.
-- Scheduling changes are not in the practice audit export. Template edits, sign-ins and exports are.
+- Scheduling changes are not in the practice audit export. Template edits, clinical-settings saves (`clinical-settings-updated`), sign-ins and exports are. Patient actors export as `{"kind":"patient","id":"redacted"}`.

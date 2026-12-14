@@ -40,7 +40,7 @@ Preconditions:
   - Check the side effect with the same `curl` (retry until it changes). Maya has `"linked":true,"linkGeneration":<N+1>`.
   - Then confirm the `Northside Hospital` card itself reads `Link generation <N+1>` (`preview_evaluate` the text of the card that contains `Northside Hospital`) and save `relinked.png` now, before the restore step changes every card to `Re-link required`.
 - **Export a backup.** `click` button `"Export encrypted backup"`.
-  - The page shows `Encrypted backup written (glanis-backup-<timestamp>.glnsbk).` and `Last backup <time>`.
+  - The page shows `Encrypted backup prepared for sharing (glanis-backup-<timestamp>.glnsbk).` and `Last backup created <time>. Glanis cannot confirm an external save. Keep a copy outside this device.`
   - `preview_status` lists the file under `downloads` with its local `path`.
 - **Rotate the recovery code.** `click` button `"Rotate recovery code & make fresh backup"`.
   - `preview_wait_for` `text: "I saved it — activate & make fresh backup"`. The new code is shown once under `Write this new recovery code down now`. Read it with `preview_evaluate` and keep it only in the session, never in artifacts.
