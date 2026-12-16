@@ -17,7 +17,7 @@ A Northside Hospital administrator configures the clinic day: patient App check-
 
 - Sign in as `Alex Chen admin · Northside Hospital`. The workspace opens on `Practice` (`/practice`).
 - Sidebar link `Scheduling` (`/schedule`) opens `Scheduling setup` with the `Clinic settings`, `Appointment types` and `Provider schedules` cards.
-- `Practice` holds `Clinical coding and units` (`Terminology region`, `Unit system`, `Release results to the patient`, `Release automatically after (days)` and `Save clinical settings`; defaults `eu`, metric, immediately, 3 days; driven in [Structured clinical record](./structured-clinical-record.md)), then `Visit note templates`, `Staff accounts` and `Audit activity`.
+- `Practice` holds `Clinical coding and units` (`Terminology region`, `Unit system`, `Release results to the patient`, `Release automatically after (days)` (shown only when results are held for physician review) and `Save clinical settings`; defaults `eu`, metric, immediately, 3 days; driven in [Structured clinical record](./structured-clinical-record.md)), then `Visit note templates`, `Staff accounts` and `Audit activity`.
 
 ## Driving it with the T3 preview and curl
 
