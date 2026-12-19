@@ -5,7 +5,10 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
+import { patientMatcher } from "../workspace/patientSearch";
 import { usePatients } from "../workspace/queries";
+import { Registration } from "../workspace/Registration";
+import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 import {
   useAppointments,
   useAppointmentTypes,
@@ -13,6 +16,7 @@ import {
   useHistory,
   useInvalidateScheduling,
   useProviders,
+  useScheduleTemplates,
   useSchedulingSettings,
   useSlots,
 } from "./queries";
@@ -38,6 +42,8 @@ export function DeskCalendar() {
   const role = session.clinician.role;
   const settings = useSchedulingSettings();
   const providers = useProviders();
+  const types = useAppointmentTypes();
+  const templates = useScheduleTemplates();
   const timeZone = settings.data?.timeZone ?? "UTC";
   const [day, setDay] = useState<string | null>(null);
   const [view, setView] = useState<"day" | "provider">("day");
@@ -88,9 +94,26 @@ export function DeskCalendar() {
             items: list.filter((a) => dayOf(Date.parse(a.start), timeZone) === d),
           };
         });
+  // Bookable hours shaded per column: a provider's blocks on the day, or the week view provider's.
+  const blocksFor = (key: string) =>
+    view === "day" ? blocksOn(templates.data ?? [], key, shownDay) : blocksOn(templates.data ?? [], provider, key);
+  const shownBlocks = columns.flatMap((c) => blocksFor(c.key));
   const minutes = list.map((a) => minuteOf(Date.parse(a.start), timeZone));
-  const startHour = Math.min(7, ...minutes.map((m) => Math.floor(m / 60)));
-  const endHour = Math.max(19, ...list.map((a) => Math.ceil(minuteOf(Date.parse(a.end), timeZone) / 60)));
+  const startHour = Math.min(
+    7,
+    ...minutes.map((m) => Math.floor(m / 60)),
+    ...shownBlocks.map((b) => Math.floor(b.startMinute / 60)),
+  );
+  const endHour = Math.max(
+    19,
+    ...list.map((a) => Math.ceil(minuteOf(Date.parse(a.end), timeZone) / 60)),
+    ...shownBlocks.map((b) => Math.ceil(b.endMinute / 60)),
+  );
+  const readiness =
+    types.data && providers.data && templates.data
+      ? bookingReadiness({ types: types.data, providers: providers.data, templates: templates.data })
+      : null;
+  const notReady = readiness ? `Booking is not set up: ${readiness.missing.join(", ")}. ${ADMIN_HINT}` : "";
   const selected = panel?.kind === "appointment" ? appointments.data?.find((a) => a.id === panel.id) : undefined;
   const counts = countByStatus(appointments.data ?? []);
 
@@ -150,10 +173,21 @@ export function DeskCalendar() {
         )}
         {canEdit && (
           <>
-            <button type="button" onClick={() => setPanel({ kind: "walk-in" })}>
+            <button
+              type="button"
+              disabled={readiness?.canWalkIn === false}
+              title={readiness?.canWalkIn === false ? notReady : undefined}
+              onClick={() => setPanel({ kind: "walk-in" })}
+            >
               Walk-in
             </button>
-            <button type="button" className="primary" onClick={() => setPanel({ kind: "book" })}>
+            <button
+              type="button"
+              className="primary"
+              disabled={readiness?.canBook === false}
+              title={readiness?.canBook === false ? notReady : undefined}
+              onClick={() => setPanel({ kind: "book" })}
+            >
               Book
             </button>
           </>
@@ -168,12 +202,20 @@ export function DeskCalendar() {
           {classify(error).message}
         </p>
       )}
+      {readiness && readiness.missing.length > 0 && (
+        <p role="status" className="notice sched-setup">
+          {notReady}
+        </p>
+      )}
       <div className="sched-body">
         <div className="sched-grid" style={{ ["--cols" as string]: Math.max(columns.length, 1) }}>
           <div className="sched-corner" />
           {columns.map((c) => (
             <div key={c.key} className="sched-colhead">
               {c.title}
+              {templates.data && blocksFor(c.key).length === 0 && (
+                <span className="sched-colnote">No bookable hours</span>
+              )}
             </div>
           ))}
           <div className="sched-hours" style={{ height: (endHour - startHour) * 60 * PX_PER_MINUTE }}>
@@ -185,6 +227,17 @@ export function DeskCalendar() {
           </div>
           {columns.map((c) => (
             <div key={c.key} className="sched-col" style={{ height: (endHour - startHour) * 60 * PX_PER_MINUTE }}>
+              {blocksFor(c.key).map((b) => (
+                <div
+                  key={b.startMinute}
+                  className="sched-block"
+                  aria-hidden
+                  style={{
+                    top: (b.startMinute - startHour * 60) * PX_PER_MINUTE,
+                    height: (b.endMinute - b.startMinute) * PX_PER_MINUTE,
+                  }}
+                />
+              ))}
               {c.items.map((a) => {
                 const top = (minuteOf(Date.parse(a.start), timeZone) - startHour * 60) * PX_PER_MINUTE;
                 const height = Math.max(((Date.parse(a.end) - Date.parse(a.start)) / 60_000) * PX_PER_MINUTE, 22);
@@ -473,6 +526,7 @@ function SlotPicker({
   timeZone,
   value,
   onChange,
+  onDay,
 }: {
   appointmentTypeId: string;
   movingId?: string;
@@ -481,7 +535,10 @@ function SlotPicker({
   timeZone: string;
   value: { start: string; clinicianId: string } | null;
   onChange: (v: { start: string; clinicianId: string }) => void;
+  /** Moves the picker to another day (the next open time). */
+  onDay: (day: string) => void;
 }) {
+  const providers = useProviders();
   const slots = useSlots(
     appointmentTypeId
       ? {
@@ -495,10 +552,26 @@ function SlotPicker({
   if (!appointmentTypeId) return <p className="muted">Choose an appointment type to see open times.</p>;
   if (slots.isPending) return <p className="muted">Loading open times…</p>;
   if (slots.error) return <ErrorLine error={slots.error} />;
-  if (!slots.data?.length) return <p className="muted">No open times on {dayLabel(day)}.</p>;
+  if (!slots.data?.slots.length) {
+    const next = slots.data?.nextAvailable;
+    const providerName = clinicianId ? providers.data?.find((p) => p.id === clinicianId)?.displayName : undefined;
+    return (
+      <div className="sched-help" role="status">
+        <p className="muted">
+          {emptySlotsMessage(slots.data?.empty ?? null, { dayLabel: dayLabel(day), providerName })}
+        </p>
+        {next && (
+          <button type="button" className="small" onClick={() => onDay(dayOf(Date.parse(next.start), timeZone))}>
+            Next open: {dateTimeLabel(next.start, timeZone)}
+            {clinicianId ? "" : ` · ${next.clinicianName}`}
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="sched-slots" role="listbox" aria-label="Open times">
-      {slots.data.map((s) => {
+      {slots.data.slots.map((s) => {
         const chosen = value?.start === s.start && value.clinicianId === s.clinicianId;
         return (
           <button
@@ -518,39 +591,104 @@ function SlotPicker({
   );
 }
 
+/** Most registrations the picker lists at once; a search narrows the rest. */
+const PICKER_LIMIT = 50;
+
 function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s: Subject | "") => void }) {
+  const { session } = useSignedIn();
   const patients = usePatients();
   const [filter, setFilter] = useState("");
-  const shown = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const all = patients.data?.patients ?? [];
-    return (q ? all.filter((p) => `${p.displayName} ${p.mrn} ${p.birthDate}`.toLowerCase().includes(q)) : all).slice(
-      0,
-      50,
+  const [registering, setRegistering] = useState(false);
+  const clinic = session.clinician.organization.name;
+  const all = patients.data?.patients ?? [];
+  const matches = useMemo(() => all.filter(patientMatcher(filter)), [all, filter]);
+  const shown = matches.slice(0, PICKER_LIMIT);
+  const query = filter.trim();
+  if (registering) {
+    // A query that reads as a name seeds the registration; an MRN, date or phone does not.
+    const name = /\d|@/.test(query) ? "" : query;
+    return (
+      <section className="stack" aria-label="Register new patient">
+        <div className="card-head">
+          <strong>Register at {clinic}</strong>
+          <button type="button" className="small" onClick={() => setRegistering(false)}>
+            Back to search
+          </button>
+        </div>
+        <Registration
+          initial={{ displayName: name }}
+          onSaved={(p) => {
+            setRegistering(false);
+            setFilter("");
+            onChange(p.subject);
+          }}
+        />
+      </section>
     );
-  }, [patients.data, filter]);
+  }
+  const empty = patients.isSuccess && (all.length === 0 || (query !== "" && matches.length === 0));
   return (
     <div className="stack">
       <Field label="Find patient">
-        <input value={filter} placeholder="Name, MRN or date of birth" onChange={(e) => setFilter(e.target.value)} />
+        <input
+          value={filter}
+          placeholder="Name, date of birth, MRN, phone or email"
+          onChange={(e) => setFilter(e.target.value)}
+        />
       </Field>
       <Field label="Patient">
         <select required value={value} onChange={(e) => onChange(e.target.value as Subject | "")}>
           <option value="">Select…</option>
+          {/* Keep a just-registered or already chosen patient selectable whatever the search. */}
+          {value && !shown.some((p) => p.subject === value) && all.some((p) => p.subject === value) && (
+            <PatientOption p={all.find((p) => p.subject === value) as (typeof all)[number]} />
+          )}
           {shown.map((p) => (
-            <option key={p.subject} value={p.subject}>
-              {p.displayName} · {p.birthDate} · MRN {p.mrn}
-            </option>
+            <PatientOption key={p.subject} p={p} />
           ))}
         </select>
       </Field>
+      {matches.length > PICKER_LIMIT && (
+        <p className="muted small-text">
+          Showing {PICKER_LIMIT} of {matches.length}. Narrow the search to find someone else.
+        </p>
+      )}
+      {empty && (
+        <div className="sched-help" role="status">
+          <p className="muted">
+            {all.length === 0
+              ? `No patients are registered at ${clinic} yet.`
+              : `No one registered at ${clinic} matches “${query}”.`}{" "}
+            Patients register separately at each clinic. If this person has been seen elsewhere, register them here;
+            they can then link their Glanis app and choose what history to share.
+          </p>
+        </div>
+      )}
+      <button type="button" className="small" onClick={() => setRegistering(true)}>
+        Register new patient
+      </button>
       <ErrorLine error={patients.error} />
     </div>
   );
 }
 
+function PatientOption({ p }: { p: { subject: string; displayName: string; birthDate: string; mrn: string } }) {
+  return (
+    <option value={p.subject}>
+      {p.displayName} · {p.birthDate} · MRN {p.mrn}
+    </option>
+  );
+}
+
 function TypeSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const types = useAppointmentTypes();
+  if (types.data && !types.data.some((t) => t.active)) {
+    return (
+      <p role="status" className="notice">
+        No appointment types are set up for this clinic yet. {ADMIN_HINT}
+      </p>
+    );
+  }
   return (
     <Field label="Appointment type">
       <select required value={value} onChange={(e) => onChange(e.target.value)}>
@@ -633,58 +771,65 @@ function BookingPanel({
     },
   });
   return (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (slot && subject) book.mutate();
-      }}
-    >
+    // The patient picker sits outside the form: it can open its own registration form.
+    <div className="stack">
       <h2>Book appointment</h2>
       <PatientPicker value={subject} onChange={setSubject} />
-      <TypeSelect
-        value={typeId}
-        onChange={(id) => {
-          setTypeId(id);
-          setSlot(null);
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (slot && subject) book.mutate();
         }}
-      />
-      <ProviderSelect
-        providers={providers}
-        value={clinicianId}
-        anyLabel="Any provider"
-        onChange={(id) => {
-          setClinicianId(id);
-          setSlot(null);
-        }}
-      />
-      <Field label="Day">
-        <input
-          type="date"
-          value={day}
-          onChange={(e) => {
-            if (!e.target.value) return;
-            setDay(e.target.value);
+      >
+        <TypeSelect
+          value={typeId}
+          onChange={(id) => {
+            setTypeId(id);
             setSlot(null);
           }}
         />
-      </Field>
-      <SlotPicker
-        appointmentTypeId={typeId}
-        clinicianId={clinicianId}
-        day={day}
-        timeZone={timeZone}
-        value={slot}
-        onChange={setSlot}
-      />
-      <Field label="Reason for visit (optional)">
-        <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-      </Field>
-      <button type="submit" className="primary" disabled={!slot || !subject || book.isPending}>
-        Book
-      </button>
-      <ErrorLine error={book.error} />
-    </form>
+        <ProviderSelect
+          providers={providers}
+          value={clinicianId}
+          anyLabel="Any provider"
+          onChange={(id) => {
+            setClinicianId(id);
+            setSlot(null);
+          }}
+        />
+        <Field label="Day">
+          <input
+            type="date"
+            value={day}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              setDay(e.target.value);
+              setSlot(null);
+            }}
+          />
+        </Field>
+        <SlotPicker
+          appointmentTypeId={typeId}
+          clinicianId={clinicianId}
+          day={day}
+          timeZone={timeZone}
+          value={slot}
+          onChange={setSlot}
+          onDay={(d) => {
+            setDay(d);
+            setSlot(null);
+          }}
+        />
+        <Field label="Reason for visit (optional)">
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <button type="submit" className="primary" disabled={!slot || !subject || book.isPending}>
+          Book
+        </button>
+        <ErrorLine error={book.error} />
+      </form>
+    </div>
   );
 }
 
@@ -752,6 +897,10 @@ function ReschedulePanel({
         timeZone={timeZone}
         value={slot}
         onChange={setSlot}
+        onDay={(d) => {
+          setDay(d);
+          setSlot(null);
+        }}
       />
       <button type="submit" className="primary" disabled={!slot || move.isPending}>
         Move appointment
@@ -792,28 +941,27 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
     },
   });
   return (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        walkIn.mutate();
-      }}
-    >
+    <div className="stack">
       <h2>Walk-in</h2>
-      <p className="muted small-text">
-        Checks the patient in now and opens the encounter. Not registered yet? Register them from the patient list
-        first.
-      </p>
+      <p className="muted small-text">Checks the patient in now and opens the encounter.</p>
       <PatientPicker value={subject} onChange={setSubject} />
-      <TypeSelect value={typeId} onChange={setTypeId} />
-      <ProviderSelect providers={providers} value={clinicianId} onChange={setClinicianId} />
-      <Field label="Reason for visit (optional)">
-        <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-      </Field>
-      <button type="submit" className="primary" disabled={!subject || !typeId || !clinicianId || walkIn.isPending}>
-        Check in walk-in
-      </button>
-      <ErrorLine error={walkIn.error} />
-    </form>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          walkIn.mutate();
+        }}
+      >
+        <TypeSelect value={typeId} onChange={setTypeId} />
+        <ProviderSelect providers={providers} value={clinicianId} onChange={setClinicianId} />
+        <Field label="Reason for visit (optional)">
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <button type="submit" className="primary" disabled={!subject || !typeId || !clinicianId || walkIn.isPending}>
+          Check in walk-in
+        </button>
+        <ErrorLine error={walkIn.error} />
+      </form>
+    </div>
   );
 }

@@ -29,6 +29,7 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 - **Local clinic registry:** Front desk can create, edit, and search patients by name, date of birth, local medical record number (MRN), phone, or email.
 - **Duplicate prevention:** Before creating a new patient record, the system warns on likely matches (such as name + date of birth, or matching contact info) to prevent split charts.
 - **Privacy-preserving linking:** Local registration works even before a patient installs or links the Glanis Patient App. Linking the app is an explicit, patient-initiated step (e.g., at registration or check-in) that connects the clinic’s local chart to the patient’s sovereign record without introducing a global cross-clinic identifier.
+- **A new clinic, not a shared roster:** A person seen at two clinics has a separate local registration at each; neither clinic can search or see the other's patients. When the front desk finds no match, the workspace says so in those terms, without hinting at any other clinic, and lets them register the patient in place. The patient can hand over their chosen details from the Patient App (an intake card) instead of spelling them out, then link the app and decide what history to share.
 
 ### 2. Scheduling & Check-In
 - **Provider schedules:** Practice admins define recurring provider schedule templates, slot durations, and appointment types (e.g., new patient, follow-up, acute visit, physical).

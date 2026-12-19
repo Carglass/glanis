@@ -7,6 +7,7 @@ Patient app linking and sync let a clinician issue a one-time link code for a re
 - `unverified-status` stops a feed page when an issuer’s withdrawal fails signature verification.
 - `link-code-issue` generates a one-time link code with expiry in the `Patient app` card of the chart's `Access & link` section.
 - `link-recovery-setup` makes a new wallet set up its recovery code (`Set up your recovery code`) before the Patient App shows its tab bar.
+- `intake-card` (`Settings` › `New clinic?`) turns the details a patient types (name, birth date, optional phone and email) into a one-line `Intake card` (`glanis-intake-1.…`) for a new clinic's front desk. Nothing is sent or stored, and the card names no other clinic; the desk side is in [Front desk registration and calendar](./front-desk-registration-and-calendar.md).
 - `link-redeem` links the clinic in the Patient App `Settings` tab using the code and node URL.
 - `link-sync-records` pulls and cryptographically verifies signed-off records into the Patient App `Records` tab.
 - `link-status-reflect` updates both the Clinician Workspace identity banner (`Patient app linked`) and the sidebar patient row (`app linked`) after clicking `Refresh`.

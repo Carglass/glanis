@@ -18,7 +18,11 @@ export const DEV_ORGANIZATIONS = [
   {
     id: "org-harbor",
     name: "Harbor Family Clinic",
-    clinicians: [{ id: "clin-okafor", displayName: "Dr. Amara Okafor", role: "physician", token: "dev-okafor" }],
+    clinicians: [
+      { id: "clin-okafor", displayName: "Dr. Amara Okafor", role: "physician", token: "dev-okafor" },
+      // Without an admin nobody at Harbor could set up appointment types or bookable hours.
+      { id: "clin-harbor-admin", displayName: "Jordan Reyes", role: "admin", token: "dev-harbor-admin" },
+    ],
   },
   {
     id: "org-northside",

@@ -144,6 +144,38 @@ export const Slot = Schema.Struct({
 });
 export type Slot = typeof Slot.Type;
 
+/**
+ * Why a slot query came back empty, so the caller can say what to fix instead of "no open times":
+ * - `no_providers`: no active physician (or the chosen one is not an active physician).
+ * - `no_schedule`: no bookable hours are set up for the provider(s) at all.
+ * - `no_hours`: bookable hours exist, but none fall in the range (another weekday, outside a
+ *   block's dates, or too short for the appointment type).
+ * - `past`: the range's bookable hours have already started or ended.
+ * - `fully_booked`: hours fall in the range, and every one that fits is taken.
+ * - `beyond_horizon`: the range starts after the furthest day the Patient App may book.
+ */
+export const SlotsEmptyReason = Schema.Literals([
+  "no_providers",
+  "no_schedule",
+  "no_hours",
+  "past",
+  "fully_booked",
+  "beyond_horizon",
+]);
+export type SlotsEmptyReason = typeof SlotsEmptyReason.Type;
+
+export const SlotsResult = Schema.Struct({
+  slots: Schema.Array(Slot),
+  /** `null` when `slots` has any; otherwise why there are none. */
+  empty: Schema.NullOr(SlotsEmptyReason),
+  /**
+   * When `slots` is empty but the provider(s) have hours: the first free slot after the range,
+   * within the next 62 days (and, in the Patient App, the booking horizon). `null` otherwise.
+   */
+  nextAvailable: Schema.NullOr(Slot),
+});
+export type SlotsResult = typeof SlotsResult.Type;
+
 const ReasonForVisit = Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))));
 const Revision = { expectedRevision: Schema.Int };
 
@@ -273,7 +305,7 @@ export class SchedulingApi extends HttpApiGroup.make("scheduling")
         movingId: Schema.optionalKey(Identifier),
         clinicianId: Schema.optionalKey(ClinicianId),
       },
-      success: Schema.Struct({ slots: Schema.Array(Slot) }),
+      success: SlotsResult,
       error: DomainErrors,
     }),
   )
@@ -426,7 +458,7 @@ export class PatientSchedulingApi extends HttpApiGroup.make("patientScheduling")
         movingId: Schema.optionalKey(Identifier),
         clinicianId: Schema.optionalKey(ClinicianId),
       },
-      success: Schema.Struct({ slots: Schema.Array(Slot) }),
+      success: SlotsResult,
       error: DomainErrors,
     }),
   )

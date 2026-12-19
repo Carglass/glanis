@@ -124,6 +124,7 @@ describe("clinician BFF sessions (development sign-in)", () => {
       "clin-admin",
       "clin-brandt",
       "clin-desk",
+      "clin-harbor-admin",
       "clin-moreau",
       "clin-okafor",
     ]);

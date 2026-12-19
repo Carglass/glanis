@@ -1,4 +1,10 @@
-import type { PatientAppointment, PatientSchedulingOverview, Slot } from "@glanis/api-contract";
+import type {
+  PatientAppointment,
+  PatientSchedulingOverview,
+  Slot,
+  SlotsEmptyReason,
+  SlotsResult,
+} from "@glanis/api-contract";
 import {
   canChange,
   checkInAvailability,
@@ -23,6 +29,16 @@ const STATUS: Record<PatientAppointment["status"], { label: string; tone: "ok" |
 };
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Why the chosen dates offer no times, in the patient's words. */
+const EMPTY_TEXT: Record<SlotsEmptyReason, string> = {
+  no_providers: "No clinician can be booked online right now. Call the clinic to book.",
+  no_schedule: "No bookable hours are set up for online booking yet. Call the clinic to book.",
+  no_hours: "No bookable hours in these dates.",
+  past: "These dates have already passed.",
+  fully_booked: "Every time in these dates is taken.",
+  beyond_horizon: "These dates are too far ahead to book in the app.",
+};
 
 type Mode =
   | { kind: "list" }
@@ -292,7 +308,8 @@ function Booking(props: {
   const tz = overview.timeZone;
   const [typeId, setTypeId] = useState(reschedule?.appointmentTypeId ?? overview.appointmentTypes[0]?.id ?? "");
   const [clinicianId, setClinicianId] = useState<string | null>(reschedule?.clinicianId ?? null);
-  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [result, setResult] = useState<SlotsResult | null>(null);
+  const slots = result?.slots ?? null;
   const [error, setError] = useState<string | null>(null);
   const [origin] = useState(Date.now);
   const [offset, setOffset] = useState(0);
@@ -303,7 +320,7 @@ function Booking(props: {
   useEffect(() => {
     if (!typeId) return;
     let live = true;
-    setSlots(null);
+    setResult(null);
     setSlot(null);
     setError(null);
     const from = new Date(origin + offset * DAY_MS);
@@ -316,7 +333,7 @@ function Booking(props: {
         to: new Date(from.getTime() + days * DAY_MS).toISOString(),
         ...(clinicianId ? { clinicianId } : {}),
       })
-      .then((list) => live && setSlots(list))
+      .then((r) => live && setResult(r))
       .catch((e) => live && setError(errorText(e)));
     return () => {
       live = false;
@@ -363,8 +380,22 @@ function Booking(props: {
           />
         </View>
       )}
-      {slots && days.length === 0 && (
-        <Muted>No open times in this date range. Try another clinician or call the clinic.</Muted>
+      {result && days.length === 0 && (
+        <>
+          <Muted>{result.empty ? EMPTY_TEXT[result.empty] : "No open times in these dates."}</Muted>
+          {result.nextAvailable && (
+            <Button
+              label={`Next open: ${dateLabelIn(result.nextAvailable.start, tz)} ${timeIn(result.nextAvailable.start, tz)}`}
+              onPress={() => {
+                const next = result.nextAvailable;
+                if (!next) return;
+                const ahead = Math.floor((Date.parse(next.start) - origin) / DAY_MS);
+                setOffset(Math.max(0, Math.floor(ahead / 28) * 28));
+                setDay(slotsByDay([next], tz)[0]?.day ?? null);
+              }}
+            />
+          )}
+        </>
       )}
       {shownDay && (
         <>

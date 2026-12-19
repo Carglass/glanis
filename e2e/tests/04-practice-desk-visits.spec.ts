@@ -38,6 +38,18 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     const cPage = clinician.page;
     const pPage = patient.page;
 
+    // 0. Before any setup the front desk is told why it cannot book, not just shown empty pickers.
+    await signInClinician(cPage, "Sam Patel receptionist · Northside Hospital");
+    await expect(
+      cPage.getByRole("status").filter({ hasText: "Booking is not set up: no appointment types, no bookable hours." }),
+    ).toBeVisible();
+    await expect(cPage.getByRole("button", { name: "Book", exact: true })).toBeDisabled();
+    await expect(cPage.getByRole("button", { name: "Walk-in" })).toBeDisabled();
+    await expect(cPage.locator(".sched-colhead").filter({ hasText: "Dr. Lucas Brandt" })).toContainText(
+      "No bookable hours",
+    );
+    await signOutClinician(cPage);
+
     // 1. Practice and scheduling setup as Admin (Alex Chen)
     await signInClinician(cPage, "Alex Chen admin · Northside Hospital");
     await expect(cPage.getByText("Practice administration")).toBeVisible();
@@ -50,6 +62,10 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     // Clinic settings: cancel cutoff = 0, check-in code required = true
     await clinicNav.getByRole("link", { name: "Scheduling" }).click();
     await expect(cPage.getByText("Provider schedules")).toBeVisible();
+    const readiness = cPage.getByRole("region", { name: "Booking readiness" });
+    await expect(readiness.getByRole("heading", { name: "Before the front desk can book" })).toBeVisible();
+    await expect(readiness).toContainText("Add an active appointment type");
+    await expect(readiness).toContainText("Add bookable hours for Dr. Lucas Brandt");
     await cPage.getByRole("spinbutton", { name: "App cancel/reschedule cutoff (hours)" }).fill("0");
     await cPage.getByRole("checkbox", { name: "App check-in requires the front-desk code" }).check();
     await cPage.getByRole("button", { name: "Save settings" }).click();
@@ -76,6 +92,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     };
     await addBlock("Wednesday");
     await addBlock("Thursday");
+    await expect(readiness.getByRole("heading", { name: "Ready for booking" })).toBeVisible();
 
     // Create Follow-up SOAP note template from built-in SOAP note
     await clinicNav.getByRole("link", { name: "Practice" }).click();
@@ -149,7 +166,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
       ).toBeVisible();
     }
     await searchBox.fill("zzz-no-match");
-    await expect(cPage.getByText("No patient matches.")).toBeVisible();
+    await expect(cPage.getByText("No one registered at Northside Hospital matches.")).toBeVisible();
     await searchBox.fill("");
 
     // Duplicate guard check (API + UI form warning and Confirm separate patient button)
@@ -166,9 +183,47 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await expect(cPage.getByText(/Possible duplicate\. Review MRN NS-1001/)).toBeVisible();
     await expect(cPage.getByRole("button", { name: "Confirm separate patient" })).toBeVisible();
 
-    // Book appointment #1 (first open slot today -> kept for Patient App check-in)
+    // A person seen at another clinic is not in this clinic's list: the desk is told why, without
+    // naming any other clinic, and registers them here from the intake card made in their app.
+    await pPage.getByRole("tab", { name: /^Settings/ }).click();
+    await pPage.getByRole("textbox", { name: "Full name" }).fill("Maya Lindqvist");
+    await pPage.getByRole("textbox", { name: "Date of birth (YYYY-MM-DD)" }).fill("1988-04-12");
+    await pPage.getByRole("textbox", { name: "Email (optional)" }).fill("maya@example.org");
+    await pPage.getByRole("button", { name: "Make intake card" }).click();
+    const intakeCard = (await pPage.getByLabel("Intake card").textContent())?.trim() ?? "";
+    expect(intakeCard).toMatch(/^glanis-intake-1\./);
+
     await clinicNav.getByRole("link", { name: "Calendar" }).click();
     const details = cPage.getByRole("complementary", { name: "Details" });
+    await expect(cPage.locator(".sched-block").first()).toBeAttached();
+    await cPage.getByRole("button", { name: "Book", exact: true }).click();
+    await details.getByRole("textbox", { name: "Find patient" }).fill("Maya");
+    await expect(
+      details.getByRole("status").filter({ hasText: "No one registered at Northside Hospital matches “Maya”." }),
+    ).toContainText("Patients register separately at each clinic.");
+    await details.getByRole("button", { name: "Register new patient" }).click();
+    await expect(details.getByRole("textbox", { name: "Full name" })).toHaveValue("Maya");
+    await details.getByRole("textbox", { name: "Intake card from the patient's app (optional)" }).fill(intakeCard);
+    await expect(details.getByText("Filled in from the patient's intake card.")).toBeVisible();
+    await expect(details.getByRole("textbox", { name: "Full name" })).toHaveValue("Maya Lindqvist");
+    await expect(details.getByRole("textbox", { name: "Email" })).toHaveValue("maya@example.org");
+    await details.getByRole("button", { name: "Register patient" }).click();
+    await expect(details.getByRole("combobox", { name: "Patient" }).locator("option:checked")).toHaveText(
+      /^Maya Lindqvist · 1988-04-12 · MRN /,
+    );
+
+    // A day without bookable hours says so, and offers the next open time.
+    await details
+      .getByRole("combobox", { name: "Appointment type" })
+      .selectOption({ label: "Follow-up visit (20 min)" });
+    await details.getByLabel("Day").fill("2026-06-13");
+    await expect(details.getByText("No provider has bookable hours on")).toBeVisible();
+    await details.getByRole("button", { name: /^Next open: / }).click();
+    await expect(details.getByRole("listbox", { name: "Open times" }).getByRole("option").first()).toBeVisible();
+    await expect(details.getByLabel("Day")).toHaveValue("2026-06-17");
+    await details.getByRole("button", { name: "Close" }).click();
+
+    // Book appointment #1 (first open slot today -> kept for Patient App check-in)
     await cPage.getByRole("button", { name: "Book", exact: true }).click();
     await details
       .getByRole("combobox", { name: "Patient" })

@@ -9,6 +9,7 @@ export * from "./discovery";
 export * from "./encoding";
 export * from "./evaluation";
 export * from "./identity";
+export * from "./intake";
 export * from "./primitives";
 export * from "./records";
 export * from "./recovery";

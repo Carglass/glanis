@@ -4,15 +4,12 @@ import { useI18n } from "../i18n/context";
 import { createRetryableLazy, LazyChunk } from "../LazyBoundary";
 import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
+import { patientMatcher } from "./patientSearch";
 import { usePatients } from "./queries";
 
 const registrationChunk = createRetryableLazy(() =>
   import("./Registration").then((m) => ({ default: m.Registration })),
 );
-
-const PHONE_QUERY_RE = /^[+() .0-9-]+$/;
-const HAS_DIGIT_RE = /\d/;
-const NON_DIGIT_RE = /\D/g;
 
 export function PatientSidebar() {
   const { t, date } = useI18n();
@@ -26,20 +23,11 @@ export function PatientSidebar() {
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [adding, setAdding] = useState(false);
   const list = patients.data?.patients ?? [];
-  const shown = useMemo(() => {
-    if (!deferredQuery) return list;
-    const isPhoneQuery = PHONE_QUERY_RE.test(deferredQuery) && HAS_DIGIT_RE.test(deferredQuery);
-    const digits = isPhoneQuery ? deferredQuery.replace(NON_DIGIT_RE, "") : "";
-    return list.filter(
-      (p) =>
-        p.displayName.toLowerCase().includes(deferredQuery) ||
-        p.birthDate.toLowerCase().includes(deferredQuery) ||
-        p.email.toLowerCase().includes(deferredQuery) ||
-        p.phone.toLowerCase().includes(deferredQuery) ||
-        p.mrn.toLowerCase().includes(deferredQuery) ||
-        (isPhoneQuery && p.phone.replace(NON_DIGIT_RE, "").includes(digits)),
-    );
-  }, [list, deferredQuery]);
+  const shown = useMemo(
+    () => (deferredQuery ? list.filter(patientMatcher(deferredQuery)) : list),
+    [list, deferredQuery],
+  );
+  const clinic = session.clinician.organization.name;
   const preloadSchedule = session.clinician.role === "admin" ? preloadRoute.schedulingAdmin : preloadRoute.deskCalendar;
 
   return (
@@ -72,7 +60,10 @@ export function PatientSidebar() {
       {session.clinician.role !== "admin" && (
         <>
           <div className="sidebar-head">
-            <h2>{t("patients.heading")}</h2>
+            <div>
+              <h2>{t("patients.heading")}</h2>
+              <small className="muted">{t("patients.scope", { clinic })}</small>
+            </div>
             {session.clinician.role !== "nurse" && (
               <button
                 type="button"
@@ -127,8 +118,12 @@ export function PatientSidebar() {
                   </Link>
                 </li>
               ))}
-              {patients.isSuccess && list.length === 0 && <li className="muted">{t("patients.none")}</li>}
-              {list.length > 0 && shown.length === 0 && <li className="muted">{t("patients.noMatch")}</li>}
+              {patients.isSuccess && list.length === 0 && <li className="muted">{t("patients.none", { clinic })}</li>}
+              {list.length > 0 && shown.length === 0 && (
+                <li className="muted">
+                  {t("patients.noMatch", { clinic })} {t("patients.elsewhere")}
+                </li>
+              )}
             </ul>
           </nav>
         </>
