@@ -17,6 +17,9 @@ sut:
   workdir: fresh
   env:
     GLANIS_DEV: "1"
+    # Set even though it is the development default, so a DATABASE_URL in the
+    # caller's shell never points the scenarios at another database.
+    DATABASE_URL: "pglite://.data/node"
     PORT: "{{ sut.port }}"
   ready:
     path: /v1/health
