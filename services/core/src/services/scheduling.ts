@@ -24,6 +24,7 @@ import type {
   ScheduleTemplateInput,
   SchedulingSettings,
   Slot,
+  SlotsEmptyReason,
   WalkInInput,
 } from "@glanis/api-contract";
 import { BUILTIN_SOAP_TEMPLATE_ID } from "@glanis/api-contract";
@@ -177,7 +178,13 @@ const requireFree = (organizationId: string, clinicianId: string, startMs: numbe
     }
   });
 
-/** Free slots for one appointment type, computed under the caller's org transaction or read. */
+/** How far past an empty range `nextAvailable` looks. */
+const NEXT_AVAILABLE_DAYS = 62;
+
+/**
+ * Free slots for one appointment type, computed under the caller's org transaction or read. With
+ * `explain`, an empty result also says why (`empty`) and where the next free slot is.
+ */
 const computeSlots = (
   organizationId: string,
   input: {
@@ -187,6 +194,7 @@ const computeSlots = (
     clinicianId?: string | undefined;
     forPatient: boolean;
     exceptAppointmentId?: string;
+    explain?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -203,8 +211,8 @@ const computeSlots = (
         if (s.active && s.role === PROVIDER_ROLE) providers.set(s.id, s.displayName);
       }
     }
-    let toMs = input.toMs;
-    if (input.forPatient) toMs = Math.min(toMs, now + settings.patientBookingHorizonDays * DAY_MS);
+    const horizonMs = input.forPatient ? now + settings.patientBookingHorizonDays * DAY_MS : Number.POSITIVE_INFINITY;
+    const toMs = Math.min(input.toMs, horizonMs);
     const templates = (yield* repo.listTemplates(organizationId, input.clinicianId))
       .filter((t) => providers.has(t.clinicianId))
       .map((t) => ({
@@ -216,28 +224,67 @@ const computeSlots = (
         effectiveFrom: t.effectiveFrom,
         effectiveTo: t.effectiveTo,
       }));
-    if (toMs <= now) return { slots: [], type, settings, providers };
-    const busy = (yield* repo.activeOverlapping(
-      organizationId,
-      isoAt(Math.max(input.fromMs, now) - DAY_MS),
-      isoAt(toMs + DAY_MS),
-      input.clinicianId,
-    )).filter((b) => b.id !== input.exceptAppointmentId);
-    const slots: Slot[] = freeSlots({
-      templates,
-      busy,
-      timeZone: settings.timeZone,
-      fromMs: input.fromMs,
-      toMs,
-      notBeforeMs: now,
-      durationMinutes: type.durationMinutes,
-    }).map((s) => ({
+    const toSlot = (s: { clinicianId: string; startMs: number; endMs: number }): Slot => ({
       clinicianId: s.clinicianId as ClinicianId,
       clinicianName: providers.get(s.clinicianId) ?? "",
       start: isoAt(s.startMs),
       end: isoAt(s.endMs),
-    }));
-    return { slots, type, settings, providers };
+    });
+    const free = (fromMs: number, untilMs: number) =>
+      Effect.gen(function* () {
+        if (untilMs <= Math.max(fromMs, now) || templates.length === 0) return [];
+        const busy = (yield* repo.activeOverlapping(
+          organizationId,
+          isoAt(Math.max(fromMs, now) - DAY_MS),
+          isoAt(untilMs + DAY_MS),
+          input.clinicianId,
+        )).filter((b) => b.id !== input.exceptAppointmentId);
+        return freeSlots({
+          templates,
+          busy,
+          timeZone: settings.timeZone,
+          fromMs,
+          toMs: untilMs,
+          notBeforeMs: now,
+          durationMinutes: type.durationMinutes,
+        });
+      });
+    const slots = (yield* free(input.fromMs, toMs)).map(toSlot);
+    const result = {
+      slots,
+      type,
+      settings,
+      providers,
+      empty: null as SlotsEmptyReason | null,
+      nextAvailable: null as Slot | null,
+    };
+    if (!input.explain || slots.length > 0) return result;
+
+    // Empty: say why, from the cheapest cause to the most specific.
+    const hours = (fromMs: number, notBeforeMs: number) =>
+      freeSlots({
+        templates,
+        busy: [],
+        timeZone: settings.timeZone,
+        fromMs,
+        toMs,
+        notBeforeMs,
+        durationMinutes: type.durationMinutes,
+      }).length > 0;
+    if (providers.size === 0) result.empty = "no_providers";
+    else if (templates.length === 0) result.empty = "no_schedule";
+    else if (input.fromMs >= horizonMs) result.empty = "beyond_horizon";
+    else if (input.toMs <= now) result.empty = "past";
+    else if (!hours(input.fromMs, 0)) result.empty = "no_hours";
+    else if (!hours(input.fromMs, now)) result.empty = "past";
+    else result.empty = "fully_booked";
+    if (result.empty === "no_providers" || result.empty === "no_schedule" || result.empty === "beyond_horizon") {
+      return result;
+    }
+    const nextFrom = Math.max(input.toMs, now);
+    const next = (yield* free(nextFrom, Math.min(nextFrom + NEXT_AVAILABLE_DAYS * DAY_MS, horizonMs)))[0];
+    result.nextAvailable = next ? toSlot(next) : null;
+    return result;
   });
 
 /** Whether `start` is one of the offered slots for the provider (patient booking). */
@@ -495,7 +542,7 @@ export const slots = (
   Effect.gen(function* () {
     yield* requireRole(p, CONFIG_READERS, "view open slots");
     const { fromMs, toMs } = yield* parseRange(query.from, query.to);
-    const { slots } = yield* orgRead(
+    const { slots, empty, nextAvailable } = yield* orgRead(
       p.organizationId,
       computeSlots(p.organizationId, {
         ...(query.movingId && DESK.includes(p.role as (typeof DESK)[number])
@@ -506,9 +553,10 @@ export const slots = (
         toMs,
         clinicianId: query.clinicianId,
         forPatient: false,
+        explain: true,
       }),
     );
-    return { slots };
+    return { slots, empty, nextAvailable };
   });
 
 export const book = (p: ClinicianPrincipal, input: BookAppointmentInput) =>
@@ -1016,7 +1064,7 @@ export const patientSlots = (
 ) =>
   Effect.gen(function* () {
     const { fromMs, toMs } = yield* parseRange(query.from, query.to);
-    const { slots } = yield* orgRead(
+    const { slots, empty, nextAvailable } = yield* orgRead(
       d.organizationId,
       Effect.gen(function* () {
         if (query.movingId) {
@@ -1030,10 +1078,11 @@ export const patientSlots = (
           toMs,
           clinicianId: query.clinicianId,
           forPatient: true,
+          explain: true,
         });
       }),
     );
-    return { slots };
+    return { slots, empty, nextAvailable };
   });
 
 export const patientAppointments = (d: DevicePrincipal) =>

@@ -5,6 +5,7 @@ A Northside Hospital administrator configures the clinic day: patient App check-
 ## Sub-features
 
 - `admin-landing` sends `Alex Chen` (admin) to `Practice administration`, with sidebar links `Scheduling`, `Unsigned encounters` and `Practice` and no patient list.
+- `booking-readiness` lists what the front desk still needs before it can book (physicians, an active appointment type, bookable hours for every physician; optionally a patient-bookable type), and turns into `Ready for booking` once done.
 - `clinic-settings` saves the time zone, App check-in window, App cancel/reschedule cutoff, booking horizon and whether App check-in needs the front-desk code.
 - `appointment-type` adds a type with a duration, an optional note template and the `Patients may book it in the app` flag.
 - `provider-block` adds a weekly block of bookable time for `Dr. Lucas Brandt`.
@@ -16,7 +17,7 @@ A Northside Hospital administrator configures the clinic day: patient App check-
 ## How to get to it (user POV)
 
 - Sign in as `Alex Chen admin · Northside Hospital`. The workspace opens on `Practice` (`/practice`).
-- Sidebar link `Scheduling` (`/schedule`) opens `Scheduling setup` with the `Clinic settings`, `Appointment types` and `Provider schedules` cards.
+- Sidebar link `Scheduling` (`/schedule`) opens `Scheduling setup` with the `Booking readiness` region, then the `Clinic settings`, `Appointment types` and `Provider schedules` cards.
 - `Practice` holds `Clinical coding and units` (`Terminology region`, `Unit system`, `Release results to the patient`, `Release automatically after (days)` (shown only when results are held for physician review) and `Save clinical settings`; defaults `eu`, metric, immediately, 3 days; driven in [Structured clinical record](./structured-clinical-record.md)), then `Visit note templates`, `Staff accounts` and `Audit activity`.
 
 ## Driving it with the T3 preview and curl
@@ -28,7 +29,8 @@ Preconditions:
 - Know today's weekday in the clinic time zone. The default zone is `UTC`, so use `date -u +%A`.
 
 - **Sign in as the administrator.** `click` button `"Alex Chen admin · Northside Hospital"`, `preview_wait_for` `text: "Practice administration"`. Confirm navigation `"Clinic day"` holds links `Scheduling`, `Unsigned encounters` and `Practice`, and there is no `Patients` heading.
-- **Save clinic settings.** `click` link `"Scheduling"`, `preview_wait_for` `text: "Provider schedules"`. `type` `clear: true` `text: "0"` on spinbutton `"App cancel/reschedule cutoff (hours)"` so the Patient App can change same-day visits, `click` checkbox `"App check-in requires the front-desk code"` (unchecked by default), then `click` button `"Save settings"` and `preview_wait_for` `text: "Saved."`. Leave `App check-in opens (min before)` at `60` and `App check-in closes (min after)` at `30`.
+- **Read booking readiness.** `click` link `"Scheduling"`, `preview_wait_for` `text: "Provider schedules"`. On a fresh database region `"Booking readiness"` has heading `Before the front desk can book`, with `✗ Add an active appointment type` and `✗ Add bookable hours for Dr. Lucas Brandt`. After the type and block below it reads `Ready for booking`.
+- **Save clinic settings.** On the same page, `type` `clear: true` `text: "0"` on spinbutton `"App cancel/reschedule cutoff (hours)"` so the Patient App can change same-day visits, `click` checkbox `"App check-in requires the front-desk code"` (unchecked by default), then `click` button `"Save settings"` and `preview_wait_for` `text: "Saved."`. Leave `App check-in opens (min before)` at `60` and `App check-in closes (min after)` at `30`.
 - **Add an appointment type.** `click` button `"Add type"`. `type` `clear: true` `text: "Follow-up visit"` on textbox `"Name"` and `text: "20"` on spinbutton `"Duration (min)"`. Leave `Patients may book it in the app` and `Active` checked and `Note template` on `Default for the visit type`. `click` button `"Add"`, then `preview_wait_for` `text: "Patient-bookable"`. The row reads `Follow-up visit · 20 min · Patient-bookable · Active · Note: default`.
 - **Add a full-day block for Dr. Lucas Brandt.** `click` button `"Add block"` under heading `Dr. Lucas Brandt`. `select` today's weekday on combobox `"Day"` (it defaults to `Monday`). `type` `clear: true` `text: "00:00"` on `locator: 'internal:label="Start"'` and on `locator: 'internal:label="End"'` (`00:00` as the end means midnight, shown as `24:00`). Set spinbutton `"Slot (min)"` to `20`, leave `From` on today, and `click` button `"Add"`. `preview_wait_for` `text: "00:00–24:00"`; the row also shows `20-min slots` and `from <today>`.
 - **Make a clinic note template.** `click` link `"Practice"`, then button `"Use as starting point"` on `SOAP note`. `type` `clear: true` `text: "Follow-up SOAP"` on textbox `"Template name"`, `select` `values: ["Follow-up visit"]` on combobox `"Default for"`, and `click` button `"Save template"`. `preview_wait_for` `text: "Follow-up visit · 4 sections"`. The built-in sections start with `.cc` and `.vitals` and come with the phrases `.normalexam` and `.rtc`.
@@ -48,6 +50,7 @@ Preconditions:
 
 ## Gotchas
 
+- Harbor Family Clinic has its own admin, `Jordan Reyes admin · Harbor Family Clinic` (`dev-harbor-admin`), to set up Harbor's types and bookable hours. Its physician `Dr. Amara Okafor` cannot.
 - Slots only exist inside a block, from its `From` date, on its weekday in the clinic time zone. A block for another weekday leaves today's calendar empty, and later recipes need open times today. After 23:40 in the clinic time zone, no 20-minute slot is left today: wait for the next day, or add a block for tomorrow and book there.
 - `App check-in requires the front-desk code` is off on a fresh database. The Patient App visits recipe expects it on.
 - With the default 24-hour cutoff, the Patient App hides `Reschedule` and `Cancel visit` for visits less than a day away and shows `To change this visit now, call the clinic.`

@@ -7,6 +7,7 @@ A patient linked to Northside Hospital sees desk-booked and self-booked visits i
 - `stale-visit` refreshes a visit changed by the desk before a patient edit. Repeat with Check in open and the desk moving the visit within the check-in window. Submit the original form and verify the revised time appears and the visit remains scheduled.
 - `visits-list` lists every visit with its status (`Booked`, `Checked in`, `Cancelled`, `Missed`), type, clinician and reason.
 - `app-book` books a patient-bookable type with `First available` or a specific clinician, a day and a time.
+- `app-empty-reason` says why the chosen dates offer no times (for example `Every time in these dates is taken.` or `No bookable hours in these dates fit this visit type.`) and offers `Next open: <day> <time>`, which jumps the day picker there.
 - `app-reschedule` moves a visit (`Pick a new time` → `Move visit`).
 - `app-cancel` cancels a visit at once, with no confirmation.
 - `app-check-in` checks in with the daily code, an optional reason, and confirmed contact details.

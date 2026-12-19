@@ -221,6 +221,60 @@ describe("scheduling & check-in", () => {
     ).rejects.toMatchObject({ status: 422 });
   });
 
+  it("says why a slot list is empty and where the next free slot is", async () => {
+    const q = (query: { from: string; to: string; appointmentTypeId?: string; clinicianId?: never }) =>
+      desk.scheduling.slots({ query: { appointmentTypeId: followUp, ...query } });
+    // Saturday: Dr. Brandt works Monday to Friday.
+    expect(await q({ from: "2026-06-05T22:00:00.000Z", to: "2026-06-06T22:00:00.000Z" })).toMatchObject({
+      slots: [],
+      empty: "no_hours",
+      nextAvailable: { start: "2026-06-08T07:00:00.000Z", clinicianName: "Dr. Lucas Brandt" },
+    });
+    // This morning's hours before 11:00 Paris have gone; the rest of the morning is still free.
+    expect(await q({ from: "2026-06-01T07:00:00.000Z", to: "2026-06-01T09:00:00.000Z" })).toMatchObject({
+      slots: [],
+      empty: "past",
+      nextAvailable: { start: "2026-06-01T09:00:00.000Z" },
+    });
+    // A taken window: the next free time is right after it.
+    const p = await register("Full Booking");
+    const window = { from: "2026-06-10T07:00:00.000Z", to: "2026-06-10T07:30:00.000Z" };
+    const taken = await desk.scheduling.book({
+      payload: { subject: p.subject, clinicianId: BRANDT, appointmentTypeId: physical, start: window.from },
+    });
+    expect(await q({ ...window, appointmentTypeId: physical })).toMatchObject({
+      slots: [],
+      empty: "fully_booked",
+      nextAvailable: { start: "2026-06-10T07:30:00.000Z" },
+    });
+    await desk.scheduling.cancel({
+      params: { appointmentId: taken.id },
+      payload: { expectedRevision: taken.revision, reason: "Test window" },
+    });
+    // A nurse cannot be booked as the provider.
+    expect(await q({ ...tuesday, clinicianId: "clin-moreau" as never })).toEqual({
+      slots: [],
+      empty: "no_providers",
+      nextAvailable: null,
+    });
+    // Harbor's admin can set up an appointment type, but Dr. Okafor has no bookable hours yet.
+    const harborAdmin = t.clinician("dev-harbor-admin");
+    const checkUp = await harborAdmin.scheduling.createAppointmentType({
+      payload: {
+        name: "Health check-up",
+        durationMinutes: 15,
+        patientBookable: true,
+        active: true,
+        noteTemplateId: null,
+      },
+    });
+    expect(
+      await t.clinician("dev-okafor").scheduling.slots({ query: { ...tuesday, appointmentTypeId: checkUp.id } }),
+    ).toEqual({ slots: [], empty: "no_schedule", nextAvailable: null });
+    const { id, ...fields } = checkUp;
+    await harborAdmin.scheduling.updateAppointmentType({ params: { id }, payload: { ...fields, active: false } });
+  });
+
   it("books, reschedules, cancels and records every status change", async () => {
     const p = await register("Ada Rossi");
     const booking = {
@@ -410,10 +464,10 @@ describe("scheduling & check-in", () => {
     ).rejects.toMatchObject({ status: 422 });
     expect(
       await app.slots({ from: "0001-01-01T00:00:00Z", to: "0001-01-02T00:00:00Z", appointmentTypeId: followUp }),
-    ).toEqual([]);
+    ).toMatchObject({ slots: [], empty: "past" });
     // Physicals are desk-only.
     await expect(app.slots({ ...tuesday, appointmentTypeId: physical })).rejects.toMatchObject({ status: 404 });
-    const slots = await app.slots({
+    const { slots } = await app.slots({
       from: "2026-06-04T00:00:00.000Z",
       to: "2026-06-05T00:00:00.000Z",
       appointmentTypeId: followUp,
@@ -430,7 +484,7 @@ describe("scheduling & check-in", () => {
         to: "2026-07-03T00:00:00.000Z",
         appointmentTypeId: followUp,
       }),
-    ).toEqual([]);
+    ).toEqual({ slots: [], empty: "beyond_horizon", nextAvailable: null });
 
     const mine = await app.book({
       clinicianId: BRANDT,
@@ -452,8 +506,8 @@ describe("scheduling & check-in", () => {
     expect(staffView.find((x) => x.id === mine.id)).toMatchObject({ bookedBy: "patient", subject: p.subject });
 
     const moving = { appointmentTypeId: followUp, from: mine.start, to: mine.end };
-    expect(await app.slots(moving)).toEqual([]);
-    expect(await app.slots({ ...moving, movingId: mine.id })).toHaveLength(1);
+    expect((await app.slots(moving)).slots).toEqual([]);
+    expect((await app.slots({ ...moving, movingId: mine.id })).slots).toHaveLength(1);
     const moved = await app.reschedule(mine.id, { expectedRevision: mine.revision, start: secondSlot.start });
     expect(moved.start).toBe(secondSlot.start);
     await expect(app.cancel(mine.id, mine.revision)).rejects.toMatchObject({ status: 409 });

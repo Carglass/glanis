@@ -8,6 +8,7 @@ import { Badge, Button, Card, Chip, formatDateTime, Muted, s } from "../ui";
 import { useUnits } from "../units";
 import { useWallet } from "../WalletContext";
 import type { ExportedBackupFile, PendingRecovery } from "../walletCustody";
+import { IntakeCardSection } from "./IntakeCardSection";
 
 const DEFAULT_NODE = process.env.EXPO_PUBLIC_GLANIS_NODE_URL ?? "http://localhost:4000";
 
@@ -78,6 +79,7 @@ export function SettingsScreen() {
           <Chip label="US (°F, in, lb)" on={units === "us-customary"} onPress={() => setUnits("us-customary")} />
         </View>
       </Card>
+      <IntakeCardSection />
       <Card>
         <Text style={s.title}>Link a clinic</Text>
         <Muted>Enter the one-time code your clinic gave you. A new key is created just for that clinic.</Muted>

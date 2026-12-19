@@ -51,7 +51,8 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     // 1. Clinician sign-in & no-token-in-the-page check
     await signInClinician(cPage, "Dr. Amara Okafor physician · Harbor Family Clinic");
     await expect(cPage.getByText("Open a patient from the list")).toBeVisible();
-    await expect(cPage.getByText("No patients yet.")).toBeVisible();
+    await expect(cPage.getByText("Registered at Harbor Family Clinic", { exact: true })).toBeVisible();
+    await expect(cPage.getByText("No patients registered at Harbor Family Clinic yet.")).toBeVisible();
 
     const leaked = await cPage.evaluate(async () => ({
       cookie: document.cookie,
@@ -98,7 +99,9 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     expect(replayStatus).toBe(401);
 
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await expect(cPage.getByText("No patients yet.")).toBeVisible();
+    // Maya is registered at Harbor only: Northside's list is its own, and says nothing about Harbor.
+    await expect(cPage.getByText("No patients registered at Northside Hospital yet.")).toBeVisible();
+    await expect(cPage.getByRole("complementary").first()).not.toContainText("Harbor");
     const northsideEmpty = await stack.api<PatientsResponse>("dev-brandt", "/patients");
     expect(northsideEmpty.status).toBe(200);
     expect(northsideEmpty.data.patients).toEqual([]);

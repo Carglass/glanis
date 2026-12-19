@@ -5,6 +5,7 @@ import type {
   PatientCheckInInput,
   PatientSchedulingOverview,
   Slot,
+  SlotsResult,
 } from "@glanis/api-contract";
 
 /**
@@ -19,7 +20,7 @@ export interface PatientScheduling {
     to: string;
     movingId?: string;
     clinicianId?: string;
-  }): Promise<Slot[]>;
+  }): Promise<SlotsResult>;
   appointments(): Promise<PatientAppointment[]>;
   book(input: PatientBookInput): Promise<PatientAppointment>;
   reschedule(
@@ -47,7 +48,7 @@ export function makePatientScheduling(run: <A>(call: (api: Group) => Promise<A>)
             ...(query.clinicianId === undefined ? {} : { clinicianId: query.clinicianId as never }),
           },
         }),
-      ).then((r) => [...r.slots]),
+      ),
     appointments: () => run((api) => api.appointments()).then((r) => [...r.appointments]),
     book: (input) => run((api) => api.book({ payload: input })),
     reschedule: (appointmentId, input) =>

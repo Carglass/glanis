@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "5.2.0",
+    "version": "5.3.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -28646,10 +28646,67 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "empty": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "no_providers",
+                            "no_schedule",
+                            "no_hours",
+                            "past",
+                            "fully_booked",
+                            "beyond_horizon"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "nextAvailable": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clinicianId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "clinicianName": {
+                              "type": "string"
+                            },
+                            "start": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            },
+                            "end": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            }
+                          },
+                          "required": [
+                            "clinicianId",
+                            "clinicianName",
+                            "start",
+                            "end"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "slots"
+                    "slots",
+                    "empty",
+                    "nextAvailable"
                   ],
                   "additionalProperties": false
                 }
@@ -31476,10 +31533,67 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "empty": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "no_providers",
+                            "no_schedule",
+                            "no_hours",
+                            "past",
+                            "fully_booked",
+                            "beyond_horizon"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "nextAvailable": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clinicianId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "clinicianName": {
+                              "type": "string"
+                            },
+                            "start": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            },
+                            "end": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            }
+                          },
+                          "required": [
+                            "clinicianId",
+                            "clinicianName",
+                            "start",
+                            "end"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "slots"
+                    "slots",
+                    "empty",
+                    "nextAvailable"
                   ],
                   "additionalProperties": false
                 }

@@ -71,7 +71,7 @@ export function useSlots(
             ...(query.clinicianId ? { clinicianId: query.clinicianId as never } : {}),
           },
         }),
-      ).then((r) => r.slots);
+      );
     },
   });
 }

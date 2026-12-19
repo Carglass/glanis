@@ -1,20 +1,40 @@
 import type { Patient } from "@glanis/api-contract";
+import { decodeIntakeCard } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
 import { chartKey, patientsKey } from "./queries";
 
-export function Registration({ patient, onSaved }: { patient?: Patient; onSaved: (p: Patient) => void }) {
+interface Fields {
+  displayName: string;
+  birthDate: string;
+  mrn: string;
+  phone: string;
+  email: string;
+}
+
+export function Registration({
+  patient,
+  initial,
+  onSaved,
+}: {
+  patient?: Patient;
+  /** Prefills a new registration (ignored when editing `patient`). */
+  initial?: Partial<Fields>;
+  onSaved: (p: Patient) => void;
+}) {
   const { t } = useI18n();
   const qc = useQueryClient();
-  const [fields, setFields] = useState(() => ({
-    displayName: patient?.displayName ?? "",
-    birthDate: patient?.birthDate ?? "",
-    mrn: patient?.mrn ?? "",
-    phone: patient?.phone ?? "",
-    email: patient?.email ?? "",
+  const [fields, setFields] = useState<Fields>(() => ({
+    displayName: patient?.displayName ?? initial?.displayName ?? "",
+    birthDate: patient?.birthDate ?? initial?.birthDate ?? "",
+    mrn: patient?.mrn ?? initial?.mrn ?? "",
+    phone: patient?.phone ?? initial?.phone ?? "",
+    email: patient?.email ?? initial?.email ?? "",
   }));
+  const [card, setCard] = useState("");
+  const [cardState, setCardState] = useState<"filled" | "invalid" | null>(null);
   const [base, setBase] = useState(patient);
   const reload = useMutation({
     mutationFn: () => call((api) => api.clinician.listPatients()),
@@ -70,6 +90,33 @@ export function Registration({ patient, onSaved }: { patient?: Patient; onSaved:
       }}
     >
       <fieldset className="bare stack" disabled={save.isPending || reload.isPending}>
+        {!patient && (
+          <label>
+            {t("intake.label")}
+            <input
+              value={card}
+              autoComplete="off"
+              placeholder={t("intake.placeholder")}
+              onChange={(e) => {
+                const text = e.target.value;
+                setCard(text);
+                if (!text.trim()) return setCardState(null);
+                const c = decodeIntakeCard(text);
+                if (!c) return setCardState("invalid");
+                save.reset();
+                setFields({ ...fields, ...c, phone: c.phone ?? "", email: c.email ?? "" });
+                setCardState("filled");
+              }}
+            />
+            <small className={cardState === "invalid" ? "error" : "muted"}>
+              {cardState === "filled"
+                ? t("intake.filled")
+                : cardState === "invalid"
+                  ? t("intake.invalid")
+                  : t("intake.hint")}
+            </small>
+          </label>
+        )}
         {input("displayName", t("patients.fullName"), "text", true)}
         {input("birthDate", t("patients.birthDate"), "date", true)}
         {input("mrn", patient ? "MRN" : "MRN (optional)", "text", Boolean(patient))}
