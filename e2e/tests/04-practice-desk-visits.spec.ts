@@ -413,6 +413,25 @@ test("clinic day edge cases: lost-response walk-in retry and stale-visit conflic
     await signInClinician(cPage, "Sam Patel receptionist · Northside Hospital");
     await expect(cPage.getByText("Check-in code")).toBeVisible();
     const details = cPage.getByRole("complementary", { name: "Details" });
+
+    // 0. Registering in place still selects the new patient when the clinic's list cannot load.
+    const failList = (route: import("@playwright/test").Route) =>
+      route.request().method() === "GET" ? route.fulfill({ status: 503, body: "{}" }) : route.fallback();
+    await cPage.route("**/v1/patients", failList);
+    await cPage.reload();
+    await expect(cPage.getByText("Check-in code")).toBeVisible();
+    await cPage.getByRole("button", { name: "Walk-in" }).click();
+    await details.getByRole("button", { name: "Register new patient" }).click();
+    await details.getByRole("textbox", { name: "Full name" }).fill("Kai Offline");
+    await details.getByLabel("Date of birth").fill("1990-01-01");
+    await details.getByRole("button", { name: "Register patient" }).click();
+    await expect(details.getByRole("combobox", { name: "Patient" }).locator("option:checked")).toHaveText(
+      /^Kai Offline · 1990-01-01 · MRN /,
+    );
+    await cPage.unroute("**/v1/patients", failList);
+    await cPage.reload();
+    await expect(cPage.getByText("Check-in code")).toBeVisible();
+
     await cPage.getByRole("button", { name: "Walk-in" }).click();
     await details
       .getByRole("combobox", { name: "Patient" })

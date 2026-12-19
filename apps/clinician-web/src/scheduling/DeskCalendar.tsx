@@ -600,6 +600,8 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
   const [filter, setFilter] = useState("");
   const qc = useQueryClient();
   const [registering, setRegistering] = useState(false);
+  // The patient just registered here: selectable even if the clinic's list has not loaded.
+  const [registered, setRegistered] = useState<Patient | null>(null);
   // Each registration attempt gets a token: a save that lands after "Back to search" is ignored.
   const attempt = useRef(0);
   const startRegistering = () => {
@@ -638,6 +640,7 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
                 ? { ...list, patients: [...list.patients, p] }
                 : list,
             );
+            setRegistered(p);
             setRegistering(false);
             setFilter("");
             onChange(p.subject);
@@ -646,6 +649,7 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
       </section>
     );
   }
+  const selected = all.find((p) => p.subject === value) ?? (registered?.subject === value ? registered : undefined);
   const empty = patients.isSuccess && (all.length === 0 || (query !== "" && matches.length === 0));
   return (
     <div className="stack">
@@ -660,9 +664,7 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
         <select required value={value} onChange={(e) => onChange(e.target.value as Subject | "")}>
           <option value="">Select…</option>
           {/* Keep a just-registered or already chosen patient selectable whatever the search. */}
-          {value && !shown.some((p) => p.subject === value) && all.some((p) => p.subject === value) && (
-            <PatientOption p={all.find((p) => p.subject === value) as (typeof all)[number]} />
-          )}
+          {selected && !shown.some((p) => p.subject === selected.subject) && <PatientOption p={selected} />}
           {shown.map((p) => (
             <PatientOption key={p.subject} p={p} />
           ))}
