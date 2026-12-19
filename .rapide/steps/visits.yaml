@@ -1,0 +1,137 @@
+# Walk-in visits: front desk check-in, nurse rooming, physician sign-off.
+# Each change to an encounter sends the revision it was based on, so every
+# step saves the encounter it gets back.
+steps:
+  - given: "Northside offers {string} visits of {int} minutes"
+    params: [visitType, minutes]
+    do:
+      - http.request:
+          method: POST
+          path: /v1/scheduling/appointment-types
+          bearer: "{{ vars.tokens.Northside.admin }}"
+          json:
+            name: "{{ visitType + ' ' + uid }}"
+            active: true
+            durationMinutes: "{{ minutes }}"
+            patientBookable: false
+            noteTemplateId: null
+          expect: { status: 200 }
+          save: { "visitTypes[visitType]": "{{ response.body }}" }
+
+  - given: "{string} walks in for a {string} visit with Dr. Brandt about {string}"
+    params: [name, visitType, reason]
+    do:
+      - http.request:
+          method: POST
+          path: /v1/scheduling/walk-ins
+          bearer: "{{ vars.tokens.Northside.receptionist }}"
+          json:
+            submissionId: "{{ uuid4() }}"
+            subject: "{{ patients[name].subject }}"
+            appointmentTypeId: "{{ visitTypes[visitType].id }}"
+            clinicianId: clin-brandt
+            reasonForVisit: "{{ reason }}"
+          expect: { status: 200, body: { appointment: { status: checked_in } } }
+          save: { "visits[name]": "{{ response.body }}" }
+      - http.request:
+          path: "/v1/encounters/{{ visits[name].encounterId }}"
+          bearer: "{{ vars.tokens.Northside.nurse }}"
+          expect: { status: 200 }
+          save: { "encounters[name]": "{{ response.body }}" }
+
+  - then: "the encounter of {string} has arrived with {string} as chief complaint"
+    params: [name, complaint]
+    do:
+      - expect.value:
+          value: "{{ encounters[name] }}"
+          matches: { status: arrived, rooming: { chiefComplaint: "{{ complaint }}" } }
+
+  - when: "the nurse records a height of {int} cm and a weight of {int} kg for {string}"
+    params: [height, weight, name]
+    do:
+      - http.request:
+          method: PUT
+          path: "/v1/encounters/{{ visits[name].encounterId }}/rooming"
+          bearer: "{{ vars.tokens.Northside.nurse }}"
+          json:
+            expectedRevision: "{{ encounters[name].revision }}"
+            rooming:
+              chiefComplaint: "{{ encounters[name].rooming.chiefComplaint }}"
+              vitals: { heightCm: "{{ height }}", weightKg: "{{ weight }}" }
+              medicationReconciliation: []
+              allergyReview: { state: no-known-allergies, items: [], added: [] }
+          expect: { status: 200 }
+          save: { "encounters[name]": "{{ response.body }}" }
+
+  - then: "the body mass index of {string} is {int}"
+    params: [name, bmi]
+    do:
+      - expect.value:
+          value: "{{ encounters[name].rooming.vitals.bmi }}"
+          matches: "{{ bmi }}"
+
+  - when: "the nurse completes the rooming of {string}"
+    params: [name]
+    do:
+      - http.request:
+          method: POST
+          path: "/v1/encounters/{{ visits[name].encounterId }}/rooming/complete"
+          bearer: "{{ vars.tokens.Northside.nurse }}"
+          json: { expectedRevision: "{{ encounters[name].revision }}" }
+          expect: { status: 200, body: { status: roomed } }
+          save: { "encounters[name]": "{{ response.body }}" }
+
+  - when: "Dr. Brandt documents the visit of {string} with the diagnosis {string} and the plan {string}"
+    params: [name, diagnosis, plan]
+    do:
+      - http.request:
+          method: PUT
+          path: "/v1/encounters/{{ visits[name].encounterId }}/documentation"
+          bearer: "{{ vars.tokens.Northside.physician }}"
+          json:
+            expectedRevision: "{{ encounters[name].revision }}"
+            documentation:
+              templateId: "{{ encounters[name].documentation.templateId }}"
+              sections: "{{ encounters[name].documentation.sections.map(s, {'key': s.key, 'title': s.title, 'text': 'Reviewed'}) }}"
+              diagnoses:
+                - { title: "{{ diagnosis }}", code: { system: test, code: P1 }, primary: true, addToProblemList: true }
+              problemUpdates: []
+              medicationChanges: []
+              procedures: []
+              carePlan: "{{ plan }}"
+              labels: []
+          expect: { status: 200 }
+          save: { "encounters[name]": "{{ response.body }}" }
+
+  - when: "the Northside {role} signs the visit of {string}"
+    params: [role, name]
+    do:
+      - http.request:
+          method: POST
+          path: "/v1/encounters/{{ visits[name].encounterId }}/sign"
+          bearer: "{{ vars.tokens.Northside[role] }}"
+          json: { expectedRevision: "{{ encounters[name].revision }}" }
+
+  - then: "the visit of {string} is signed"
+    params: [name]
+    do:
+      - expect.response:
+          status: 200
+          body: { encounter: { status: signed } }
+
+  - when: "the Northside {role} opens the encounter of {string}"
+    params: [role, name]
+    do:
+      - http.request:
+          path: "/v1/encounters/{{ visits[name].encounterId }}"
+          bearer: "{{ vars.tokens.Northside[role] }}"
+
+  - then: "the chart of {string} holds the records of the signed visit"
+    params: [name]
+    do:
+      - http.request:
+          path: "/v1/patients/{{ patients[name].subject }}/chart"
+          bearer: "{{ vars.tokens.Northside.physician }}"
+          expect:
+            status: 200
+            body: { records: "{{ check(size(_) > 0) }}" }

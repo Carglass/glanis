@@ -1,0 +1,73 @@
+# Registration, the patient list and charts.
+steps:
+  - given: "{string} is a patient of {clinic}"
+    params: [name, clinic]
+    do:
+      - http.request:
+          method: POST
+          path: /v1/patients
+          bearer: "{{ vars.tokens[clinic].receptionist }}"
+          json: { displayName: "{{ name + ' ' + uid }}", birthDate: "1990-07-05" }
+          expect: { status: 200 }
+          save: { "patients[name]": "{{ response.body }}" }
+
+  - when: "the {clinic} {role} registers {string} born {date}"
+    params: [clinic, role, name, birthDate]
+    do:
+      - http.request:
+          method: POST
+          path: /v1/patients
+          bearer: "{{ vars.tokens[clinic][role] }}"
+          json: { displayName: "{{ name + ' ' + uid }}", birthDate: "{{ birthDate }}" }
+          save: { "patients[name]": "{{ response.body }}" }
+
+  - when: "someone who is not signed in registers {string}"
+    params: [name]
+    do:
+      - http.request:
+          method: POST
+          path: /v1/patients
+          json: { displayName: "{{ name + ' ' + uid }}", birthDate: "1990-07-05" }
+
+  - then: "the registration of {string} succeeds"
+    params: [name]
+    do:
+      - expect.response:
+          status: 200
+          body: { subject: "{{ uuid() }}", displayName: "{{ name + ' ' + uid }}", revision: 1, linked: false }
+
+  - then: "{string} is in the {clinic} patient list"
+    params: [name, clinic]
+    do:
+      - http.request:
+          path: /v1/patients
+          bearer: "{{ vars.tokens[clinic].physician }}"
+          expect:
+            status: 200
+            body: { patients: "{{ check(_.exists(p, p.subject == patients[name].subject)) }}" }
+
+  - then: "{string} is not in the {clinic} patient list"
+    params: [name, clinic]
+    do:
+      - http.request:
+          path: /v1/patients
+          bearer: "{{ vars.tokens[clinic].physician }}"
+          expect:
+            status: 200
+            body: { patients: "{{ check(!_.exists(p, p.subject == patients[name].subject)) }}" }
+
+  - when: "the {clinic} {role} opens the chart of {string}"
+    params: [clinic, role, name]
+    do:
+      - http.request:
+          path: "/v1/patients/{{ patients[name].subject }}/chart"
+          bearer: "{{ vars.tokens[clinic][role] }}"
+
+  - then: "the chart shows {string} born {date} with no records yet"
+    params: [name, birthDate]
+    do:
+      - expect.response:
+          status: 200
+          body:
+            patient: { displayName: "{{ name + ' ' + uid }}", birthDate: "{{ birthDate }}" }
+            records: "{{ len(0) }}"

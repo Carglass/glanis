@@ -103,6 +103,35 @@ jobs:
           path: e2e/test-results
           retention-days: 7
 
+  rapide:
+    name: API scenarios (rapide)
+    runs-on: ubuntu-latest
+    env:
+      # A commit of github.com/Carglass/rapide. Bump it to take a newer rapide.
+      RAPIDE_VERSION: 4f0820697a33a08fd9d39fbce7ab942c548c8c62
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          cache: false
+      - name: Install rapide
+        run: go install "github.com/Carglass/rapide/cmd/rapide@$RAPIDE_VERSION"
+      # Scenarios in .rapide/ drive services/core over HTTP, from outside the process.
+      - name: Run API scenarios
+        run: rapide run
+      - name: Upload rapide evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapide-evidence
+          path: |
+            .rapide/out
+            !.rapide/out/latest
+          retention-days: 7
+
   backup-restore:
     name: PostgreSQL backup & restore
     runs-on: ubuntu-latest

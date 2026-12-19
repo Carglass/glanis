@@ -1,0 +1,47 @@
+# rapide system description for the Glanis provider node (services/core).
+# https://github.com/Carglass/rapide
+#
+# rapide starts the node in development mode on an empty embedded database, so
+# every run begins with the seeded organizations and staff only. Scenarios
+# register their own patients under unique names ({{ uid }}), so they never
+# depend on one another.
+#
+# Run from the repository root with the pinned toolchain:
+#   mise exec -- rapide run
+version: 0
+
+sut:
+  command: [node_modules/.bin/tsx, "{{ project.root }}/services/core/src/main.ts"]
+  # Development mode keeps its database and signing keys under .data/ in the
+  # working directory: an empty one gives every run a fresh node.
+  workdir: fresh
+  env:
+    GLANIS_DEV: "1"
+    PORT: "{{ sut.port }}"
+  ready:
+    path: /v1/health
+    timeout: 120s
+
+vars:
+  # Bearer tokens of the staff seeded in development mode (services/core/src/seed.ts).
+  tokens:
+    Northside:
+      receptionist: dev-desk
+      nurse: dev-moreau
+      physician: dev-brandt
+      admin: dev-admin
+    Harbor:
+      physician: dev-okafor
+
+types:
+  clinic: Northside|Harbor
+  role: receptionist|nurse|physician|admin
+  date: \d{4}-\d{2}-\d{2}
+  refusal: unauthorized|forbidden|not found
+
+steps:
+  - then: "the request is refused as {refusal}"
+    params: [refusal]
+    do:
+      - expect.response:
+          status: "{{ {'unauthorized': 401, 'forbidden': 403, 'not found': 404}[refusal] }}"
