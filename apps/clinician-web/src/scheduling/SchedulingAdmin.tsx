@@ -9,6 +9,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
+import { bookingReadiness } from "./booking-help";
 import {
   useAppointmentTypes,
   useInvalidateScheduling,
@@ -55,14 +56,24 @@ function ReadinessCard() {
       text: active.length > 0 ? `Active appointment types: ${active.length}` : "Add an active appointment type",
     },
     {
-      done: providers.data.length > 0 && withoutHours.length === 0,
+      // Booking needs hours for one physician (as the front desk's gate does); the rest is guidance.
+      done: providers.data.length > withoutHours.length,
       text:
         providers.data.length === 0
           ? "Add bookable hours once a physician exists"
-          : withoutHours.length === 0
-            ? "Every physician has bookable hours"
+          : providers.data.length > withoutHours.length
+            ? "Bookable hours are set up"
             : `Add bookable hours for ${withoutHours.map((p) => p.displayName).join(", ")}`,
     },
+    ...(withoutHours.length > 0 && providers.data.length > withoutHours.length
+      ? [
+          {
+            done: false,
+            optional: true,
+            text: `No bookable hours yet for ${withoutHours.map((p) => p.displayName).join(", ")}`,
+          },
+        ]
+      : []),
     {
       done: active.some((t) => t.patientBookable),
       optional: true,
@@ -71,7 +82,11 @@ function ReadinessCard() {
         : "Optional: offer a type for booking in the Patient App",
     },
   ];
-  const ready = items.every((i) => i.done || i.optional);
+  const ready = bookingReadiness({
+    types: types.data,
+    providers: providers.data,
+    templates: templates.data,
+  }).canBook;
   return (
     <section className="card stack" aria-label="Booking readiness">
       <h2>{ready ? "Ready for booking" : "Before the front desk can book"}</h2>

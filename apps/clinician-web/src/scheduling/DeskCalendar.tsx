@@ -1,12 +1,12 @@
-import type { Appointment, AppointmentStatus, Provider } from "@glanis/api-contract";
+import type { Appointment, AppointmentStatus, Patient, Provider } from "@glanis/api-contract";
 import type { Subject } from "@glanis/domain";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
 import { patientMatcher } from "../workspace/patientSearch";
-import { usePatients } from "../workspace/queries";
+import { patientsKey, usePatients } from "../workspace/queries";
 import { Registration } from "../workspace/Registration";
 import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 import {
@@ -598,7 +598,20 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
   const { session } = useSignedIn();
   const patients = usePatients();
   const [filter, setFilter] = useState("");
+  const qc = useQueryClient();
   const [registering, setRegistering] = useState(false);
+  // Each registration attempt gets a token: a save that lands after "Back to search" is ignored.
+  const attempt = useRef(0);
+  const startRegistering = () => {
+    attempt.current++;
+    // Nothing stays selected behind the form, so Book or walk-in cannot act on another patient.
+    onChange("");
+    setRegistering(true);
+  };
+  const stopRegistering = () => {
+    attempt.current++;
+    setRegistering(false);
+  };
   const clinic = session.clinician.organization.name;
   const all = patients.data?.patients ?? [];
   const matches = useMemo(() => all.filter(patientMatcher(filter)), [all, filter]);
@@ -611,17 +624,24 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
       <section className="stack" aria-label="Register new patient">
         <div className="card-head">
           <strong>Register at {clinic}</strong>
-          <button type="button" className="small" onClick={() => setRegistering(false)}>
+          <button type="button" className="small" onClick={stopRegistering}>
             Back to search
           </button>
         </div>
         <Registration
           initial={{ displayName: name }}
-          onSaved={(p) => {
+          onSaved={((token) => (p: Patient) => {
+            if (attempt.current !== token) return;
+            // Keep the new patient selectable even before (or without) the list refresh.
+            qc.setQueryData<{ readonly patients: readonly Patient[] }>(patientsKey, (list) =>
+              list && !list.patients.some((x) => x.subject === p.subject)
+                ? { ...list, patients: [...list.patients, p] }
+                : list,
+            );
             setRegistering(false);
             setFilter("");
             onChange(p.subject);
-          }}
+          })(attempt.current)}
         />
       </section>
     );
@@ -664,7 +684,7 @@ function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s:
           </p>
         </div>
       )}
-      <button type="button" className="small" onClick={() => setRegistering(true)}>
+      <button type="button" className="small" onClick={startRegistering}>
         Register new patient
       </button>
       <ErrorLine error={patients.error} />

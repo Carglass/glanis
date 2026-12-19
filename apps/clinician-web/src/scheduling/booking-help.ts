@@ -47,8 +47,8 @@ export function emptySlotsMessage(
       return `${who ? `${who} has no bookable hours` : "No bookable hours are"} set up. ${ADMIN_HINT}`;
     case "no_hours":
       return who
-        ? `${who} has no bookable hours on ${input.dayLabel}.`
-        : `No provider has bookable hours on ${input.dayLabel}.`;
+        ? `${who} has no bookable hours on ${input.dayLabel} that fit this appointment type.`
+        : `No provider has bookable hours on ${input.dayLabel} that fit this appointment type.`;
     case "past":
       return `The bookable hours on ${input.dayLabel} have already passed.`;
     case "fully_booked":

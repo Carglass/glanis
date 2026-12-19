@@ -53,9 +53,11 @@ describe("booking help", () => {
       /^Dr\. Lucas Brandt has no bookable hours set up\./,
     );
     expect(emptySlotsMessage("no_hours", { ...day, providerName: "Dr. Lucas Brandt" })).toBe(
-      "Dr. Lucas Brandt has no bookable hours on Mon 1 Jun.",
+      "Dr. Lucas Brandt has no bookable hours on Mon 1 Jun that fit this appointment type.",
     );
-    expect(emptySlotsMessage("no_hours", day)).toBe("No provider has bookable hours on Mon 1 Jun.");
+    expect(emptySlotsMessage("no_hours", day)).toBe(
+      "No provider has bookable hours on Mon 1 Jun that fit this appointment type.",
+    );
     expect(emptySlotsMessage("fully_booked", day)).toBe("Fully booked on Mon 1 Jun.");
     expect(emptySlotsMessage("past", day)).toBe("The bookable hours on Mon 1 Jun have already passed.");
   });

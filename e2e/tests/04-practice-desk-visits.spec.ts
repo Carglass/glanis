@@ -197,6 +197,13 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     const details = cPage.getByRole("complementary", { name: "Details" });
     await expect(cPage.locator(".sched-block").first()).toBeAttached();
     await cPage.getByRole("button", { name: "Book", exact: true }).click();
+    // Opening registration drops any earlier choice, so nothing can be booked for the wrong patient.
+    await details
+      .getByRole("combobox", { name: "Patient" })
+      .selectOption({ label: "Noor Haddad · 1979-03-22 · MRN NS-1001" });
+    await details.getByRole("button", { name: "Register new patient" }).click();
+    await details.getByRole("button", { name: "Back to search" }).click();
+    await expect(details.getByRole("combobox", { name: "Patient" })).toHaveValue("");
     await details.getByRole("textbox", { name: "Find patient" }).fill("Maya");
     await expect(
       details.getByRole("status").filter({ hasText: "No one registered at Northside Hospital matches “Maya”." }),

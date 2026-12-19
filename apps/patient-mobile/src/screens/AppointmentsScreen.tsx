@@ -34,7 +34,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const EMPTY_TEXT: Record<SlotsEmptyReason, string> = {
   no_providers: "No clinician can be booked online right now. Call the clinic to book.",
   no_schedule: "No bookable hours are set up for online booking yet. Call the clinic to book.",
-  no_hours: "No bookable hours in these dates.",
+  no_hours: "No bookable hours in these dates fit this visit type.",
   past: "These dates have already passed.",
   fully_booked: "Every time in these dates is taken.",
   beyond_horizon: "These dates are too far ahead to book in the app.",
@@ -311,7 +311,7 @@ function Booking(props: {
   const [result, setResult] = useState<SlotsResult | null>(null);
   const slots = result?.slots ?? null;
   const [error, setError] = useState<string | null>(null);
-  const [origin] = useState(Date.now);
+  const [origin, setOrigin] = useState(Date.now);
   const [offset, setOffset] = useState(0);
   const [day, setDay] = useState<string | null>(null);
   const [slot, setSlot] = useState<Slot | null>(null);
@@ -389,7 +389,11 @@ function Booking(props: {
               onPress={() => {
                 const next = result.nextAvailable;
                 if (!next) return;
-                const ahead = Math.floor((Date.parse(next.start) - origin) / DAY_MS);
+                // Rebase the range on now: the server found `next` relative to its current time, and
+                // a new origin always reloads, even when the window offset comes out the same.
+                const now = Date.now();
+                const ahead = Math.floor((Date.parse(next.start) - now) / DAY_MS);
+                setOrigin(now);
                 setOffset(Math.max(0, Math.floor(ahead / 28) * 28));
                 setDay(slotsByDay([next], tz)[0]?.day ?? null);
               }}

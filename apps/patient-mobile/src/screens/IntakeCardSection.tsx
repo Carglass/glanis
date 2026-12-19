@@ -40,10 +40,17 @@ export function IntakeCardSection() {
         Each clinic registers you separately. Make an intake card with the details you want to share, give it to the
         front desk, then link this app with the code they issue. Only what you type here goes on the card.
       </Muted>
-      {field("Full name", displayName, setDisplayName)}
-      {field("Date of birth (YYYY-MM-DD)", birthDate, setBirthDate, { keyboardType: "numbers-and-punctuation" })}
-      {field("Phone (optional)", phone, setPhone, { keyboardType: "phone-pad" })}
-      {field("Email (optional)", email, setEmail, { keyboardType: "email-address", autoCapitalize: "none" })}
+      {field("Full name", displayName, setDisplayName, { maxLength: 200 })}
+      {field("Date of birth (YYYY-MM-DD)", birthDate, setBirthDate, {
+        keyboardType: "numbers-and-punctuation",
+        maxLength: 10,
+      })}
+      {field("Phone (optional)", phone, setPhone, { keyboardType: "phone-pad", maxLength: 40 })}
+      {field("Email (optional)", email, setEmail, {
+        keyboardType: "email-address",
+        autoCapitalize: "none",
+        maxLength: 254,
+      })}
       <Button
         label="Make intake card"
         disabled={!displayName.trim() || !birthDate.trim()}
@@ -52,7 +59,7 @@ export function IntakeCardSection() {
           try {
             setCard(encodeIntakeCard({ displayName, birthDate: birthDate.trim(), phone, email }));
           } catch {
-            setError("Check the details: the date of birth must be a real date.");
+            setError("Check the details: a real date of birth, and a name, phone and email that are not too long.");
           }
         }}
       />
