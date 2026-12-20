@@ -15,11 +15,12 @@ sut:
   # Development mode keeps its database and signing keys under .data/ in the
   # working directory: an empty one gives every run a fresh node.
   workdir: fresh
+  # Core reads its configuration from the environment (DATABASE_URL, migrations,
+  # TLS, keyfile, OIDC). Only these variables come from the caller's shell, so
+  # Core always runs on the defaults of development mode.
+  inherit_env: [PATH, HOME]
   env:
     GLANIS_DEV: "1"
-    # Set even though it is the development default, so a DATABASE_URL in the
-    # caller's shell never points the scenarios at another database.
-    DATABASE_URL: "pglite://.data/node"
     PORT: "{{ sut.port }}"
   ready:
     path: /v1/health

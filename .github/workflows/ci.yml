@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # A commit of github.com/Carglass/rapide. Bump it to take a newer rapide.
-      RAPIDE_VERSION: 4f0820697a33a08fd9d39fbce7ab942c548c8c62
+      RAPIDE_VERSION: abc8bc5351e8c33a9aee164c4f9dd4ca5024beba
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
