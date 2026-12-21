@@ -36,7 +36,7 @@ Preconditions:
 - **Verify patient audit activity feed.** On `patientTabId`, take a fresh snapshot, `click` button `"Sync now"`, then `click` tab `"Activity"`, and `preview_wait_for` `text: "Your revocation took effect"`. Verify the feed shows `Northside Hospital: signed audit checkpoint #<N> kept on this device` (plus a `Harbor Family Clinic` checkpoint line) and events including `A clinician viewed your record at this clinic` (one per chart view), `A clinician opened a record you shared`, `Your revocation took effect`, `A record was sealed (kept only for legal retention)`, and `A record was deleted`.
 - **Proof.** Save `sharing-revoked.png` + `sharing-revoked.aria.txt`, `activity-audit.png` + `activity-audit.aria.txt` (from `patientTabId`), `clinician-revoked.png` + `clinician-revoked.aria.txt` (from `clinicianTabId`), and `api-404.txt` under `.verify-artifacts/grant-revocation-and-audit-trail/<run-id>/`.
 
-- **Automated coverage.** Run `pnpm test services/core/src/test/core.test.ts -t "signed status notices"` from the repository root.
+- **Automated coverage.** Run `pnpm test services/core/src/test/core.test.ts -t "signed status notices"` and `pnpm test services/core/src/test/foundation.e2e.test.ts -t "revokes"` from the repository root.
 
 - **After revocation.** Use the pre-revocation `CHART_JSON`, `NORTHSIDE_SUBJECT` and `ALLERGY_VERSION_ID` from the linked grant recipe. Retract the opened allergy at Harbor and sign a different allergy so the category stays discoverable.
 

@@ -139,6 +139,7 @@ SEED_BODY="$(curl -fsS --max-time 3 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicia
 # Every seeded staff account: id|bearer token|display name|role (Harbor Family Clinic, then Northside Hospital).
 SEEDED_STAFF=(
   "clin-okafor|dev-okafor|Dr. Amara Okafor|physician"
+  "clin-harbor-admin|dev-harbor-admin|Jordan Reyes|admin"
   "clin-brandt|dev-brandt|Dr. Lucas Brandt|physician"
   "clin-desk|dev-desk|Sam Patel|receptionist"
   "clin-admin|dev-admin|Alex Chen|admin"
