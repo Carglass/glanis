@@ -46,7 +46,12 @@ Preconditions:
   ```
   Expect HTTP `409` with `"code":"possible_duplicate"` and `Review MRN NS-1001`. In the UI, the same form shows that alert and a `Confirm separate patient` button. Do not click it in a chained run.
 - **Not set up yet (fresh database, before the practice setup recipe).** Signed in as the desk, `Schedule` shows status `Booking is not set up: no appointment types, no bookable hours. A practice administrator sets this up under Scheduling.`, `Book` and `Walk-in` are disabled, and the `Dr. Lucas Brandt` column head reads `No bookable hours`. Skip this in a chained run that already did the setup.
-- **No match, register in place.** `click` link `"Calendar"`, then button `"Book"`. `type` `text: "Lena"` (a name nobody is registered under at Northside; in a chained run Maya is already registered there) on `role=complementary[name="Details"] >> role=textbox[name="Find patient"]`. The status reads `No one registered at Northside Hospital matches “Lena”. Patients register separately at each clinic. …` and never names Harbor. `click` button `"Register new patient"`: textbox `"Full name"` holds `Lena`. Then either:
+- **No match, register in place.** First register `Lena Park` at Harbor only, so the step proves another clinic's patient is neither matched nor named (in a chained run Maya no longer works: she is already at Northside too):
+  ```bash
+  curl -sS -w '\nHTTP %{http_code}\n' -X POST -H 'content-type: application/json' -H "Authorization: Bearer dev-okafor" \
+    -d '{"displayName":"Lena Park","birthDate":"1990-06-15"}' "http://127.0.0.1:$CORE_PORT/v1/patients"
+  ```
+  Expect HTTP `200`. Then `click` link `"Calendar"`, then button `"Book"`. `type` `text: "Lena"` on `role=complementary[name="Details"] >> role=textbox[name="Find patient"]`. The status reads `No one registered at Northside Hospital matches “Lena”. Patients register separately at each clinic. …` and never names Harbor. `click` button `"Register new patient"`: textbox `"Full name"` holds `Lena`. Then either:
   - **with an intake card:** in the Patient App, open `Settings` › `New clinic?`, `type` `Lena Park` on textbox `"Full name"` and `1990-06-15` on textbox `"Date of birth (YYYY-MM-DD)"`, `click` button `"Make intake card"` and read the `Intake card` text. Back in `Details`, `type` it on `role=textbox[name=/^Intake card from the patient's app/]` (the exact name does not match, because it includes the hint); the form says `Filled in from the patient's intake card.` and `Full name` reads `Lena Park`;
   - **without a card:** `type` `clear: true` `text: "Lena Park"` on textbox `"Full name"` and `text: "1990-06-15"` on `locator: 'internal:label="Date of birth"'`.
 
