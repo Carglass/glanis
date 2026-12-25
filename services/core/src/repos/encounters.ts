@@ -205,7 +205,7 @@ export const getEncounterForView = (
         WHERE e.organization_id = $1 AND e.id = $2`,
       [organizationId, id],
     );
-    if (!rows[0]) return undefined;
+    if (!rows[0]) return;
     const { patientName, birthDate, misfiled, ...raw } = rows[0];
     const encounter = toEncounter(raw);
     return { encounter, patient: { subject: encounter.subject, displayName: patientName, birthDate }, misfiled };
