@@ -15,6 +15,7 @@ import { notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/encounters";
 import { getPatient } from "../../repos/patients";
+import { batch } from "../../repos/query";
 import { chainHeads, listVersions, type UnsignedRecordVersion } from "../../repos/records";
 import { listResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
@@ -31,8 +32,7 @@ export interface RecordState {
 
 export const recordState = (org: string, subject: string) =>
   Effect.gen(function* () {
-    const versions = yield* listVersions(org, subject);
-    const assertions = yield* listStatusAssertions(org, subject);
+    const [versions, assertions] = yield* batch([listVersions(org, subject), listStatusAssertions(org, subject)]);
     const wrongRecords = new Set<string>();
     const erroneousVersions = new Set<string>();
     for (const {

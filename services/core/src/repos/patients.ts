@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { initFeedHead } from "./feed";
+import { type Query, query } from "./query";
 import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface Patient {
@@ -183,22 +184,18 @@ export const listPatients = (organizationId: string): Effect.Effect<Patient[], S
     return rows.map(toPatient);
   });
 
-export const getPatient = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<Patient | undefined, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<PatientRow>`
+export const getPatient = (organizationId: string, subject: string): Query<Patient | undefined> =>
+  query(
+    (sql) => sql<PatientRow>`
       SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
              (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
              l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
         FROM patients p
         LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
        WHERE p.organization_id = ${organizationId} AND p.subject = ${subject}
-    `;
-    return rows[0] ? toPatient(rows[0]) : undefined;
-  });
+    `,
+    (rows) => (rows[0] ? toPatient(rows[0]) : undefined),
+  );
 
 /** A link code links a new patient; a re-link code transfers an existing link to a new key. */
 export type LinkCodePurpose = "link" | "relink";
