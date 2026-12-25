@@ -116,6 +116,7 @@ vi.mock("../session/session", () => ({
   }),
 }));
 vi.mock("../workspace/queries", () => ({
+  CURRENT_PATIENTS_STALE_MS: 5_000,
   patientsKey: ["patients"],
   usePatients: () => ({
     data: { patients: [{ subject: "subject-1", displayName: "Maya Day", birthDate: "1990-07-05", mrn: "1" }] },

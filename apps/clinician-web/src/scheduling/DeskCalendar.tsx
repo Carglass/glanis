@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useSignedIn } from "../session/session";
 import { patientMatcher } from "../workspace/patientSearch";
-import { patientsKey, usePatients } from "../workspace/queries";
+import { CURRENT_PATIENTS_STALE_MS, patientsKey, usePatients } from "../workspace/queries";
 import { Registration } from "../workspace/Registration";
 import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 import {
@@ -594,9 +594,9 @@ function SlotPicker({
 /** Most registrations the picker lists at once; a search narrows the rest. */
 const PICKER_LIMIT = 50;
 
-function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s: Subject | "") => void }) {
+export function PatientPicker({ value, onChange }: { value: Subject | ""; onChange: (s: Subject | "") => void }) {
   const { session } = useSignedIn();
-  const patients = usePatients();
+  const patients = usePatients(CURRENT_PATIENTS_STALE_MS);
   const [filter, setFilter] = useState("");
   const qc = useQueryClient();
   const [registering, setRegistering] = useState(false);
