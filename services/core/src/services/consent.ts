@@ -36,7 +36,7 @@ import {
   upsertManifest,
 } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
-import { careTeam, getHostedOrganization, listOrganizations } from "../repos/organizations";
+import { careTeam, listOrganizations } from "../repos/organizations";
 import { getLinkAuth, getPatient, isValidDeviceTokenHash, type PatientLinkAuth } from "../repos/patients";
 import {
   type ClinicianPrincipal,
@@ -167,11 +167,10 @@ export const createAccessRequest = (
           return yield* invalid("Categories are not in the patient's discovery manifest", { categories: unknown });
         }
       }
-      const org = yield* getHostedOrganization(c.organizationId);
       const body: AccessRequest = {
         type: "access-request",
         id: RequestId.make(newId()),
-        organizationId: org.id,
+        organizationId: c.organizationId,
         patientRef: patient.subject,
         requester: { clinicianId: c.clinicianId, displayName: c.displayName, role: c.role },
         categories: [...new Set(input.categories)],
@@ -180,13 +179,13 @@ export const createAccessRequest = (
         requestedDurationDays: input.requestedDurationDays,
         createdAt: at,
       };
-      const request = yield* signAsOrganization(org.id, body);
+      const request = yield* signAsOrganization(c.organizationId, body);
       yield* insertRequest(request);
-      yield* appendFeed(org.id, subject, "access-request", at, {
+      yield* appendFeed(c.organizationId, subject, "access-request", at, {
         signedBytes: signingInput(body),
         signatures: request.signatures,
       });
-      yield* appendAudit(org.id, {
+      yield* appendAudit(c.organizationId, {
         type: "request-created",
         at,
         actor: { kind: "clinician", id: c.clinicianId },
