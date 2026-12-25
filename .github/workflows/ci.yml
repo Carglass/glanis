@@ -113,15 +113,24 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
+      - name: Restore rapide
+        id: rapide-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/rapide-bin
+          key: rapide-${{ env.RAPIDE_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - uses: actions/setup-go@v7
+        if: steps.rapide-cache.outputs.cache-hit != 'true'
         with:
           go-version: "1.26"
           cache: false
-      - name: Install rapide
-        run: go install "github.com/Carglass/rapide/cmd/rapide@$RAPIDE_VERSION"
+      # Static, so the cached binary does not depend on the runner image's libc.
+      - name: Build rapide
+        if: steps.rapide-cache.outputs.cache-hit != 'true'
+        run: CGO_ENABLED=0 GOBIN="$HOME/rapide-bin" go install "github.com/Carglass/rapide/cmd/rapide@$RAPIDE_VERSION"
       # Scenarios in .rapide/ drive services/core over HTTP, from outside the process.
       - name: Run API scenarios
-        run: rapide run
+        run: ~/rapide-bin/rapide run
       - name: Upload rapide evidence
         if: failure()
         uses: actions/upload-artifact@v4
