@@ -92,7 +92,7 @@ export function useCheckInCode(enabled: boolean, today: string) {
   });
 }
 
-/** After any change: the calendar, slots and histories all move together. */
+/** After a configuration change: everything derived from it moves too. */
 export function useInvalidateScheduling() {
   const qc = useQueryClient();
   return () =>
@@ -100,4 +100,18 @@ export function useInvalidateScheduling() {
       qc.invalidateQueries({ queryKey: schedulingKey }),
       qc.invalidateQueries({ queryKey: ["encounters"] }),
     ]);
+}
+
+/**
+ * After a desk action (book, walk-in, check-in, cancel, reschedule, no-show): the calendar, slots,
+ * histories and visits. Clinic configuration and the daily check-in code do not depend on these.
+ */
+export function useInvalidateAppointments() {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all(
+      [key("appointments"), key("slots"), key("history"), ["encounters"]].map((queryKey) =>
+        qc.invalidateQueries({ queryKey }),
+      ),
+    );
 }
