@@ -1,4 +1,6 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
+import { PGlite } from "@electric-sql/pglite";
 import { createClient } from "@glanis/api-contract";
 import { makeMemoryWalletBackend, PatientWallet, type WalletOptions } from "@glanis/patient-core";
 import type * as Clock from "effect/Clock";
@@ -6,6 +8,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
+import { migrate } from "../db/migrate";
 import { createNode, type GlanisNode, type NodeConfig } from "../node";
 
 /**
@@ -115,11 +118,32 @@ export async function createRoleSchema(baseUrl: string, schema: string, owner: s
   ]);
 }
 
+let migratedSnapshot: Promise<Blob> | undefined;
+
+/**
+ * An empty, migrated PGlite database, built once per test file. `initdb` costs about a CPU-second, so
+ * running it for every test node dominated the suite; loading this archive costs about a fifth of that.
+ */
+function pgliteSnapshot(): Promise<Blob> {
+  migratedSnapshot ??= (async () => {
+    const db = await PGlite.create();
+    try {
+      const layer = PgliteClient.layerFrom(PgliteClient.fromClient({ liveClient: db }));
+      await Effect.runPromise(migrate.pipe(Effect.provide(layer)));
+      return await db.dumpDataDir("none");
+    } finally {
+      await db.close();
+    }
+  })();
+  return migratedSnapshot;
+}
+
 /**
  * Starts a seeded node, called in process through its web handler: no socket is opened.
  * With `TEST_DATABASE_URL` set, it runs against that PostgreSQL in a fresh schema via `@effect/sql-pg`,
  * migrated by an owner role and served by a non-owner, non-superuser runtime role, so every test runs
- * under row-level security. Otherwise it runs on in-memory PGlite via `@effect/sql-pglite`.
+ * under row-level security. Otherwise it runs on in-memory PGlite via `@effect/sql-pglite`,
+ * its own copy of an already migrated database.
  */
 export async function startTestNode(start = "2026-06-01T09:00:00.000Z", overrides: Partial<NodeConfig> = {}) {
   const clock = new ManualEffectClock(start);
@@ -141,6 +165,7 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z", override
     clock,
     seed: true,
     requireIsolatedRuntimeRole: base !== undefined && overrides.databaseUrl === undefined,
+    ...(databaseUrl === undefined ? { pgliteSnapshot: await pgliteSnapshot() } : {}),
     ...overrides,
     databaseUrl,
     migrationDatabaseUrl,

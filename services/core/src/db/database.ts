@@ -20,15 +20,18 @@ export const driverOf = (sql: SqlClient.SqlClient): DatabaseDriver => (sql.drive
  * Thin PGlite adapter over `@effect/sql-pglite`.
  * Keeps `date` (OID 1082) as text to match `@effect/sql-pg` and owns the
  * underlying `PGlite` lifecycle cleanly via `Effect.acquireRelease`.
+ * An in-memory database can start from `snapshot` (a `dumpDataDir` archive), which skips `initdb`.
  */
-export function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+export function pgliteLayer(dataDir?: string, snapshot?: Blob): Layer.Layer<SqlClient.SqlClient, SqlError> {
   const acquire = Effect.gen(function* () {
     const liveClient = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: async () => {
           const parsers = { 1082: (v: string) => v };
           if (dataDir) mkdirSync(dirname(dataDir), { recursive: true });
-          return dataDir ? PGlite.create(dataDir, { parsers }) : PGlite.create({ parsers });
+          return dataDir
+            ? PGlite.create(dataDir, { parsers })
+            : PGlite.create({ parsers, ...(snapshot ? { loadDataDir: snapshot } : {}) });
         },
         catch: (cause) =>
           new SqlError({
@@ -66,7 +69,7 @@ export function postgresLayer(connectionString: string): Layer.Layer<SqlClient.S
  * - `postgres://` or `postgresql://` -> `@effect/sql-pg`
  * - `pglite://<dir>` or undefined -> embedded `@electric-sql/pglite`
  */
-export function makeSqlLayer(url: string | undefined): Layer.Layer<SqlClient.SqlClient, SqlError> {
+export function makeSqlLayer(url: string | undefined, snapshot?: Blob): Layer.Layer<SqlClient.SqlClient, SqlError> {
   if (url && isPostgresUrl(url)) return postgresLayer(url);
-  return pgliteLayer(url?.replace(/^pglite:\/\//, "") || undefined);
+  return pgliteLayer(url?.replace(/^pglite:\/\//, "") || undefined, snapshot);
 }
