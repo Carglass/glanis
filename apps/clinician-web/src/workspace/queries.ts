@@ -1,6 +1,6 @@
 import type { Chart, Patient } from "@glanis/api-contract";
 import type { Subject } from "@glanis/domain";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryObserverOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "../api/runtime";
 import { patientEncountersKey, summaryKey } from "../encounters/client";
 import { useSignedIn } from "../session/session";
@@ -8,18 +8,30 @@ import { useSignedIn } from "../session/session";
 export const patientsKey = ["patients"] as const;
 export const chartKey = (subject: Subject) => ["chart", subject] as const;
 
-export function usePatients() {
+/** The list is large and never compressed, so views that only show names tolerate one this old. */
+const PATIENTS_STALE_MS = 60_000;
+/** For choosing a patient or acting on their registration: another desk may have just changed it. */
+export const CURRENT_PATIENTS_STALE_MS = 5_000;
+
+interface PatientList {
+  readonly patients: readonly Patient[];
+}
+
+export function usePatients(staleTime: QueryObserverOptions<PatientList>["staleTime"] = PATIENTS_STALE_MS) {
   const { session } = useSignedIn();
   return useQuery({
     enabled: session.clinician.role !== "admin",
     queryKey: patientsKey,
-    queryFn: () => call((api) => api.clinician.listPatients()),
+    queryFn: (): Promise<PatientList> => call((api) => api.clinician.listPatients()),
+    staleTime,
   });
 }
 
 /** The patient's list entry, for labels shown before (or without) opening the chart. */
 export function usePatient(subject: Subject): Patient | undefined {
-  return usePatients().data?.patients.find((p) => p.subject === subject);
+  const find = (list: PatientList | undefined) => list?.patients.find((p) => p.subject === subject);
+  // A list without this patient predates their registration: it cannot name them, however recent.
+  return find(usePatients((query) => (find(query.state.data) ? PATIENTS_STALE_MS : CURRENT_PATIENTS_STALE_MS)).data);
 }
 
 export function useChart(subject: Subject) {
@@ -30,11 +42,14 @@ export function useChart(subject: Subject) {
       const chart = await call((api) => api.clinician.chart({ params: { subject } }));
       // Keep the patient list's link status in step with the chart just read.
       const { linked } = chart.patient;
-      qc.setQueryData<{ readonly patients: readonly Patient[] }>(patientsKey, (list) => {
-        const patient = list?.patients.find((p) => p.subject === subject);
-        if (!list || !patient || patient.linked === linked) return list;
-        return { ...list, patients: list.patients.map((p) => (p === patient ? { ...p, linked } : p)) };
-      });
+      const list = qc.getQueryState<PatientList>(patientsKey);
+      if (list?.data?.patients.some((p) => p.subject === subject && p.linked !== linked))
+        qc.setQueryData<PatientList>(
+          patientsKey,
+          { patients: list.data.patients.map((p) => (p.subject === subject ? { ...p, linked } : p)) },
+          // One entry changed: the list is as old as before, and still stale if it was invalidated.
+          { updatedAt: list.isInvalidated ? 0 : list.dataUpdatedAt },
+        );
       return chart;
     },
     // Every chart view is an audited access: refresh on demand, not on a timer.
