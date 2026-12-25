@@ -19,7 +19,6 @@ import {
 import * as Effect from "effect/Effect";
 import { OrgSigner } from "../../crypto/org-signer";
 import { appendAudit, appendAuditBatch } from "../../repos/audit";
-import { getHostedOrganization } from "../../repos/organizations";
 import { insertVersion, insertVersionsBatch } from "../../repos/records";
 import { type ClinicianPrincipal, NodeIdentity } from "../context";
 import { followCommittedKey, signAsOrganization } from "../org-keys";
@@ -39,14 +38,13 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const { nodeId } = yield* NodeIdentity;
-    const org = yield* getHostedOrganization(c.organizationId);
     const prevLabels = p.previous?.header.body.labels ?? [];
     const headerBody: RecordVersionHeader = {
       type: "record-version",
       recordId: p.recordId,
       versionId: VersionId.make(newId()),
       previousVersionId: p.previous?.header.body.versionId ?? null,
-      organizationId: org.id,
+      organizationId: c.organizationId,
       nodeId,
       subject,
       author: { clinicianId: c.clinicianId, role: c.role },
@@ -58,11 +56,11 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
       taxonomyVersion: TAXONOMY_VERSION,
       contentHash: contentHash(crypto, p.content),
     };
-    const header = yield* signAsOrganization(org.id, headerBody);
+    const header = yield* signAsOrganization(c.organizationId, headerBody);
     const version: RecordVersion = { header, content: p.content };
     yield* insertVersion(version);
-    yield* feedOrHold(org.id, subject, [headerBody], at);
-    yield* appendAudit(org.id, {
+    yield* feedOrHold(c.organizationId, subject, [headerBody], at);
+    yield* appendAudit(c.organizationId, {
       type: "record-signed-off",
       at,
       actor: actorOf(c),
@@ -79,8 +77,8 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
 
 /**
  * Signs, stores, feeds (or holds), and audits a batch of record versions in one `insertVersionsBatch`,
- * one feed append, and one `appendAuditBatch`, resolving the organization and committed signing key once
- * for the whole batch.
+ * one feed append, and one `appendAuditBatch`, resolving the committed signing key once for the whole
+ * batch.
  */
 export const publishBatch = (
   c: ClinicianPrincipal,
@@ -95,8 +93,7 @@ export const publishBatch = (
     const crypto = yield* Crypto;
     const { nodeId } = yield* NodeIdentity;
     const signer = yield* OrgSigner;
-    const org = yield* getHostedOrganization(c.organizationId);
-    yield* followCommittedKey(org.id);
+    yield* followCommittedKey(c.organizationId);
 
     const versions: RecordVersion[] = [];
     const batchRows: { version: RecordVersion; headerSignedBytes: Uint8Array; contentCanonicalBytes: Uint8Array }[] =
@@ -112,7 +109,7 @@ export const publishBatch = (
         recordId: p.recordId,
         versionId: VersionId.make(newId()),
         previousVersionId: p.previous?.header.body.versionId ?? null,
-        organizationId: org.id,
+        organizationId: c.organizationId,
         nodeId,
         subject,
         author: { clinicianId: c.clinicianId, role: c.role },
@@ -123,7 +120,7 @@ export const publishBatch = (
         taxonomyVersion: TAXONOMY_VERSION,
         contentHash: contentHash(crypto, p.content),
       };
-      const header = yield* signer.sign(org.id, headerBody);
+      const header = yield* signer.sign(c.organizationId, headerBody);
       const version: RecordVersion = { header, content: p.content };
       versions.push(version);
       batchRows.push({ version, headerSignedBytes: signingInput(headerBody), contentCanonicalBytes });
@@ -143,8 +140,8 @@ export const publishBatch = (
     }
 
     yield* insertVersionsBatch(batchRows);
-    yield* feedOrHold(org.id, subject, fed, at);
-    yield* appendAuditBatch(org.id, auditInputs);
+    yield* feedOrHold(c.organizationId, subject, fed, at);
+    yield* appendAuditBatch(c.organizationId, auditInputs);
     return versions;
   });
 

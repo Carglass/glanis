@@ -1,13 +1,23 @@
 import { ApiError, createClient } from "@glanis/api-contract";
-import { OrganizationId, type Signed, type SigningSeed, sign, type Typed, type VersionId } from "@glanis/domain";
+import {
+  ClinicianId,
+  OrganizationId,
+  type Signed,
+  type SigningSeed,
+  sign,
+  type Typed,
+  type VersionId,
+} from "@glanis/domain";
 import { bindingKey, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
-import { listAudit } from "../repos/audit";
-import { assertPostQuantumKeys } from "../repos/organizations";
-import { DAY_MS, orgRead, setOrgContext } from "../services/context";
+import { initAuditHead, listAudit } from "../repos/audit";
+import { addKnownOrganization, assertPostQuantumKeys, createClinician } from "../repos/organizations";
+import { DAY_MS, orgRead, orgTransaction, setOrgContext } from "../services/context";
+import { newRecord, publishBatch } from "../services/encounters/publication";
+import { hashSecret } from "../tokens";
 import { openMemoryWallet, startTestNode, type TestNode, walletSeed } from "./testing";
 
 let t: TestNode;
@@ -363,6 +373,70 @@ describe("care team and named clinicians", () => {
     const types = wallet.activity("org-northside").map((e) => e.type);
     expect(types).toContain("access-denied");
     expect(types).toContain("record-accessed");
+  });
+});
+
+describe("organizations hosted elsewhere", () => {
+  it("never signs or publishes a record for one", async () => {
+    const organizationId = OrganizationId.make("org-elsewhere");
+    const publicKey = newPatientKey();
+    await t.node.runEffect(
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* addKnownOrganization({
+              id: organizationId,
+              name: "Elsewhere",
+              keyId: t.node.crypto.keyIdOf(publicKey),
+              publicKey,
+              validFrom: t.clock.now().toISOString(),
+            });
+            yield* initAuditHead(organizationId);
+            yield* createClinician({
+              id: ClinicianId.make("clin-elsewhere"),
+              organizationId,
+              displayName: "Dr. Elsewhere",
+              role: "physician",
+              tokenHash: hashSecret(t.node.crypto, "elsewhere-token"),
+            });
+          }),
+        ),
+      ),
+    );
+    const api = t.clinician("elsewhere-token").clinician;
+    const { subject } = await api.registerPatient({ payload: { displayName: "Kai", birthDate: "1990-01-01" } });
+    const draft = await api.createDraft({
+      params: { subject },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Latex allergy" },
+      },
+    });
+    // Core answers 500, which the typed client reports as an undeclared status.
+    await expect(
+      api.signOffDraft({ params: { draftId: draft.id }, payload: { expectedRevision: draft.revision } }),
+    ).rejects.toMatchObject({ status: 502 });
+
+    const principal = {
+      kind: "clinician",
+      clinicianId: ClinicianId.make("clin-elsewhere"),
+      organizationId,
+      displayName: "Dr. Elsewhere",
+      role: "physician",
+    } as const;
+    const at = t.clock.now().toISOString();
+    const note = () => newRecord("allergies", [], { title: "Latex allergy" });
+    for (const pubs of [[note()], [note(), note()]]) {
+      await expect(
+        t.node.runEffect(orgTransaction(organizationId, publishBatch(principal, subject, pubs, at, at))),
+      ).rejects.toThrow(/org-elsewhere/);
+    }
+
+    const chart = await api.chart({ params: { subject } });
+    expect(chart.records).toEqual([]);
+    expect(chart.drafts.map((d) => d.id)).toEqual([draft.id]);
   });
 });
 
