@@ -14,11 +14,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { formatLocalTime, parseLocalTime } from "../services/scheduling-slots";
+import { type Query, query } from "./query";
 import { iso, isoOrNull } from "./rows";
 
 /**
  * Scheduling persistence. Every function runs inside an organization transaction or read
- * (`orgTransaction` / `orgRead`), so row-level security scopes it to that organization.
+ * (`orgTransaction` / `orgRead` / `orgQuery`), so row-level security scopes it to that organization.
  */
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
@@ -34,10 +35,9 @@ export const DEFAULT_SETTINGS: SchedulingSettings = {
 
 // ── Settings ────────────────────────────────────────────────────────────
 
-export const getSettings = (organizationId: string): Q<SchedulingSettings> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const [row] = yield* sql<{
+export const getSettings = (organizationId: string): Query<SchedulingSettings> =>
+  query(
+    (sql) => sql<{
       timeZone: string;
       requiresCode: boolean;
       opens: number;
@@ -48,17 +48,19 @@ export const getSettings = (organizationId: string): Q<SchedulingSettings> =>
       SELECT time_zone AS "timeZone", self_check_in_requires_code AS "requiresCode",
              self_check_in_opens_minutes AS opens, self_check_in_closes_minutes AS closes,
              patient_cancel_cutoff_hours AS cutoff, patient_booking_horizon_days AS horizon
-        FROM scheduling_settings WHERE organization_id = ${organizationId}`;
-    if (!row) return DEFAULT_SETTINGS;
-    return {
-      timeZone: row.timeZone,
-      selfCheckInRequiresCode: row.requiresCode,
-      selfCheckInOpensMinutesBefore: Number(row.opens),
-      selfCheckInClosesMinutesAfter: Number(row.closes),
-      patientCancelCutoffHours: Number(row.cutoff),
-      patientBookingHorizonDays: Number(row.horizon),
-    };
-  });
+        FROM scheduling_settings WHERE organization_id = ${organizationId}`,
+    ([row]) => {
+      if (!row) return DEFAULT_SETTINGS;
+      return {
+        timeZone: row.timeZone,
+        selfCheckInRequiresCode: row.requiresCode,
+        selfCheckInOpensMinutesBefore: Number(row.opens),
+        selfCheckInClosesMinutesAfter: Number(row.closes),
+        patientCancelCutoffHours: Number(row.cutoff),
+        patientBookingHorizonDays: Number(row.horizon),
+      };
+    },
+  );
 
 export const putSettings = (organizationId: string, s: SchedulingSettings, at: string): Q<void> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -87,14 +89,13 @@ export interface StaffRow {
   readonly active: boolean;
 }
 
-export const listStaff = (organizationId: string): Q<StaffRow[]> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(
+export const listStaff = (organizationId: string): Query<StaffRow[]> =>
+  query(
+    (sql) =>
       sql<{ id: string; displayName: string; role: string; active: boolean }>`
         SELECT id, display_name AS "displayName", role, active
           FROM clinicians WHERE organization_id = ${organizationId} ORDER BY display_name, id`,
-      (rows) => rows.map((r) => ({ ...r, id: ClinicianId.make(r.id) })),
-    ),
+    (rows) => rows.map((r) => ({ ...r, id: ClinicianId.make(r.id) })),
   );
 
 export const staffById = (organizationId: string, id: string): Q<StaffRow | undefined> =>
@@ -138,9 +139,9 @@ const dateOnly = (v: unknown): string => {
   return String(v).slice(0, 10);
 };
 
-export const listTemplates = (organizationId: string, clinicianId?: string): Q<ScheduleTemplate[]> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(
+export const listTemplates = (organizationId: string, clinicianId?: string): Query<ScheduleTemplate[]> =>
+  query(
+    (sql) =>
       sql<Parameters<typeof templateRow>[0]>`
         SELECT id, clinician_id AS "clinicianId", weekday, start_minute AS "startMinute", end_minute AS "endMinute",
                slot_minutes AS "slotMinutes", effective_from::text AS "effectiveFrom", effective_to::text AS "effectiveTo"
@@ -148,8 +149,7 @@ export const listTemplates = (organizationId: string, clinicianId?: string): Q<S
          WHERE organization_id = ${organizationId}
            ${clinicianId === undefined ? sql`` : sql`AND clinician_id = ${clinicianId}`}
          ORDER BY clinician_id, weekday, start_minute`,
-      (rows) => rows.map(templateRow),
-    ),
+    (rows) => rows.map(templateRow),
   );
 
 export const insertTemplate = (organizationId: string, id: string, t: ScheduleTemplateInput, at: string): Q<void> =>
@@ -201,8 +201,11 @@ const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: stri
    WHERE organization_id = ${organizationId} ${id === undefined ? sql`` : sql`AND id = ${id}`}
    ORDER BY name_norm`;
 
-export const listAppointmentTypes = (organizationId: string): Q<AppointmentType[]> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.map(selectTypes(sql, organizationId), (r) => r.map(typeRow)));
+export const listAppointmentTypes = (organizationId: string): Query<AppointmentType[]> =>
+  query(
+    (sql) => selectTypes(sql, organizationId),
+    (r) => r.map(typeRow),
+  );
 
 export const appointmentTypeById = (organizationId: string, id: string): Q<AppointmentType | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -319,9 +322,9 @@ export const appointmentsBetween = (
   from: string,
   to: string,
   clinicianId?: string,
-): Q<AppointmentRow[]> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(
+): Query<AppointmentRow[]> =>
+  query(
+    (sql) =>
       selectAppointments(
         sql,
         organizationId,
@@ -329,8 +332,7 @@ export const appointmentsBetween = (
           ? sql`a.start_at >= ${from} AND a.start_at < ${to}`
           : sql`a.start_at >= ${from} AND a.start_at < ${to} AND a.clinician_id = ${clinicianId}`,
       ),
-      (r) => r.map(appointmentRow),
-    ),
+    (r) => r.map(appointmentRow),
   );
 
 export const appointmentsForPatient = (organizationId: string, subject: string, since: string): Q<AppointmentRow[]> =>

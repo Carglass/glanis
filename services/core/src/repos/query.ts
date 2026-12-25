@@ -21,7 +21,8 @@ export const query = <Row, A>(
 
 /**
  * Runs queries in order in one round trip on PostgreSQL (PGlite runs them one at a time). Call it inside an
- * organization transaction, which holds the RLS context, and never batch `BEGIN` or `COMMIT`.
+ * organization transaction, which holds the RLS context, and never batch `BEGIN` or `COMMIT`. For one query on its
+ * own, use `orgQuery`.
  */
 export const batch = <const Q extends readonly Query<unknown>[]>(
   queries: Q,
