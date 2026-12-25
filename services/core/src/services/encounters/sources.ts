@@ -1,8 +1,16 @@
 import type { DocumentationView } from "@glanis/api-contract";
 import type { ClinicianLabel, RecordId, VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import type { EncounterRow } from "../../repos/encounters";
-import { isActiveStatus, type RecordState, recordState } from "./chart";
+import { type EncounterRow, listStatusAssertions } from "../../repos/encounters";
+import { batch } from "../../repos/query";
+import { listVersionHeaders, type UnsignedRecordVersion } from "../../repos/records";
+import { isActiveStatus, type RecordState } from "./chart";
+
+/** What a source check reads. `versions` may hold only the cited ones, so nothing else can be concluded from it. */
+export interface SourceState {
+  readonly versions: readonly Pick<UnsignedRecordVersion, "header">[];
+  readonly assertions: RecordState["assertions"];
+}
 
 export const withoutWrongPatientUpdates = (doc: DocumentationView, wrong: ReadonlySet<string>): DocumentationView => ({
   ...doc,
@@ -10,7 +18,7 @@ export const withoutWrongPatientUpdates = (doc: DocumentationView, wrong: Readon
   medicationChanges: doc.medicationChanges.filter((m) => m.action === "start" || !wrong.has(m.recordId)),
 });
 
-export const inspectSources = (row: EncounterRow, state: RecordState) => {
+export const inspectSources = (row: EncounterRow, state: SourceState) => {
   const wrong = new Set<RecordId>();
   const erroneous = new Set<VersionId>();
   for (const {
@@ -19,8 +27,7 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
     if (body.status === "retracted-wrong-patient") wrong.add(body.recordId);
     else erroneous.add(body.versionId);
   }
-  // The note renders the plan, but a replaced plan must not leave stale citations in the note.
-  const required = new Set([...(row.documentation.sourceVersionIds ?? []), ...planCitations(row)]);
+  const required = citedVersions(row);
   const labels = new Set<ClinicianLabel>();
   for (const version of state.versions) {
     const h = version.header.body;
@@ -36,16 +43,25 @@ export const inspectSources = (row: EncounterRow, state: RecordState) => {
 const planCitations = (row: EncounterRow) =>
   row.documentation.carePlan.trim() ? (row.documentation.carePlanSourceVersionIds ?? []) : [];
 
+// The note renders the plan, but a replaced plan must not leave stale citations in the note.
+const citedVersions = (row: EncounterRow) =>
+  new Set([...(row.documentation.sourceVersionIds ?? []), ...planCitations(row)]);
+
 export const checkDraftSources = (row: EncounterRow) =>
   Effect.gen(function* () {
-    if (!row.documentation.sourceVersionIds?.length && !planCitations(row).length && !chartReferences(row).length)
+    const cited = [...citedVersions(row)];
+    if (!cited.length && !chartReferences(row).length)
       return {
         wrong: new Set<RecordId>(),
         blocked: false,
         planOnly: false,
-        state: undefined as RecordState | undefined,
+        state: undefined as SourceState | undefined,
       };
-    const state = yield* recordState(row.organizationId, row.subject);
+    const { organizationId: org, subject } = row;
+    const [assertions, versions = []] = yield* cited.length
+      ? batch([listStatusAssertions(org, subject), listVersionHeaders(org, subject, cited)])
+      : batch([listStatusAssertions(org, subject)]);
+    const state: SourceState = { versions, assertions };
     return { ...inspectSources(row, state), state };
   });
 
