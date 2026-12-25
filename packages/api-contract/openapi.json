@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "5.3.0",
+    "version": "6.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -7692,45 +7692,10 @@
                                   "contentHash"
                                 ],
                                 "additionalProperties": false
-                              },
-                              "signatures": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "alg": {
-                                      "type": "string",
-                                      "enum": [
-                                        "ML-DSA-87"
-                                      ]
-                                    },
-                                    "keyId": {
-                                      "type": "string",
-                                      "minLength": 64,
-                                      "maxLength": 64,
-                                      "pattern": "^[A-Za-z0-9_-]*$"
-                                    },
-                                    "sig": {
-                                      "type": "string",
-                                      "minLength": 6170,
-                                      "maxLength": 6170,
-                                      "pattern": "^[A-Za-z0-9_-]*$"
-                                    }
-                                  },
-                                  "required": [
-                                    "alg",
-                                    "keyId",
-                                    "sig"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "minItems": 1,
-                                "maxItems": 4
                               }
                             },
                             "required": [
-                              "body",
-                              "signatures"
+                              "body"
                             ],
                             "additionalProperties": false
                           },
@@ -19895,45 +19860,10 @@
                                   "contentHash"
                                 ],
                                 "additionalProperties": false
-                              },
-                              "signatures": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "alg": {
-                                      "type": "string",
-                                      "enum": [
-                                        "ML-DSA-87"
-                                      ]
-                                    },
-                                    "keyId": {
-                                      "type": "string",
-                                      "minLength": 64,
-                                      "maxLength": 64,
-                                      "pattern": "^[A-Za-z0-9_-]*$"
-                                    },
-                                    "sig": {
-                                      "type": "string",
-                                      "minLength": 6170,
-                                      "maxLength": 6170,
-                                      "pattern": "^[A-Za-z0-9_-]*$"
-                                    }
-                                  },
-                                  "required": [
-                                    "alg",
-                                    "keyId",
-                                    "sig"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "minItems": 1,
-                                "maxItems": 4
                               }
                             },
                             "required": [
-                              "body",
-                              "signatures"
+                              "body"
                             ],
                             "additionalProperties": false
                           },

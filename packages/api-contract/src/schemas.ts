@@ -28,6 +28,7 @@ import {
   RecordContent,
   RecordId,
   RecordVersion,
+  RecordVersionHeader,
   RequestDecline,
   Revocation,
   Signed,
@@ -191,9 +192,19 @@ export const RequestSummary = Schema.Struct({
 });
 export type RequestSummary = typeof RequestSummary.Type;
 
+/**
+ * A record version as a clinician reads it back from their own organization, without the signatures
+ * (about 6 KB each) that Core keeps. It cannot be verified: the patient's feed carries the signed `RecordVersion`.
+ */
+export const ChartRecord = Schema.Struct({
+  header: Schema.Struct({ body: RecordVersionHeader }),
+  content: RecordContent,
+});
+export type ChartRecord = typeof ChartRecord.Type;
+
 export const Chart = Schema.Struct({
   patient: Patient,
-  records: Schema.Array(RecordVersion),
+  records: Schema.Array(ChartRecord),
   recordStatuses: Schema.Array(StatusAssertion),
   drafts: Schema.Array(Draft),
   received: Schema.Array(ReceivedSummary),
