@@ -98,15 +98,13 @@ interface WallClock {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/**
- * The clinic's wall clock at `instant`. Mobile `Intl` engines differ (Hermes on iOS and Android):
- * prefer `formatToParts`, fall back to parsing the fixed `en-US` numeric format, and as a last
- * resort show the device's own time rather than failing the screen.
- */
-export function wallClockIn(instant: string, timeZone: string): WallClock {
-  const date = new Date(instant);
-  try {
-    const f = new Intl.DateTimeFormat("en-US", {
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** One formatter per zone: building one is slow, and lists format every slot. Throws on an unknown zone. */
+const formatterFor = (timeZone: string): Intl.DateTimeFormat => {
+  let f = formatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
       timeZone,
       hour12: false,
       year: "numeric",
@@ -115,6 +113,20 @@ export function wallClockIn(instant: string, timeZone: string): WallClock {
       hour: "numeric",
       minute: "numeric",
     });
+    formatters.set(timeZone, f);
+  }
+  return f;
+};
+
+/**
+ * The clinic's wall clock at `instant`. Mobile `Intl` engines differ (Hermes on iOS and Android):
+ * prefer `formatToParts`, fall back to parsing the fixed `en-US` numeric format, and as a last
+ * resort show the device's own time rather than failing the screen.
+ */
+export function wallClockIn(instant: string, timeZone: string): WallClock {
+  const date = new Date(instant);
+  try {
+    const f = formatterFor(timeZone);
     if (typeof f.formatToParts === "function") {
       const parts: Record<string, string> = {};
       for (const p of f.formatToParts(date)) parts[p.type] = p.value;
