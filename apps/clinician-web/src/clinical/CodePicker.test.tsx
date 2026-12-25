@@ -85,3 +85,71 @@ it("keeps Uncoded on the keyboard when the search fails", async () => {
     await t.cleanup();
   }
 });
+
+const concept = (display: string) => ({ system: "http://loinc.org", code: display, display }) as never;
+
+/** Changes the text without `act`, so React schedules its renders as it does in a browser. */
+function change(container: HTMLElement, text: string) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const input = container.querySelector("input") as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  return (key: string) => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+}
+const rendered = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+it.each([
+  { earlier: "a coded match", concepts: [concept("Zinc")], keys: ["Enter"] },
+  { earlier: "a coded match, after an arrow key", concepts: [concept("Zinc")], keys: ["ArrowDown", "Enter"] },
+  { earlier: "the uncoded entry", concepts: [], keys: ["Enter"] },
+])("does not record $earlier from earlier text on Enter right after the text changes", async ({ concepts, keys }) => {
+  const picks: CodePick[] = [];
+  const t = await typeZinc(picks);
+  try {
+    await t.settle(() => answer(concepts));
+    const press = change(t.container, "iron");
+    for (const key of keys) press(key);
+    await rendered();
+    expect(picks).toEqual([]);
+    expect(t.container.textContent).toContain("Searching…");
+  } finally {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await t.cleanup();
+  }
+});
+
+it("does not record a match from earlier text on a click right after the text changes", async () => {
+  const picks: CodePick[] = [];
+  const t = await typeZinc(picks);
+  try {
+    await t.settle(() => answer([concept("Zinc")]));
+    const zinc = t.container.querySelector('[role="option"]');
+    expect(zinc?.textContent).toContain("Zinc");
+    change(t.container, "iron");
+    zinc?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await rendered();
+    expect(picks).toEqual([]);
+  } finally {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await t.cleanup();
+  }
+});
+
+it("records the match for the current text when its results come from the cache", async () => {
+  const picks: CodePick[] = [];
+  const t = await typeZinc(picks);
+  try {
+    await t.settle(() => answer([concept("Zinc")]));
+    change(t.container, "iron");
+    await rendered();
+    answer([concept("Iron")]);
+    await rendered();
+    expect(t.container.textContent).toContain("Iron");
+    change(t.container, "zinc")("Enter");
+    await rendered();
+    expect(picks).toEqual([{ kind: "coded", concept: concept("Zinc") }]);
+  } finally {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await t.cleanup();
+  }
+});
