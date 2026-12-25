@@ -68,6 +68,7 @@ const en = {
   "patients.birthDate": "Date of birth",
   "patients.registerSubmit": "Register patient",
   "patients.scope": "Registered at {clinic}",
+  "patients.cut": "Showing {shown} of {total}. Search to narrow.",
   "patients.none": "No patients registered at {clinic} yet.",
   "patients.noMatch": "No one registered at {clinic} matches.",
   "patients.elsewhere":
