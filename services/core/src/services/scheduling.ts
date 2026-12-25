@@ -787,6 +787,7 @@ const checkInAppointment = (
     actor: repo.StatusEventInput["actor"];
     auditActor: AuditActor;
     at: string;
+    newAppointment?: NonNullable<CheckInEncounterInput["newAppointment"]>;
   },
   openEncounter: OpenEncounter,
 ) =>
@@ -803,6 +804,7 @@ const checkInAppointment = (
       source: input.source,
       actor: input.auditActor,
       at: input.at,
+      ...(input.newAppointment && { newAppointment: input.newAppointment }),
     });
     yield* repo.setAppointmentCheckedIn(organizationId, a.id, {
       encounterId,
@@ -956,6 +958,7 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
             actor: staffActor(p),
             auditActor: { kind: "clinician", id: p.clinicianId },
             at,
+            newAppointment: { patient, clinician: provider },
           },
           openEncounter,
         );
