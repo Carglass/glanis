@@ -1,7 +1,7 @@
 import type { Concept } from "@glanis/api-contract";
 import { codeSystemName, type TerminologyDomain } from "@glanis/domain";
 import { useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useId, useState } from "react";
+import { useId, useState } from "react";
 import { call } from "../api/runtime";
 
 export type CodePick =
@@ -31,7 +31,8 @@ export function CodePicker({
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const query = useDeferredValue(text.trim());
+  // Never deferred or debounced: Enter would then pick an option found for earlier text.
+  const query = text.trim();
   const listId = useId();
   const search = useQuery({
     queryKey: ["terminology", domain, query],
