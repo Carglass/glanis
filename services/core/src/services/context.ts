@@ -90,8 +90,8 @@ export const orgReadSnapshot = <A, E, R>(
 /**
  * Runs `effect` inside a read-write transaction with the organization's RLS context set,
  * without acquiring the organization-wide `audit_heads` lock. Use for writes that do not
- * append to the organization's hash-chained audit log (e.g. session touches, scheduling config,
- * check-in codes, appointment cancellations).
+ * append to the organization's hash-chained audit log (e.g. draft saves, session touches, scheduling
+ * config, check-in codes, appointment cancellations).
  */
 export const orgWrite = <A, E, R>(
   organizationId: string,
