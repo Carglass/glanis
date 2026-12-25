@@ -1,4 +1,4 @@
-import type { Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
+import type { ChartRecord, Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
 import {
   Crypto,
   type CryptoShape,
@@ -205,6 +205,12 @@ export const signOff = (
     }),
   );
 
+/** Drops the signatures, which no clinician screen reads. The stored version and the patient's feed keep them. */
+export const chartRecord = ({ header, content }: RecordVersion): ChartRecord => ({
+  header: { body: header.body },
+  content,
+});
+
 /**
  * The clinician's view of one patient. Viewing the organization's own records
  * is an institutional read and is audited. Received records are
@@ -258,7 +264,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       });
       return {
         patient,
-        records,
+        records: records.map(chartRecord),
         recordStatuses,
         drafts: drafts.map((d) => draftView(crypto, d)),
         received: readable.map((r) => ({

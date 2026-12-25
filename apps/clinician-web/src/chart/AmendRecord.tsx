@@ -1,4 +1,5 @@
-import type { ClinicianLabel, RecordContent, RecordVersion } from "@glanis/domain";
+import type { ChartRecord } from "@glanis/api-contract";
+import type { ClinicianLabel, RecordContent } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
@@ -9,7 +10,7 @@ import { LabelPicker } from "./NotesSection";
 
 type Action = "correct" | "entered-in-error" | "retracted-wrong-patient";
 
-export function AmendRecord({ record, close }: { record: RecordVersion; close: () => void }) {
+export function AmendRecord({ record, close }: { record: ChartRecord; close: () => void }) {
   const qc = useQueryClient();
   const h = record.header.body;
   const refresh = useRefreshChart(h.subject);
