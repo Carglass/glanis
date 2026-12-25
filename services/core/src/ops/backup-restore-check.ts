@@ -354,7 +354,7 @@ async function main() {
           JSON.stringify(chartA.drafts) === JSON.stringify(sourceCharts.harbor.drafts) &&
           JSON.stringify(chartB.grants) === JSON.stringify(sourceCharts.northside.grants) &&
           JSON.stringify(chartB.received) === JSON.stringify(sourceCharts.northside.received),
-        "both charts (signed records, drafts, grants, received records) read back identically",
+        "both charts (records, drafts, grants, received records) read back identically",
       );
       const restoredVisit = await northsideAfter.encounters.get({ params: { encounterId: visit.encounterId } });
       check(
