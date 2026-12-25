@@ -11,13 +11,13 @@ import { Registration } from "../workspace/Registration";
 import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 import {
   useAppointments,
-  useAppointmentTypes,
   useCheckInCode,
+  useDeskAppointmentTypes,
+  useDeskProviders,
+  useDeskScheduleTemplates,
+  useDeskSettings,
   useHistory,
   useInvalidateAppointments,
-  useProviders,
-  useScheduleTemplates,
-  useSchedulingSettings,
   useSlots,
 } from "./queries";
 import { addDays, dateTimeLabel, dayLabel, dayOf, dayRange, minuteOf, timeLabel, weekStart } from "./time";
@@ -40,10 +40,10 @@ type Panel = { kind: "appointment"; id: string } | { kind: "book" } | { kind: "w
 export function DeskCalendar() {
   const { session } = useSignedIn();
   const role = session.clinician.role;
-  const settings = useSchedulingSettings();
-  const providers = useProviders();
-  const types = useAppointmentTypes();
-  const templates = useScheduleTemplates();
+  const settings = useDeskSettings();
+  const providers = useDeskProviders();
+  const types = useDeskAppointmentTypes();
+  const templates = useDeskScheduleTemplates();
   const timeZone = settings.data?.timeZone ?? "UTC";
   const [day, setDay] = useState<string | null>(null);
   const [view, setView] = useState<"day" | "provider">("day");
@@ -538,7 +538,7 @@ function SlotPicker({
   /** Moves the picker to another day (the next open time). */
   onDay: (day: string) => void;
 }) {
-  const providers = useProviders();
+  const providers = useDeskProviders();
   const slots = useSlots(
     appointmentTypeId
       ? {
@@ -703,7 +703,7 @@ function PatientOption({ p }: { p: { subject: string; displayName: string; birth
 }
 
 function TypeSelect({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const types = useAppointmentTypes();
+  const types = useDeskAppointmentTypes();
   if (types.data && !types.data.some((t) => t.active)) {
     return (
       <p role="status" className="notice">
@@ -864,7 +864,7 @@ function ReschedulePanel({
   timeZone: string;
   onDone: (a: Appointment) => void;
 }) {
-  const providers = useProviders();
+  const providers = useDeskProviders();
   const [day, setDay] = useState(dayOf(Date.parse(a.start), timeZone));
   const [clinicianId, setClinicianId] = useState<string>(a.clinicianId);
   const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
