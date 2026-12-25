@@ -43,10 +43,10 @@ export const templateById = (org: string, id: string | null) =>
   });
 
 export const defaultTemplate = (org: string, visitType: string | null) =>
-  Effect.gen(function* () {
-    const forType = visitType === null ? undefined : yield* getTemplateForVisitType(org, visitType);
-    return forType ?? (yield* templateById(org, BUILTIN_SOAP_TEMPLATE_ID)) ?? BUILTIN_SOAP_TEMPLATE;
-  });
+  Effect.map(
+    getTemplateForVisitType(org, visitType, BUILTIN_SOAP_TEMPLATE_ID),
+    (stored) => stored ?? BUILTIN_SOAP_TEMPLATE,
+  );
 
 export const listNoteTemplates = (c: ClinicianPrincipal) =>
   Effect.gen(function* () {

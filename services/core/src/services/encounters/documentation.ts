@@ -216,7 +216,12 @@ export const saveDocumentation = (
             ...new Set([...(row.documentation.sourceLabels ?? []), ...(input.documentation.sourceLabels ?? [])]),
           ],
         };
-        if (!documentation.templateId || !(yield* templateById(row.organizationId, documentation.templateId)))
+        const { templateId } = documentation;
+        // Templates are never deleted, so the one already on the note needs no lookup.
+        if (
+          !templateId ||
+          (templateId !== row.documentation.templateId && !(yield* templateById(row.organizationId, templateId)))
+        )
           return yield* conflict("Select a clinic note template.");
         if (row.status === "in_progress" && sameJson(row.documentation, documentation))
           return yield* encounterView(row, checkedState ? { state: checkedState } : {});
