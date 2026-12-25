@@ -437,6 +437,36 @@ describe("scheduling & check-in", () => {
     expect(seen.find((x) => x.id === r.appointment.id)?.reasonForVisit).toBe("Sprained ankle");
   });
 
+  it("refuses walk-ins and check-ins for a clinician who is no longer active", async () => {
+    const walkedIn = await register("Gus Iversen");
+    const booked = await register("Hana Sato");
+    const visit = { clinicianId: BRANDT, appointmentTypeId: followUp };
+    const a = await desk.scheduling.book({
+      payload: { ...visit, subject: booked.subject, start: "2026-06-01T09:30:00.000Z" },
+    });
+    const setActive = (active: boolean) =>
+      admin.practice.updateStaff({
+        params: { id: BRANDT },
+        payload: { role: "physician", active, previousRole: "physician", previousActive: !active },
+      });
+    const walkIn = () =>
+      desk.scheduling.walkIn({
+        payload: { ...visit, submissionId: "8d2f3c52-52a1-4a53-9a5e-0d8c3f1f7b11", subject: walkedIn.subject },
+      });
+    const checkIn = () =>
+      desk.scheduling.checkIn({ params: { appointmentId: a.id }, payload: { expectedRevision: a.revision } });
+    await setActive(false);
+    try {
+      await expect(walkIn()).rejects.toMatchObject({ status: 422 });
+      await expect(checkIn()).rejects.toMatchObject({ status: 409 });
+    } finally {
+      await setActive(true);
+    }
+    // Both refusals rolled back, so the same submission and revision still work.
+    expect((await walkIn()).appointment.status).toBe("checked_in");
+    expect((await checkIn()).appointment.status).toBe("checked_in");
+  });
+
   it("lets a linked patient book, reschedule, cancel and check in from the app", async () => {
     const p = await register("Eli Novak");
     const other = await register("Fay Murray");
