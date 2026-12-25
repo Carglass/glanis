@@ -1,10 +1,11 @@
 import { OrganizationId, type Signature, Subject } from "@glanis/domain";
+import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
 import { revokeDeviceToken } from "../repos/patients";
 import { orgRead, orgTransaction } from "../services/context";
 import { revokeOrganizationKey, rotateOrganizationKey } from "../services/org-keys";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
 const POLL_MS = 15_000;
@@ -30,15 +31,17 @@ const sign = async (subject: Subject, category: "conditions" | "results", title:
 };
 
 /** A linked, synced wallet that records the status of each of its feed polls. */
-async function linkedPatient(displayName: string) {
+async function linkedPatient(displayName: string, phoneSkewMs = 0) {
   const { subject } = await physician().clinician.registerPatient({
     payload: { displayName, birthDate: "1990-07-15", confirmDistinct: true },
   });
   const polls: number[] = [];
   const net = { grantsBlocked: false };
-  const wallet = await openMemoryWallet({
-    now: () => t.clock.now(),
-    fetch: async (input, init) => {
+  const backend = makeMemoryWalletBackend({ crypto: t.node.crypto });
+  const options = {
+    crypto: t.node.crypto,
+    now: () => new Date(t.clock.now().getTime() + phoneSkewMs),
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       const { pathname } = new URL(request.url);
       if (net.grantsBlocked && pathname === "/v1/grants") throw new TypeError("offline");
@@ -46,7 +49,8 @@ async function linkedPatient(displayName: string) {
       if (pathname === "/v1/feed") polls.push(res.status);
       return res;
     },
-  });
+  };
+  const wallet = await PatientWallet.open(backend, options);
   const { code } = await physician().clinician.issueLinkCode({ params: { subject } });
   const conn = await wallet.link(t.url, code);
   await wallet.sync();
@@ -62,7 +66,8 @@ async function linkedPatient(displayName: string) {
     });
   /** The tag of a full read made now. */
   const freshTag = async () => (await poll()).headers.get("etag") as string;
-  return { subject: Subject.make(subject), wallet, polls, net, poll, freshTag };
+  const reopen = () => PatientWallet.open(backend, options);
+  return { subject: Subject.make(subject), wallet, reopen, polls, net, poll, freshTag };
 }
 
 describe("idle feed polls", () => {
@@ -185,8 +190,12 @@ describe("idle feed polls", () => {
     await wallet.close();
   });
 
-  it("refreshes a checkpoint the wallet has held for an hour, including the stored one after a reopen", async () => {
-    const { wallet, polls } = await linkedPatient("Ada Old");
+  it.each([
+    ["in step with", 0],
+    ["ahead of", 3 * HOUR_MS],
+    ["behind", -3 * HOUR_MS],
+  ])("refreshes a checkpoint held for an hour on a phone clock %s the clinic's", async (_, skewMs) => {
+    const { wallet, polls } = await linkedPatient("Ada Old", skewMs);
     const seq = () => wallet.checkpoints(ORG).at(-1)?.body.seq as number;
     const first = seq();
     // Replaying the held checkpoint does not renew its age.
@@ -205,6 +214,20 @@ describe("idle feed polls", () => {
     await wallet.sync();
     expect(polls.at(-1)).toBe(304);
     await wallet.close();
+  });
+
+  it("reuses the stored checkpoint after a reopen until it is an hour old", async () => {
+    const { wallet, reopen, polls } = await linkedPatient("Ada Reopen");
+    await wallet.close();
+    const second = await reopen();
+    await second.sync();
+    expect(polls).toEqual([304]);
+    await second.close();
+    t.clock.advance(HOUR_MS);
+    const third = await reopen();
+    await third.sync();
+    expect(polls).toEqual([304, 200]);
+    await third.close();
   });
 
   it("still undoes a grant that expired before the clinic acknowledged it", async () => {
