@@ -13,6 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { type Query, query } from "./query";
 import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export type RequestStatus = "pending" | "declined" | "granted";
@@ -39,19 +40,19 @@ export const upsertManifest = (m: Signed<DiscoveryManifest>): Effect.Effect<bool
     return rows.length > 0;
   });
 
-export const getManifest = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<Signed<DiscoveryManifest> | undefined, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ signedBytes: Uint8Array; signatures: Signed<DiscoveryManifest>["signatures"] }>`
+export const getManifest = (organizationId: string, subject: string): Query<Signed<DiscoveryManifest> | undefined> =>
+  query(
+    (sql) => sql<{ signedBytes: Uint8Array; signatures: Signed<DiscoveryManifest>["signatures"] }>`
       SELECT manifest_signed_bytes AS "signedBytes", manifest_signatures AS signatures FROM discovery_manifests
        WHERE organization_id = ${organizationId} AND subject = ${subject}
-    `;
-    const row = rows[0];
-    return row ? fromSignedBytes<DiscoveryManifest>(row.signedBytes, row.signatures, "discovery-manifest") : undefined;
-  });
+    `,
+    (rows) => {
+      const row = rows[0];
+      return row
+        ? fromSignedBytes<DiscoveryManifest>(row.signedBytes, row.signatures, "discovery-manifest")
+        : undefined;
+    },
+  );
 
 export interface StoredRequest {
   readonly request: Signed<AccessRequest>;
@@ -110,13 +111,9 @@ export const getRequest = (
     return rows[0] ? toRequest(rows[0]) : undefined;
   });
 
-export const listRequests = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<StoredRequest[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
+export const listRequests = (organizationId: string, subject: string): Query<StoredRequest[]> =>
+  query(
+    (sql) => sql<{
       requestSignedBytes: Uint8Array;
       requestSignatures: Signed<AccessRequest>["signatures"];
       status: RequestStatus;
@@ -127,9 +124,9 @@ export const listRequests = (
         FROM access_requests
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY created_at DESC
-    `;
-    return rows.map(toRequest);
-  });
+    `,
+    (rows) => rows.map(toRequest),
+  );
 
 export const setRequestStatus = (
   organizationId: string,
@@ -243,13 +240,9 @@ export const getGrant = (
     return rows[0] ? toGrant(rows[0]) : undefined;
   });
 
-export const listGrants = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<StoredGrant[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
+export const listGrants = (organizationId: string, subject: string): Query<StoredGrant[]> =>
+  query(
+    (sql) => sql<{
       grantSignedBytes: Uint8Array;
       grantSignatures: Signed<Grant>["signatures"];
       status: GrantStatus;
@@ -269,9 +262,9 @@ export const listGrants = (
         FROM grants
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY applied_at DESC
-    `;
-    return rows.map(toGrant);
-  });
+    `,
+    (rows) => rows.map(toGrant),
+  );
 
 export const endGrant = (
   organizationId: string,

@@ -15,6 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { type Query, query } from "./query";
 import { chunks, fromCanonicalBytes, fromSignedBytes, iso, json, toUint8Array } from "./rows";
 
 export interface Draft {
@@ -130,13 +131,9 @@ export const deleteDraft = (organizationId: string, id: string): Effect.Effect<v
     Effect.asVoid(sql`DELETE FROM drafts WHERE organization_id = ${organizationId} AND id = ${id}`),
   );
 
-export const listDrafts = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<Draft[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
+export const listDrafts = (organizationId: string, subject: string): Query<Draft[]> =>
+  query(
+    (sql) => sql<{
       id: RecordId;
       organizationId: OrganizationId;
       subject: Subject;
@@ -152,9 +149,9 @@ export const listDrafts = (
         FROM drafts
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY updated_at DESC
-    `;
-    return rows.map(toDraft);
-  });
+    `,
+    (rows) => rows.map(toDraft),
+  );
 
 export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
@@ -207,25 +204,22 @@ export const insertVersionsBatch = (
   });
 
 /** Returns record versions reconstructed from exact stored canonical BYTEA bytes, leaving their signatures in the database. */
-export const listVersions = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<UnsignedRecordVersion[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ header_signed_bytes: Uint8Array; content_canonical_bytes: Uint8Array }>`
+export const listVersions = (organizationId: string, subject: string): Query<UnsignedRecordVersion[]> =>
+  query(
+    (sql) => sql<{ header_signed_bytes: Uint8Array; content_canonical_bytes: Uint8Array }>`
       SELECT header_signed_bytes, content_canonical_bytes
         FROM record_versions
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY signed_off_at DESC
-    `;
-    return rows.map((r) => ({
-      header: {
-        body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
-      },
-      content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
-    }));
-  });
+    `,
+    (rows) =>
+      rows.map((r) => ({
+        header: {
+          body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
+        },
+        content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
+      })),
+  );
 
 /** Returns record versions with their exact stored signed & canonical bytes. */
 export const listStoredVersions = (

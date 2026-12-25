@@ -4,6 +4,7 @@ import {
   OrganizationId,
   type Signed,
   type SigningSeed,
+  Subject,
   sign,
   type Typed,
   type VersionId,
@@ -15,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { initAuditHead, listAudit } from "../repos/audit";
 import { addKnownOrganization, assertPostQuantumKeys, createClinician } from "../repos/organizations";
+import { getPatient } from "../repos/patients";
+import { batch, query } from "../repos/query";
 import { DAY_MS, orgRead, orgTransaction, setOrgContext } from "../services/context";
 import { newRecord, publishBatch } from "../services/encounters/publication";
 import { hashSecret } from "../tokens";
@@ -112,6 +115,152 @@ describe("consent boundary", () => {
   it("rejects unauthenticated calls", async () => {
     await expect(t.client().clinician.listPatients()).rejects.toMatchObject({ status: 401 });
     await expect(t.client("nope").device.feed({ query: {} })).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("chart", () => {
+  it("returns records, received records, grants, drafts, holds and a retraction together", async () => {
+    const { wallet, b, versions, grantId } = await sharedPatient();
+    const params = { subject: b.subject };
+    const at = t.clock.now().toISOString();
+    const api = northside().clinician;
+    await t.clinician("dev-admin").terminology.putClinicalSettings({
+      payload: { terminologyRegion: "eu", unitSystem: "metric", resultRelease: "clinician-review", resultHoldDays: 2 },
+    });
+    const draft = (category: "conditions" | "results", title: string) =>
+      api.createDraft({
+        params,
+        payload: { clientDraftId: globalThis.crypto.randomUUID(), category, labels: [], content: { title } },
+      });
+    const signed = async (category: "conditions" | "results", title: string) => {
+      const d = await draft(category, title);
+      t.clock.advance(1000);
+      return api.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+    };
+    const kept = await signed("conditions", "Asthma");
+    const retracted = await signed("conditions", "Filed on the wrong chart");
+    const result = await signed("results", "Lipid panel");
+    await northside().encounters.retractRecord({
+      params: { recordId: retracted.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+    });
+    const older = await draft("conditions", "Eczema");
+    t.clock.advance(1000);
+    const newer = await draft("conditions", "Psoriasis");
+
+    const { received, ...chart } = await api.chart({ params });
+    expect(chart).toEqual({
+      patient: { ...b, linked: true, linkGeneration: 1 },
+      records: [result, kept].map(({ header, content }) => ({ header: { body: header.body }, content })),
+      recordStatuses: [
+        {
+          type: "status",
+          status: "retracted-wrong-patient",
+          organizationId: "org-northside",
+          recordId: retracted.header.body.recordId,
+          issuedAt: result.header.body.signedOffAt,
+        },
+      ],
+      drafts: [newer, older],
+      grants: [
+        {
+          id: grantId,
+          categories: ["allergies"],
+          includeSensitive: [],
+          clinicianId: null,
+          status: "active",
+          issuedAt: at,
+          expiresAt: new Date(Date.parse(at) + 30 * DAY_MS).toISOString(),
+          deliveredCount: 2,
+          lastDeliveryAt: at,
+        },
+      ],
+      manifest: { categories: ["allergies", "medications"], issuedAt: at },
+      requests: [
+        {
+          id: expect.any(String),
+          categories: ["allergies"],
+          sensitivityScopes: [],
+          purpose: { code: "continuity-of-care", text: "Admission" },
+          requestedDurationDays: 30,
+          status: "granted",
+          createdAt: at,
+          requester: "Dr. Lucas Brandt",
+        },
+      ],
+      resultHolds: [
+        {
+          recordId: result.header.body.recordId,
+          versionId: result.header.body.versionId,
+          releaseAt: new Date(Date.parse(result.header.body.signedOffAt) + 2 * DAY_MS).toISOString(),
+        },
+      ],
+    });
+    // Both arrived at the same instant, so their order is free.
+    const allergies = wallet.records().filter((r) => r.version.header.body.category === "allergies");
+    expect(allergies.map((r) => r.version.header.body.versionId).sort()).toEqual(
+      [versions["Latex allergy"], versions["Peanut allergy"]].sort(),
+    );
+    expect(received).toHaveLength(2);
+    expect(received).toEqual(
+      expect.arrayContaining(
+        allergies.map(({ version: { header } }) => ({
+          versionId: header.body.versionId,
+          recordId: header.body.recordId,
+          category: "allergies",
+          sourceOrganization: { id: "org-harbor", name: "Harbor Family Clinic" },
+          signedOffAt: at,
+          receivedAt: at,
+        })),
+      ),
+    );
+  });
+
+  it("answers 404 for an unknown patient and audits nothing", async () => {
+    const before = await auditLog("org-northside");
+    await expect(
+      northside().clinician.chart({ params: { subject: Subject.make("no-such-patient") } }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await auditLog("org-northside")).toEqual(before);
+  });
+});
+
+describe("query batch", () => {
+  it("rolls back on a failing statement and leaves the pooled connection usable", async () => {
+    // One connection, so the later calls run on the one the batch failed on.
+    vi.stubEnv("DATABASE_POOL_MAX", "1");
+    const node = await startTestNode();
+    try {
+      const org = "org-northside";
+      const doctor = node.clinician("dev-brandt").clinician;
+      const { subject } = await doctor.registerPatient({ payload: { displayName: "Ada", birthDate: "1990-01-01" } });
+      const backend = Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`,
+      );
+      const before = await node.node.runEffect(backend);
+      const rename = query(
+        (sql) => sql`UPDATE patients SET display_name = 'Changed' WHERE organization_id = ${org} RETURNING subject`,
+        (rows) => rows.length,
+      );
+      const broken = query(
+        (sql) => sql`SELECT * FROM no_such_table`,
+        (rows) => rows,
+      );
+      await expect(
+        node.node.runEffect(orgTransaction(org, batch([rename, broken, getPatient(org, subject)]))),
+      ).rejects.toThrow();
+      expect(await node.node.runEffect(backend)).toEqual(before);
+      // The next transaction gets the clinic lock back and sees none of the batch.
+      expect((await doctor.chart({ params: { subject } })).patient.displayName).toBe("Ada");
+      expect(await node.node.runEffect(orgTransaction(org, batch([rename, getPatient(org, subject)])))).toMatchObject([
+        1,
+        { displayName: "Changed" },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      await node.close();
+    }
   });
 });
 

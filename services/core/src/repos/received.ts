@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import { type Query, query } from "./query";
 import { chunks, fromCanonicalBytes, fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
 
 export interface ReceivedVersion {
@@ -368,13 +369,9 @@ export const getReceivedStates = (
  * Lightweight list of all received versions for a patient, selecting ONLY `header_signed_bytes`
  * and scalar metadata (skips content, sourceLink, binding, and all signatures).
  */
-export const listReceivedHeaders = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<ReceivedHeader[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
+export const listReceivedHeaders = (organizationId: string, subject: string): Query<ReceivedHeader[]> =>
+  query(
+    (sql) => sql<{
       organizationId: OrganizationId;
       versionId: VersionId;
       recordId: RecordId;
@@ -393,20 +390,21 @@ export const listReceivedHeaders = (
         FROM received_versions
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY received_at DESC
-    `;
-    return rows.map((r) => ({
-      organizationId: r.organizationId,
-      versionId: r.versionId,
-      recordId: r.recordId,
-      subject: r.subject,
-      sourceOrgId: r.sourceOrgId,
-      category: r.category,
-      headerBody: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.headerSignedBytes), "record-version"),
-      state: r.state,
-      firstAccessedAt: isoOrNull(r.firstAccessedAt),
-      receivedAt: iso(r.receivedAt),
-    }));
-  });
+    `,
+    (rows) =>
+      rows.map((r) => ({
+        organizationId: r.organizationId,
+        versionId: r.versionId,
+        recordId: r.recordId,
+        subject: r.subject,
+        sourceOrgId: r.sourceOrgId,
+        category: r.category,
+        headerBody: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.headerSignedBytes), "record-version"),
+        state: r.state,
+        firstAccessedAt: isoOrNull(r.firstAccessedAt),
+        receivedAt: iso(r.receivedAt),
+      })),
+  );
 
 export const listReceived = (
   organizationId: string,
@@ -560,18 +558,17 @@ export const insertDisclosuresBatch = (
 export const disclosureStats = (
   organizationId: string,
   subject: string,
-): Effect.Effect<Map<string, { count: number; last: string | null }>, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ grant_id: string; n: number | bigint; last: Date | string | null }>`
+): Query<Map<string, { count: number; last: string | null }>> =>
+  query(
+    (sql) => sql<{ grant_id: string; n: number | bigint; last: Date | string | null }>`
       SELECT d.grant_id, count(*)::int AS n, max(d.disclosed_at) AS last
         FROM disclosures d
         JOIN grants g ON g.organization_id = d.organization_id AND g.id = d.grant_id
        WHERE d.organization_id = ${organizationId} AND g.subject = ${subject}
        GROUP BY d.grant_id
-    `;
-    return new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }]));
-  });
+    `,
+    (rows) => new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }])),
+  );
 
 /**
  * Stores pre-verified attachments in a single multi-row `INSERT ... ON CONFLICT DO NOTHING`

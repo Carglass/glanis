@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { type Query, query } from "./query";
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -33,9 +34,9 @@ export const insertResultHolds = (organizationId: string, holds: readonly Result
 export const listResultHolds = (
   organizationId: string,
   where: { readonly subject: string; readonly dueBy?: string } | { readonly recordId: string },
-): Q<ResultHold[]> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(
+): Query<ResultHold[]> =>
+  query(
+    (sql) =>
       sql<{ versionId: string; recordId: string; subject: string; releaseAt: Date | string }>`
         SELECT h.version_id AS "versionId", h.record_id AS "recordId", h.subject, h.release_at AS "releaseAt"
           FROM result_holds h
@@ -44,8 +45,7 @@ export const listResultHolds = (
            ${"dueBy" in where && where.dueBy !== undefined ? sql`AND h.release_at <= ${where.dueBy}::timestamptz` : sql``}
          ORDER BY h.release_at, h.seq
       `,
-      (rows) => rows.map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
-    ),
+    (rows) => rows.map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
   );
 
 /**

@@ -25,6 +25,7 @@ import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
 import { careTeam, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
+import { batch } from "../repos/query";
 import {
   disclosureStats,
   getReceivedForOpen,
@@ -223,21 +224,26 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
-      const patient = yield* getPatient(org, subject);
+      const [patient, statuses, versions, drafts, held, manifest, requests, grants, holds] = yield* batch([
+        getPatient(org, subject),
+        listStatusAssertions(org, subject),
+        listVersions(org, subject),
+        listDrafts(org, subject),
+        listReceivedHeaders(org, subject),
+        getManifest(org, subject),
+        listRequests(org, subject),
+        listGrants(org, subject),
+        listResultHolds(org, { subject }),
+      ]);
       if (!patient) return yield* notFound("Patient");
-      const recordStatuses = (yield* listStatusAssertions(org, subject)).map((r) => r.assertion.body);
+      const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
+      const recordStatuses = statuses.map((r) => r.assertion.body);
       const wrongPatient = new Set(
         recordStatuses.filter((s) => s.status === "retracted-wrong-patient").map((s) => s.recordId),
       );
-      const records = (yield* listVersions(org, subject)).filter((r) => !wrongPatient.has(r.header.body.recordId));
-      const drafts = yield* listDrafts(org, subject);
+      const records = versions.filter((r) => !wrongPatient.has(r.header.body.recordId));
       const crypto = yield* Crypto;
-      const held = yield* listReceivedHeaders(org, subject);
       const received = held.filter((r) => r.state === "active");
-      const manifest = yield* getManifest(org, subject);
-      const requests = yield* listRequests(org, subject);
-      const grants = yield* listGrants(org, subject);
-      const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
       let readable = received;
       if (received.length > 0) {
         const team = yield* careTeam(org);
@@ -301,7 +307,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           requester: r.request.body.requester.displayName,
         })),
         // A hold past its release time stays until the patient's next sync releases it.
-        resultHolds: (yield* listResultHolds(org, { subject })).map((h) => ({
+        resultHolds: holds.map((h) => ({
           recordId: RecordId.make(h.recordId),
           versionId: VersionId.make(h.versionId),
           releaseAt: h.releaseAt,

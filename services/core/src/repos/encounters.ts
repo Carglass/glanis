@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Patient } from "./patients";
+import { type Query, query } from "./query";
 import { fromSignedBytes, iso, isoOrNull, json } from "./rows";
 
 export interface EncounterRow {
@@ -424,26 +425,24 @@ export interface StoredStatusAssertion {
 }
 
 const statusRows = (where: string, params: readonly unknown[]) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<{ id: string; signed_bytes: Uint8Array; signatures: Signature[]; reason: string }>(
-      `SELECT id, signed_bytes, signatures, reason FROM record_status_assertions WHERE ${where} ORDER BY issued_at, id`,
-      params,
-    );
-    return rows.map(
-      (r): StoredStatusAssertion => ({
-        id: r.id,
-        assertion: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
-        signedBytes: r.signed_bytes,
-        reason: r.reason,
-      }),
-    );
-  });
+  query(
+    (sql) =>
+      sql.unsafe<{ id: string; signed_bytes: Uint8Array; signatures: Signature[]; reason: string }>(
+        `SELECT id, signed_bytes, signatures, reason FROM record_status_assertions WHERE ${where} ORDER BY issued_at, id`,
+        params,
+      ),
+    (rows) =>
+      rows.map(
+        (r): StoredStatusAssertion => ({
+          id: r.id,
+          assertion: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
+          signedBytes: r.signed_bytes,
+          reason: r.reason,
+        }),
+      ),
+  );
 
-export const listStatusAssertions = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<StoredStatusAssertion[], SqlError, SqlClient.SqlClient> =>
+export const listStatusAssertions = (organizationId: string, subject: string): Query<StoredStatusAssertion[]> =>
   statusRows("organization_id = $1 AND subject = $2", [organizationId, subject]);
 
 export const listRecordStatusAssertions = (
