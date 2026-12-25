@@ -128,7 +128,7 @@ async function render(ui: ReactNode) {
   container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  // As in the session's client: only an invalidation refetches a query this fresh.
+  // Longer than the app's staleTime, so a slow run never refetches on mount: only an invalidation does.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
   unmount = async () => {
     await act(async () => root.unmount());
