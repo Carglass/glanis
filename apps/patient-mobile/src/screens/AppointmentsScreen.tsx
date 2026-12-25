@@ -340,7 +340,7 @@ function Booking(props: {
     };
   }, [api, typeId, clinicianId, overview.bookingHorizonDays, origin, offset, reschedule]);
 
-  const days = slots ? slotsByDay(slots, tz) : [];
+  const days = useMemo(() => (slots ? slotsByDay(slots, tz) : []), [slots, tz]);
   const shownDay = days.find((d) => d.day === day) ?? days[0];
 
   return (
