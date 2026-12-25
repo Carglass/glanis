@@ -46,6 +46,7 @@ import {
 } from "../repos/records";
 import { listResultHolds } from "../repos/result-holds";
 import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction } from "./context";
+import { heldUntil, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
@@ -312,6 +313,8 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           versionId: VersionId.make(h.versionId),
           releaseAt: h.releaseAt,
         })),
+        // From every version and assertion: `records` leaves out wrong-patient records, the summary lists their retractions.
+        summary: summarize(stateOf(versions, statuses), patient.subject, heldUntil(holds)),
       };
     }),
   );

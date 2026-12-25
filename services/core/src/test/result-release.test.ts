@@ -206,6 +206,42 @@ describe("result release policy", () => {
     expect(expandSmartText(".results", { summary: released })).toContain("Lipid panel");
   });
 
+  it("opens a chart with the summary the endpoint gives, in one audited view", async () => {
+    await releasePolicy("clinician-review", 2);
+    const { subject } = await linkedPatient();
+    await sign(subject, "conditions", "Asthma");
+    const mistaken = await sign(subject, "medications", "Salbutamol");
+    const misfiled = await sign(subject, "allergies", "Latex");
+    const result = await sign(subject, "results", "Lipid panel");
+    await physician().encounters.retractRecord({
+      params: { recordId: mistaken.recordId },
+      payload: { status: "entered-in-error", versionId: mistaken.versionId, reason: "Never taken" },
+    });
+    t.clock.advance(1000);
+    await physician().encounters.retractRecord({
+      params: { recordId: misfiled.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Other patient" },
+    });
+    const views = async () =>
+      (await t.node.runEffect(orgRead(ORG, listAudit(ORG)))).filter((e) => e.type === "chart-viewed");
+
+    const chart = await nurse().clinician.chart({ params: { subject } });
+    const [view, ...others] = await views();
+    expect(others).toEqual([]);
+    expect(view?.details).toEqual({ versionIds: chart.records.map((r) => r.header.body.versionId) });
+    // The chart leaves the misfiled record out; its summary still lists the retraction.
+    expect(chart.records.map((r) => r.header.body.recordId)).not.toContain(misfiled.recordId);
+    expect(chart.summary.retractions.map((r) => r.recordId)).toEqual([mistaken.recordId, misfiled.recordId]);
+    expect(chart.summary.problems.map((r) => r.title)).toEqual(["Asthma"]);
+    expect(chart.summary.medications).toEqual([]);
+    expect(chart.summary.allergies).toEqual([]);
+    expect(chart.summary.recentResults).toMatchObject([
+      { versionId: result.versionId, releaseAt: chart.resultHolds[0]?.releaseAt },
+    ]);
+    expect(chart.summary.smartVersions?.[".results"]).toEqual([]);
+    expect(chart.summary).toEqual(await nurse().encounters.clinicalSummary({ params: { subject } }));
+  });
+
   it("withdraws a held chain when its newest version is entered in error, and holds a later correction", async () => {
     await releasePolicy("clinician-review", 3);
     const { subject, wallet } = await linkedPatient();
