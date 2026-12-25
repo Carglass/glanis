@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . --singleThreaded",
     "build": "node scripts/build.mjs",
     "dev": "GLANIS_DEV=1 tsx watch src/main.ts",
     "start": "node dist/main.mjs",
