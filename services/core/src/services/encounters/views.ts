@@ -20,9 +20,9 @@ import {
   type AddendumRow,
   type EncounterRow,
   type EncounterSummaryRow,
-  getEncounter,
+  type EncounterViewRow,
+  getEncounterForView,
   getStaff,
-  isMisfiled,
   listAddenda,
   listOpenEncounterSummaries,
   listPatientEncounterSummaries,
@@ -43,6 +43,7 @@ const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string
 };
 
 export interface EncounterViewPreload {
+  readonly patient?: EncounterViewRow["patient"];
   readonly state?: RecordState;
   readonly addenda?: readonly AddendumRow[];
 }
@@ -50,7 +51,7 @@ export interface EncounterViewPreload {
 export const encounterView = (row: EncounterRow, preload: EncounterViewPreload = {}) =>
   Effect.gen(function* () {
     const org = row.organizationId;
-    const patient = yield* getPatient(org, row.subject);
+    const patient = preload.patient ?? (yield* getPatient(org, row.subject));
     if (!patient) return yield* Effect.die(new Error(`encounter ${row.id} has no patient`));
     // Only signed encounters can carry addenda.
     const addenda =
@@ -177,8 +178,10 @@ export const getEncounterView = (
       c.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
-        const row = yield* getEncounter(c.organizationId, encounterId);
-        if (!row) return yield* notFound("Encounter");
+        const found = yield* getEncounterForView(c.organizationId, encounterId);
+        if (!found) return yield* notFound("Encounter");
+        if (found.misfiled) return yield* notFound("Visit retracted as wrong patient");
+        const row = found.encounter;
         yield* appendAudit(c.organizationId, {
           type: "chart-viewed",
           at: yield* nowIso,
@@ -186,8 +189,7 @@ export const getEncounterView = (
           subject: row.subject,
           details: { encounterId: row.id },
         });
-        if (yield* isMisfiled(row)) return yield* notFound("Visit retracted as wrong patient");
-        return yield* encounterView(row);
+        return yield* encounterView(row, { patient: found.patient });
       }),
     );
   });

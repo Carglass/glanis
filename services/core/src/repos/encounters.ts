@@ -21,6 +21,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import type { Patient } from "./patients";
 import { fromSignedBytes, iso, isoOrNull, json } from "./rows";
 
 export interface EncounterRow {
@@ -181,6 +182,33 @@ export const isMisfiled = (row: EncounterRow) =>
       [row.organizationId, row.id],
     );
     return Boolean(result?.misfiled);
+  });
+
+export interface EncounterViewRow {
+  readonly encounter: EncounterRow;
+  readonly patient: Pick<Patient, "subject" | "displayName" | "birthDate">;
+  readonly misfiled: boolean;
+}
+
+/** One encounter with the patient and misfiled state its view needs, in one query. Takes no row lock. */
+export const getEncounterForView = (
+  organizationId: string,
+  id: string,
+): Effect.Effect<EncounterViewRow | undefined, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<RawEncounter & { patientName: string; birthDate: string; misfiled: boolean }>(
+      `SELECT ${COLUMNS}, p.display_name AS "patientName", p.birth_date::text AS "birthDate",
+              ${misfiledNote} AS misfiled
+         FROM encounters e
+         JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
+        WHERE e.organization_id = $1 AND e.id = $2`,
+      [organizationId, id],
+    );
+    if (!rows[0]) return undefined;
+    const { patientName, birthDate, misfiled, ...raw } = rows[0];
+    const encounter = toEncounter(raw);
+    return { encounter, patient: { subject: encounter.subject, displayName: patientName, birthDate }, misfiled };
   });
 
 const listWhere = (where: string, params: readonly unknown[], order: string) =>

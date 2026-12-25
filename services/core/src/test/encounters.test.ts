@@ -513,6 +513,48 @@ describe("encounters", () => {
     expect((await physician().get({ params })).addenda).toHaveLength(0);
   });
 
+  it("opens the same view the write returned and audits only visits it shows", async () => {
+    const { subject } = await patientWithHistory();
+    const { encounterId } = await checkIn(subject, { reason: "Cough" });
+    const params = { encounterId };
+    const views = async () => (await auditTypes()).filter((a) => a.type === "chart-viewed");
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const open = await physician().saveDocumentation({
+      params,
+      payload: { expectedRevision: roomed.revision, documentation: documentation() },
+    });
+    // Writes read the encounter and patient separately, so their response checks the combined read byte for byte.
+    expect(JSON.stringify(await nurse().get({ params }))).toBe(JSON.stringify(open));
+    expect(open.patient).toEqual({ subject, displayName: "Maya Lind", birthDate: "1980-04-02" });
+    expect(open.clinician?.displayName).toBe("Dr. Lucas Brandt");
+
+    const signed = await physician().sign({ params, payload: { expectedRevision: open.revision } });
+    expect(JSON.stringify(await nurse().get({ params }))).toBe(JSON.stringify(signed.encounter));
+    const addendum = await physician().addAddendum({
+      params,
+      payload: { submissionId: crypto.randomUUID(), text: "CXR normal." },
+    });
+    expect(addendum.author.displayName).toBe("Dr. Lucas Brandt");
+    expect(await nurse().get({ params })).toEqual({ ...signed.encounter, addenda: [addendum] });
+    expect(await views()).toEqual(Array(3).fill({ type: "chart-viewed", details: { encounterId } }));
+
+    const harbor = OrganizationId.make("org-harbor");
+    const harborAudit = () => t.node.runEffect(orgRead(harbor, listAudit(harbor)));
+    const harborBefore = await harborAudit();
+    await expect(t.clinician("dev-okafor").encounters.get({ params })).rejects.toMatchObject({ status: 404 });
+    expect(await harborAudit()).toEqual(harborBefore);
+
+    const note = signed.published[0];
+    if (!note) throw new Error("missing note");
+    await physician().retractRecord({
+      params: { recordId: note.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "misfiled" },
+    });
+    const before = await auditTypes();
+    await expect(physician().get({ params })).rejects.toMatchObject({ status: 404 });
+    expect(await auditTypes()).toEqual(before);
+  });
+
   it("cancels an abandoned encounter with an attributed reason, within each role's bounds", async () => {
     const { subject } = await patientWithHistory();
     const a = await checkIn(subject, { appointmentId: "appt-a", reason: "Rash" });
