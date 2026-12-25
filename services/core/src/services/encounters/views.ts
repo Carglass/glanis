@@ -31,9 +31,8 @@ import {
 import { getPatient } from "../../repos/patients";
 import { type ClinicianPrincipal, nowIso, nowMillis, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
-import type { RecordState } from "./chart";
 import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "./context";
-import { checkDraftSources, inspectSources, withoutWrongPatientUpdates } from "./sources";
+import { checkDraftSources, inspectSources, type SourceState, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
 const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string | null): StaffRef | null => {
@@ -44,7 +43,7 @@ const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string
 
 export interface EncounterViewPreload {
   readonly patient?: EncounterViewRow["patient"];
-  readonly state?: RecordState;
+  readonly state?: SourceState;
   readonly addenda?: readonly AddendumRow[];
 }
 

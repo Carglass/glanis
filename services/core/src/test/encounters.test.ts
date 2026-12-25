@@ -1,5 +1,5 @@
 import type { DocumentationInput, RoomingInput } from "@glanis/api-contract";
-import { ClinicianId, findChainBreak, OrganizationId, Subject } from "@glanis/domain";
+import { ClinicianId, findChainBreak, OrganizationId, Subject, VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -57,9 +57,9 @@ const checkIn = (
   );
 
 /** A Northside patient with an active medication, an allergy and a problem signed before the visit. */
-async function patientWithHistory() {
+async function patientWithHistory(displayName = "Maya Lind") {
   const c = t.clinician("dev-brandt").clinician;
-  const patient = await c.registerPatient({ payload: { displayName: "Maya Lind", birthDate: "1980-04-02" } });
+  const patient = await c.registerPatient({ payload: { displayName, birthDate: "1980-04-02" } });
   const records: Record<string, string> = {};
   for (const [category, title] of [
     ["medications", "Lisinopril 10 mg"],
@@ -1160,6 +1160,117 @@ describe("encounters", () => {
       expect(signed.published.map((v) => v.header.body.category)).not.toContain("care-plan");
     },
   );
+  it("accepts citations of this patient's versions only, superseded ones included, until one is entered in error", async () => {
+    const { subject } = await patientWithHistory();
+    const { subject: stranger } = await patientWithHistory("Noor Haddad");
+    const problem = async (of: Subject) => {
+      const [entry] = (await physician().clinicalSummary({ params: { subject: of } })).problems;
+      if (!entry) throw new Error("No problem");
+      return entry;
+    };
+    const old = await problem(subject);
+    const foreign = await problem(stranger);
+    const corrected = await physician().correctRecord({
+      params: { recordId: old.recordId },
+      payload: {
+        expectedVersionId: old.versionId,
+        content: { title: "Hypertension, stage 2", clinicalStatus: "active" },
+        reason: "Stage",
+        labels: [],
+      },
+    });
+    const visitCiting = async (appointmentId: string) => {
+      const { encounterId } = await checkIn(subject, { appointmentId, reason: "Review" });
+      const params = { encounterId };
+      let { revision } = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+      return {
+        params,
+        cite: async (citations: Partial<DocumentationInput>) => {
+          const visit = await physician().saveDocumentation({
+            params,
+            payload: { expectedRevision: revision, documentation: documentation(citations) },
+          });
+          revision = visit.revision;
+          return visit;
+        },
+      };
+    };
+    const onOld = await visitCiting("old");
+    const onCorrection = await visitCiting("correction");
+    // One valid citation beside it does not carry the other through.
+    for (const versionId of [foreign.versionId, VersionId.make("unknown")])
+      for (const field of ["sourceVersionIds", "carePlanSourceVersionIds"] as const)
+        await expect(onOld.cite({ [field]: [old.versionId, versionId] })).rejects.toThrow("source was withdrawn");
+
+    await onOld.cite({ sourceVersionIds: [old.versionId], carePlanSourceVersionIds: [old.versionId] });
+    await onCorrection.cite({ sourceVersionIds: [corrected.header.body.versionId] });
+    expect((await physician().get({ params: onOld.params })).requiresNoteReset).toBeUndefined();
+
+    await physician().retractRecord({
+      params: { recordId: old.recordId },
+      payload: { status: "entered-in-error", versionId: old.versionId, reason: "Incorrect" },
+    });
+    expect((await physician().get({ params: onOld.params })).requiresNoteReset).toBe(true);
+    expect((await physician().get({ params: onCorrection.params })).requiresNoteReset).toBeUndefined();
+    await expect(onOld.cite({})).rejects.toThrow("source was withdrawn");
+    await onCorrection.cite({ carePlan: "Reviewed" });
+  });
+  it("drops wrong-patient items from visits that cite nothing and refuses to save them again", async () => {
+    const { subject } = await patientWithHistory();
+    const { problems, medications } = await physician().clinicalSummary({ params: { subject } });
+    const [problem] = problems;
+    const [misfiled, kept] = medications;
+    if (!problem || !misfiled || !kept) throw new Error("Missing history");
+    const problemUpdates = [
+      { recordId: problem.recordId, versionId: problem.versionId, clinicalStatus: "resolved" as const },
+    ];
+    const prepare = async (appointmentId: string) => {
+      const { encounterId } = await checkIn(subject, { appointmentId, reason: "Review" });
+      const params = { encounterId };
+      const { rooming } = await nurse().get({ params });
+      const medicationReconciliation = [misfiled, kept].map(({ recordId, versionId, title }) => ({
+        recordId,
+        versionId,
+        title,
+        status: "taking" as const,
+      }));
+      const saved = await nurse().saveRooming({
+        params,
+        payload: { expectedRevision: 1, rooming: { ...rooming, vitals: {}, medicationReconciliation } },
+      });
+      const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: saved.revision } });
+      const { revision } = await physician().saveDocumentation({
+        params,
+        payload: { expectedRevision: roomed.revision, documentation: documentation({ problemUpdates }) },
+      });
+      return { params, revision };
+    };
+    const open = await prepare("open");
+    // Retraction rewrites open visits only, so a cancelled one still stores the items and drops them when read.
+    const cancelled = await prepare("cancelled");
+    await physician().cancel({
+      params: cancelled.params,
+      payload: { expectedRevision: cancelled.revision, reason: "Left" },
+    });
+    for (const { recordId } of [misfiled, problem])
+      await physician().retractRecord({
+        params: { recordId },
+        payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
+      });
+    for (const { params } of [open, cancelled]) {
+      const view = await physician().get({ params });
+      expect(view.requiresNoteReset).toBeUndefined();
+      expect(view.rooming.medicationReconciliation.map((m) => m.recordId)).toEqual([kept.recordId]);
+      expect(view.documentation.problemUpdates).toEqual([]);
+    }
+    const { revision } = await physician().get({ params: open.params });
+    await expect(
+      physician().saveDocumentation({
+        params: open.params,
+        payload: { expectedRevision: revision, documentation: documentation({ problemUpdates }) },
+      }),
+    ).rejects.toThrow("A chart entry was withdrawn");
+  });
   it("refuses a newly copied withdrawn source unsaved and resets with the visit's template", async () => {
     await admin().putTemplate({
       params: { templateId: "fu" },

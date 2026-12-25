@@ -11,6 +11,7 @@ import {
   type RecordVersionHeader,
   type Subject,
   signingInput,
+  type VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -218,6 +219,26 @@ export const listVersions = (organizationId: string, subject: string): Query<Uns
           body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
         },
         content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
+      })),
+  );
+
+/** Headers of the named versions of one patient. Unknown versions and another patient's are absent. */
+export const listVersionHeaders = (
+  organizationId: string,
+  subject: string,
+  versionIds: readonly VersionId[],
+): Query<Pick<UnsignedRecordVersion, "header">[]> =>
+  query(
+    (sql) => sql<{ header_signed_bytes: Uint8Array }>`
+      SELECT header_signed_bytes
+        FROM record_versions
+       WHERE organization_id = ${organizationId} AND subject = ${subject} AND version_id = ANY(${versionIds}::text[])
+    `,
+    (rows) =>
+      rows.map((r) => ({
+        header: {
+          body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
+        },
       })),
   );
 
