@@ -125,6 +125,8 @@ let defaultCrypto: CryptoShape | undefined;
 const DAY_MS = 86_400_000;
 const MAX_CHECKPOINTS = 1000;
 const FEED_PAGE = 500;
+/** How long background sync leaves a refused record alone before offering it to the clinic again. */
+const REFUSED_RETRY_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** How often an organization's key directory is re-read even when every signature verifies. */
 const ORG_KEYS_REFRESH_MS = 60 * 60 * 1000;
@@ -204,6 +206,8 @@ export class PatientWallet {
   /** Cached HTTP API clients reused across requests (wiped on lock). */
   private readonly publicClients = new Map<string, Client>();
   private readonly deviceClients = new Map<string, Client>();
+  /** Per grant, when the clinic last refused each version. In memory only: unlocking tries again. */
+  private readonly refusedAt = new Map<string, Map<string, number>>();
   private readonly aborter = new AbortController();
   private closed = false;
 
@@ -261,6 +265,7 @@ export class PatientWallet {
     this.conditionalCache.clear();
     this.publicClients.clear();
     this.deviceClients.clear();
+    this.refusedAt.clear();
     await this.saving;
   }
 
@@ -948,6 +953,7 @@ export class PatientWallet {
       },
       { allowAfterFailedAdoption: true },
     );
+    this.retryRefused();
     try {
       await this.sync();
     } catch {
@@ -1410,6 +1416,7 @@ export class PatientWallet {
    * Pulls every feed, then does the follow-up work the patient app owns:
    * retrying unacknowledged revocations, refreshing discovery manifests, and
    * delivering to active grants (a grant is a subscription for its lifetime).
+   * A record the clinic refused in the last few minutes waits, unless `retryRefused` was called.
    */
   async sync(): Promise<void> {
     this.assertOpen();
@@ -2226,7 +2233,13 @@ export class PatientWallet {
           }
         }),
     );
+    this.refusedAt.delete(grantId);
     return this.deliverFrom(grantId, refreshed);
+  }
+
+  /** Offers every refused record again on the next sync: the patient asked for it, or a link changed. */
+  retryRefused(): void {
+    this.refusedAt.clear();
   }
 
   private async deliverFrom(grantId: string, refreshed: ReadonlySet<Connection>) {
@@ -2237,10 +2250,18 @@ export class PatientWallet {
     if (target.status !== "active") return { accepted: [], rejected: [] };
     const ctx = this.context();
     const holdings = this.state.holdings[target.organizationId] ?? {};
+    // Held for the whole delivery: if the patient asks for a retry meanwhile, this map is dropped
+    // and a refusal still in flight cannot hold that retry back.
+    const refusedAt = this.refusedAt.get(grantId) ?? new Map<string, number>();
+    this.refusedAt.set(grantId, refusedAt);
+    const nowMs = Date.parse(this.now());
     const bundles: DeliveryBundle[] = [];
     for (const r of this.records()) {
       const h = r.version.header.body;
       if (g.delivered.includes(h.versionId) || holdings[h.versionId] === "held") continue;
+      // A negative age means the clock was set back: retry instead of waiting for the old time.
+      const refusedAge = nowMs - (refusedAt.get(h.versionId) ?? Number.NEGATIVE_INFINITY);
+      if (refusedAge >= 0 && refusedAge < REFUSED_RETRY_MS) continue;
       const source = this.state.connections[h.organizationId];
       if (
         !source ||
@@ -2297,6 +2318,8 @@ export class PatientWallet {
       g.delivered = [...new Set([...g.delivered, ...res.accepted])];
       this.touchGrant(g.grant.body.id);
       for (const v of res.accepted) this.setHolding(target.organizationId, v, "held");
+      const refusedMs = Date.parse(this.now());
+      for (const v of res.rejected) refusedAt.set(v.versionId, refusedMs);
       await this.flush();
       result.accepted.push(...res.accepted);
       result.rejected.push(...res.rejected.map((r) => ({ versionId: r.versionId, reasons: [...r.reasons] })));
