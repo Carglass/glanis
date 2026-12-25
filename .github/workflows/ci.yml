@@ -68,7 +68,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      # Only Core opens a database: the other packages' tests would repeat the PGlite job.
+      - run: pnpm test services/core
         env:
           TEST_DATABASE_URL: postgres://postgres:glanis@localhost:5432/glanis
 
