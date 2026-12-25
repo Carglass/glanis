@@ -327,10 +327,20 @@ export interface StaffRow {
   readonly active: boolean;
 }
 
+/** Locks one staff row FOR SHARE until the transaction ends. */
+export const lockStaff = (organizationId: string, id: string): Query<StaffRow | undefined> =>
+  query(
+    (sql) => sql<StaffRow>`
+      SELECT id, display_name AS "displayName", role, active
+        FROM clinicians
+       WHERE organization_id = ${organizationId} AND id = ${id}
+       FOR SHARE`,
+    (rows) => rows[0],
+  );
+
 export const getStaff = (
   organizationId: string,
   ids: readonly string[],
-  opts: { readonly lock?: "share" } = {},
 ): Effect.Effect<Map<string, StaffRow>, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     if (ids.length === 0) return new Map();
@@ -340,7 +350,6 @@ export const getStaff = (
       SELECT id, display_name AS "displayName", role, active
         FROM clinicians
        WHERE organization_id = ${organizationId} AND id = ANY(${unique}::text[])
-       ${opts.lock === "share" ? sql`FOR SHARE` : sql``}
     `;
     return new Map(rows.map((r) => [r.id, r]));
   });
