@@ -14,7 +14,7 @@ import {
   useAppointmentTypes,
   useCheckInCode,
   useHistory,
-  useInvalidateScheduling,
+  useInvalidateAppointments,
   useProviders,
   useScheduleTemplates,
   useSchedulingSettings,
@@ -339,7 +339,7 @@ function AppointmentPanel({
   canEdit: boolean;
   today: string;
 }) {
-  const invalidate = useInvalidateScheduling();
+  const invalidate = useInvalidateAppointments();
   const { session, workspace } = useSignedIn();
   const clinical = session.clinician.role !== "receptionist";
   const history = useHistory(a.id);
@@ -765,7 +765,7 @@ function BookingPanel({
   defaultProvider: string;
   onDone: (a: Appointment) => void;
 }) {
-  const invalidate = useInvalidateScheduling();
+  const invalidate = useInvalidateAppointments();
   const [subject, setSubject] = useState<Subject | "">("");
   const [typeId, setTypeId] = useState("");
   const [clinicianId, setClinicianId] = useState(defaultProvider);
@@ -933,7 +933,7 @@ function ReschedulePanel({
 }
 
 function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; onDone: (a: Appointment) => void }) {
-  const invalidate = useInvalidateScheduling();
+  const invalidate = useInvalidateAppointments();
   const [subject, setSubject] = useState<Subject | "">("");
   const [typeId, setTypeId] = useState("");
   const [clinicianId, setClinicianId] = useState("");
