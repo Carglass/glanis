@@ -11,6 +11,7 @@ A patient linked to Northside Hospital sees desk-booked and self-booked visits i
 - `app-reschedule` moves a visit (`Pick a new time` → `Move visit`).
 - `app-cancel` cancels a visit at once, with no confirmation.
 - `app-check-in` checks in with the daily code, an optional reason, and confirmed contact details.
+- `fresh-contact` opens check-in with the phone and email the clinic holds now, even if they changed while `Visits` was open. If they cannot be fetched, `Could not reach Northside Hospital` offers `Back` and `Try again` instead of the form.
 - `check-in-code-refusal` refuses a wrong code on the server (`Enter the check-in code shown at the front desk.`).
 - `check-in-window` hides check-in outside the window and shows `Check in from this app from <time> on <day>.`
 
@@ -44,9 +45,11 @@ Preconditions:
 - **Proof.** Save `visits-booked.png` + `.aria.txt`, `check-in-refused.png` + `.aria.txt`, `checked-in.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/patient-app-visits/<run-id>/`.
 
 - **Stale visit.** In a separate run, open `Reschedule` on a future visit. Move that visit at the desk. Submit a different free slot in the app. Expect a conflict, a return to the list and the desk’s new time. Repeat with `Cancel visit` before the next automatic list refresh. Reload the calendar and confirm that the visit stays scheduled at the desk’s time.
+- **Contact edited elsewhere.** In a separate run, leave `Visits` open on a visit that offers check-in and change the patient's phone at the desk. `click` button `"I'm here — check in"` and expect the new phone in the form. Then choose `Back`, stop Core and open check-in again. Expect `Could not reach Northside Hospital`. Restart Core, `click` button `"Try again"` and expect the form.
 
 ## Gotchas
 
+- An open `Visits` list refreshes only its visits, every 60 seconds. Visit types, clinicians, time zone and contact details refresh when the tab opens, after an action, and when a booking, reschedule or check-in form opens.
 - Check-in needs a visit that starts today, within `App check-in opens (min before)` (default 60) before the start and `closes (min after)` (default 30) after it. The desk books the first open slot today for this reason. Outside the window, the app shows `Check in from this app from …` or `Please check in at the front desk.`
 - With the default 24-hour cutoff, `Reschedule` and `Cancel visit` are replaced by `To change this visit now, call the clinic.` for visits within a day. This recipe relies on setting the cutoff to `0`.
 - `Cancel visit` acts at once, with no confirmation and no reason.
