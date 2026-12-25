@@ -23,7 +23,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
-import { careTeam, getHostedOrganization, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
+import { careTeam, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
 import {
   disclosureStats,
@@ -171,14 +171,13 @@ export const signOff = (
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const issues = contentIssues(draft.category, draft.content);
       if (issues.length > 0) return yield* invalid("This note's structured fields do not fit its category", { issues });
-      const org = yield* getHostedOrganization(c.organizationId);
       const at = yield* nowIso;
       const headerBody: RecordVersionHeader = {
         type: "record-version",
         recordId: draft.id,
         versionId: VersionId.make(newId()),
         previousVersionId: null,
-        organizationId: org.id,
+        organizationId: c.organizationId,
         nodeId,
         subject: draft.subject,
         author: { clinicianId: c.clinicianId, role: c.role },
@@ -189,12 +188,12 @@ export const signOff = (
         taxonomyVersion: TAXONOMY_VERSION,
         contentHash: contentHash(crypto, draft.content),
       };
-      const header = yield* signAsOrganization(org.id, headerBody);
+      const header = yield* signAsOrganization(c.organizationId, headerBody);
       const version: RecordVersion = { header, content: draft.content };
       yield* insertVersion(version);
       yield* deleteDraft(c.organizationId, draftId);
-      yield* feedOrHold(org.id, draft.subject, [headerBody], at);
-      yield* appendAudit(org.id, {
+      yield* feedOrHold(c.organizationId, draft.subject, [headerBody], at);
+      yield* appendAudit(c.organizationId, {
         type: "record-signed-off",
         at,
         actor: actorOf(c),
