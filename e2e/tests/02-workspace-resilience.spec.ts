@@ -289,3 +289,92 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
     await stack.close();
   }
 });
+
+test("clinician workspace: notes and encounter changes leave the patient list alone, Refresh reloads it", async ({
+  browser,
+}) => {
+  const stack = await startStack({ nodeId: "e2e-patient-list" });
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+
+  try {
+    clinician = await openClinicianContext(browser, stack);
+    const page = clinician.page;
+    const patient = await stack.api<PatientCreated>("dev-desk", "/patients", {
+      body: { displayName: "Lena List", birthDate: "1990-01-05" },
+    });
+    const visitType = await stack.api<{ id: string }>("dev-admin", "/scheduling/appointment-types", {
+      body: { name: "Checkup", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
+    });
+    const walkIn = await stack.api<{ encounterId: string }>("dev-desk", "/scheduling/walk-ins", {
+      body: {
+        submissionId: crypto.randomUUID(),
+        subject: patient.data.subject,
+        appointmentTypeId: visitType.data.id,
+        clinicianId: "clin-brandt",
+        reasonForVisit: "Checkup",
+      },
+    });
+    expect(walkIn.ok).toBe(true);
+
+    let listReads = 0;
+    page.on("request", (r) => {
+      if (r.method() === "GET" && new URL(r.url()).pathname === "/v1/patients") listReads += 1;
+    });
+    const chartRead = () =>
+      page.waitForResponse((r) => new URL(r.url()).pathname === `/v1/patients/${patient.data.subject}/chart`);
+    /** List requests an action causes, counted once the chart refetch it starts has been answered. */
+    const listReadsDuring = async (action: () => Promise<void>) => {
+      const before = listReads;
+      const chart = chartRead();
+      await action();
+      await (await chart).finished();
+      return listReads - before;
+    };
+
+    await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
+    await page.getByRole("link", { name: /^Lena List/ }).click();
+    await page.getByRole("tab", { name: /^Notes/ }).click();
+    const title = page.getByRole("textbox", { name: "Title" });
+
+    // Leaving a saved note for a new one refetches the chart only
+    await title.fill("Saved note");
+    await expect(page.getByText(/Saved /)).toBeVisible();
+    const afterSave = await listReadsDuring(() => page.getByRole("button", { name: "New draft" }).click());
+
+    await title.fill("Signed note");
+    const afterSignOff = await listReadsDuring(async () => {
+      await page.locator("form").getByRole("button", { name: "Sign off" }).click();
+      await expect(title).toHaveValue("");
+    });
+
+    // The explicit Refresh still brings in a patient another desk registered meanwhile
+    await stack.api("dev-desk", "/patients", { body: { displayName: "Omar Otherdesk", birthDate: "1971-11-30" } });
+    const afterRefresh = await listReadsDuring(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(page.getByRole("link", { name: /^Omar Otherdesk/ })).toBeVisible();
+    });
+
+    // An encounter change (the chart is not open here, so the tracker shows it is done)
+    await page.getByRole("link", { name: "Unsigned encounters" }).click();
+    await page
+      .getByRole("row", { name: /Lena List/ })
+      .getByRole("button", { name: "Open" })
+      .click();
+    page.once("dialog", (d) => d.accept());
+    const beforeRooming = listReads;
+    await page.getByRole("button", { name: "Complete rooming" }).click();
+    await expect(page.getByRole("button", { name: "Start visit" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const afterRooming = listReads - beforeRooming;
+
+    expect({ afterSave, afterSignOff, afterRefresh, afterRooming }).toEqual({
+      afterSave: 0,
+      afterSignOff: 0,
+      afterRefresh: 1,
+      afterRooming: 0,
+    });
+  } finally {
+    await clinician?.context.close();
+    await stack.close();
+  }
+});
