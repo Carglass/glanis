@@ -40,11 +40,11 @@ const EMPTY_TEXT: Record<SlotsEmptyReason, string> = {
   beyond_horizon: "These dates are too far ahead to book in the app.",
 };
 
-type Mode =
-  | { kind: "list" }
+type FormMode =
   | { kind: "book" }
   | { kind: "reschedule"; appointment: PatientAppointment }
   | { kind: "check-in"; appointment: PatientAppointment };
+type Mode = { kind: "list" } | FormMode;
 
 /** Visits at the patient's linked clinics: book, reschedule, cancel and check in on arrival. */
 export function AppointmentsScreen() {
@@ -91,6 +91,8 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
   const [appointments, setAppointments] = useState<PatientAppointment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
+  /** A form waiting for a fresh overview, or the reason it could not be fetched. */
+  const [opening, setOpening] = useState<{ form: FormMode; error: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -110,6 +112,24 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * Forms mount only once a fresh overview is in: the poll does not refresh it, check-in submits its
+   * contact revision, and a later arrival must not replace what the patient is typing.
+   */
+  const open = async (form: FormMode) => {
+    setError(null);
+    setOpening({ form, error: null });
+    try {
+      const fresh = await api.overview();
+      setOverview(fresh);
+      // Online booking may have been switched off since the list loaded; the list then says so.
+      if (form.kind !== "book" || fresh.appointmentTypes.length > 0) setMode(form);
+      setOpening(null);
+    } catch (e) {
+      setOpening({ form, error: errorText(e) });
+    }
+  };
 
   const act = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -131,23 +151,50 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
     }
   };
 
+  const loaded = overview !== null;
   useEffect(() => {
-    if (mode.kind !== "list" || busy) return;
-    const timer = setInterval(() => void load(), 60_000);
-    return () => clearInterval(timer);
-  }, [mode.kind, busy, load]);
+    if (mode.kind !== "list" || busy || opening) return;
+    let live = true;
+    // Only appointments change in the background; the overview is polled just until it first loads.
+    const poll = async () => {
+      if (!loaded) return void load();
+      setError(null);
+      try {
+        const list = await api.appointments();
+        if (live) setAppointments(list);
+      } catch (e) {
+        if (live) setError(errorText(e));
+      }
+    };
+    const timer = setInterval(() => void poll(), 60_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [mode.kind, busy, opening, loaded, api, load]);
 
-  if (!overview || !appointments) {
-    return error ? (
-      <Card>
-        <Text style={s.title}>Could not reach {organizationName}</Text>
-        <Muted>{error}</Muted>
-        <Button label="Try again" onPress={() => void load()} />
-      </Card>
+  const unreachable = (message: string, retry: () => void, back?: () => void) => (
+    <Card>
+      <Text style={s.title}>Could not reach {organizationName}</Text>
+      <Muted>{message}</Muted>
+      <View style={s.row}>
+        {back && <Button label="Back" onPress={back} />}
+        <Button label="Try again" onPress={retry} />
+      </View>
+    </Card>
+  );
+
+  if (!overview || !appointments) return error ? unreachable(error, () => void load()) : <ActivityIndicator />;
+  if (opening)
+    return opening.error ? (
+      unreachable(
+        opening.error,
+        () => void open(opening.form),
+        () => setOpening(null),
+      )
     ) : (
       <ActivityIndicator />
     );
-  }
 
   const tz = overview.timeZone;
   const errorCard = error && (
@@ -227,7 +274,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
       )}
       {errorCard}
       {overview.appointmentTypes.length > 0 ? (
-        <Button kind="primary" label="Book a visit" onPress={() => setMode({ kind: "book" })} />
+        <Button kind="primary" label="Book a visit" disabled={busy} onPress={() => void open({ kind: "book" })} />
       ) : (
         <Muted>{organizationName} does not offer online booking yet. Call the clinic to book.</Muted>
       )}
@@ -258,7 +305,8 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
               <Button
                 kind="primary"
                 label="I'm here — check in"
-                onPress={() => setMode({ kind: "check-in", appointment: a })}
+                disabled={busy}
+                onPress={() => void open({ kind: "check-in", appointment: a })}
               />
             )}
             {availability === "too-early" && a.checkInOpensAt && (
@@ -273,7 +321,7 @@ function ClinicVisits({ organizationId, organizationName }: { organizationId: st
                   <Button
                     label="Reschedule"
                     disabled={busy}
-                    onPress={() => setMode({ kind: "reschedule", appointment: a })}
+                    onPress={() => void open({ kind: "reschedule", appointment: a })}
                   />
                 )}
                 <Button
