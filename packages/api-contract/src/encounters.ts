@@ -25,6 +25,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
 import { DomainErrors } from "./errors";
 import { CheckInSource } from "./scheduling";
+import { ChartRecord } from "./schemas";
 
 /**
  * Clinic day & encounters (docs/intent/clinic-day-and-encounters.md §3–5): rooming, visit
@@ -406,7 +407,7 @@ export const TrackerRow = Schema.Struct({
 });
 export type TrackerRow = typeof TrackerRow.Type;
 
-export const SignedEncounter = Schema.Struct({ encounter: Encounter, published: Schema.Array(RecordVersion) });
+export const SignedEncounter = Schema.Struct({ encounter: Encounter, published: Schema.Array(ChartRecord) });
 export type SignedEncounter = typeof SignedEncounter.Type;
 
 export const SignValidation = Schema.Struct({ ok: Schema.Boolean, missing: Schema.Array(Schema.String) });
