@@ -498,15 +498,19 @@ export const getTemplate = (
     return rows[0] ? toTemplate(rows[0]) : undefined;
   });
 
+/** The visit type's own template, else the one stored under `fallbackId`. */
 export const getTemplateForVisitType = (
   organizationId: string,
-  visitType: string,
+  visitType: string | null,
+  fallbackId: string,
 ): Effect.Effect<NoteTemplate | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql.unsafe<RawTemplate>(
-      `SELECT ${TEMPLATE_COLUMNS} FROM note_templates WHERE organization_id = $1 AND visit_type = $2`,
-      [organizationId, visitType],
+      `SELECT ${TEMPLATE_COLUMNS} FROM note_templates
+        WHERE organization_id = $1 AND (visit_type = $2 OR id = $3)
+        ORDER BY (visit_type = $2) DESC NULLS LAST LIMIT 1`,
+      [organizationId, visitType, fallbackId],
     );
     return rows[0] ? toTemplate(rows[0]) : undefined;
   });

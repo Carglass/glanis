@@ -830,6 +830,90 @@ describe("encounters", () => {
     });
     await expect(physician().get({ params })).rejects.toMatchObject({ status: 404 });
   });
+
+  it("prefers the visit type's template, then the clinic's SOAP note, then the built-in one", async () => {
+    const { subject } = await patientWithHistory();
+    const opened = async (appointmentId: string, visitType: string | null) => {
+      const { encounterId } = await checkIn(subject, { appointmentId, visitType });
+      const { templateId, sections } = (await physician().get({ params: { encounterId } })).documentation;
+      return { templateId, sections: sections.map((s) => s.key) };
+    };
+    const put = (templateId: string, visitType: string | null) =>
+      admin().putTemplate({
+        params: { templateId },
+        payload: {
+          name: templateId,
+          visitType,
+          sections: [{ key: `${templateId}-section`, title: "Note", required: false, defaultText: "" }],
+          phrases: [],
+        },
+      });
+    const builtin = { templateId: "builtin-soap", sections: ["subjective", "objective", "assessment", "plan"] };
+    const override = { templateId: "builtin-soap", sections: ["builtin-soap-section"] };
+    const followUp = { templateId: "fu", sections: ["fu-section"] };
+
+    expect(await opened("a", "follow-up")).toEqual(builtin);
+    expect(await opened("b", null)).toEqual(builtin);
+    await put("fu", "follow-up");
+    expect(await opened("c", "follow-up")).toEqual(followUp);
+    expect(await opened("d", "other")).toEqual(builtin);
+    // The clinic's SOAP note may have no visit type or one of its own.
+    for (const visitType of [null, "physical"]) {
+      await put("builtin-soap", visitType);
+      expect(await opened(`e-${visitType}`, "follow-up")).toEqual(followUp);
+      expect(await opened(`f-${visitType}`, "other")).toEqual(override);
+      expect(await opened(`g-${visitType}`, null)).toEqual(override);
+    }
+    expect(await opened("h", "physical")).toEqual(override);
+  });
+
+  it("saves a note under its current or another clinic template, never a missing one", async () => {
+    const { subject } = await patientWithHistory();
+    await admin().putTemplate({
+      params: { templateId: "fu" },
+      payload: {
+        name: "Follow-up",
+        visitType: null,
+        sections: [{ key: "plan", title: "Plan", required: false, defaultText: "" }],
+        phrases: [],
+      },
+    });
+    const { encounterId } = await checkIn(subject, { reason: "Cough" });
+    const params = { encounterId };
+    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+    const save = (expectedRevision: number, templateId: string | null, carePlan: string) =>
+      physician().saveDocumentation({
+        params,
+        payload: { expectedRevision, documentation: documentation({ templateId, carePlan }) },
+      });
+    const refused = { status: 409, message: expect.stringContaining("Select a clinic note template.") };
+
+    let current = await save(roomed.revision, "builtin-soap", "Rest");
+    for (const templateId of ["builtin-soap", "fu", "fu"]) {
+      for (const bad of [null, "not-present"])
+        await expect(save(current.revision, bad, "Refused")).rejects.toMatchObject(refused);
+      const carePlan = `Plan ${current.revision}`;
+      const saved = await save(current.revision, templateId, carePlan);
+      expect(saved).toMatchObject({ revision: current.revision + 1, documentation: { templateId, carePlan } });
+      expect((await physician().get({ params })).documentation).toEqual(saved.documentation);
+      current = saved;
+    }
+
+    // A note stored without a template is not accepted as unchanged.
+    await t.node.runEffect(
+      orgTransaction(
+        ORG,
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            UPDATE encounters SET documentation = jsonb_set(documentation, '{templateId}', 'null')
+             WHERE organization_id = ${ORG} AND id = ${encounterId}`,
+        ),
+      ),
+    );
+    await expect(save(current.revision, null, "Refused")).rejects.toMatchObject(refused);
+  });
+
   it.each(["entered-in-error", "retracted-wrong-patient"] as const)(
     "redacts %s chart text and starts a clean note on the same appointment",
     async (status) => {
