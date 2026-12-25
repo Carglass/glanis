@@ -4,6 +4,7 @@ import {
   type ClinicianLabel,
   canonicalBytes,
   type OrganizationId,
+  parseSignedBytesBody,
   type RecordContent,
   type RecordId,
   type RecordVersion,
@@ -27,6 +28,12 @@ export interface Draft {
   readonly content: RecordContent;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/** A stored version read without its signatures (about 6 KB each). Anything that verifies or forwards it needs a signed read. */
+export interface UnsignedRecordVersion {
+  readonly header: Pick<RecordVersion["header"], "body">;
+  readonly content: RecordContent;
 }
 
 export interface StoredRecordVersion {
@@ -199,12 +206,26 @@ export const insertVersionsBatch = (
     }
   });
 
-/** Returns record versions reconstructed from exact stored canonical BYTEA bytes. */
+/** Returns record versions reconstructed from exact stored canonical BYTEA bytes, leaving their signatures in the database. */
 export const listVersions = (
   organizationId: string,
   subject: string,
-): Effect.Effect<RecordVersion[], SqlError, SqlClient.SqlClient> =>
-  Effect.map(listStoredVersions(organizationId, subject), (rows) => rows.map((r) => r.version));
+): Effect.Effect<UnsignedRecordVersion[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ header_signed_bytes: Uint8Array; content_canonical_bytes: Uint8Array }>`
+      SELECT header_signed_bytes, content_canonical_bytes
+        FROM record_versions
+       WHERE organization_id = ${organizationId} AND subject = ${subject}
+       ORDER BY signed_off_at DESC
+    `;
+    return rows.map((r) => ({
+      header: {
+        body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
+      },
+      content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
+    }));
+  });
 
 /** Returns record versions with their exact stored signed & canonical bytes. */
 export const listStoredVersions = (
@@ -265,7 +286,7 @@ export const listRecordVersions = (
  * The head of each record's version chain: the version no other version names as its previous one.
  * Corrections and encounter updates always extend the current head, so each record has one.
  */
-export const chainHeads = (versions: readonly RecordVersion[]): RecordVersion[] => {
+export const chainHeads = <V extends UnsignedRecordVersion>(versions: readonly V[]): V[] => {
   const superseded = new Set<string>();
   for (const v of versions) {
     const prev = v.header.body.previousVersionId;

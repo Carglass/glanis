@@ -7,14 +7,7 @@ import {
   Vitals,
   vitalsView,
 } from "@glanis/api-contract";
-import {
-  type CategoryId,
-  isAbnormal,
-  isNkaContent,
-  type ObservationComponent,
-  type RecordVersion,
-  type Subject,
-} from "@glanis/domain";
+import { type CategoryId, isAbnormal, isNkaContent, type ObservationComponent, type Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -22,16 +15,16 @@ import { notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/encounters";
 import { getPatient } from "../../repos/patients";
-import { chainHeads, listVersions } from "../../repos/records";
+import { chainHeads, listVersions, type UnsignedRecordVersion } from "../../repos/records";
 import { listResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { actorOf, CLINICAL, requireRole, type Services } from "./context";
 
 export interface RecordState {
-  readonly versions: readonly RecordVersion[];
+  readonly versions: readonly UnsignedRecordVersion[];
   /** Current, non-retracted head of each record. */
-  readonly active: Map<string, RecordVersion>;
+  readonly active: Map<string, UnsignedRecordVersion>;
   readonly retracted: Set<string>;
   readonly assertions: readonly StoredStatusAssertion[];
 }
@@ -48,7 +41,7 @@ export const recordState = (org: string, subject: string) =>
       if (body.status === "retracted-wrong-patient") wrongRecords.add(body.recordId);
       else erroneousVersions.add(body.versionId);
     }
-    const active = new Map<string, RecordVersion>();
+    const active = new Map<string, UnsignedRecordVersion>();
     const retracted = new Set<string>();
     for (const head of chainHeads(versions)) {
       const h = head.header.body;
@@ -58,9 +51,9 @@ export const recordState = (org: string, subject: string) =>
     return { versions, active, retracted, assertions } satisfies RecordState;
   });
 
-export const isNka = (v: RecordVersion) => isNkaContent(v.content);
+export const isNka = (v: UnsignedRecordVersion) => isNkaContent(v.content);
 
-const activeRecord = (v: RecordVersion, releaseAt?: string): ActiveRecord => {
+const activeRecord = (v: UnsignedRecordVersion, releaseAt?: string): ActiveRecord => {
   const { title, code, clinicalStatus, text, effectiveAt, onsetAt, allergy, medication, observations, imaging } =
     v.content;
   return {
@@ -93,7 +86,7 @@ export const retractionView = (a: StoredStatusAssertion): RecordRetraction => ({
   issuedAt: a.assertion.body.issuedAt,
 });
 
-export const isActiveStatus = (v: RecordVersion) => (v.content.clinicalStatus ?? "active") === "active";
+export const isActiveStatus = (v: UnsignedRecordVersion) => (v.content.clinicalStatus ?? "active") === "active";
 
 // LOINC codes of the vital signs captured at rooming.
 const VITAL_CODES: Record<keyof Vitals | "bmi", { code: string; display: string; unit: string }> = {
@@ -171,7 +164,7 @@ export const summarize = (
       .sort((a, b) => b.header.body.signedOffAt.localeCompare(a.header.body.signedOffAt));
   const allergyHeads = by("allergies").filter(isActiveStatus);
   const allergies = allergyHeads.filter((v) => !isNka(v));
-  const measured = (v: RecordVersion) => {
+  const measured = (v: UnsignedRecordVersion) => {
     const date = v.content.effectiveAt;
     return date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : v.header.body.signedOffAt;
   };
@@ -188,7 +181,7 @@ export const summarize = (
     .sort((a, b) => measured(b).localeCompare(measured(a)))
     .slice(0, 10);
   const released = results.filter((v) => !held.has(v.header.body.versionId));
-  const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
+  const labels = (records: UnsignedRecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,
     smartVersions: {

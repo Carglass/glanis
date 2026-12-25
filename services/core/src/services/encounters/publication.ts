@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import { OrgSigner } from "../../crypto/org-signer";
 import { appendAudit, appendAuditBatch } from "../../repos/audit";
 import { getHostedOrganization } from "../../repos/organizations";
-import { insertVersion, insertVersionsBatch } from "../../repos/records";
+import { insertVersion, insertVersionsBatch, type UnsignedRecordVersion } from "../../repos/records";
 import { type ClinicianPrincipal, NodeIdentity } from "../context";
 import { followCommittedKey, signAsOrganization } from "../org-keys";
 import { feedOrHold, type SignedVersionRef } from "../result-release";
@@ -28,7 +28,7 @@ import { actorOf } from "./context";
 
 export interface Publication {
   readonly recordId: RecordId;
-  readonly previous: RecordVersion | null;
+  readonly previous: UnsignedRecordVersion | null;
   readonly category: CategoryId;
   readonly labels: readonly ClinicianLabel[];
   readonly content: RecordContent;

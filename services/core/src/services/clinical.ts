@@ -264,7 +264,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       });
       return {
         patient,
-        records: records.map(chartRecord),
+        records,
         recordStatuses,
         drafts: drafts.map((d) => draftView(crypto, d)),
         received: readable.map((r) => ({

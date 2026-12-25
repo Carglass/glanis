@@ -28,6 +28,7 @@ import { listGrants } from "../repos/consent";
 import { listOrganizationKeyRotations, listOrganizationKeys } from "../repos/organizations";
 import { revokeDeviceToken } from "../repos/patients";
 import { listAttachments, listReceived } from "../repos/received";
+import { listRecordVersions, listVersions } from "../repos/records";
 import { orgRead, orgTransaction, setOrgContext } from "../services/context";
 import { ingestDelivery } from "../services/delivery";
 import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";
@@ -442,6 +443,31 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     expect(report.invalidReceivedVersions).toHaveLength(1);
     expect(report.invalidLinkStatement).toBe(false);
     expect(report.auditChainBreakIndex).toBe(1);
+  });
+
+  it("reads the chart without signatures and still reports a tampered one", async () => {
+    t = await startTestNode();
+    const { harbor, a, v1 } = await setupSharedFlow(t);
+    const harborId = OrganizationId.make("org-harbor");
+    const { recordId, versionId } = v1.header.body;
+    const unsigned = { header: { body: v1.header.body }, content: v1.content };
+    // Exactly the body and content: a signature left in the row would fail the strict comparison.
+    expect(await t.node.runEffect(orgRead(harborId, listVersions(harborId, a.subject)))).toStrictEqual([unsigned]);
+    expect(await t.node.runEffect(orgRead(harborId, listRecordVersions(harborId, recordId)))).toEqual([v1]);
+
+    const q = t.schema ? `${t.schema}.` : "";
+    await runAsSchemaOwner(t, [
+      `ALTER TABLE ${q}record_versions DISABLE TRIGGER USER`,
+      `UPDATE ${q}record_versions SET header_signatures = jsonb_set(header_signatures, '{0,sig}',
+         to_jsonb('AAAA' || substr(header_signatures #>> '{0,sig}', 5)))
+        WHERE version_id = '${versionId}'`,
+      `ALTER TABLE ${q}record_versions ENABLE TRIGGER USER`,
+    ]);
+    const [stored] = await t.node.runEffect(orgRead(harborId, listRecordVersions(harborId, recordId)));
+    expect(stored?.header.signatures).not.toEqual(v1.header.signatures);
+    const report = await t.node.runEffect(verifyStoredIntegrity(harborId, a.subject));
+    expect(report.invalidRecordVersions).toEqual([versionId]);
+    expect((await harbor.clinician.chart({ params: { subject: a.subject } })).records).toEqual([unsigned]);
   });
 
   it("stores zero private key material in PostgreSQL, rotates dual-signed, keeps retired keys valid, and rejects revoked keys", async () => {
