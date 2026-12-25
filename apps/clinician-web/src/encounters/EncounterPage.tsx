@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 import { call, classify } from "../api/runtime";
 import { useUnits } from "../clinical/settings";
 import { useSignedIn } from "../session/session";
-import { chartKey, patientsKey } from "../workspace/queries";
+import { chartKey } from "../workspace/queries";
 import {
   cancelEncounter,
   completeRooming,
@@ -253,7 +253,6 @@ function Loaded({
       qc.invalidateQueries({ queryKey: patientEncountersKey(subject) }),
       qc.invalidateQueries({ queryKey: summaryKey(subject) }),
       qc.invalidateQueries({ queryKey: chartKey(subject) }),
-      qc.invalidateQueries({ queryKey: patientsKey }),
     ]);
   const accept = (e: Encounter) => {
     docs.observe(e);
