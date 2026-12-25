@@ -40,6 +40,7 @@ Preconditions:
 
 - `Link a clinic` is always rendered on `Settings`, even when clinics are already linked, so it does not prove a clean wallet. Always reset `glanis.wallet.dev.v3` before a fresh journey: consecutive runs in the same checkout reuse the same deterministic `PATIENT_PORT`, and the key exists after the first load either way.
 - The `Sync` header button's accessible name is `Sync now` (visible text `Sync` / `Syncing…`). The wallet also syncs every 15 seconds while unlocked.
+- A sync with no news for this patient answers `304`, even when the clinic was busy elsewhere, so the checkpoint number in `Activity` stays the same. The wallet asks for a new checkpoint once the one it holds is an hour old. `pnpm test services/core/src/test/feed-idle.test.ts` covers this, with key rotation and revocation, forged tags and due results.
 - Link codes are single-use and expire after 15 minutes. Attempting to reuse the same code returns `This link code is invalid or has expired`.
 - Category headings in `Records` use CSS `textTransform: "uppercase"`; their DOM/ARIA text is mixed case (`"Allergies and intolerances"`, `"Medications"`, etc.).
 - Clinician Workspace charts do not auto-poll (`refetchOnWindowFocus: false`). Always click `Refresh` after linking in the Patient App; `Refresh` updates both the chart and the sidebar list.

@@ -41,7 +41,7 @@ async function linkedPatient(displayName: string, phoneSkewMs = 0) {
   const options = {
     crypto: t.node.crypto,
     now: () => new Date(t.clock.now().getTime() + phoneSkewMs),
-    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+    fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const request = new Request(input, init);
       const { pathname } = new URL(request.url);
       if (net.grantsBlocked && pathname === "/v1/grants") throw new TypeError("offline");
