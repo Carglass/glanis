@@ -68,7 +68,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "5.3.0";
+export const CONTRACT_VERSION = "6.0.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 

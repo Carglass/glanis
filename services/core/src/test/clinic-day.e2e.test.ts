@@ -1,4 +1,5 @@
-import { ClinicianId } from "@glanis/domain";
+import type { ChartRecord } from "@glanis/api-contract";
+import { ClinicianId, verifyRecordVersion } from "@glanis/domain";
 import { expect, it } from "vitest";
 import { openMemoryWallet, startTestNode } from "./testing";
 
@@ -100,6 +101,18 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     expect((await admin.encounters.tracker()).encounters).toHaveLength(0);
     await wallet.sync();
     expect(wallet.records()).toHaveLength(signed.published.length + 1);
+    // The chart and sign responses leave signatures out; the wallet still gets and verifies the same signed versions.
+    const { records } = await doctor.clinician.chart({ params: { subject } });
+    expect(records).toHaveLength(signed.published.length + 1);
+    expect(JSON.stringify(signed)).not.toContain('"signatures"');
+    expect(JSON.stringify(records)).not.toContain('"signatures"');
+    const byVersion = (vs: readonly ChartRecord[]) =>
+      new Map(vs.map((v) => [v.header.body.versionId, { body: v.header.body, content: v.content }]));
+    const synced = wallet.records().map((r) => r.version);
+    expect(byVersion(records)).toEqual(byVersion(synced));
+    expect(byVersion([...signed.published, prior])).toEqual(byVersion(synced));
+    const organizationKey = wallet.connections()[0]?.organizationKey;
+    for (const v of synced) expect(verifyRecordVersion(t.node.crypto, v, organizationKey)).toBe(true);
     const problem = signed.published.find((v) => v.header.body.category === "conditions");
     if (!problem) throw new Error("Missing problem");
     const { recordId, versionId } = problem.header.body;
