@@ -214,7 +214,7 @@ async function restoreDevWallet(
   try {
     await restoreBackup(source, recoveryCode, backend.stagingTarget, { crypto, argon2 });
     const rec = await Effect.runPromise(backend.vault.recovery);
-    const envelope = rec ? base64urlEncode(sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt)) : null;
+    const envelope = rec ? base64urlEncode(sealDmkEnvelope(crypto, freshDmk, rec)) : null;
     rec?.psk.fill(0);
     // Validate the replacement session BEFORE committing the atomic snapshot+DMK+envelope write.
     const nextDoc = serializeBackend(backend, freshDmk, envelope);

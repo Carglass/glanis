@@ -1,15 +1,14 @@
 import {
-  type Argon2idShape,
   type DeviceRevocation,
   OrganizationId,
   type PatientKeyRotation,
   type SigningSeed,
   type Subject,
   sign,
-  utf8Encode,
   type VersionId,
   verifyLinkStatement,
 } from "@glanis/domain";
+import { fastArgon2 } from "@glanis/domain/conformance";
 import {
   exportBackupToBytes,
   makeMemoryWalletBackend,
@@ -1447,16 +1446,12 @@ describe("organization key directory", () => {
 
 describe("end-to-end backup -> staged restore -> remote kill -> re-link", () => {
   it("restores a wallet onto a new device, kills the lost device, re-links with historical evidence, and keeps grants valid", async () => {
-    const fastArgon2: Argon2idShape = {
-      name: "test-fast",
-      derive: async (password, salt, params) =>
-        t.node.crypto.hkdf(password, salt, utf8Encode("custody-e2e-kdf"), params.length),
-    };
+    const argon2 = fastArgon2(t.node.crypto);
     const { wallet: lost, a, b, grantId, versions } = await sharedPatient();
     const dmk = t.node.crypto.randomBytes(32);
     const { recoveryCode } = await setupRecoveryCode(lost.internals.services.vault, dmk, {
       crypto: t.node.crypto,
-      argon2: fastArgon2,
+      argon2,
       now: () => t.clock.now(),
     });
     const { bytes: backupBytes } = await exportBackupToBytes(lost, {
@@ -1468,7 +1463,7 @@ describe("end-to-end backup -> staged restore -> remote kill -> re-link", () => 
     const dest = makeMemoryWalletBackend({ crypto: t.node.crypto, now: () => t.clock.now() });
     await restoreBackup(backupBytes, recoveryCode, dest.stagingTarget, {
       crypto: t.node.crypto,
-      argon2: fastArgon2,
+      argon2,
       now: () => t.clock.now(),
     });
     const restored = await PatientWallet.open(dest, { now: () => t.clock.now(), fetch: t.fetch });

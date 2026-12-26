@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { frames } from "../conformance/backup-runner";
 import {
   BACKUP_CHUNK_SIZE,
   BACKUP_FORMAT,
@@ -28,20 +29,6 @@ const options = (format: typeof BACKUP_FORMAT | typeof DMK_ENVELOPE_FORMAT = BAC
   createdAt: "2026-12-06T10:00:00.000Z",
 });
 const pattern = (n: number) => new Uint8Array(n).map((_, i) => (i * 7) % 251);
-
-/** Splits a container into its prefix (magic, length, header) and framed chunks. */
-function frames(file: Uint8Array): { prefix: Uint8Array; chunks: Uint8Array[] } {
-  const view = new DataView(file.buffer, file.byteOffset);
-  let offset = 12 + view.getUint32(8);
-  const prefix = file.subarray(0, offset);
-  const chunks: Uint8Array[] = [];
-  while (offset < file.length) {
-    const len = view.getUint32(offset);
-    chunks.push(file.subarray(offset, offset + 4 + len));
-    offset += 4 + len;
-  }
-  return { prefix, chunks };
-}
 
 const reason = (fn: () => unknown) => {
   try {

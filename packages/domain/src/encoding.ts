@@ -219,3 +219,9 @@ export function utf8Decode(bytes: Uint8Array): string {
   flush();
   return out;
 }
+
+export function uint32be(n: number): Uint8Array {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, n);
+  return out;
+}

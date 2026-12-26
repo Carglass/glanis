@@ -154,10 +154,17 @@ export function makeKeyVault(
     status: k.status,
     createdAt: k.createdAt,
   });
+  const findIn = (all: readonly SealedVaultKey[], organizationId: string, keyId: string) =>
+    all.find((k) => k.organizationId === organizationId && k.keyId === keyId);
+  /** The organization's live keys, marked retired. */
+  const retireAll = (all: readonly SealedVaultKey[], organizationId: string) =>
+    all
+      .filter((k) => k.organizationId === organizationId && k.status !== "retired")
+      .map((k) => ({ ...k, status: "retired" as const }));
   const find = (organizationId: string, keyId: string) =>
     io("vault read", () => store.listKeys()).pipe(
       Effect.flatMap((all) => {
-        const k = all.find((x) => x.organizationId === organizationId && x.keyId === keyId);
+        const k = findIn(all, organizationId, keyId);
         return k ? Effect.succeed(k) : Effect.fail(fail("unknown-key", `No vault key ${keyId} for ${organizationId}`));
       }),
     );
@@ -168,11 +175,7 @@ export function makeKeyVault(
         Effect.gen(function* () {
           yield* checkActive();
           const others =
-            status === "active"
-              ? (yield* io("vault read", () => store.listKeys()))
-                  .filter((k) => k.organizationId === organizationId && k.status !== "retired")
-                  .map((k) => ({ ...k, status: "retired" as const }))
-              : [];
+            status === "active" ? retireAll(yield* io("vault read", () => store.listKeys()), organizationId) : [];
           yield* checkActive();
           const seed = crypto.randomBytes(ML_DSA_87.seedLength);
           let sealed: SealedVaultKey;
@@ -191,7 +194,7 @@ export function makeKeyVault(
           yield* checkActive();
           const all = yield* io("vault read", () => store.listKeys());
           yield* checkActive();
-          const source = all.find((x) => x.organizationId === from && x.keyId === keyId);
+          const source = findIn(all, from, keyId);
           if (!source) return yield* fail("unknown-key", `No vault key ${keyId} for ${from}`);
           const seed = yield* Effect.try({ try: () => open(source), catch: (e) => e as KeyVaultError });
           let sealed: SealedVaultKey;
@@ -200,10 +203,9 @@ export function makeKeyVault(
           } finally {
             seed.fill(0);
           }
-          const others = all
-            .filter((k) => k.organizationId === to && k.status !== "retired")
-            .map((k) => ({ ...k, status: "retired" as const }));
-          yield* io("vault write", () => store.putKeys([...others, sealed], [{ organizationId: from, keyId }]));
+          yield* io("vault write", () =>
+            store.putKeys([...retireAll(all, to), sealed], [{ organizationId: from, keyId }]),
+          );
           return info(sealed);
         }),
       ),
@@ -213,12 +215,10 @@ export function makeKeyVault(
           yield* checkActive();
           const all = yield* io("vault read", () => store.listKeys());
           yield* checkActive();
-          const target = all.find((x) => x.organizationId === organizationId && x.keyId === keyId);
+          const target = findIn(all, organizationId, keyId);
           if (!target) return yield* fail("unknown-key", `No vault key ${keyId} for ${organizationId}`);
-          const changed = all
-            .filter((k) => k.organizationId === organizationId && k.keyId !== keyId && k.status !== "retired")
-            .map((k) => ({ ...k, status: "retired" as const }));
-          yield* io("vault write", () => store.putKeys([...changed, { ...target, status: "active" }]));
+          const others = retireAll(all, organizationId).filter((k) => k.keyId !== keyId);
+          yield* io("vault write", () => store.putKeys([...others, { ...target, status: "active" }]));
         }),
       ),
     sign: (organizationId, keyId, body) =>

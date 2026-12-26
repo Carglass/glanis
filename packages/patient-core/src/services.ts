@@ -1,5 +1,4 @@
 import type { KeyId, OrganizationId, PublicKey, Signature, SigningSeed, Typed } from "@glanis/domain";
-import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { WalletChange, WalletRow } from "./rows";
@@ -10,7 +9,7 @@ import type { WalletChange, WalletRow } from "./rows";
  */
 
 export class WalletStorageError extends Data.TaggedError("WalletStorageError")<{
-  readonly reason: "closed" | "io" | "corrupt" | "locked";
+  readonly reason: "closed" | "io" | "corrupt";
   readonly message: string;
 }> {}
 
@@ -21,8 +20,6 @@ export interface WalletRepoShape {
   /** Applies puts and deletes in one transaction. An empty list writes nothing at all. */
   readonly commit: (changes: readonly WalletChange[]) => Effect.Effect<void, WalletStorageError>;
 }
-
-export class WalletRepo extends Context.Service<WalletRepo, WalletRepoShape>()("glanis/patient/WalletRepo") {}
 
 export class KeyVaultError extends Data.TaggedError("KeyVaultError")<{
   readonly reason: "unknown-key" | "not-allowed" | "corrupt" | "storage";
@@ -91,8 +88,6 @@ export interface KeyVaultShape {
   readonly importSeed: (seed: ExportedSeed) => Effect.Effect<VaultKeyInfo, KeyVaultError>;
 }
 
-export class KeyVault extends Context.Service<KeyVault, KeyVaultShape>()("glanis/patient/KeyVault") {}
-
 export class AttachmentError extends Data.TaggedError("AttachmentError")<{
   readonly reason: "not-found" | "corrupt" | "io";
   readonly message: string;
@@ -104,7 +99,3 @@ export interface AttachmentStoreShape {
   readonly get: (id: string, key: Uint8Array) => Effect.Effect<Uint8Array, AttachmentError>;
   readonly remove: (id: string) => Effect.Effect<void, AttachmentError>;
 }
-
-export class AttachmentStore extends Context.Service<AttachmentStore, AttachmentStoreShape>()(
-  "glanis/patient/AttachmentStore",
-) {}

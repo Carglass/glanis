@@ -1,7 +1,7 @@
 import * as Data from "effect/Data";
 import { CanonicalizationError, canonicalBytes, parseJson } from "./canonical";
 import { AES_256_GCM, type CryptoShape, ML_KEM_1024 } from "./crypto";
-import { base64urlDecode, base64urlEncode, bytesEqual, concatBytes, utf8Encode } from "./encoding";
+import { base64urlDecode, base64urlEncode, bytesEqual, concatBytes, uint32be, utf8Encode } from "./encoding";
 import { isIsoDateTime } from "./primitives";
 import { RECOVERY_PSK_LENGTH, RECOVERY_SALT_LENGTH } from "./recovery";
 
@@ -63,12 +63,6 @@ export class BackupError extends Data.TaggedError("BackupError")<{
 const fail = (reason: BackupFailure, message: string): never => {
   throw new BackupError({ reason, message });
 };
-
-function uint32be(n: number): Uint8Array {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, n);
-  return out;
-}
 
 /** `uint64be(i)` as two 32-bit halves: no BigInt, so it runs the same on Hermes. */
 function uint64be(i: number): Uint8Array {

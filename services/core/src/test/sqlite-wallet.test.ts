@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  type Argon2idShape,
   bytesEqual,
   bytesToHex,
   deriveDeviceKeys,
@@ -15,6 +14,7 @@ import {
   sign,
   utf8Encode,
 } from "@glanis/domain";
+import { fastArgon2 as makeFastArgon2 } from "@glanis/domain/conformance";
 import {
   exportBackupToBytes,
   makeAttachmentStore,
@@ -34,10 +34,7 @@ import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it } from "vitest";
 
 const crypto = makeCryptoNoble();
-const fastArgon2: Argon2idShape = {
-  name: "test-fast",
-  derive: async (password, salt, params) => crypto.hkdf(password, salt, utf8Encode("sqlite-test-kdf"), params.length),
-};
+const fastArgon2 = makeFastArgon2(crypto);
 
 function makeNodeSqliteDriver(path: string, log: string[] = []): { driver: SqlDriver; raw: DatabaseSync } {
   const raw = new DatabaseSync(path);
@@ -176,11 +173,9 @@ describe("SQLCipher / SQLite wallet adapter", () => {
       .all() as { k_t: string; k_len: number }[];
     expect(attTypes).toEqual([{ k_t: "blob", k_len: 32 }]);
 
-    // Empty commit writes nothing (zero SQLite transactions and zero SQL statements sent).
-    const beforeCommits = db.stats.commits;
+    // Empty commit writes nothing (zero SQL statements sent).
     const beforeSqlCount = log.length;
     await Effect.runPromise(db.repo.commit([]));
-    expect(db.stats.commits).toBe(beforeCommits);
     expect(log.length).toBe(beforeSqlCount);
 
     // Close DB: further access fails closed with reason: "closed".

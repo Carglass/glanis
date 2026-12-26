@@ -306,7 +306,7 @@ function Booking(props: {
   const { api, overview, reschedule } = props;
   const tz = overview.timeZone;
   const [typeId, setTypeId] = useState(reschedule?.appointmentTypeId ?? overview.appointmentTypes[0]?.id ?? "");
-  const [clinicianId, setClinicianId] = useState<string | null>(reschedule?.clinicianId ?? null);
+  const [clinicianId, setClinicianId] = useState<Slot["clinicianId"] | null>(reschedule?.clinicianId ?? null);
   const [result, setResult] = useState<SlotsResult | null>(null);
   const slots = result?.slots ?? null;
   const [error, setError] = useState<string | null>(null);

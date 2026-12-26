@@ -369,7 +369,7 @@ async function reconcileRecoveryEnvelope(
     try {
       if (isCancelled()) return false;
       // Seal envelope and compute MAC synchronously while the session is unlocked and secrets are live.
-      const envBytes = sealDmkEnvelope(crypto, dmk, rec, rec.createdAt);
+      const envBytes = sealDmkEnvelope(crypto, dmk, rec);
       const macBytes = computeEnvelopeMac(dmk, rec.createdAt, rec.salt, envBytes);
       await tmp.write(envBytes);
       if (isCancelled()) {
@@ -451,14 +451,6 @@ function fileBlobStore(dir: Directory): BlobStore {
     remove: async (name) => {
       const f = new File(dir, name);
       if (f.exists) f.delete();
-    },
-    list: async () => {
-      if (!dir.exists) return [];
-      return dir
-        .list()
-        .filter((entry): entry is File => entry instanceof File)
-        .map((f) => f.name)
-        .filter((n) => !n.endsWith(".tmp"));
     },
   };
 }
@@ -584,7 +576,7 @@ async function restoreIntoNewGeneration(
           const rec = await Effect.runPromise(stageVault.recovery);
           if (rec) {
             try {
-              const envBytes = sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt);
+              const envBytes = sealDmkEnvelope(crypto, freshDmk, rec);
               const tmp = new File(nextDir, "envelope-1.glns.tmp");
               await tmp.write(envBytes);
               await moveChecked(tmp, new File(nextDir, "envelope-1.glns"), envBytes);
