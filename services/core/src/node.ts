@@ -31,6 +31,8 @@ export interface NodeConfig {
    * when omitted, migrations run on `databaseUrl` unless `skipMigrations` is true.
    */
   readonly migrationDatabaseUrl?: string | undefined;
+  /** In-memory PGlite only: start from this `dumpDataDir` archive instead of running `initdb`. */
+  readonly pgliteSnapshot?: Blob | undefined;
   /** Skip running migrations on boot (e.g. when migrations were already run by an owner role). */
   readonly skipMigrations?: boolean;
   /**
@@ -81,7 +83,7 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
   const signerLayer = (
     config.orgSignerLayer ?? OrgSignerMemoryLive({ allowInMemory: Boolean(config.seed || config.app?.dev) })
   ).pipe(Layer.provide(cryptoLayer));
-  const sqlLayer = makeSqlLayer(config.databaseUrl);
+  const sqlLayer = makeSqlLayer(config.databaseUrl, config.pgliteSnapshot);
   const identityLayer = Layer.succeed(NodeIdentity, { nodeId: NodeId.make(config.nodeId) });
 
   const terminologyLayer = config.terminologyLayer ?? StarterTerminology;
