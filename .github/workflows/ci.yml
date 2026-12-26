@@ -33,9 +33,20 @@ jobs:
           fi
       - name: Build clinician web
         run: pnpm --filter @glanis/clinician-web build
+      # Metro keys each transform by file content and transformer, so an older cache is only ever a partial hit.
+      # Dependencies are nearly all of the work: one cache per lockfile is enough.
+      - name: Restore Metro transforms
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/metro/metro-cache
+          key: metro-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/patient-mobile/app.json') }}
       - name: Bundle patient app (Android, iOS)
         working-directory: apps/patient-mobile
+        env:
+          # Metro writes its cache under the system temporary directory.
+          TMPDIR: ${{ runner.temp }}/metro
         run: |
+          mkdir -p "$TMPDIR"
           pnpm exec expo export --platform android --output-dir /tmp/export-android
           pnpm exec expo export --platform ios --output-dir /tmp/export-ios
       # Effect barrels pull the whole library into Metro's bundle.
@@ -161,6 +172,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
+      - name: Bundle the conformance runner
+        run: pnpm conformance:hermes
+      # The verdict depends only on this bundle, the Hermes tag and the steps below. The cache is saved
+      # when the job succeeds, so a hit means these exact bytes already passed both runs.
+      - name: Look up a passing run of this bundle
+        id: verdict
+        uses: actions/cache@v6
+        with:
+          path: ~/hermes-verdict
+          key: hermes-passed-${{ env.HERMES_TAG }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('dist/hermes/conf.js', '.github/workflows/ci.yml') }}
+      # Restored even on a hit: caches unused for a week are evicted, and rebuilding the VM takes minutes.
       - name: Restore Hermes
         id: hermes-cache
         uses: actions/cache@v6
@@ -169,7 +191,7 @@ jobs:
           key: ${{ env.HERMES_TAG }}-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04
       # The Hermes VM the app ships (React Native's), built once per tag and cached.
       - name: Build Hermes
-        if: steps.hermes-cache.outputs.cache-hit != 'true'
+        if: steps.verdict.outputs.cache-hit != 'true' && steps.hermes-cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq cmake ninja-build libicu-dev
@@ -179,17 +201,20 @@ jobs:
           cmake --build "$RUNNER_TEMP/hermes-build" --target hermes hermesc
           mkdir -p ~/hermes-bin
           cp "$RUNNER_TEMP/hermes-build/bin/hermes" "$RUNNER_TEMP/hermes-build/bin/hermesc" ~/hermes-bin/
-      - name: Bundle the conformance runner
-        run: pnpm conformance:hermes
       # Golden vectors on @noble/*, from source and as optimised bytecode.
       - name: Run vectors (source)
+        if: steps.verdict.outputs.cache-hit != 'true'
         run: |
           out="$(~/hermes-bin/hermes dist/hermes/conf.js)"
           echo "$out"
           grep -q '^CONFORMANCE OK ' <<<"$out"
       - name: Run vectors (hermesc -O bytecode)
+        if: steps.verdict.outputs.cache-hit != 'true'
         run: |
           ~/hermes-bin/hermesc -O -emit-binary -out dist/hermes/conf.hbc dist/hermes/conf.js
           out="$(~/hermes-bin/hermes -b dist/hermes/conf.hbc)"
           echo "$out"
           grep -q '^CONFORMANCE OK ' <<<"$out"
+      - name: Record the pass
+        if: steps.verdict.outputs.cache-hit != 'true'
+        run: mkdir -p ~/hermes-verdict && date -u +%FT%TZ > ~/hermes-verdict/passed-at
