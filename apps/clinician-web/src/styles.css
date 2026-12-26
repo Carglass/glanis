@@ -788,6 +788,11 @@ kbd {
   padding: 16px;
   color: var(--muted);
 }
+.palette-cut {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+}
 .palette-error-dialog {
   width: min(460px, calc(100vw - 32px));
   color: var(--text);
