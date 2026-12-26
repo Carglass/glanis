@@ -4,11 +4,11 @@ import * as Effect from "effect/Effect";
 import { conflict, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import * as repo from "../repos/patients";
-import { type ClinicianPrincipal, nowIso, orgRead, orgTransaction } from "./context";
+import { type ClinicianPrincipal, nowIso, orgQuery, orgTransaction } from "./context";
 import { requireCurrentActor } from "./staff-authority";
 
 export const listPatients = (p: ClinicianPrincipal) =>
-  Effect.map(orgRead(p.organizationId, repo.listPatients(p.organizationId)), (patients) => ({ patients }));
+  Effect.map(orgQuery(p.organizationId, repo.listPatients(p.organizationId)), (patients) => ({ patients }));
 
 type Demographics = typeof import("@glanis/api-contract").RegisterPatientInput.Type;
 
@@ -64,28 +64,14 @@ const savePatient = (
         subject,
         details: { duplicateAcknowledged: Boolean(match) && !edit },
       });
-      return edit && previous
-        ? {
-            ...previous,
-            displayName,
-            birthDate,
-            mrn,
-            phone,
-            email,
-            revision: previous.revision + 1,
-          }
-        : {
-            subject,
-            displayName,
-            birthDate,
-            mrn,
-            phone,
-            email,
-            revision: 1,
-            linked: false,
-            linkGeneration: null,
-            deviceRevokedAt: null,
-            createdAt: at,
-          };
+      return {
+        ...(previous ?? { subject, linked: false, linkGeneration: null, deviceRevokedAt: null }),
+        displayName,
+        birthDate,
+        mrn,
+        phone,
+        email,
+        revision: (previous?.revision ?? 0) + 1,
+      };
     }),
   );

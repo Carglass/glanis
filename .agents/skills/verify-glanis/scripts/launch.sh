@@ -59,14 +59,10 @@ elif [[ -x "/opt/homebrew/bin/mise" ]]; then
 fi
 
 if [[ -n "$MISE_BIN" ]]; then
-  MISE_ERR_FILE="$(mktemp)"
-  if ! MISE_ENV_OUT="$("$MISE_BIN" env -s bash 2>"$MISE_ERR_FILE")"; then
+  if ! MISE_ENV_OUT="$("$MISE_BIN" env -s bash)"; then
     echo "ERROR: 'mise env -s bash' failed. If this worktree is untrusted, run 'mise trust' first." >&2
-    cat "$MISE_ERR_FILE" >&2 || true
-    rm -f "$MISE_ERR_FILE"
     exit 1
   fi
-  rm -f "$MISE_ERR_FILE"
   eval "$MISE_ENV_OUT"
 fi
 
@@ -119,7 +115,6 @@ fi
 # Record build identity BEFORE creating data/ or spawning servers.
 GIT_REV="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 GIT_WORKTREE_DIGEST="$(compute_worktree_digest "$REPO_ROOT")"
-STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 NODE_ID="verify-$RUN_ID"
 LAUNCHER_PID="$$"
 LAUNCHER_START="$(get_pid_start_token "$$")"
@@ -141,14 +136,10 @@ READY=0
 write_instance_env() {
   local tmp="${INSTANCE_ENV}.tmp.$$"
   {
-    printf 'RUN_ID=%q\n' "$RUN_ID"
     printf 'REPO_ROOT=%q\n' "$REPO_ROOT"
     printf 'GIT_REV=%q\n' "$GIT_REV"
     printf 'GIT_WORKTREE_DIGEST=%q\n' "$GIT_WORKTREE_DIGEST"
-    printf 'STARTED_AT=%q\n' "$STARTED_AT"
     printf 'NODE_ID=%q\n' "$NODE_ID"
-    printf 'DATA_DIR=%q\n' "$DATA_DIR"
-    printf 'LOG_DIR=%q\n' "$LOG_DIR"
     printf 'LAUNCHER_PID=%q\n' "$LAUNCHER_PID"
     printf 'LAUNCHER_START=%q\n' "$LAUNCHER_START"
     printf 'CORE_PORT=%q\n' "$CORE_PORT"
@@ -221,9 +212,7 @@ on_startup_failure() {
     printf 'exit=%s\n' "$code" >"$FAILED_FILE" 2>/dev/null || true
     echo "Startup failed (exit $code); stopping processes started in this attempt..." >&2
     if stop_all_children; then
-      if [[ -n "$DATA_DIR" && ! -L "$RUN_DIR" && ! -L "$DATA_DIR" && -d "$DATA_DIR" ]]; then
-        rm -rf "$DATA_DIR"
-      fi
+      rm -rf "$DATA_DIR"
     else
       echo "WARNING: One or more child processes failed to terminate; keeping $DATA_DIR intact." >&2
     fi
@@ -309,10 +298,6 @@ async function isFree(port) {
 EOF
 )"
 read -r CORE_PORT CLINICIAN_PORT PATIENT_PORT <<<"$PORTS_RAW"
-if [[ -z "$CORE_PORT" || -z "$CLINICIAN_PORT" || -z "$PATIENT_PORT" ]]; then
-  echo "ERROR: Port allocator returned empty ports." >&2
-  exit 1
-fi
 if [[ "$START_PATIENT" -eq 0 ]]; then
   PATIENT_PORT=""
 fi
@@ -351,16 +336,9 @@ CORE_START="$(get_pid_start_token "$CORE_PID")"
 write_instance_env
 
 core_ready() {
-  local health clinicians dir
-  health="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/health" 2>/dev/null)" || return 1
-  [[ "$health" == *'"ok":true'* ]] || return 1
+  local dir
   dir="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/directory" 2>/dev/null)" || return 1
-  [[ "$dir" == *"\"nodeId\":\"$NODE_ID\""* ]] || return 1
-  clinicians="$(curl -fsS --max-time 1 "http://127.0.0.1:$CORE_PORT/v1/dev/clinicians" 2>/dev/null)" || return 1
-  local id
-  for id in clin-okafor clin-brandt clin-desk clin-admin clin-moreau; do
-    [[ "$clinicians" == *"\"$id\""* ]] || return 1
-  done
+  [[ "$dir" == *"\"nodeId\":\"$NODE_ID\""* ]]
 }
 wait_until "core API" "$CORE_PID" "$LOG_DIR/core.log" 30 core_ready
 

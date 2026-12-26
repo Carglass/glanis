@@ -6,7 +6,7 @@ set -euo pipefail
 # Requires: curl, git, and either `ss` (Linux) or `lsof` (macOS) for socket/PID inspection.
 #
 # Usage:
-#   .agents/skills/verify-glanis/scripts/doctor.sh <run-id|path/to/instance.env>
+#   .agents/skills/verify-glanis/scripts/doctor.sh <run-id>
 
 if [[ $# -ne 1 || "$1" == "-h" || "$1" == "--help" ]]; then
   sed -n '3,9p' "$0" >&2

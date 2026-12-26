@@ -22,7 +22,7 @@ export const driverOf = (sql: SqlClient.SqlClient): DatabaseDriver => (sql.drive
  * underlying `PGlite` lifecycle cleanly via `Effect.acquireRelease`.
  * An in-memory database can start from `snapshot` (a `dumpDataDir` archive), which skips `initdb`.
  */
-export function pgliteLayer(dataDir?: string, snapshot?: Blob): Layer.Layer<SqlClient.SqlClient, SqlError> {
+function pgliteLayer(dataDir?: string, snapshot?: Blob): Layer.Layer<SqlClient.SqlClient, SqlError> {
   const acquire = Effect.gen(function* () {
     const liveClient = yield* Effect.acquireRelease(
       Effect.tryPromise({
@@ -49,7 +49,7 @@ export function pgliteLayer(dataDir?: string, snapshot?: Blob): Layer.Layer<SqlC
   return PgliteClient.layerFrom(acquire);
 }
 
-export function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
   // `@effect/sql-pg` reads `sslmode` from the URL but not `sslrootcert`: a private CA is passed explicitly,
   // with certificate and host name verification left on.
   const sslrootcert = new URL(connectionString).searchParams.get("sslrootcert");

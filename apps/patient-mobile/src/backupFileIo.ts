@@ -1,18 +1,13 @@
 import { File, FileMode, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import type { BackupByteSource, ExportedBackupFile } from "./walletCustody";
+import type { ExportedBackupFile, PickedBackupFile } from "./walletCustody";
+import { deleteQuietly } from "./walletStorage";
 
 const READ_CHUNK_BYTES = 256 * 1024;
-
-export interface PickedBackupFile {
-  readonly name: string;
-  readonly openSource: () => BackupByteSource;
-}
 
 /**
  * Shares an already-written, encrypted `glanis-backup/v1` file via `expo-sharing`, which uses
  * Android `FileProvider` (`FLAG_GRANT_READ_URI_PERMISSION`) and iOS `UIActivityViewController`.
- * All cryptographic work completed before this call.
  */
 export async function shareExportedBackup(exported: ExportedBackupFile): Promise<void> {
   if (!(await Sharing.isAvailableAsync())) {
@@ -50,11 +45,7 @@ async function* streamFileChunks(file: File): AsyncIterable<Uint8Array> {
         handle.close();
       } catch {}
     }
-    if (tempCopy?.exists) {
-      try {
-        tempCopy.delete();
-      } catch {}
-    }
+    if (tempCopy) deleteQuietly(tempCopy);
   }
 }
 

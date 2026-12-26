@@ -14,7 +14,6 @@ import { Home } from "./workspace/Home";
 import { Shell } from "./workspace/Shell";
 
 const RouteFallback = <div className="empty">Loading…</div>;
-const EMPTY_PROPS: Record<string, never> = {};
 
 const rootRoute = createRootRoute({ component: Shell });
 
@@ -22,7 +21,7 @@ const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", comp
 
 function ChartRouteWrapper() {
   const { subject } = chartRoute.useParams();
-  return <LazyChunk chunk={chartRouteChunk} props={EMPTY_PROPS} loading={RouteFallback} resetKey={subject} />;
+  return <LazyChunk chunk={chartRouteChunk} props={{}} loading={RouteFallback} resetKey={subject} />;
 }
 
 export const chartRoute = createRoute({
@@ -33,7 +32,7 @@ export const chartRoute = createRoute({
 });
 
 function PracticeRoute() {
-  return <LazyChunk chunk={practiceChunk} props={EMPTY_PROPS} loading={RouteFallback} />;
+  return <LazyChunk chunk={practiceChunk} props={{}} loading={RouteFallback} />;
 }
 
 const practiceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/practice", component: PracticeRoute });
@@ -67,10 +66,14 @@ function VisitRoute() {
 }
 function CalendarRoute() {
   const { session } = useSignedIn();
-  return session.clinician.role === "admin" ? (
-    <LazyChunk chunk={schedulingAdminChunk} props={EMPTY_PROPS} loading={RouteFallback} resetKey="admin" />
-  ) : (
-    <LazyChunk chunk={deskCalendarChunk} props={EMPTY_PROPS} loading={RouteFallback} resetKey="desk" />
+  const { role } = session.clinician;
+  return (
+    <LazyChunk
+      key={role}
+      chunk={role === "admin" ? schedulingAdminChunk : deskCalendarChunk}
+      props={{}}
+      loading={RouteFallback}
+    />
   );
 }
 const trackerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/clinic/tracker", component: TrackerRoute });

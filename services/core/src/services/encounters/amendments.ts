@@ -26,6 +26,7 @@ import type { OrgSignerError } from "../../crypto/org-signer";
 import { conflict, invalid, notFound } from "../../errors";
 import { appendAudit, appendAuditBatch } from "../../repos/audit";
 import {
+  type AddendumRow,
   getEncounter,
   insertAddendum,
   insertStatusAssertion,
@@ -46,6 +47,16 @@ import { retractionView, validVitalCorrection } from "./chart";
 import { actorOf, isOpen, PHYSICIAN, requireRole, type SigningServices } from "./context";
 import { newRecord, publish } from "./publication";
 import { chartReferences, withoutWrongPatientUpdates } from "./sources";
+
+const addendumView = (a: AddendumRow, displayName: string): Addendum => ({
+  id: a.id,
+  encounterId: a.encounterId,
+  text: a.text,
+  author: { clinicianId: a.authorId, displayName, role: a.authorRole },
+  createdAt: a.createdAt,
+  recordId: a.recordId,
+  versionId: a.versionId,
+});
 
 /** Appends an attributed, timestamped addendum to a signed note; the signed note stays intact. */
 export const addAddendum = (
@@ -76,16 +87,7 @@ export const addAddendum = (
             )
           )
             return yield* conflict("This addendum was retracted.");
-          const { recordId, versionId, createdAt } = existing;
-          return {
-            id,
-            encounterId,
-            text,
-            recordId,
-            versionId,
-            createdAt,
-            author: { clinicianId: c.clinicianId, displayName: c.displayName, role: existing.authorRole },
-          };
+          return addendumView(existing, c.displayName);
         }
         const at = yield* nowIso;
         const version = yield* publish(
@@ -100,7 +102,7 @@ export const addAddendum = (
           at,
           at,
         );
-        yield* insertAddendum({
+        const addendum: AddendumRow = {
           organizationId: c.organizationId,
           id,
           encounterId: row.id,
@@ -111,7 +113,8 @@ export const addAddendum = (
           recordId: version.header.body.recordId,
           versionId: version.header.body.versionId,
           createdAt: at,
-        });
+        };
+        yield* insertAddendum(addendum);
         yield* appendAudit(c.organizationId, {
           type: "encounter-addendum-added",
           at,
@@ -119,15 +122,7 @@ export const addAddendum = (
           subject: row.subject,
           details: { encounterId: row.id, addendumId: id, versionId: version.header.body.versionId },
         });
-        return {
-          id,
-          encounterId: row.id,
-          text,
-          author: { clinicianId: c.clinicianId, displayName: c.displayName, role: c.role },
-          createdAt: at,
-          recordId: version.header.body.recordId,
-          versionId: version.header.body.versionId,
-        };
+        return addendumView(addendum, c.displayName);
       }),
     );
   });
@@ -269,8 +264,8 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
     yield* insertStatusAssertion({
       id,
       assertion,
-      subject: subject,
-      reason: reason,
+      subject,
+      reason,
       actorId: c.clinicianId,
     });
     yield* appendFeed(body.organizationId, subject, "status-assertion", at, {
@@ -287,14 +282,14 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
       type: "record-retracted",
       at,
       actor: actorOf(c),
-      subject: subject,
+      subject,
       details: {
         recordId: body.recordId,
         status: body.status,
         versionId: body.status === "entered-in-error" ? body.versionId : null,
       },
     });
-    return retractionView({ id, assertion, signedBytes: signingInput(body), reason: reason });
+    return retractionView({ id, assertion, reason });
   });
 
 // Wrong-patient assertions cover whole chains. A primary note owns its visit's
@@ -323,7 +318,7 @@ const containMisfiledSources = (
       targets.add(to);
       dependents.set(from, targets);
     };
-    for (const { encounter: e } of visits) {
+    for (const e of visits) {
       const primary = e.publishedVersionIds[0];
       const note = primary && byVersion.get(primary);
       if (!note) continue;
@@ -339,7 +334,7 @@ const containMisfiledSources = (
       // Only these reconciliation lines contribute text to renderNote.
       for (const m of e.rooming.medicationReconciliation) if (m.status !== "taking") edge(m.recordId, note);
     }
-    const primaryByVisit = new Map(visits.map(({ encounter: e }) => [e.id, e.publishedVersionIds[0]]));
+    const primaryByVisit = new Map(visits.map((e) => [e.id, e.publishedVersionIds[0]]));
     for (const v of versions) {
       const h = v.header.body;
       if (h.category !== "encounters" || !v.content.encounterId) continue;
@@ -352,7 +347,7 @@ const containMisfiledSources = (
     // Only the visit's own publications count, not records that merely name the encounter.
     const rendered = new Set<CategoryId>(["conditions", "vitals", "care-plan"]);
     const versionById = new Map(versions.map((v) => [v.header.body.versionId as string, v]));
-    for (const { encounter: e } of visits) {
+    for (const e of visits) {
       const [primary, ...outputs] = e.publishedVersionIds;
       const note = primary && byVersion.get(primary);
       if (!note) continue;
@@ -373,7 +368,7 @@ const containMisfiledSources = (
     for (const source of affected) for (const target of dependents.get(source) ?? []) affected.add(target);
     // Staged chart actions are not publications. Remove withdrawn references from
     // open drafts and advance the revision so another editor cannot restore them.
-    for (const { encounter: e } of visits) {
+    for (const e of visits) {
       if (!isOpen(e) || !chartReferences(e).some((r) => affected.has(r.recordId))) continue;
       yield* updateEncounter({
         ...e,

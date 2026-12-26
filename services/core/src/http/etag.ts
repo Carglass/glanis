@@ -5,16 +5,31 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 /**
  * Computes a weak RFC 9110 ETag from the canonical JSON response bytes.
- * Weak ETags (`W/"..."`) remain valid across content-coding transforms (`br`/`gzip`/`deflate`).
+ * Weak ETags (`W/"..."`) remain valid across content-coding transforms (`zstd`/`br`/`gzip`).
  */
-export function computeEtag(bytes: Uint8Array): string {
+function computeEtag(bytes: Uint8Array): string {
   const hash = createHash("sha256").update(bytes).digest("base64url").slice(0, 22);
   return `W/"${hash}"`;
 }
 
-/** Deterministic ETag for a feed snapshot at audit head `(seq, head)`. */
-export function feedCheckpointEtag(seq: number, head: string): string {
-  return `W/"${seq}:${head}"`;
+/** What a feed ETag names: an audit position, and the organization key that signed its checkpoint. */
+export interface FeedCheckpointTag {
+  readonly seq: number;
+  readonly head: string;
+  readonly keyId: string;
+}
+
+/** The ETag of a feed read at a signed checkpoint. The patient wallet derives the same tag from the checkpoint it holds. */
+export function feedCheckpointEtag({ seq, head, keyId }: FeedCheckpointTag): string {
+  return `W/"${seq}:${head}:${keyId}"`;
+}
+
+const FEED_ETAG = /^(?:W\/)?"([1-9]\d{0,14}):([A-Za-z0-9_-]{64}):([A-Za-z0-9_-]{64})"$/;
+
+/** Parses one feed ETag. Anything else (`*`, a list, another format) is `undefined` and gets a full read. */
+export function parseFeedCheckpointEtag(ifNoneMatch: string | undefined): FeedCheckpointTag | undefined {
+  const [, seq, head, keyId] = FEED_ETAG.exec(ifNoneMatch?.trim() ?? "") ?? [];
+  return seq && head && keyId ? { seq: Number(seq), head, keyId } : undefined;
 }
 
 const stripWeak = (tag: string): string => (tag.startsWith("W/") || tag.startsWith("w/") ? tag.slice(2) : tag);
@@ -70,12 +85,12 @@ export const etagMiddleware = <E, R>(
     ) {
       return response;
     }
-    const etag = response.headers.etag ?? computeEtag(response.body.body);
+    const etag = computeEtag(response.body.body);
     if (etagMatches(request.headers["if-none-match"], etag)) {
       return HttpServerResponse.empty({
         status: 304,
         headers: { etag, "cache-control": response.headers["cache-control"] ?? "no-store" },
       });
     }
-    return response.headers.etag ? response : HttpServerResponse.setHeader(response, "etag", etag);
+    return HttpServerResponse.setHeader(response, "etag", etag);
   });

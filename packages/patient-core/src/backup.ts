@@ -23,6 +23,7 @@ import {
   RECOVERY_SECRET_LENGTH,
   type SigningSeed,
   sealContainer,
+  uint32be,
   utf8Encode,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -59,29 +60,16 @@ async function withVaultRecoveryLock<A>(vault: KeyVaultShape, fn: () => Promise<
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
 
-const uint32be = (n: number): Uint8Array => {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, n);
-  return out;
-};
-
 function corrupt(message: string): never {
   throw new BackupError({ reason: "chunk-invalid", message });
 }
-
-// ── Local DMK recovery envelope ────────────────────────────
 
 /**
  * Seals the 256-bit Device Master Key into a one-chunk `glanis-dmk-envelope/v1` container using the
  * vault's recovery public key and PSK. Stored in private device files so a biometric change can
  * unlock the wallet on the same device with the recovery code.
  */
-export function sealDmkEnvelope(
-  crypto: CryptoShape,
-  dmk: Uint8Array,
-  recovery: RecoveryMaterial,
-  createdAt: string = new Date().toISOString(),
-): Uint8Array {
+export function sealDmkEnvelope(crypto: CryptoShape, dmk: Uint8Array, recovery: RecoveryMaterial): Uint8Array {
   if (dmk.length !== DEVICE_MASTER_KEY_LENGTH) {
     throw new BackupError({ reason: "locked", message: "The device master key is 32 bytes" });
   }
@@ -92,7 +80,7 @@ export function sealDmkEnvelope(
       salt: recovery.salt,
       recoveryPublicKey: recovery.publicKey,
       psk: recovery.psk,
-      createdAt,
+      createdAt: recovery.createdAt,
     },
     dmk,
   );
@@ -130,23 +118,12 @@ export async function openDmkEnvelope(
   }
 }
 
-// ── Recovery code setup and rotation ───────────────────────
-
 /**
  * A recovery code's public identity: the hash of its ML-KEM-1024 recovery public key `rpk`. Compared
  * by equality, never by time, so clock changes cannot confuse which code is active or protects a backup.
  */
 export function recoveryCodeId(crypto: CryptoShape, recoveryPublicKey: Uint8Array): string {
   return base64urlEncode(crypto.hash(recoveryPublicKey));
-}
-
-export interface SetupRecoveryResult {
-  /** Shown once to the patient; never stored by the app. */
-  readonly recoveryCode: string;
-  readonly recoveryCodeId: string;
-  /** Fresh `glanis-dmk-envelope/v1` wrapping the current device master key. */
-  readonly envelope: Uint8Array;
-  readonly createdAt: string;
 }
 
 export interface SetupRecoveryOptions {
@@ -188,9 +165,6 @@ export async function prepareRecoveryCode(
   dmk: Uint8Array,
   options: { readonly crypto?: CryptoShape; readonly argon2?: Argon2idShape; readonly now?: () => Date } = {},
 ): Promise<PreparedRecovery> {
-  if (dmk.length !== DEVICE_MASTER_KEY_LENGTH) {
-    throw new BackupError({ reason: "locked", message: "The device master key is 32 bytes" });
-  }
   const crypto = options.crypto ?? makeCryptoNoble();
   const argon2 = options.argon2 ?? argon2idNoble;
   const createdAt = (options.now?.() ?? new Date()).toISOString();
@@ -202,7 +176,7 @@ export async function prepareRecoveryCode(
     const derived = await deriveRecoveryKeys(crypto, argon2, secret, salt);
     kemSeed = derived.kemSeed;
     const material: RecoveryMaterial = { publicKey: derived.publicKey, salt, psk: derived.psk, createdAt };
-    const envelope = sealDmkEnvelope(crypto, dmk, material, createdAt);
+    const envelope = sealDmkEnvelope(crypto, dmk, material);
     return {
       recoveryCode,
       recoveryCodeId: recoveryCodeId(crypto, material.publicKey),
@@ -227,7 +201,7 @@ export async function commitPreparedRecovery(
   vault: KeyVaultShape,
   prepared: PreparedRecovery,
   options: CommitRecoveryOptions = {},
-): Promise<SetupRecoveryResult> {
+): Promise<void> {
   const assertLive = () => {
     if (options.isCancelled?.()) {
       throw new BackupError({ reason: "locked", message: "The wallet locked before recovery setup was confirmed" });
@@ -268,12 +242,6 @@ export async function commitPreparedRecovery(
           throw e;
         }
       }
-      return {
-        recoveryCode: prepared.recoveryCode,
-        recoveryCodeId: prepared.recoveryCodeId,
-        envelope: prepared.envelope,
-        createdAt: prepared.createdAt,
-      };
     } catch (e) {
       if (!vaultCommitted) {
         await options.discardEnvelope?.().catch(() => undefined);
@@ -295,9 +263,10 @@ export async function setupRecoveryCode(
   vault: KeyVaultShape,
   dmk: Uint8Array,
   options: SetupRecoveryOptions = {},
-): Promise<SetupRecoveryResult> {
+): Promise<PreparedRecovery> {
   const prepared = await prepareRecoveryCode(dmk, options);
-  return commitPreparedRecovery(vault, prepared, options);
+  await commitPreparedRecovery(vault, prepared, options);
+  return prepared;
 }
 
 /** What a confirmed recovery code records in wallet metadata. */
@@ -330,25 +299,6 @@ export async function noteCommittedRecoveryCode(
 export function recoveryBackupRequired(meta: WalletMeta): boolean {
   return meta.recoveryCodeId !== undefined && meta.lastBackupRecoveryCodeId !== meta.recoveryCodeId;
 }
-
-/**
- * Rotates the recovery code (`R` -> `R'`): replaces vault recovery material and local DMK envelope
- * atomically, and records `recoveryCodeChangedAt` in wallet metadata. Older backups still open
- * only with the older recovery code.
- */
-export async function rotateRecoveryCode(
-  wallet: PatientWallet,
-  dmk: Uint8Array,
-  options: SetupRecoveryOptions = {},
-): Promise<SetupRecoveryResult> {
-  const result = await setupRecoveryCode(wallet.internals.services.vault, dmk, options);
-  // The new recovery code and envelope are already committed; a metadata timestamp failure
-  // must never suppress returning the code to the caller.
-  await wallet.updateMeta(confirmedRecoveryMeta(result)).catch(() => undefined);
-  return result;
-}
-
-// ── Streaming backup export (glanis-backup/v1) ──────────────
 
 interface ManifestFrame {
   readonly kind: "manifest";
@@ -415,9 +365,6 @@ export interface BackupSummary {
   readonly createdAt: string;
   /** Identity of the recovery code that protects this backup. */
   readonly recoveryCodeId: string;
-  readonly seedCount: number;
-  readonly rowCount: number;
-  readonly attachmentCount: number;
 }
 
 /**
@@ -570,9 +517,6 @@ export async function exportBackup(
     return {
       createdAt,
       recoveryCodeId: protectedBy,
-      seedCount: seeds.length,
-      rowCount: logicalRows.length,
-      attachmentCount: attachments.length,
     };
   } finally {
     lockSignal.removeEventListener("abort", wipe);
@@ -595,8 +539,6 @@ export async function exportBackupToBytes(
   );
   return { bytes: concatBytes(...parts), summary };
 }
-
-// ── Atomic staged restore ──────────────────────────────────
 
 /**
  * Isolated staging area for restore: holds a staging DB under the device's DMK, a staging vault,
@@ -688,20 +630,6 @@ class StreamBuffer {
     }
     return out;
   }
-}
-
-async function* asAsyncIterable(
-  source: Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
-): AsyncIterable<Uint8Array> {
-  if (source instanceof Uint8Array) {
-    yield source;
-    return;
-  }
-  if (Symbol.asyncIterator in source) {
-    for await (const chunk of source) yield chunk;
-    return;
-  }
-  for (const chunk of source) yield chunk;
 }
 
 const VALID_TABLES = new Set<string>(WALLET_TABLES);
@@ -796,21 +724,20 @@ export async function restoreBackup(
         if (typeof frame.key !== "string" || frame.value === undefined || frame.value === null) {
           throw corrupt("Invalid backup row key or value");
         }
-        const table = frame.table as WalletTable;
-        let validated: { readonly key: string; readonly value: unknown };
+        const table = frame.table as Exclude<WalletTable, "attachments">;
+        let value: unknown;
         try {
-          validated = validateWalletRow(table, frame.key, frame.value);
+          value = validateWalletRow(table, frame.key, frame.value);
         } catch (e) {
           throw corrupt(`Invalid backup row ${table}[${frame.key}]: ${e instanceof Error ? e.message : e}`);
         }
-        let value = validated.value;
         if (table === "connections") {
           value = sanitizeConnectionForBackup(value as Connection);
         } else if (table === "meta") {
           restoredMeta = { ...restoredMeta, ...sanitizeMetaForBackup(value as WalletMeta), restoredAt };
           value = restoredMeta;
         }
-        pendingRows.push({ table, key: validated.key, value });
+        pendingRows.push({ table, key: frame.key, value });
         rowCount++;
         if (pendingRows.length >= ROW_COMMIT_BATCH) await flushRows();
         return;
@@ -889,7 +816,7 @@ export async function restoreBackup(
   };
 
   try {
-    for await (const chunk of asAsyncIterable(source)) {
+    for await (const chunk of source instanceof Uint8Array ? [source] : source) {
       reader.push(chunk);
       for (let event = reader.next(); event !== null; event = reader.next()) {
         if (event.kind === "header") {
@@ -914,7 +841,6 @@ export async function restoreBackup(
     }
 
     reader.end();
-    await drainStream();
 
     if (!area || !manifest || !recoveryMaterial) {
       throw corrupt("Backup container is missing its manifest");
@@ -950,9 +876,6 @@ export async function restoreBackup(
     return {
       createdAt: manifest.createdAt,
       recoveryCodeId: restoredCodeId,
-      seedCount,
-      rowCount,
-      attachmentCount,
     };
   } catch (err) {
     if (area) {

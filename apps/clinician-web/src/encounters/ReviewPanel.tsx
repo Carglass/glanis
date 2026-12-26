@@ -1,8 +1,8 @@
+import type { NoteTemplate } from "@glanis/api-contract";
 import { useI18n } from "../i18n/context";
 import { useEncounterText } from "./messages";
 import type { PendingOutput } from "./model";
 import { occurrenceKeys } from "./shared";
-import type { NoteTemplate } from "./wire";
 
 const SIMPLE = [
   "chief-complaint",
@@ -40,7 +40,7 @@ export function ReviewPanel({
   onSign: () => void;
 }) {
   const { et } = useEncounterText();
-  const { label: labelName } = useI18n();
+  const { category, label: labelName } = useI18n();
   const keys = occurrenceKeys(outputs, (o) => `${o.category}:${o.display}`);
   const label = (key: string): string => {
     if (key.startsWith("section:")) {
@@ -75,7 +75,7 @@ export function ReviewPanel({
         <ul className="enc-outputs">
           {outputs.map((o, i) => (
             <li key={keys[i]}>
-              <span className="cat">{o.category}</span> {o.display}
+              <span className="cat">{category(o.category)}</span> {o.display}
               {o.labels?.map((l) => (
                 <span key={l} className="badge warn">
                   {labelName(l)}

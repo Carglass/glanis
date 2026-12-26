@@ -18,7 +18,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRef } from "react";
 
 /** The table features every records table uses (module scope: stable across renders). */
-export const recordFeatures = tableFeatures({
+const recordFeatures = tableFeatures({
   rowSortingFeature,
   columnFilteringFeature,
   globalFilteringFeature,
@@ -41,7 +41,7 @@ export interface DataTableProps<T extends RowData> {
   readonly globalFilter: string;
   readonly emptyText: string;
   /** Rendered with the number of rows left after filtering, e.g. "12 of 300 entries". */
-  readonly footer?: (shown: number) => string;
+  readonly footer: (shown: number) => string;
 }
 
 /**
@@ -86,7 +86,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                       scope="col"
                       aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
                     >
-                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                      <table.FlexRender header={header} />
                     </th>
                   );
                 })}
@@ -126,11 +126,9 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
         </table>
         {rows.length === 0 && <p className="muted table-empty">{props.emptyText}</p>}
       </div>
-      {props.footer && (
-        <p className="muted small-text table-footer" aria-live="polite">
-          {props.footer(rows.length)}
-        </p>
-      )}
+      <p className="muted small-text table-footer" aria-live="polite">
+        {props.footer(rows.length)}
+      </p>
     </div>
   );
 }

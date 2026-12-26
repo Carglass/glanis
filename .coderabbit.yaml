@@ -1,21 +1,13 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 # CodeRabbit AI review. It is free for public repositories. Install the GitHub App to turn it on.
-language: en-US
 reviews:
-  profile: chill
-  poem: false
   in_progress_fortune: false
   auto_approvals:
     enabled: true
     allow_author_approval: false
   fail_commit_status: true
-  auto_review:
-    enabled: true
-    drafts: false
   path_filters:
     - "!pnpm-lock.yaml"
-    - "!**/dist/**"
-    - "!**/.expo/**"
   path_instructions:
     - path: "packages/domain/**"
       instructions: >-
