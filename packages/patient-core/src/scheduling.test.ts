@@ -1,5 +1,5 @@
 import type { PatientAppointment } from "@glanis/api-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canChange, checkInAvailability, dateLabelIn, dayIn, slotsByDay, sortAppointments, timeIn } from "./scheduling";
 
 const appt = (over: Partial<PatientAppointment>): PatientAppointment => ({
@@ -45,6 +45,40 @@ describe("patient scheduling helpers", () => {
     expect(dateLabelIn("2026-06-02T22:30:00.000Z", "Europe/Paris")).toBe("Wed 3 Jun");
     // A zone the device does not know falls back to device time instead of throwing.
     expect(() => dayIn("2026-06-02T22:30:00.000Z", "Not/AZone")).not.toThrow();
+  });
+
+  it("keeps clinics' zones apart and follows daylight-saving changes when formatters are reused", () => {
+    for (let i = 0; i < 2; i++) {
+      // Paris clocks jump from 02:00 to 03:00 on 29 March 2026 and go back on 25 October.
+      expect(timeIn("2026-03-29T00:59:00.000Z", "Europe/Paris")).toBe("01:59");
+      expect(timeIn("2026-03-29T00:59:00.000Z", "America/New_York")).toBe("20:59");
+      expect(timeIn("2026-03-29T01:00:00.000Z", "Europe/Paris")).toBe("03:00");
+      expect(timeIn("2026-10-25T00:30:00.000Z", "Europe/Paris")).toBe("02:30");
+      expect(timeIn("2026-10-25T01:30:00.000Z", "Europe/Paris")).toBe("02:30");
+    }
+  });
+
+  it("builds one formatter per zone, and retries an unknown zone instead of caching it", () => {
+    const start = "2026-06-02T22:30:00.000Z";
+    const slots = Array.from({ length: 50 }, () => ({
+      clinicianId: "c" as never,
+      clinicianName: "C",
+      start,
+      end: start,
+    }));
+    const spy = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      slotsByDay(slots, "Asia/Tokyo");
+      slotsByDay(slots, "Asia/Tokyo");
+      expect(spy).toHaveBeenCalledTimes(1);
+      const d = new Date(start);
+      const device = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      expect(timeIn(start, "Not/AZone")).toBe(device);
+      expect(timeIn(start, "Not/AZone")).toBe(device);
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("lists upcoming visits first, soonest first", () => {

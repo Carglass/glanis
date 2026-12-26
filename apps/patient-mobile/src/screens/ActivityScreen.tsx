@@ -1,6 +1,7 @@
 import type { AuditEvent } from "@glanis/domain";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
+import { describeRefusal } from "../refusalText";
 import { Card, formatDateTime, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
 
@@ -20,7 +21,6 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "grant-replaced": "A grant was replaced",
   "record-status-received": "A clinic received a correction to a shared record",
   "records-delivered": "Records were delivered from your device",
-  "delivery-rejected": "The clinic refused records outside your grant",
   "record-sealed": "A record was sealed (kept only for legal retention)",
   "record-deleted": "A record was deleted",
   "record-unsealed": "A sealed record became visible again",
@@ -38,6 +38,9 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "record-retracted": "A record was withdrawn",
   "result-released": "A result your clinic held for review was released to you",
 };
+
+const describe = (e: AuditEvent): string =>
+  e.type === "delivery-rejected" ? describeRefusal(e.details) : (DESCRIBE[e.type] ?? e.type);
 
 export function ActivityScreen() {
   const { wallet, revision } = useWallet();
@@ -69,7 +72,7 @@ export function ActivityScreen() {
       </Card>
       {events.map((e) => (
         <Card key={`${e.organizationId}-${e.seq}`}>
-          <Text style={s.body}>{DESCRIBE[e.type] ?? e.type}</Text>
+          <Text style={s.body}>{describe(e)}</Text>
           <Muted>
             {orgName[e.organizationId] ?? e.organizationId} · {e.actor.kind} · {formatDateTime(e.at)}
           </Muted>

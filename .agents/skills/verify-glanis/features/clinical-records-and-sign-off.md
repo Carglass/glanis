@@ -49,4 +49,4 @@ Preconditions:
 - The chart opens on `Summary` (allergies, problems, medications, latest vitals, results, visits, shared history).
 - For `Conditions`, `Allergies and intolerances`, `Medications` and `Procedures`, the composer shows a `Structured entry` group with a `Code` combobox. This recipe types titles only, so those entries are recorded uncoded and show an `Uncoded` badge in `Record`. That badge is not a sensitivity label. Picking a code fills an empty `Title`; [Structured clinical record](./structured-clinical-record.md) covers coded entry.
 - Signed-off records are immutable: database triggers reject edits or deletions.
-- Calling `GET /v1/patients/:subject/chart` writes a `chart-viewed` entry to Harbor's audit log.
+- Calling `GET /v1/patients/:subject/chart` writes one `chart-viewed` entry to Harbor's audit log. The response carries the `Summary` data as `summary`; only the visit page calls `GET /v1/patients/:subject/clinical-summary`, which writes its own entry with `details.view` = `clinical-summary`.

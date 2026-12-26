@@ -58,21 +58,22 @@ export interface FeedPollState {
   readonly recoveryTokenHashes: readonly string[];
   readonly deviceRevokedAt: string | null;
   readonly feedSeq: number;
-  readonly auditSeq: number;
-  readonly auditHead: Digest;
+  /** The caller's checkpoint is in this organization's audit log, and its signing key is still the active one. */
+  readonly checkpointCurrent: boolean;
   /** A held result is due for release by `at`. */
   readonly resultDue: boolean;
 }
 
 /**
  * Single-query fast-path check for conditional `GET /v1/feed` (`If-None-Match`):
- * checks device revocation/credential validity, current patient feed head, and org audit head
+ * checks device revocation/credential validity, current patient feed head, and the caller's checkpoint
  * in one round-trip without transferring `patient_key` or `link_statement` bytes.
  */
 export const getFeedPollState = (
   organizationId: string,
   subject: string,
   at: string,
+  checkpoint: { readonly seq: number; readonly head: string; readonly keyId: string },
 ): Effect.Effect<FeedPollState | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -81,16 +82,22 @@ export const getFeedPollState = (
       recoveryTokenHashes: readonly string[] | null;
       deviceRevokedAt: Date | string | null;
       feedSeq: number | bigint | null;
-      auditSeq: number | bigint;
-      auditHead: Digest;
+      checkpointCurrent: boolean;
       resultDue: boolean;
     }>`
       SELECT l.device_token_hash AS "deviceTokenHash",
              l.recovery_token_hashes AS "recoveryTokenHashes",
              l.device_revoked_at AS "deviceRevokedAt",
              fh.seq AS "feedSeq",
-             ah.seq AS "auditSeq",
-             ah.head AS "auditHead",
+             EXISTS (
+               SELECT 1 FROM audit_events ae
+                WHERE ae.organization_id = l.organization_id
+                  AND ae.seq = ${checkpoint.seq}::bigint AND ae.hash = ${checkpoint.head}
+             ) AND EXISTS (
+               SELECT 1 FROM organization_keys k
+                WHERE k.organization_id = l.organization_id
+                  AND k.key_id = ${checkpoint.keyId} AND k.status = 'active'
+             ) AS "checkpointCurrent",
              EXISTS (
                SELECT 1 FROM result_holds h
                 WHERE h.organization_id = l.organization_id AND h.subject = l.subject
@@ -98,7 +105,6 @@ export const getFeedPollState = (
              ) AS "resultDue"
         FROM patient_links l
         LEFT JOIN feed_heads fh ON fh.organization_id = l.organization_id AND fh.subject = l.subject
-        JOIN audit_heads ah ON ah.organization_id = l.organization_id
        WHERE l.organization_id = ${organizationId} AND l.subject = ${subject}
     `;
     const r = rows[0];
@@ -108,8 +114,7 @@ export const getFeedPollState = (
       recoveryTokenHashes: r.recoveryTokenHashes ?? [],
       deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
       feedSeq: Number(r.feedSeq ?? 0),
-      auditSeq: Number(r.auditSeq),
-      auditHead: r.auditHead,
+      checkpointCurrent: Boolean(r.checkpointCurrent),
       resultDue: Boolean(r.resultDue),
     };
   });

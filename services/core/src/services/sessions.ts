@@ -200,14 +200,14 @@ export const revokeSessionHash = (
     );
   });
 
-/**
- * Deletes OIDC login states that expired unused, and sessions that ended more than a day ago, one
- * organization at a time under its RLS context.
- */
-export const sweepAuthState: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
-  const now = yield* nowMillis;
-  yield* deleteExpiredLoginStates(iso(now));
-  const before = iso(now - 24 * 60 * 60 * 1000);
+/** Deletes OIDC login states that expired unused. */
+export const sweepLoginStates: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.flatMap(nowMillis, (now) =>
+  Effect.asVoid(deleteExpiredLoginStates(iso(now))),
+);
+
+/** Deletes sessions that ended more than a day ago, one organization at a time under its RLS context. */
+export const sweepEndedSessions: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
+  const before = iso((yield* nowMillis) - 24 * 60 * 60 * 1000);
   for (const org of (yield* listOrganizations).filter((o) => o.hosted)) {
     yield* inOrg(org.id, deleteEndedSessions(org.id, before));
   }

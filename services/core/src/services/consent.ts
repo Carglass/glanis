@@ -44,7 +44,7 @@ import {
   DAY_MS,
   type DevicePrincipal,
   nowIso,
-  orgRead,
+  orgQuery,
   orgTransaction,
 } from "./context";
 import { signAsOrganization } from "./org-keys";
@@ -459,7 +459,7 @@ export const sweepExpiredGrants: Effect.Effect<string[], SqlError, SqlClient.Sql
     const expired: string[] = [];
     for (const org of orgs) {
       const now = yield* nowIso;
-      const dueIds = yield* orgRead(org.id, dueForExpiryForOrg(org.id, now)).pipe(
+      const dueIds = yield* orgQuery(org.id, dueForExpiryForOrg(org.id, now)).pipe(
         Effect.catchCause((cause) =>
           Effect.logError(`listing due grants at ${org.id} failed`, cause).pipe(Effect.as([] as string[])),
         ),

@@ -169,10 +169,9 @@ const toPatient = (r: PatientRow): Patient => ({
   createdAt: iso(r.createdAt),
 });
 
-export const listPatients = (organizationId: string): Effect.Effect<Patient[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<PatientRow>`
+export const listPatients = (organizationId: string): Query<Patient[]> =>
+  query(
+    (sql) => sql<PatientRow>`
       SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
              (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
              l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
@@ -180,9 +179,9 @@ export const listPatients = (organizationId: string): Effect.Effect<Patient[], S
         LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
        WHERE p.organization_id = ${organizationId}
        ORDER BY p.display_name
-    `;
-    return rows.map(toPatient);
-  });
+    `,
+    (rows) => rows.map(toPatient),
+  );
 
 export const getPatient = (organizationId: string, subject: string): Query<Patient | undefined> =>
   query(

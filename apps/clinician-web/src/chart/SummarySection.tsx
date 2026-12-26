@@ -5,7 +5,7 @@ import { type ReactNode, useMemo } from "react";
 import { classify } from "../api/runtime";
 import { RecordDetails } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
-import { useClinicalSummary, usePatientEncounters } from "../encounters/client";
+import { usePatientEncounters } from "../encounters/client";
 import { StatusBadge } from "../encounters/shared";
 import { useI18n } from "../i18n/context";
 import { HeldResult } from "./ReleaseResult";
@@ -22,23 +22,21 @@ const RECENT_VISITS = 5;
  * from other organizations, with where each fact came from and when it arrived.
  */
 export function SummarySection({ subject, chart }: { subject: Subject; chart: Chart }) {
-  const summary = useClinicalSummary(subject);
   const visits = usePatientEncounters(subject);
   const units = useUnits();
   const { t, dateTime } = useI18n();
-  const s = summary.data;
+  const s = chart.summary;
   const results = useMemo(
-    () => (s ? [...s.recentResults].sort((a, b) => Number(b.abnormal ?? false) - Number(a.abnormal ?? false)) : []),
+    () => [...s.recentResults].sort((a, b) => Number(b.abnormal ?? false) - Number(a.abnormal ?? false)),
     [s],
   );
   return (
     <div className="stack-lg">
-      {summary.error && <p role="alert">{classify(summary.error).message}</p>}
       <div className="summary-grid">
-        <SummaryCard title={t("summary.allergies")} pending={summary.isPending}>
-          {s && s.allergies.length > 0 ? (
+        <SummaryCard title={t("summary.allergies")}>
+          {s.allergies.length > 0 ? (
             <Entries records={s.allergies} />
-          ) : s?.noKnownAllergies ? (
+          ) : s.noKnownAllergies ? (
             <p>
               <span className="badge ok">{t("summary.nka")}</span>
             </p>
@@ -46,22 +44,22 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
             <p className="badge warn">{t("summary.allergiesUnknown")}</p>
           )}
           {/* This clinic's statement covers its own record only; shared allergies are listed below. */}
-          {s && s.allergies.length === 0 && chart.received.some((r) => r.category === "allergies") && (
+          {s.allergies.length === 0 && chart.received.some((r) => r.category === "allergies") && (
             <p className="small-text">{t("summary.sharedAllergies")}</p>
           )}
         </SummaryCard>
-        <SummaryCard title={t("summary.problems")} pending={summary.isPending}>
-          {s && s.problems.length > 0 ? <Entries records={s.problems} /> : <p className="muted">{t("summary.none")}</p>}
+        <SummaryCard title={t("summary.problems")}>
+          {s.problems.length > 0 ? <Entries records={s.problems} /> : <p className="muted">{t("summary.none")}</p>}
         </SummaryCard>
-        <SummaryCard title={t("summary.medications")} pending={summary.isPending}>
-          {s && s.medications.length > 0 ? (
+        <SummaryCard title={t("summary.medications")}>
+          {s.medications.length > 0 ? (
             <Entries records={s.medications} />
           ) : (
             <p className="muted">{t("summary.none")}</p>
           )}
         </SummaryCard>
-        <SummaryCard title={t("summary.vitals")} pending={summary.isPending}>
-          {s?.latestVitals ? (
+        <SummaryCard title={t("summary.vitals")}>
+          {s.latestVitals ? (
             <p>
               {formatVitals(s.latestVitals.vitals, units)}
               <br />
@@ -73,7 +71,7 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
             <p className="muted">{t("summary.noVitals")}</p>
           )}
         </SummaryCard>
-        <SummaryCard title={t("summary.results")} pending={summary.isPending}>
+        <SummaryCard title={t("summary.results")}>
           {results.length > 0 ? (
             <Entries records={results} subject={subject} />
           ) : (
@@ -108,7 +106,7 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
   );
 }
 
-function SummaryCard({ title, pending, children }: { title: string; pending: boolean; children: ReactNode }) {
+function SummaryCard({ title, pending, children }: { title: string; pending?: boolean; children: ReactNode }) {
   const { t } = useI18n();
   return (
     <section className="card summary-card" aria-label={title}>

@@ -73,6 +73,8 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     await page.reload();
     await expect(page).toHaveURL(/cat=vitals/);
     await expect(page).toHaveURL(/sort=oldest/);
+    // Tabs live in memory: Alice's comes back only once her chart has rendered again.
+    await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
 
     // Switch to Bob on Notes, verify tab strip lists both, then test virtualization
     await page.getByRole("link", { name: /^Bob Bulk/ }).click();

@@ -4,14 +4,15 @@ import { createClient, SESSION_COOKIE } from "@glanis/api-contract";
 import { ClinicianId, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeOidcClient } from "../auth/oidc";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
-import { setClinicianOidcIdentity } from "../repos/sessions";
+import { revokeSession, setClinicianOidcIdentity } from "../repos/sessions";
 import { createDraft } from "../services/clinical";
-import { orgRead, orgTransaction, setOrgContext } from "../services/context";
+import { orgRead, orgTransaction, orgWrite, setOrgContext } from "../services/context";
 import { authenticateSession, CurrentClinicianSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
 import { requireCurrentActor } from "../services/staff-authority";
 import { startTestNode, type TestNode } from "./testing";
@@ -54,6 +55,97 @@ const tableRows = (t: TestNode, orgId: string, query: string) =>
       Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<Record<string, unknown>>(query).unprepared),
     ),
   );
+
+/** PGlite has a single connection, so only PostgreSQL can hold a lock against a request. */
+const pgDescribe = process.env.TEST_DATABASE_URL ? describe : describe.skip;
+
+pgDescribe("staff check while it waits on the clinician row (PostgreSQL)", () => {
+  let t: TestNode;
+  beforeEach(async () => {
+    t = await startTestNode(undefined, { app: { webOrigins: [WEB] } });
+  });
+  afterEach(() => t.close());
+
+  const signIn = async () => {
+    const login = await call(t, "/v1/auth/dev-login", {
+      method: "POST",
+      body: JSON.stringify({ clinicianId: "clin-brandt" }),
+    });
+    const token = setCookie(login, "glanis_session")?.value ?? "";
+    const { info } = await t.node.runEffect(authenticateSession(token, DEFAULT_SESSION_POLICY));
+    return { info, headers: { cookie: `glanis_session=${token}`, "x-glanis-session": info.sessionId } };
+  };
+
+  /** Sends a request, holds its staff check on the clinician row, and runs `meanwhile` before letting it go. */
+  const requestDuring = async (
+    headers: Record<string, string>,
+    meanwhile: Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+  ) => {
+    let pending: Promise<Response> | undefined;
+    await t.node.runEffect(
+      orgWrite(
+        "org-northside",
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`SELECT 1 FROM clinicians WHERE id = 'clin-brandt' FOR UPDATE`;
+          pending = call(t, "/v1/scheduling/check-in-code", { headers });
+          const waiting = sql`SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+          for (let i = 0; (yield* waiting).length === 0; i++) {
+            if (i === 500) return yield* Effect.die("the staff check never waited on the clinician row");
+            yield* Effect.sleep(10);
+          }
+          yield* meanwhile;
+        }),
+      ),
+    );
+    const res = await pending;
+    return { status: res?.status, body: await res?.json() };
+  };
+
+  const suspend = Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`UPDATE clinicians SET active = false WHERE id = 'clin-brandt'`,
+  );
+  const sessionEnded = { status: 403, body: { message: "Staff session ended. Sign in again." } };
+  const authorizationChanged = { status: 403, body: { message: "Staff authorization changed. Sign in again." } };
+
+  it("accepts a session that is still live after the wait", async () => {
+    const { headers } = await signIn();
+    expect(await requestDuring(headers, Effect.void)).toMatchObject({ status: 200 });
+  });
+
+  it("refuses a session revoked meanwhile", async () => {
+    const { info, headers } = await signIn();
+    const revoke = revokeSession(info.sessionId, t.clock.now().toISOString());
+    expect(await requestDuring(headers, revoke)).toMatchObject(sessionEnded);
+  });
+
+  it("refuses a clinician suspended meanwhile", async () => {
+    const { headers } = await signIn();
+    expect(await requestDuring(headers, suspend)).toMatchObject(authorizationChanged);
+  });
+
+  it.each(["ttlMs", "idleMs"] as const)("refuses a session that passes its %s meanwhile", async (limit) => {
+    const { info, headers } = await signIn();
+    // For the absolute lifetime, activity up to the last moment keeps the session from going idle.
+    const expire = Effect.gen(function* () {
+      t.clock.advance(DEFAULT_SESSION_POLICY[limit]);
+      if (limit === "idleMs") return;
+      const seen = new Date(t.clock.now().getTime() - 1).toISOString();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE clinician_sessions SET last_seen_at = ${seen}::timestamptz WHERE id = ${info.sessionId}`;
+    });
+    expect(await requestDuring(headers, expire)).toMatchObject(sessionEnded);
+  });
+
+  it("checks only the clinician for a bearer caller", async () => {
+    const { info } = await signIn();
+    const headers = { authorization: "Bearer dev-brandt" };
+    const revoke = revokeSession(info.sessionId, t.clock.now().toISOString());
+    expect(await requestDuring(headers, revoke)).toMatchObject({ status: 200 });
+    expect(await requestDuring(headers, suspend)).toMatchObject(authorizationChanged);
+  });
+});
 
 describe("clinician BFF sessions (development sign-in)", () => {
   let t: TestNode;
@@ -114,6 +206,24 @@ describe("clinician BFF sessions (development sign-in)", () => {
         }).pipe(Effect.provideService(CurrentClinicianSession, info)),
       ),
     ).rejects.toThrow(/Staff session ended/);
+  });
+
+  it.each(["ttlMs", "idleMs"] as const)("refuses a write once the session passes its %s", async (limit) => {
+    const login = await devLogin("clin-okafor");
+    const token = setCookie(login, "glanis_session")?.value ?? "";
+    const { principal, info } = await t.node.runEffect(authenticateSession(token, DEFAULT_SESSION_POLICY));
+    // An idle window longer than the lifetime isolates the absolute limit.
+    const session = limit === "ttlMs" ? { ...info, idleMs: 2 * DEFAULT_SESSION_POLICY.ttlMs } : info;
+    const check = () =>
+      t.node.runEffect(
+        orgTransaction(principal.organizationId, requireCurrentActor(principal)).pipe(
+          Effect.provideService(CurrentClinicianSession, session),
+        ),
+      );
+    t.clock.advance(DEFAULT_SESSION_POLICY[limit] - 1);
+    await check();
+    t.clock.advance(1);
+    await expect(check()).rejects.toThrow(/Staff session ended/);
   });
 
   it("signs in with an HttpOnly SameSite=Strict cookie and never returns a token", async () => {

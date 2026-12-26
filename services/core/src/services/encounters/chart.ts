@@ -17,7 +17,7 @@ import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/en
 import { getPatient } from "../../repos/patients";
 import { batch } from "../../repos/query";
 import { chainHeads, listVersions, type UnsignedRecordVersion } from "../../repos/records";
-import { listResultHolds } from "../../repos/result-holds";
+import { listResultHolds, type ResultHold } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { actorOf, CLINICAL, requireRole, type Services } from "./context";
@@ -30,26 +30,32 @@ export interface RecordState {
   readonly assertions: readonly StoredStatusAssertion[];
 }
 
+export const stateOf = (
+  versions: readonly UnsignedRecordVersion[],
+  assertions: readonly StoredStatusAssertion[],
+): RecordState => {
+  const wrongRecords = new Set<string>();
+  const erroneousVersions = new Set<string>();
+  for (const {
+    assertion: { body },
+  } of assertions) {
+    if (body.status === "retracted-wrong-patient") wrongRecords.add(body.recordId);
+    else erroneousVersions.add(body.versionId);
+  }
+  const active = new Map<string, UnsignedRecordVersion>();
+  const retracted = new Set<string>();
+  for (const head of chainHeads(versions)) {
+    const h = head.header.body;
+    if (wrongRecords.has(h.recordId) || erroneousVersions.has(h.versionId)) retracted.add(h.recordId);
+    else active.set(h.recordId, head);
+  }
+  return { versions, active, retracted, assertions };
+};
+
 export const recordState = (org: string, subject: string) =>
-  Effect.gen(function* () {
-    const [versions, assertions] = yield* batch([listVersions(org, subject), listStatusAssertions(org, subject)]);
-    const wrongRecords = new Set<string>();
-    const erroneousVersions = new Set<string>();
-    for (const {
-      assertion: { body },
-    } of assertions) {
-      if (body.status === "retracted-wrong-patient") wrongRecords.add(body.recordId);
-      else erroneousVersions.add(body.versionId);
-    }
-    const active = new Map<string, UnsignedRecordVersion>();
-    const retracted = new Set<string>();
-    for (const head of chainHeads(versions)) {
-      const h = head.header.body;
-      if (wrongRecords.has(h.recordId) || erroneousVersions.has(h.versionId)) retracted.add(h.recordId);
-      else active.set(h.recordId, head);
-    }
-    return { versions, active, retracted, assertions } satisfies RecordState;
-  });
+  Effect.map(batch([listVersions(org, subject), listStatusAssertions(org, subject)]), ([versions, assertions]) =>
+    stateOf(versions, assertions),
+  );
 
 export const isNka = (v: UnsignedRecordVersion) => isNkaContent(v.content);
 
@@ -142,11 +148,11 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
  * Results not yet in the patient's feed, by version: when each is due. A hold past that time goes out with
  * the patient's next sync and stays held until then.
  */
+export const heldUntil = (holds: readonly ResultHold[]): ReadonlyMap<string, string> =>
+  new Map(holds.map((h) => [h.versionId, h.releaseAt]));
+
 export const heldResults = (organizationId: string, subject: string) =>
-  Effect.map(
-    listResultHolds(organizationId, { subject }),
-    (holds): ReadonlyMap<string, string> => new Map(holds.map((h) => [h.versionId, h.releaseAt])),
-  );
+  Effect.map(listResultHolds(organizationId, { subject }), heldUntil);
 
 /**
  * The patient's current problems, medications, allergies, latest vitals and recent results. `held` maps a

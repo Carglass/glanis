@@ -125,9 +125,16 @@ let defaultCrypto: CryptoShape | undefined;
 const DAY_MS = 86_400_000;
 const MAX_CHECKPOINTS = 1000;
 const FEED_PAGE = 500;
+/** How long background sync leaves a refused record alone before offering it to the clinic again. */
+const REFUSED_RETRY_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** How often an organization's key directory is re-read even when every signature verifies. */
 const ORG_KEYS_REFRESH_MS = 60 * 60 * 1000;
+/**
+ * How long a poll with no news may reuse the checkpoint already held. Past it the wallet asks for a new
+ * one, so its evidence of the clinic's audit log keeps up with the log.
+ */
+const CHECKPOINT_REFRESH_MS = 60 * 60 * 1000;
 /** Feed entries applied between yields to the event loop during a sync. */
 const VERIFY_CHUNK = 8;
 /**
@@ -182,7 +189,7 @@ export class PatientWallet {
   /** Rows changed since the last commit. */
   private readonly dirty = new Map<string, { table: WalletTable; key: string }>();
   /** The latest checkpoint of a poll that brought no news: evidence kept in memory only. */
-  private readonly latestCheckpoint = new Map<string, Signed<AuditCheckpoint>>();
+  private readonly latestCheckpoint = new Map<string, { checkpoint: Signed<AuditCheckpoint>; receivedAt: string }>();
   private readonly polledAt = new Map<string, string>();
   private readonly orgKeysCheckedAt = new Map<string, number>();
   /** Keep publication in issue order, independently of feed reads and other clinics. */
@@ -204,6 +211,8 @@ export class PatientWallet {
   /** Cached HTTP API clients reused across requests (wiped on lock). */
   private readonly publicClients = new Map<string, Client>();
   private readonly deviceClients = new Map<string, Client>();
+  /** Per grant, when the clinic last refused each version. In memory only: unlocking tries again. */
+  private readonly refusedAt = new Map<string, Map<string, number>>();
   private readonly aborter = new AbortController();
   private closed = false;
 
@@ -261,6 +270,7 @@ export class PatientWallet {
     this.conditionalCache.clear();
     this.publicClients.clear();
     this.deviceClients.clear();
+    this.refusedAt.clear();
     await this.saving;
   }
 
@@ -302,7 +312,7 @@ export class PatientWallet {
   /** Signed checkpoints held as evidence, including the latest one of a poll with no news. */
   checkpoints(organizationId: string): Signed<AuditCheckpoint>[] {
     const stored = this.state.checkpoints[organizationId] ?? [];
-    const latest = this.latestCheckpoint.get(organizationId);
+    const latest = this.latestCheckpoint.get(organizationId)?.checkpoint;
     return latest && latest.body.seq !== stored.at(-1)?.body.seq ? [...stored, latest] : [...stored];
   }
 
@@ -948,6 +958,7 @@ export class PatientWallet {
       },
       { allowAfterFailedAdoption: true },
     );
+    this.retryRefused();
     try {
       await this.sync();
     } catch {
@@ -1410,6 +1421,7 @@ export class PatientWallet {
    * Pulls every feed, then does the follow-up work the patient app owns:
    * retrying unacknowledged revocations, refreshing discovery manifests, and
    * delivering to active grants (a grant is a subscription for its lifetime).
+   * A record the clinic refused in the last few minutes waits, unless `retryRefused` was called.
    */
   async sync(): Promise<void> {
     this.assertOpen();
@@ -1560,6 +1572,29 @@ export class PatientWallet {
     return false;
   }
 
+  /** The newest checkpoint held, and when this device received it (by its own clock). */
+  private heldCheckpoint(organizationId: string) {
+    const latest = this.latestCheckpoint.get(organizationId);
+    if (latest) return latest;
+    // A stored checkpoint came with news, which is when `lastSyncedAt` is written.
+    const checkpoint = this.state.checkpoints[organizationId]?.at(-1);
+    const receivedAt = this.state.connections[organizationId]?.lastSyncedAt;
+    return checkpoint && receivedAt ? { checkpoint, receivedAt } : undefined;
+  }
+
+  /**
+   * True when a feed poll must bring a new signed checkpoint, not a `304`: to prove an unacknowledged
+   * grant expired, or because the one held is missing or too old. Its age is measured on this device's
+   * clock alone, so a skewed clock neither disables the `304` nor stretches it; a clock set back refreshes.
+   */
+  private needsFreshCheckpoint(organizationId: string): boolean {
+    if (this.hasUnappliedGrant(organizationId)) return true;
+    const held = this.heldCheckpoint(organizationId);
+    if (!held) return true;
+    const age = Date.parse(this.now()) - Date.parse(held.receivedAt);
+    return !(age >= 0 && age < CHECKPOINT_REFRESH_MS);
+  }
+
   private feedCacheKey(conn: Connection, cursor: number): string {
     return `${conn.deviceToken}\u0000${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
   }
@@ -1567,8 +1602,10 @@ export class PatientWallet {
   /** Pre-seeds the conditional-GET cache for an idle feed poll from the last verified checkpoint. */
   private seedIdleFeedCache(conn: Connection, cursor: number, checkpoint: Signed<AuditCheckpoint>): void {
     if (!conn.deviceToken) return;
+    const signedBy = checkpoint.signatures[0]?.keyId;
+    if (!signedBy) return;
     const key = this.feedCacheKey(conn, cursor);
-    const etag = `W/"${checkpoint.body.seq}:${checkpoint.body.head}"`;
+    const etag = `W/"${checkpoint.body.seq}:${checkpoint.body.head}:${signedBy}"`;
     if (this.conditionalCache.get(key)?.etag === etag) return;
     this.conditionalCache.set(key, {
       etag,
@@ -1588,10 +1625,9 @@ export class PatientWallet {
         throw new Error(`${conn.organizationName} changed during sync`);
       const stored = this.state.cursors[conn.organizationId];
       const cursor = stored ?? { cursor: 0, lastNewsSeq: null };
-      if (!this.hasUnappliedGrant(conn.organizationId)) {
-        const lastCp =
-          this.latestCheckpoint.get(conn.organizationId) ?? this.state.checkpoints[conn.organizationId]?.at(-1);
-        if (lastCp) this.seedIdleFeedCache(conn, cursor.cursor, lastCp);
+      const held = this.heldCheckpoint(conn.organizationId);
+      if (held && !this.needsFreshCheckpoint(conn.organizationId)) {
+        this.seedIdleFeedCache(conn, cursor.cursor, held.checkpoint);
       }
       const res = await this.asDevice(conn, () => client.device.feed({ query: { after: cursor.cursor } }));
       if (keysRefresh) {
@@ -1657,7 +1693,11 @@ export class PatientWallet {
         this.seedIdleFeedCache(conn, nextCursor, res.checkpoint);
       } else {
         // An empty poll changes nothing stored: its checkpoint stays in memory (zero writes).
-        this.latestCheckpoint.set(conn.organizationId, res.checkpoint);
+        // A `304` replays the one already held, which keeps its age.
+        const cpKey = checkpointKey(conn.organizationId, res.checkpoint);
+        if (!held || checkpointKey(conn.organizationId, held.checkpoint) !== cpKey) {
+          this.latestCheckpoint.set(conn.organizationId, { checkpoint: res.checkpoint, receivedAt: now });
+        }
       }
       await this.flush();
       if (res.entries.length < FEED_PAGE) return res.checkpoint.body.at;
@@ -2226,7 +2266,13 @@ export class PatientWallet {
           }
         }),
     );
+    this.refusedAt.delete(grantId);
     return this.deliverFrom(grantId, refreshed);
+  }
+
+  /** Offers every refused record again on the next sync: the patient asked for it, or a link changed. */
+  retryRefused(): void {
+    this.refusedAt.clear();
   }
 
   private async deliverFrom(grantId: string, refreshed: ReadonlySet<Connection>) {
@@ -2237,10 +2283,18 @@ export class PatientWallet {
     if (target.status !== "active") return { accepted: [], rejected: [] };
     const ctx = this.context();
     const holdings = this.state.holdings[target.organizationId] ?? {};
+    // Held for the whole delivery: if the patient asks for a retry meanwhile, this map is dropped
+    // and a refusal still in flight cannot hold that retry back.
+    const refusedAt = this.refusedAt.get(grantId) ?? new Map<string, number>();
+    this.refusedAt.set(grantId, refusedAt);
+    const nowMs = Date.parse(this.now());
     const bundles: DeliveryBundle[] = [];
     for (const r of this.records()) {
       const h = r.version.header.body;
       if (g.delivered.includes(h.versionId) || holdings[h.versionId] === "held") continue;
+      // A negative age means the clock was set back: retry instead of waiting for the old time.
+      const refusedAge = nowMs - (refusedAt.get(h.versionId) ?? Number.NEGATIVE_INFINITY);
+      if (refusedAge >= 0 && refusedAge < REFUSED_RETRY_MS) continue;
       const source = this.state.connections[h.organizationId];
       if (
         !source ||
@@ -2297,6 +2351,8 @@ export class PatientWallet {
       g.delivered = [...new Set([...g.delivered, ...res.accepted])];
       this.touchGrant(g.grant.body.id);
       for (const v of res.accepted) this.setHolding(target.organizationId, v, "held");
+      const refusedMs = Date.parse(this.now());
+      for (const v of res.rejected) refusedAt.set(v.versionId, refusedMs);
       await this.flush();
       result.accepted.push(...res.accepted);
       result.rejected.push(...res.rejected.map((r) => ({ versionId: r.versionId, reasons: [...r.reasons] })));
@@ -2452,10 +2508,7 @@ export class PatientWallet {
       fetch: this.fetchWithTimeout,
       conditionalCache: this.conditionalCache,
       skipConditionalGet: (url) => {
-        // When an unapplied grant exists for this clinic, always ask for a fresh signed checkpoint
-        // timestamp so expiry of an unacknowledged grant can be proven.
-        if (url.includes("/v1/feed") && this.hasUnappliedGrant(orgId)) return true;
-        return false;
+        return url.includes("/v1/feed") && this.needsFreshCheckpoint(orgId);
       },
     });
     this.deviceClients.set(key, created);

@@ -12,9 +12,24 @@ export function computeEtag(bytes: Uint8Array): string {
   return `W/"${hash}"`;
 }
 
-/** Deterministic ETag for a feed snapshot at audit head `(seq, head)`. */
-export function feedCheckpointEtag(seq: number, head: string): string {
-  return `W/"${seq}:${head}"`;
+/** What a feed ETag names: an audit position, and the organization key that signed its checkpoint. */
+export interface FeedCheckpointTag {
+  readonly seq: number;
+  readonly head: string;
+  readonly keyId: string;
+}
+
+/** The ETag of a feed read at a signed checkpoint. The patient wallet derives the same tag from the checkpoint it holds. */
+export function feedCheckpointEtag({ seq, head, keyId }: FeedCheckpointTag): string {
+  return `W/"${seq}:${head}:${keyId}"`;
+}
+
+const FEED_ETAG = /^(?:W\/)?"([1-9]\d{0,14}):([A-Za-z0-9_-]{64}):([A-Za-z0-9_-]{64})"$/;
+
+/** Parses one feed ETag. Anything else (`*`, a list, another format) is `undefined` and gets a full read. */
+export function parseFeedCheckpointEtag(ifNoneMatch: string | undefined): FeedCheckpointTag | undefined {
+  const [, seq, head, keyId] = FEED_ETAG.exec(ifNoneMatch?.trim() ?? "") ?? [];
+  return seq && head && keyId ? { seq: Number(seq), head, keyId } : undefined;
 }
 
 const stripWeak = (tag: string): string => (tag.startsWith("W/") || tag.startsWith("w/") ? tag.slice(2) : tag);

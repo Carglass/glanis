@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import { forbidden } from "../errors";
-import { getStaff } from "../repos/encounters";
-import { sessionStillActive } from "../repos/sessions";
+import { lockStaff } from "../repos/encounters";
+import { batch } from "../repos/query";
+import { lockSession } from "../repos/sessions";
 import { type ClinicianPrincipal, nowMillis } from "./context";
 import { CurrentClinicianSession } from "./sessions";
 
@@ -12,14 +13,16 @@ import { CurrentClinicianSession } from "./sessions";
  */
 export const requireCurrentActor = (c: ClinicianPrincipal) =>
   Effect.gen(function* () {
-    // Lock clinicians FOR SHARE before clinician_sessions to match updateStaff's lock order
-    // (clinicians -> clinician_sessions) and prevent deadlocks on concurrent suspension.
-    const actor = (yield* getStaff(c.organizationId, [c.clinicianId], { lock: "share" })).get(c.clinicianId);
     const session = yield* CurrentClinicianSession;
-    if (
-      session &&
-      !(yield* sessionStillActive(c.organizationId, c.clinicianId, session.sessionId, yield* nowMillis, session.idleMs))
-    )
+    const staff = lockStaff(c.organizationId, c.clinicianId);
+    // One round trip, run in order: lock clinicians FOR SHARE before clinician_sessions to match updateStaff's
+    // lock order (clinicians -> clinician_sessions) and prevent deadlocks on concurrent suspension.
+    const [actor, live] = session
+      ? yield* batch([staff, lockSession(c.organizationId, c.clinicianId, session.sessionId)])
+      : [yield* staff, undefined];
+    // Read the clock after the locks: a session may expire while the check waits for them.
+    const now = yield* nowMillis;
+    if (session && !(live && Date.parse(live.expiresAt) > now && Date.parse(live.lastSeenAt) > now - session.idleMs))
       return yield* forbidden("Staff session ended. Sign in again.");
     if (!actor?.active || actor.role !== c.role) return yield* forbidden("Staff authorization changed. Sign in again.");
   });

@@ -63,7 +63,7 @@ export function useRefreshChart(subject: Subject) {
     await Promise.all([
       qc.invalidateQueries({ queryKey: chartKey(subject) }),
       qc.invalidateQueries({ queryKey: patientsKey }),
-      // The chart summary reads the same record.
+      // The visit page's summary reads the same record.
       qc.invalidateQueries({ queryKey: summaryKey(subject) }),
       qc.invalidateQueries({ queryKey: patientEncountersKey(subject) }),
     ]);
