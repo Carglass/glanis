@@ -6,11 +6,9 @@ import { dirname, join } from "node:path";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import { base64urlDecode, NodeId } from "@glanis/domain";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { OidcOptions } from "./auth/oidc";
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
@@ -19,8 +17,7 @@ import { driverOf, isPostgresUrl } from "./db/database";
 import { createAppRoutes } from "./http/app";
 import type { AppOptions } from "./http/options";
 import { makeCoreLayer } from "./node";
-import { sweepExpiredGrants } from "./services/consent";
-import { sweepAuthState } from "./services/sessions";
+import { runSweeps } from "./services/sweeper";
 
 const port = Number(process.env.PORT ?? 4000);
 // Development mode is strictly opt-in.
@@ -240,14 +237,7 @@ const routesLayer = createAppRoutes(appOptions);
 const SweeperLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* Effect.forkScoped(
-      sweepExpiredGrants.pipe(
-        Effect.tap((expired) => (expired.length ? Effect.log(`expired grants: ${expired.join(", ")}`) : Effect.void)),
-        Effect.andThen(sweepAuthState),
-        Effect.catchCause((cause) => Effect.logError("expiry sweep failed", cause)),
-        Effect.repeat(Schedule.spaced(Duration.millis(sweepMs))),
-      ),
-    );
+    yield* Effect.forkScoped(runSweeps(sweepMs));
     yield* Effect.log(`Glanis node ${nodeId} listening on ${server.scheme}://localhost:${port} (${driverOf(sql)})`);
   }),
 );
