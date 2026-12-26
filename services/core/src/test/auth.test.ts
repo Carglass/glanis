@@ -283,7 +283,8 @@ describe("clinician BFF sessions (development sign-in)", () => {
       .clinician("dev-okafor")
       .clinician.registerPatient({ payload: { displayName: "Test", birthDate: "1980-01-01" } });
     const path = `/v1/patients/${subject}/chart`;
-    for (const url of [path, "/v1/received/missing"]) {
+    const summary = `/v1/patients/${subject}/clinical-summary`;
+    for (const url of [path, summary, "/v1/received/missing", "/v1/encounters/missing"]) {
       expect((await call(t, url, { cookie, origin: null })).status).toBe(403);
       expect((await call(t, url, { cookie, headers: { "x-glanis-session": "stale" } })).status).toBe(401);
     }
@@ -293,6 +294,10 @@ describe("clinician BFF sessions (development sign-in)", () => {
       200,
     );
     expect((await events()).filter((e) => e.type === "chart-viewed")).toHaveLength(1);
+    const bound = { cookie, origin: null, headers: { "x-glanis-session": sessionId } };
+    expect((await call(t, summary, bound)).status).toBe(200);
+    expect((await call(t, "/v1/encounters/missing", bound)).status).toBe(404);
+    expect((await events()).filter((e) => e.type === "chart-viewed")).toHaveLength(2);
   });
 
   it("audits session creation and concurrent revocation exactly once without credentials or patient data", async () => {
