@@ -91,8 +91,15 @@ jobs:
       - name: Install Playwright Chromium shell
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @glanis/e2e exec playwright install --only-shell chromium
-      - name: Install Chromium system dependencies
-        run: pnpm --filter @glanis/e2e exec playwright install-deps chromium-headless-shell
+      # The runner image already has every library Chromium links against. Install them only if that changes.
+      - name: Install missing Chromium system dependencies
+        run: |
+          shell="$(find ~/.cache/ms-playwright -type f -name 'chrome-headless-shell' -print -quit)"
+          test -n "$shell"
+          linked="$(ldd "$shell")"
+          if grep 'not found' <<<"$linked"; then
+            pnpm --filter @glanis/e2e exec playwright install-deps chromium-headless-shell
+          fi
       - name: Run browser & mobile app E2E suite
         run: pnpm test:e2e
       - name: Upload Playwright failure artifacts
