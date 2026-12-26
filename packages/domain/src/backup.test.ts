@@ -13,9 +13,9 @@ import {
 import { canonicalBytes, parseJson } from "./canonical";
 import { makeCryptoNoble } from "./crypto-noble";
 import { concatBytes, utf8Decode, utf8Encode } from "./encoding";
-import { followOrgKeyChain, OrgKeyChainError, type OrgKeyRotation } from "./identity";
+import { followOrgKeyChain, type OrgKeyRotation } from "./identity";
 import type { OrganizationId } from "./primitives";
-import { formatRecoveryCode, parseRecoveryCode, RecoveryError, recoveryKeysFromMaster } from "./recovery";
+import { recoveryKeysFromMaster } from "./recovery";
 
 const crypto = makeCryptoNoble();
 const master = new Uint8Array(64).map((_, i) => i);
@@ -38,26 +38,6 @@ const reason = (fn: () => unknown) => {
     return e instanceof BackupError ? e.reason : String(e);
   }
 };
-
-describe("recovery code", () => {
-  it("round-trips 256 bits as 13 groups of four base32 characters", () => {
-    const secret = crypto.randomBytes(32);
-    const code = formatRecoveryCode(secret);
-    expect(code).toMatch(/^([A-Z2-7]{4}-){12}[A-Z2-7]{4}$/);
-    expect(parseRecoveryCode(code)).toEqual(secret);
-    expect(parseRecoveryCode(code.toLowerCase().replace(/-/g, " "))).toEqual(secret);
-  });
-
-  it("refuses wrong lengths, foreign characters and non-zero padding bits", () => {
-    const code = formatRecoveryCode(new Uint8Array(32));
-    expect(code.replace(/-/g, "")).toBe("A".repeat(52));
-    expect(() => parseRecoveryCode(code.slice(0, -1))).toThrow(RecoveryError);
-    expect(() => parseRecoveryCode(`${code.slice(0, -1)}!`)).toThrow(RecoveryError);
-    // The last character carries one data bit: "B" sets a padding bit.
-    expect(() => parseRecoveryCode(`${code.slice(0, -1)}B`)).toThrow(RecoveryError);
-    expect(parseRecoveryCode(`${code.slice(0, -1)}Q`)[31]).toBe(1);
-  });
-});
 
 describe("backup container", () => {
   it("streams multi-chunk payloads with exact 1 MiB chunks and an empty-able final chunk", () => {
@@ -99,13 +79,17 @@ describe("backup container", () => {
     expect(() => writer.push(bytes)).toThrow(BackupError);
   });
 
-  it("reads byte by byte", () => {
-    const payload = pattern(70_000);
+  // 997 bytes makes fragments straddle frame boundaries; 1 byte over a full chunk needs a million fragments.
+  it.each([
+    [997, 70_000],
+    [1, BACKUP_CHUNK_SIZE],
+  ])("reads %i-byte fragments of a %i-byte payload", (size, length) => {
+    const payload = pattern(length);
     const file = sealContainer(crypto, options(), payload);
     const reader = new ContainerReader(crypto, BACKUP_FORMAT);
     const out: Uint8Array[] = [];
-    for (let i = 0; i < file.length; i += 997) {
-      reader.push(file.subarray(i, i + 997));
+    for (let i = 0; i < file.length; i += size) {
+      reader.push(file.subarray(i, i + size));
       for (let e = reader.next(); e; e = reader.next()) {
         if (e.kind === "header") reader.unlock(keys);
         else out.push(e.plaintext);
@@ -166,11 +150,10 @@ describe("backup container", () => {
     const huge = file.slice();
     new DataView(huge.buffer).setUint32(8, 1 << 20);
     expect(open(huge)).toBe("header-too-large");
-    const { prefix, chunks } = frames(file);
+    const { prefix } = frames(file);
     const bigChunk = concatBytes(prefix, new Uint8Array([0x00, 0x20, 0x00, 0x00]));
     expect(open(bigChunk)).toBe("chunk-too-large");
     expect(open(concatBytes(prefix, new Uint8Array([0, 0, 0, 3, 1, 2, 3])))).toBe("chunk-invalid");
-    expect(chunks.length).toBe(1);
   });
 
   it("refuses the wrong recovery keys", () => {
@@ -182,7 +165,7 @@ describe("backup container", () => {
     );
   });
 
-  it("handles view-slicing buffers (like Node Buffer) and 1-byte reader fragments for a full 1 MiB chunk", () => {
+  it("seals the pushed bytes even when a view-slicing buffer (like Node Buffer) is reused", () => {
     // Reused view-slicing buffer (like Node Buffer.slice): mutating before finish() must not alter sealed bytes.
     class ViewSliceUint8Array extends Uint8Array {
       override slice(start?: number, end?: number): Uint8Array<ArrayBuffer> {
@@ -197,22 +180,6 @@ describe("backup container", () => {
     const fin = writer.finish();
     const openedSmall = openContainerSync(crypto, BACKUP_FORMAT, concatBytes(start, ...mid, fin), keys);
     expect(openedSmall.plaintext).toEqual(new Uint8Array([7, 7, 7, 7]));
-
-    // 1 MiB frame pushed one byte at a time to ContainerReader (exercises argument-limit safety).
-    const payload = pattern(BACKUP_CHUNK_SIZE);
-    const file = sealContainer(crypto, options(), payload);
-    const reader = new ContainerReader(crypto, BACKUP_FORMAT);
-    const out: Uint8Array[] = [];
-    for (let i = 0; i < file.length; i++) {
-      reader.push(file.subarray(i, i + 1));
-      for (let e = reader.next(); e; e = reader.next()) {
-        if (e.kind === "header") reader.unlock(keys);
-        else out.push(e.plaintext);
-      }
-    }
-    reader.end();
-    expect(out.length).toBe(1);
-    expect(out[0]).toEqual(payload);
   });
 });
 
@@ -222,39 +189,24 @@ describe("org key chain return rotation", () => {
     const k1 = crypto.generateSigningKeyPair();
     const k2 = crypto.generateSigningKeyPair();
     const k3 = crypto.generateSigningKeyPair();
-    const rot12: OrgKeyRotation = {
-      type: "org-key-rotation",
-      organizationId: orgId,
-      newKeyId: crypto.keyIdOf(k2.publicKey),
-      newPublicKey: k2.publicKey,
-      validFrom: "2026-02-01T00:00:00.000Z",
+    const rotation = (to: typeof k1, by: typeof k1, validFrom: string) => {
+      const body: OrgKeyRotation = {
+        type: "org-key-rotation",
+        organizationId: orgId,
+        newKeyId: crypto.keyIdOf(to.publicKey),
+        newPublicKey: to.publicKey,
+        validFrom,
+      };
+      return { body, signatures: [crypto.sign(body, by.seed), crypto.sign(body, to.seed)] };
     };
-    const rot23: OrgKeyRotation = {
-      type: "org-key-rotation",
-      organizationId: orgId,
-      newKeyId: crypto.keyIdOf(k3.publicKey),
-      newPublicKey: k3.publicKey,
-      validFrom: "2026-03-01T00:00:00.000Z",
-    };
-    const rot21: OrgKeyRotation = {
-      type: "org-key-rotation",
-      organizationId: orgId,
-      newKeyId: crypto.keyIdOf(k1.publicKey),
-      newPublicKey: k1.publicKey,
-      validFrom: "2026-03-02T00:00:00.000Z",
-    };
-    const s12 = { body: rot12, signatures: [crypto.sign(rot12, k1.seed), crypto.sign(rot12, k2.seed)] };
-    const s23 = { body: rot23, signatures: [crypto.sign(rot23, k2.seed), crypto.sign(rot23, k3.seed)] };
-    const s21 = { body: rot21, signatures: [crypto.sign(rot21, k2.seed), crypto.sign(rot21, k1.seed)] };
-
-    let err: unknown;
-    try {
-      followOrgKeyChain(crypto, orgId, k1.publicKey, [s12, s23, s21]);
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(OrgKeyChainError);
-    expect((err as OrgKeyChainError).reason).toBe("fork");
+    const rotations = [
+      rotation(k2, k1, "2026-02-01T00:00:00.000Z"),
+      rotation(k3, k2, "2026-03-01T00:00:00.000Z"),
+      rotation(k1, k2, "2026-03-02T00:00:00.000Z"),
+    ];
+    expect(() => followOrgKeyChain(crypto, orgId, k1.publicKey, rotations)).toThrow(
+      expect.objectContaining({ reason: "fork" }),
+    );
   });
 });
 

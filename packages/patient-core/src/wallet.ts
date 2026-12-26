@@ -2,6 +2,7 @@ import {
   ApiError,
   type Client,
   ConditionalGetCache,
+  conditionalCacheKey,
   createClient,
   type FeedEntry,
   type LinkResult,
@@ -1516,7 +1517,7 @@ export class PatientWallet {
   }
 
   private feedCacheKey(conn: Connection, cursor: number): string {
-    return `${conn.deviceToken}\u0000${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
+    return conditionalCacheKey(conn.deviceToken, `${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`);
   }
 
   /** Pre-seeds the conditional-GET cache for an idle feed poll from the last verified checkpoint. */

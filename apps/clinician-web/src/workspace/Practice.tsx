@@ -1,4 +1,4 @@
-import { type StaffAccount, staffRoles } from "@glanis/api-contract";
+import { STAFF_ROLES, type StaffAccount, type StaffRole } from "@glanis/api-contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call } from "../api/runtime";
@@ -84,7 +84,7 @@ function StaffRow({
           params: { id: account.id },
           payload: {
             active,
-            role: role as (typeof staffRoles)[number],
+            role: role as StaffRole,
             previousActive: account.active,
             previousRole: account.role,
           },
@@ -96,7 +96,7 @@ function StaffRow({
     <fieldset className="bare staff-row" disabled={self || save.isPending}>
       <strong>{account.displayName}</strong>
       <select aria-label={`Role for ${account.displayName}`} value={role} onChange={(e) => setRole(e.target.value)}>
-        {staffRoles.map((r) => (
+        {STAFF_ROLES.map((r) => (
           <option key={r}>{r}</option>
         ))}
       </select>

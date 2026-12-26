@@ -1,5 +1,6 @@
 import {
   AllergyDetails,
+  CategoryId,
   ClinicalDate,
   ClinicianId,
   ClinicianLabel,
@@ -11,7 +12,6 @@ import {
   IsoDate,
   IsoDateTime,
   RecordContent,
-  RecordContent as RecordContentSchema,
   RecordId,
   RecordVersion,
   Subject,
@@ -36,12 +36,11 @@ import { ChartRecord } from "./schemas";
  * `ClinicianAuth`.
  */
 
-// ── Roles ───────────────────────────────────────────────────────────────
-
 export const STAFF_ROLES = ["receptionist", "nurse", "physician", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
-// ── Small building blocks ───────────────────────────────────────────────
+const content = RecordContent.fields;
+const RetractionStatus = Schema.Literals(["entered-in-error", "retracted-wrong-patient"]);
 
 const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const NonEmpty = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
@@ -67,8 +66,6 @@ export type StaffRef = typeof StaffRef.Type;
 
 /** The most sections a note or template holds. */
 export const MAX_NOTE_SECTIONS = 30;
-
-// ── Rooming ─────────────────────────────────────────────────────────────
 
 /** Values outside these are refused as typos or unit mix-ups. */
 export const VITAL_BOUNDS = {
@@ -126,8 +123,6 @@ export const MedicationReconciliationItem = Schema.Struct({
 });
 export type MedicationReconciliationItem = typeof MedicationReconciliationItem.Type;
 
-export const AllergySeverity = AllergyDetails.fields.severity.schema;
-
 /** Item sensitivity labels: each published record carries its own, plus the visit-wide ones. */
 const ItemLabels = Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10)));
 
@@ -141,7 +136,7 @@ export const NewAllergy = Schema.Struct({
   category: Schema.optionalKey(AllergyDetails.fields.category),
   criticality: AllergyDetails.fields.criticality,
   reaction: Schema.optionalKey(Text(1000)),
-  severity: Schema.optionalKey(AllergySeverity),
+  severity: AllergyDetails.fields.severity,
   labels: ItemLabels,
 });
 export type NewAllergy = typeof NewAllergy.Type;
@@ -184,15 +179,8 @@ export const EMPTY_ROOMING: RoomingInput = {
   allergyReview: { state: "not-reviewed", items: [], added: [] },
 };
 
-// ── Documentation ───────────────────────────────────────────────────────
-
-const matching = (pattern: RegExp) =>
-  Schema.String.check(
-    Schema.makeFilter((value: string) => pattern.test(value), {
-      toJsonSchema: () => ({ pattern: pattern.source }),
-    }),
-  );
-const SectionKey = matching(/^[a-z][a-z0-9-]{0,39}$/);
+// Only `/u` patterns are written into the OpenAPI document.
+const SectionKey = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/u));
 
 export const NoteSection = Schema.Struct({ key: SectionKey, title: NonEmpty(200), text: Text(20_000) });
 export type NoteSection = typeof NoteSection.Type;
@@ -213,7 +201,7 @@ export type Diagnosis = typeof Diagnosis.Type;
 export const ProblemUpdate = Schema.Struct({
   recordId: RecordId,
   versionId: VersionId,
-  clinicalStatus: Schema.Literals(["active", "resolved", "inactive"]),
+  clinicalStatus: content.clinicalStatus.schema,
   note: Schema.optionalKey(Text(2000)),
   /** When it resolved; defaults to the visit date when the status becomes `resolved`. */
   resolvedAt: Schema.optionalKey(ClinicalDate),
@@ -256,7 +244,6 @@ export type Procedure = typeof Procedure.Type;
 
 /** An order with its own sensitivity labels; the signed record stores the order without them. */
 export const DocumentationOrder = Schema.Struct({ ...VisitOrder.fields, labels: ItemLabels });
-export type DocumentationOrder = typeof DocumentationOrder.Type;
 
 export const DocumentationInput = Schema.Struct({
   /** Complete set of sources for this plan. Omission keeps the stored sources, even when the text
@@ -293,8 +280,6 @@ export const DocumentationView = Schema.Struct({
 });
 export type DocumentationView = typeof DocumentationView.Type;
 
-// ── Templates & smart text ──────────────────────────────────────────────
-
 export const TemplateSection = Schema.Struct({
   key: SectionKey,
   title: NonEmpty(200),
@@ -307,7 +292,7 @@ export type TemplateSection = typeof TemplateSection.Type;
 
 /** A reusable clinical phrase: typing `trigger` (e.g. `.normalexam`) inserts `text`. */
 export const Phrase = Schema.Struct({
-  trigger: matching(/^\.[a-z][a-z0-9-]{0,39}$/),
+  trigger: Schema.String.check(Schema.isPattern(/^\.[a-z][a-z0-9-]{0,39}$/u)),
   text: NonEmpty(5000),
 });
 export type Phrase = typeof Phrase.Type;
@@ -355,8 +340,6 @@ export const BUILTIN_SOAP_TEMPLATE: NoteTemplate = {
   builtin: true,
   updatedAt: null,
 };
-
-// ── Views ───────────────────────────────────────────────────────────────
 
 export const PatientRef = Schema.Struct({ subject: Subject, displayName: Schema.String, birthDate: IsoDate });
 
@@ -430,16 +413,14 @@ export type SignedEncounter = typeof SignedEncounter.Type;
 export const SignValidation = Schema.Struct({ ok: Schema.Boolean, missing: Schema.Array(Schema.String) });
 export type SignValidation = typeof SignValidation.Type;
 
-const content = RecordContentSchema.fields;
-
 /** The current version of one longitudinal record that is neither superseded nor retracted. */
 export const ActiveRecord = Schema.Struct({
   recordId: RecordId,
   versionId: VersionId,
-  category: Schema.String,
+  category: CategoryId,
   title: Schema.String,
   code: Schema.optionalKey(Coding),
-  clinicalStatus: Schema.optionalKey(Schema.Literals(["active", "resolved", "inactive"])),
+  clinicalStatus: content.clinicalStatus,
   text: Schema.optionalKey(Schema.String),
   effectiveAt: Schema.optionalKey(Schema.String),
   onsetAt: content.onsetAt,
@@ -463,7 +444,7 @@ export const RecordRetraction = Schema.Struct({
   id: Identifier,
   recordId: RecordId,
   versionId: Schema.NullOr(VersionId),
-  status: Schema.Literals(["entered-in-error", "retracted-wrong-patient"]),
+  status: RetractionStatus,
   reason: Schema.String,
   issuedAt: IsoDateTime,
 });
@@ -489,8 +470,6 @@ export const ClinicalSummary = Schema.Struct({
 });
 export type ClinicalSummary = typeof ClinicalSummary.Type;
 
-// ── Inputs ──────────────────────────────────────────────────────────────
-
 export const SaveRoomingInput = Schema.Struct({ expectedRevision: Revision, rooming: RoomingInput });
 export const SaveDocumentationInput = Schema.Struct({
   expectedRevision: Revision,
@@ -512,7 +491,7 @@ export const RecordCorrectionInput = Schema.Struct({
 });
 export type RecordCorrectionInput = typeof RecordCorrectionInput.Type;
 export const RecordRetractionInput = Schema.Struct({
-  status: Schema.Literals(["entered-in-error", "retracted-wrong-patient"]),
+  status: RetractionStatus,
   /** Required for `entered-in-error` (the version in error); ignored for a wrong-patient retraction. */
   versionId: Schema.optionalKey(VersionId),
   reason: NonEmpty(1000),
@@ -635,8 +614,6 @@ export function signOffBlockers(
   }
   return missing;
 }
-
-// ── Endpoints ───────────────────────────────────────────────────────────
 
 const encounterParam = { encounterId: Identifier };
 

@@ -17,7 +17,6 @@ import type {
   PatientBookInput,
   PatientCancelInput,
   PatientCheckInInput,
-  PatientRescheduleInput,
   PatientSchedulingOverview,
   RescheduleInput,
   ScheduleTemplate,
@@ -1194,7 +1193,7 @@ const requireChangeable = (a: repo.AppointmentRow, s: SchedulingSettings, now: n
     }
   });
 
-export const patientReschedule = (d: DevicePrincipal, id: string, input: PatientRescheduleInput) =>
+export const patientReschedule = (d: DevicePrincipal, id: string, input: RescheduleInput) =>
   Effect.gen(function* () {
     const now = yield* nowMillis;
     const startMs = Date.parse(input.start);

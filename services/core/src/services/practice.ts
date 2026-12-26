@@ -1,4 +1,4 @@
-import type { ClinicianPrincipal, StaffAccount, staffRoles } from "@glanis/api-contract";
+import type { ClinicianPrincipal, StaffAccount, StaffRole } from "@glanis/api-contract";
 import type { ClinicianId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -21,7 +21,7 @@ const actor = (p: ClinicianPrincipal) => ({ kind: "clinician" as const, id: p.cl
 export const updateStaff = (
   p: ClinicianPrincipal,
   id: ClinicianId,
-  input: { role: (typeof staffRoles)[number]; active: boolean; previousRole: string; previousActive: boolean },
+  input: { role: StaffRole; active: boolean; previousRole: string; previousActive: boolean },
 ) =>
   orgTransaction(
     p.organizationId,

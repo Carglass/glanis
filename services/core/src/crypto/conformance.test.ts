@@ -1,30 +1,17 @@
-import {
-  Crypto,
-  CryptoError,
-  CryptoNobleLive,
-  HKDF_SHA_384,
-  makeCryptoNoble,
-  signingInput,
-  type Typed,
-} from "@glanis/domain";
+import { CryptoError, HKDF_SHA_384, makeCryptoNoble, signingInput, type Typed } from "@glanis/domain";
 import { runConformance } from "@glanis/domain/conformance";
-import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { argon2idNodeSync } from "./argon2";
-import { CryptoNodeLive, makeCryptoNode } from "./node";
+import { makeCryptoNode } from "./node";
 
 describe("golden conformance vectors", () => {
-  for (const [name, layer] of [
-    ["CryptoNodeLive", CryptoNodeLive],
-    ["CryptoNobleLive", CryptoNobleLive],
+  // Argon2id through node:crypto on the Node backend, through @noble/hashes on the noble one.
+  for (const [name, crypto, argon2id] of [
+    ["node:crypto", makeCryptoNode(), argon2idNodeSync],
+    ["@noble/*", makeCryptoNoble(), undefined],
   ] as const) {
-    it(`pass on ${name}, resolved through the Crypto service`, () => {
-      const program = Effect.gen(function* () {
-        const crypto = yield* Crypto;
-        // Argon2id through node:crypto on the Node layer, through @noble/hashes on the noble one.
-        return runConformance(crypto, undefined, name === "CryptoNodeLive" ? { argon2id: argon2idNodeSync } : {});
-      });
-      const report = Effect.runSync(program.pipe(Effect.provide(layer)));
+    it(`pass on ${name}`, () => {
+      const report = runConformance(crypto, argon2id);
       expect(report.failed).toEqual([]);
       expect(report.passed).toBeGreaterThan(100);
       const sets = new Set(report.results.map((r) => r.set));
@@ -35,7 +22,7 @@ describe("golden conformance vectors", () => {
   }
 });
 
-describe("CryptoNodeLive and CryptoNobleLive interoperate byte for byte", () => {
+describe("node:crypto and @noble/* interoperate byte for byte", () => {
   const node = makeCryptoNode();
   const noble = makeCryptoNoble();
 

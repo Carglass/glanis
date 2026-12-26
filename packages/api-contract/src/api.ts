@@ -68,9 +68,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "6.0.0";
-
-// ── Authentication ──────────────────────────────────────────────────────
+export const CONTRACT_VERSION = "6.1.0";
 
 /** The authenticated caller of a clinician endpoint. */
 export interface ClinicianPrincipal {
@@ -152,8 +150,6 @@ export class DeviceAuth extends HttpApiMiddleware.Service<DeviceAuth, { provides
 export class RequestGate extends HttpApiMiddleware.Service<RequestGate>()("@glanis/api-contract/RequestGate", {
   error: [BadRequest, PayloadTooLarge, UnsupportedMediaType],
 }) {}
-
-// ── Endpoints ───────────────────────────────────────────────────────────
 
 const subjectParam = { subject: Subject };
 
@@ -337,20 +333,14 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
   )
   .middleware(ClinicianAuth) {}
 
-/** Upper bound of the feed cursor query parameter (non-negative safe integer). */
-export const FEED_AFTER_MAX = Number.MAX_SAFE_INTEGER;
-
 /**
  * Validates canonical base-10 non-negative integer syntax BEFORE numeric conversion so IEEE-754
  * rounding (e.g. `9007199254740991.1` or `-1e-1000`) cannot slip past integer/range checks.
  */
 const FeedCursor = Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d*)$/)).pipe(
   Schema.decodeTo(
-    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: FEED_AFTER_MAX })),
-    SchemaTransformation.transform({
-      decode: (s) => Number(s),
-      encode: (n) => String(n),
-    }),
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    SchemaTransformation.transform({ decode: Number, encode: String }),
   ),
 );
 
@@ -427,5 +417,3 @@ export class GlanisApi extends HttpApi.make("glanis")
   // what a signature covers. Responses are encoded through the contract, so the node never sends
   // a field the contract doesn't name.
   .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }) {}
-
-export type GlanisApiGroups = typeof GlanisApi;

@@ -3,9 +3,9 @@ import type {
   PatientAppointment,
   PatientBookInput,
   PatientCheckInInput,
-  PatientRescheduleInput,
   PatientSchedulingOverview,
   Request,
+  RescheduleInput,
   Slot,
   SlotsResult,
 } from "@glanis/api-contract";
@@ -22,7 +22,7 @@ export interface PatientScheduling {
   slots(query: SlotsQuery): Promise<SlotsResult>;
   appointments(): Promise<PatientAppointment[]>;
   book(input: PatientBookInput): Promise<PatientAppointment>;
-  reschedule(appointmentId: string, input: PatientRescheduleInput): Promise<PatientAppointment>;
+  reschedule(appointmentId: string, input: RescheduleInput): Promise<PatientAppointment>;
   cancel(appointmentId: string, expectedRevision: number, reason?: string): Promise<PatientAppointment>;
   checkIn(appointmentId: string, input: PatientCheckInInput): Promise<PatientAppointment>;
 }

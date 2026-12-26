@@ -14,7 +14,7 @@ export const toUint8Array = (v: unknown): Uint8Array => {
 export const fromSignedBytes = <T extends Typed>(
   signedBytes: unknown,
   signatures: readonly Signature[],
-  expectedType?: string,
+  expectedType: string,
 ): Signed<T> => ({
   body: parseSignedBytesBody<T>(toUint8Array(signedBytes), expectedType),
   signatures,

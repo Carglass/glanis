@@ -42,7 +42,7 @@ const crypto = makeCryptoNoble();
  * pending UI state paints immediately and interactions stay below the 50ms long-task threshold.
  */
 const yieldForPaint = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-const argon2idWebBase = makeArgon2idNoble({ asyncTick: 10 });
+const argon2idWebBase = makeArgon2idNoble(10);
 
 const argon2idWeb: Argon2idShape = {
   name: "noble-web",

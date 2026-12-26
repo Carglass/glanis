@@ -17,7 +17,7 @@ export const isNkaContent = (content: Pick<RecordContent, "code">): boolean =>
 export const isUncoded = (category: CategoryId, content: Pick<RecordContent, "code" | "order">): boolean =>
   content.code === undefined && (CODED_CATEGORIES.includes(category) || content.order !== undefined);
 
-/** A medication's reconciliation status; older versions without details derive it from `clinicalStatus`. */
+/** A medication's reconciliation status; derived from `clinicalStatus` when no medication details were recorded. */
 export const medicationStatus = (content: Pick<RecordContent, "medication" | "clinicalStatus">): MedicationStatus =>
   content.medication?.status ?? (content.clinicalStatus === "inactive" ? "stopped" : "active");
 

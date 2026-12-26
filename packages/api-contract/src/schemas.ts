@@ -62,7 +62,6 @@ export const SignedStatusAssertion = Signed(StatusAssertion);
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
 export const OrganizationSummary = Schema.Struct({ id: OrganizationId, name: Schema.String, publicKey: PublicKey });
-export type OrganizationSummary = typeof OrganizationSummary.Type;
 
 export const SourceOrganization = Schema.Struct({ id: OrganizationId, name: Schema.String });
 
@@ -113,7 +112,6 @@ export const DevClinicianAccount = Schema.Struct({
 export type DevClinicianAccount = typeof DevClinicianAccount.Type;
 
 export const DevLoginInput = Schema.Struct({ clinicianId: ClinicianId });
-export type DevLoginInput = typeof DevLoginInput.Type;
 
 const LinkGeneration = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
@@ -176,7 +174,6 @@ export const GrantSummary = Schema.Struct({
   deliveredCount: Schema.Int,
   lastDeliveryAt: Schema.NullOr(IsoDateTime),
 });
-export type GrantSummary = typeof GrantSummary.Type;
 
 export const RequestStatus = Schema.Literals(["pending", "declined", "granted"]);
 
@@ -190,7 +187,6 @@ export const RequestSummary = Schema.Struct({
   createdAt: IsoDateTime,
   requester: Schema.String,
 });
-export type RequestSummary = typeof RequestSummary.Type;
 
 /**
  * A record version as a clinician reads it back from their own organization, without the signatures
@@ -245,8 +241,10 @@ export const OpenedRecord = Schema.Struct({
   grantId: GrantId,
 });
 
+const OneTimeCode = Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(64));
+
 export const LinkInput = Schema.Struct({
-  code: Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(64)),
+  code: OneTimeCode,
   patientKey: PublicKey,
 });
 
@@ -267,14 +265,12 @@ export const ReconciledGrant = Schema.Struct({
   revocationAppliedAt: Schema.NullOr(IsoDateTime),
   replacedBy: Schema.NullOr(GrantId),
 });
-export type ReconciledGrant = typeof ReconciledGrant.Type;
 
 export const ReconciledRequest = Schema.Struct({
   request: SignedAccessRequest,
   status: RequestStatus,
   decidedAt: Schema.NullOr(IsoDateTime),
 });
-export type ReconciledRequest = typeof ReconciledRequest.Type;
 
 /** Returned by `POST /relinks`: new link binding plus authoritative consent state and signed key history. */
 export const RelinkResult = Schema.Struct({
@@ -302,8 +298,6 @@ export const OrganizationKeys = Schema.Struct({
   rotations: Schema.Array(SignedOrgKeyRotation),
 });
 export type OrganizationKeys = typeof OrganizationKeys.Type;
-
-const OneTimeCode = Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(64));
 
 export const RelinkRedeemInput = Schema.Struct({ code: OneTimeCode });
 
@@ -336,7 +330,6 @@ export const ConsentAck = Schema.Struct({
   id: Identifier,
   appliedAt: IsoDateTime,
 });
-export type ConsentAck = typeof ConsentAck.Type;
 
 const Seq = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -390,7 +383,6 @@ export const DeliveryInput = Schema.Struct({
   proofs: Schema.Array(DeliverySourceProof).check(Schema.isMaxLength(MAX_DELIVERY_BUNDLES)),
   bundles: Schema.Array(DeliveryItem).check(Schema.isMaxLength(MAX_DELIVERY_BUNDLES)),
 });
-export type DeliveryInput = typeof DeliveryInput.Type;
 
 export const DeliveryResult = Schema.Struct({
   accepted: Schema.Array(Schema.String),

@@ -1,6 +1,5 @@
 import { argon2, argon2Sync } from "node:crypto";
-import { Argon2id, type Argon2idParams, type Argon2idShape } from "@glanis/domain";
-import * as Layer from "effect/Layer";
+import type { Argon2idParams, Argon2idShape } from "@glanis/domain";
 
 const options = (password: Uint8Array, salt: Uint8Array, params: Argon2idParams) => ({
   message: password,
@@ -25,5 +24,3 @@ export const argon2idNode: Argon2idShape = {
       ),
     ),
 };
-
-export const Argon2idNodeLive: Layer.Layer<Argon2id> = Layer.succeed(Argon2id, argon2idNode);

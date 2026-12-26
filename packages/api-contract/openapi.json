@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "6.0.0",
+    "version": "6.1.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -22023,7 +22023,24 @@
                             "maxLength": 200
                           },
                           "category": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                              "allergies",
+                              "conditions",
+                              "medications",
+                              "immunizations",
+                              "procedures",
+                              "results",
+                              "imaging",
+                              "vitals",
+                              "devices",
+                              "pregnancy",
+                              "social",
+                              "functional",
+                              "care-plan",
+                              "advance-directives",
+                              "encounters"
+                            ]
                           },
                           "title": {
                             "type": "string"
@@ -22432,7 +22449,24 @@
                             "maxLength": 200
                           },
                           "category": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                              "allergies",
+                              "conditions",
+                              "medications",
+                              "immunizations",
+                              "procedures",
+                              "results",
+                              "imaging",
+                              "vitals",
+                              "devices",
+                              "pregnancy",
+                              "social",
+                              "functional",
+                              "care-plan",
+                              "advance-directives",
+                              "encounters"
+                            ]
                           },
                           "title": {
                             "type": "string"
@@ -22841,7 +22875,24 @@
                             "maxLength": 200
                           },
                           "category": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                              "allergies",
+                              "conditions",
+                              "medications",
+                              "immunizations",
+                              "procedures",
+                              "results",
+                              "imaging",
+                              "vitals",
+                              "devices",
+                              "pregnancy",
+                              "social",
+                              "functional",
+                              "care-plan",
+                              "advance-directives",
+                              "encounters"
+                            ]
                           },
                           "title": {
                             "type": "string"
@@ -23334,7 +23385,24 @@
                             "maxLength": 200
                           },
                           "category": {
-                            "type": "string"
+                            "type": "string",
+                            "enum": [
+                              "allergies",
+                              "conditions",
+                              "medications",
+                              "immunizations",
+                              "procedures",
+                              "results",
+                              "imaging",
+                              "vitals",
+                              "devices",
+                              "pregnancy",
+                              "social",
+                              "functional",
+                              "care-plan",
+                              "advance-directives",
+                              "encounters"
+                            ]
                           },
                           "title": {
                             "type": "string"
@@ -32378,11 +32446,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "expectedRevision": {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
                   "start": {
                     "type": "string",
                     "format": "date-time",
@@ -32392,11 +32455,16 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
                   }
                 },
                 "required": [
-                  "expectedRevision",
-                  "start"
+                  "start",
+                  "expectedRevision"
                 ],
                 "additionalProperties": false
               }

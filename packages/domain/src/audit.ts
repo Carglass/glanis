@@ -162,7 +162,6 @@ export function findStoredAuditChainBreak(crypto: CryptoShape, rows: readonly St
     const expectedSeq = prev ? prev.seq + 1 : 1;
     const expectedPrev = prev ? prev.hash : GENESIS_HASH;
     if (e.seq !== expectedSeq || e.prevHash !== expectedPrev) return i;
-    if (row.hashBytes.length !== 48) return i;
     const computed = crypto.hash(row.preimageBytes);
     if (!bytesEqual(computed, row.hashBytes)) return i;
     if (base64urlEncode(row.hashBytes) !== e.hash) return i;

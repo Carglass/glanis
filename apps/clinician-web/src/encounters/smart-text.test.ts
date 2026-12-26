@@ -6,7 +6,7 @@ import { expandAll, expandAt, insertAt, type SmartSource } from "./smart-text";
 const rec = (title: string, extra: Partial<ActiveRecord> = {}): ActiveRecord => ({
   recordId: RecordId.make(title),
   versionId: VersionId.make(title),
-  category: "x",
+  category: "conditions",
   title,
   labels: [],
   signedOffAt: "2026-12-01T00:00:00Z",

@@ -1,5 +1,5 @@
 import * as nodeCrypto from "node:crypto";
-import { Crypto, type CryptoBackend, type CryptoOptions, type CryptoShape, makeCrypto } from "@glanis/domain";
+import { Crypto, type CryptoBackend, type CryptoShape, makeCrypto } from "@glanis/domain";
 import * as Layer from "effect/Layer";
 
 /** A plain `Uint8Array` copy, so no `Buffer` (or its shared pool) escapes the layer. */
@@ -57,7 +57,7 @@ export const nodeBackend: CryptoBackend = {
   },
 };
 
-export const makeCryptoNode = (options?: CryptoOptions): CryptoShape => makeCrypto(nodeBackend, options);
+export const makeCryptoNode = (): CryptoShape => makeCrypto(nodeBackend);
 
 /**
  * The core's process-wide instance: one verification cache shared by every

@@ -28,9 +28,8 @@ export type OrgKeyRotation = typeof OrgKeyRotation.Type;
 export function verifyOrgKeyRotation(
   crypto: CryptoShape,
   rotation: Signed<OrgKeyRotation>,
-  oldPublicKey: PublicKey | undefined,
+  oldPublicKey: PublicKey,
 ): boolean {
-  if (!oldPublicKey) return false;
   try {
     if (crypto.keyIdOf(rotation.body.newPublicKey) !== rotation.body.newKeyId) return false;
   } catch {
@@ -175,11 +174,11 @@ export function verifyLinkStatement(
   crypto: CryptoShape,
   link: Signed<LinkStatement>,
   organizationKey: PublicKey | undefined,
-  expected: { organizationId: OrganizationId; subject?: Subject },
+  expected: { organizationId: OrganizationId; subject: Subject },
 ): boolean {
   return (
     link.body.organizationId === expected.organizationId &&
-    (expected.subject === undefined || link.body.subject === expected.subject) &&
+    link.body.subject === expected.subject &&
     isSignedBy(crypto, link, organizationKey)
   );
 }
