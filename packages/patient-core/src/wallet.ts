@@ -437,7 +437,8 @@ export class PatientWallet {
     this.state.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
     this.touch("cursors", org.id);
     await this.flush();
-    await this.sync();
+    // The clinic is linked and its code used up: a failed first read is retried by the next sync.
+    await this.sync().catch(() => undefined);
     return conn;
   }
 

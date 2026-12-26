@@ -1399,8 +1399,8 @@ describe("organization key directory", () => {
       },
     });
     const { code } = await harbor().clinician.issueLinkCode({ params: { subject: a.subject } });
-    // The link itself is committed; only reading the records needs the directory.
-    await wallet.link(t.url, code).catch(() => undefined);
+    // The link itself is committed and its code used up; only reading the records needs the directory.
+    await wallet.link(t.url, code);
     expect(conn(wallet, harborId).status).toBe("active");
     await expect(wallet.sync()).rejects.toThrow();
     expect(wallet.records()).toHaveLength(0);
