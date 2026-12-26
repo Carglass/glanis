@@ -7,8 +7,9 @@ import { type ClinicianPrincipal, nowMillis } from "./context";
 import { CurrentClinicianSession } from "./sessions";
 
 /**
- * Authentication may precede a role change or suspension while a request waits for the
- * organization lock. Writers that publish call this inside that lock.
+ * Authentication may precede a role change or suspension while a request waits for a lock.
+ * Writers call this first in their transaction. Its row locks hold off such a change until they
+ * commit, with or without the organization lock.
  */
 export const requireCurrentActor = (c: ClinicianPrincipal) =>
   Effect.gen(function* () {

@@ -45,7 +45,7 @@ import {
   wasSignedOff,
 } from "../repos/records";
 import { listResultHolds } from "../repos/result-holds";
-import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction } from "./context";
+import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
 import { heldUntil, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
@@ -76,6 +76,10 @@ const draftView = (crypto: CryptoShape, d: Draft) => ({
   updatedAt: d.updatedAt,
 });
 
+/**
+ * Draft saves write no audit event, so they skip the clinic lock. The draft row orders them against
+ * sign-off, which locks that row and deletes it in the transaction that inserts the signed version.
+ */
 export const createDraft = (
   c: ClinicianPrincipal,
   subject: string,
@@ -85,7 +89,7 @@ export const createDraft = (
   Forbidden | NotFound | Conflict | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
-  orgTransaction(
+  orgWrite(
     c.organizationId,
     Effect.gen(function* () {
       yield* requireCurrentActor(c);
@@ -113,6 +117,7 @@ export const createDraft = (
       };
       if (!(yield* insertDraft(draft))) {
         const existing = yield* getDraft(c.organizationId, draft.id, { lock: true });
+        // The draft is missing when a sign-off committed while this read waited for its row.
         if (!existing || revision(crypto, existing) !== revision(crypto, draft)) return yield* staleDraft();
         return draftView(crypto, existing);
       }
@@ -123,6 +128,7 @@ export const createDraft = (
     }),
   );
 
+/** Skips the clinic lock, as `createDraft` does. */
 export const editDraft = (
   c: ClinicianPrincipal,
   draftId: string,
@@ -132,7 +138,7 @@ export const editDraft = (
   Forbidden | NotFound | Conflict | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
-  orgTransaction(
+  orgWrite(
     c.organizationId,
     Effect.gen(function* () {
       yield* requireCurrentActor(c);
