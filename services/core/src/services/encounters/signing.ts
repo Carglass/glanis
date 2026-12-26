@@ -7,6 +7,7 @@ import { conflict, invalid, notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import { getClinicalSettings } from "../../repos/clinical-settings";
 import { type EncounterRow, getEncounter, isMisfiled, updateEncounter } from "../../repos/encounters";
+import { chartRecord } from "../clinical";
 import { type ClinicianPrincipal, nowIso, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { recordState } from "./chart";
@@ -96,8 +97,6 @@ export const signEncounter = (
           signedAt: at,
           signedBy: c.clinicianId,
           signedByRole: c.role,
-          clinicianId: row.clinicianId ?? c.clinicianId,
-          startedAt: row.startedAt ?? at,
           publishedVersionIds: published.map((v) => v.header.body.versionId),
           revision: row.revision + 1,
           updatedAt: at,
@@ -110,7 +109,10 @@ export const signEncounter = (
           subject: row.subject,
           details: { encounterId: row.id, role: c.role, versionIds: next.publishedVersionIds },
         });
-        return { encounter: yield* encounterView(next, { state, addenda: [] }), published };
+        return {
+          encounter: yield* encounterView(next, { state, addenda: [] }),
+          published: published.map(chartRecord),
+        };
       }),
     );
   });

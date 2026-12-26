@@ -11,7 +11,12 @@ describe("IdleTimer", () => {
     now = 250;
     timer.activity();
     expect(timer.expired()).toBe(true);
-    expect(idleLockMs(20)).toBeLessThan(20_000);
+  });
+
+  it("locks well before the server's idle limit, and after ten minutes without one", () => {
+    expect(idleLockMs(20)).toBe(10_000);
+    expect(idleLockMs(300)).toBe(240_000);
+    expect(idleLockMs(null)).toBe(600_000);
   });
 
   it("expires on the wall clock, however late it is checked", () => {

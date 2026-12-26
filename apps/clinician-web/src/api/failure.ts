@@ -17,17 +17,15 @@ export type FailureKind =
 
 export interface Failure {
   readonly kind: FailureKind;
-  readonly status: number;
   readonly code: string;
   readonly message: string;
 }
 
 export function classify(error: unknown): Failure {
   if (!(error instanceof ApiError)) {
-    return { kind: "offline", status: 0, code: "unexpected", message: errorText(error) };
+    return { kind: "offline", code: "unexpected", message: errorText(error) };
   }
-  const base = { status: error.status, code: error.code, message: error.message };
-  if (error.code === "unreachable" || error.code === "invalid_response") return { ...base, kind: "offline" };
+  const base = { code: error.code, message: error.message };
   switch (error.status) {
     case 401:
       return { ...base, kind: "unauthenticated" };
@@ -37,10 +35,6 @@ export function classify(error: unknown): Failure {
       return { ...base, kind: "not-found" };
     case 409:
       return { ...base, kind: "conflict" };
-    case 502:
-    case 503:
-    case 504:
-      return { ...base, kind: "offline" };
     default:
       return error.status >= 500 ? { ...base, kind: "offline" } : { ...base, kind: "invalid" };
   }
@@ -48,6 +42,6 @@ export function classify(error: unknown): Failure {
 
 export const isTransient = (error: unknown): boolean => classify(error).kind === "offline";
 
-export function errorText(error: unknown): string {
+function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

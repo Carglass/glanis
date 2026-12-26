@@ -1,20 +1,23 @@
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import { expect, test } from "@playwright/test";
-import { openClinicianContext, signInClinician, signOutClinician, startStack } from "../src/stack";
+import {
+  createVisitType,
+  openClinicianContext,
+  signInClinician,
+  signOutClinician,
+  signRecord,
+  startStack,
+  walkIn,
+} from "../src/stack";
 
 interface PatientCreated {
   readonly subject: string;
 }
 
-interface DraftCreated {
-  readonly id: string;
-  readonly revision: string;
-}
-
 test("clinician workspace: tabs, URL state, palette, virtualization, offline draft, lock, cross-tab & sign-out", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-workspace" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
 
   try {
@@ -35,22 +38,9 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     const batchSize = 10;
     for (let start = 0; start < bulkCount; start += batchSize) {
       await Promise.all(
-        Array.from({ length: batchSize }, async (_, offset) => {
-          const i = start + offset;
-          const draft = await stack.api<DraftCreated>("dev-okafor", `/patients/${bob.data.subject}/drafts`, {
-            body: {
-              clientDraftId: `bulk-${i}-${crypto.randomUUID()}`,
-              category: "vitals",
-              labels: [],
-              content: { title: `BP reading ${i}` },
-            },
-          });
-          expect(draft.ok).toBe(true);
-          const signed = await stack.api("dev-okafor", `/drafts/${draft.data.id}/sign-off`, {
-            body: { expectedRevision: draft.data.revision },
-          });
-          expect(signed.status).toBe(200);
-        }),
+        Array.from({ length: batchSize }, (_, offset) =>
+          signRecord(stack, "dev-okafor", bob.data.subject, "vitals", `BP reading ${start + offset}`),
+        ),
       );
     }
 
@@ -73,17 +63,16 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     await page.reload();
     await expect(page).toHaveURL(/cat=vitals/);
     await expect(page).toHaveURL(/sort=oldest/);
+    // Tabs live in memory: Alice's comes back only once her chart has rendered again.
+    await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
 
     // Switch to Bob on Notes, verify tab strip lists both, then test virtualization
     await page.getByRole("link", { name: /^Bob Bulk/ }).click();
     await expect(page.locator(".identity-banner")).toContainText("Bob Bulk");
     await page.getByRole("tab", { name: /^Notes/ }).click();
 
-    const tabTexts = await page.evaluate(() =>
-      [...document.querySelectorAll(".tabstrip li")].map((li) => li.textContent ?? ""),
-    );
-    expect(tabTexts.some((t) => t.includes("Alice Tabs"))).toBe(true);
-    expect(tabTexts.some((t) => t.includes("Bob Bulk"))).toBe(true);
+    await expect(page.locator(".tabstrip")).toContainText("Alice Tabs");
+    await expect(page.locator(".tabstrip")).toContainText("Bob Bulk");
 
     // Switch back to Alice via Ctrl+K palette and verify her per-tab settings are remembered
     await page.keyboard.press("Control+k");
@@ -188,11 +177,9 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
 });
 
 test("clinician workspace: opened received-record 5-min TTL and idle lock", async ({ browser }) => {
-  const stack = await startStack({ nodeId: "e2e-workspace-timers" });
+  const stack = await startStack();
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
-    locale: "en-US",
-    timezoneId: "UTC",
   });
 
   try {
@@ -207,17 +194,7 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
       body: { displayName: "Second Patient", birthDate: "1990-01-01" },
     });
 
-    const draft = await stack.api<DraftCreated>("dev-okafor", `/patients/${harborMaya.data.subject}/drafts`, {
-      body: {
-        clientDraftId: crypto.randomUUID(),
-        category: "allergies",
-        labels: [],
-        content: { title: "Latex — urticaria" },
-      },
-    });
-    await stack.api("dev-okafor", `/drafts/${draft.data.id}/sign-off`, {
-      body: { expectedRevision: draft.data.revision },
-    });
+    await signRecord(stack, "dev-okafor", harborMaya.data.subject, "allergies", "Latex — urticaria");
 
     const harborLink = await stack.api<{ code: string }>(
       "dev-okafor",
@@ -286,6 +263,83 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
     await expect.poll(() => page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
   } finally {
     await context.close();
+    await stack.close();
+  }
+});
+
+test("clinician workspace: notes and encounter changes leave the patient list alone, Refresh reloads it", async ({
+  browser,
+}) => {
+  const stack = await startStack();
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+
+  try {
+    clinician = await openClinicianContext(browser, stack);
+    const page = clinician.page;
+    const patient = await stack.api<PatientCreated>("dev-desk", "/patients", {
+      body: { displayName: "Lena List", birthDate: "1990-01-05" },
+    });
+    await walkIn(stack, patient.data.subject, await createVisitType(stack, "Checkup"), "Checkup");
+
+    let listReads = 0;
+    page.on("request", (r) => {
+      if (r.method() === "GET" && new URL(r.url()).pathname === "/v1/patients") listReads += 1;
+    });
+    const chartRead = () =>
+      page.waitForResponse((r) => new URL(r.url()).pathname === `/v1/patients/${patient.data.subject}/chart`);
+    /** List requests an action causes, counted once the chart refetch it starts has been answered. */
+    const listReadsDuring = async (action: () => Promise<void>) => {
+      const before = listReads;
+      const chart = chartRead();
+      await action();
+      await (await chart).finished();
+      return listReads - before;
+    };
+
+    await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
+    await page.getByRole("link", { name: /^Lena List/ }).click();
+    await page.getByRole("tab", { name: /^Notes/ }).click();
+    const title = page.getByRole("textbox", { name: "Title" });
+
+    // Leaving a saved note for a new one refetches the chart only
+    await title.fill("Saved note");
+    await expect(page.getByText(/Saved /)).toBeVisible();
+    const afterSave = await listReadsDuring(() => page.getByRole("button", { name: "New draft" }).click());
+
+    await title.fill("Signed note");
+    const afterSignOff = await listReadsDuring(async () => {
+      await page.locator("form").getByRole("button", { name: "Sign off" }).click();
+      await expect(title).toHaveValue("");
+    });
+
+    // The explicit Refresh still brings in a patient another desk registered meanwhile
+    await stack.api("dev-desk", "/patients", { body: { displayName: "Omar Otherdesk", birthDate: "1971-11-30" } });
+    const afterRefresh = await listReadsDuring(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(page.getByRole("link", { name: /^Omar Otherdesk/ })).toBeVisible();
+    });
+
+    // An encounter change (the chart is not open here, so the tracker shows it is done)
+    await page.getByRole("link", { name: "Unsigned encounters" }).click();
+    await page
+      .getByRole("row", { name: /Lena List/ })
+      .getByRole("button", { name: "Open" })
+      .click();
+    page.once("dialog", (d) => d.accept());
+    const beforeRooming = listReads;
+    await page.getByRole("button", { name: "Complete rooming" }).click();
+    await expect(page.getByRole("button", { name: "Start visit" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const afterRooming = listReads - beforeRooming;
+
+    expect({ afterSave, afterSignOff, afterRefresh, afterRooming }).toEqual({
+      afterSave: 0,
+      afterSignOff: 0,
+      afterRefresh: 1,
+      afterRooming: 0,
+    });
+  } finally {
+    await clinician?.context.close();
     await stack.close();
   }
 });

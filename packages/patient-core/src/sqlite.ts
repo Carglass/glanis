@@ -28,8 +28,8 @@ import {
   type HoldingRow,
   type OrgKeyRow,
   type RevocationRow,
-  type WalletChange,
   type WalletRow,
+  type WalletTable,
 } from "./rows";
 import { type VaultKeyStatus, type WalletRepoShape, WalletStorageError } from "./services";
 import type { Connection, StoredAttachment, StoredRecord, StoredRequest, WalletMeta } from "./state";
@@ -60,11 +60,7 @@ export async function keySqlCipherDatabase(driver: SqlDriver, sqlcipherKey: Uint
   if (sqlcipherKey.length !== AES_256_GCM.keyLength) {
     throw new WalletStorageError({ reason: "corrupt", message: "The SQLCipher key must be 32 bytes" });
   }
-  const hex = bytesToHex(sqlcipherKey);
-  if (!/^[0-9a-f]{64}$/.test(hex)) {
-    throw new WalletStorageError({ reason: "corrupt", message: "Invalid SQLCipher key encoding" });
-  }
-  await driver.exec(`PRAGMA key = "x'${hex}'"`);
+  await driver.exec(`PRAGMA key = "x'${bytesToHex(sqlcipherKey)}'"`);
 }
 
 /**
@@ -73,11 +69,11 @@ export async function keySqlCipherDatabase(driver: SqlDriver, sqlcipherKey: Uint
  */
 export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   const rows = await driver.getAll<{ user_version: number }>("PRAGMA user_version");
-  const version = Number(rows[0]?.user_version ?? 0);
-  if (version > SCHEMA_VERSION) {
+  const version = rows[0]?.user_version ?? 0;
+  if (version !== 0 && version !== SCHEMA_VERSION) {
     throw new WalletStorageError({
       reason: "corrupt",
-      message: `Wallet database schema version ${version} is newer than supported version ${SCHEMA_VERSION}`,
+      message: `Wallet database schema version ${version} is not the supported version ${SCHEMA_VERSION}`,
     });
   }
   await driver.exec("PRAGMA journal_mode = WAL");
@@ -85,7 +81,7 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   await driver.exec("PRAGMA temp_store = MEMORY");
   await driver.exec("PRAGMA busy_timeout = 5000");
   await driver.exec("PRAGMA foreign_keys = ON");
-  if (version >= SCHEMA_VERSION) return;
+  if (version === SCHEMA_VERSION) return;
 
   await driver.exec("BEGIN IMMEDIATE");
   try {
@@ -154,7 +150,8 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
         source_organization_id TEXT NOT NULL,
         header_body_json       TEXT NOT NULL,
         header_sigs            BLOB NOT NULL,
-        content_json           TEXT NOT NULL
+        content_json           TEXT NOT NULL,
+        entered_in_error       INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS wallet_requests (
@@ -210,7 +207,6 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
         created_at TEXT NOT NULL
       );
 
-      ALTER TABLE wallet_records ADD COLUMN entered_in_error INTEGER NOT NULL DEFAULT 0;
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
     await driver.exec("COMMIT");
@@ -220,13 +216,11 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   }
 }
 
-// ── Binary BLOB encoding for PQC signatures ────────────────
-
 /**
  * Packs a list of ML-DSA-87 `Signature` objects into raw binary bytes so SQLite stores signatures
  * as `BLOB`s without base64url expansion.
  */
-export function packSignatures(signatures: readonly Signature[]): Uint8Array {
+function packSignatures(signatures: readonly Signature[]): Uint8Array {
   const encoded: { alg: Uint8Array; keyId: Uint8Array; sig: Uint8Array }[] = [];
   let total = 2;
   for (const s of signatures) {
@@ -256,7 +250,7 @@ export function packSignatures(signatures: readonly Signature[]): Uint8Array {
   return out;
 }
 
-export function unpackSignatures(blob: Uint8Array): Signature[] {
+function unpackSignatures(blob: Uint8Array): Signature[] {
   const bytes = asBytes(blob);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint16(0);
@@ -286,15 +280,10 @@ function asBytes(value: unknown): Uint8Array {
   throw new WalletStorageError({ reason: "corrupt", message: "Expected BLOB bytes from SQLite" });
 }
 
-// ── Single-connection serialized SQLite wallet database ──────────────────
-
 export interface SqliteWalletDatabase {
   readonly repo: WalletRepoShape;
   readonly vaultStore: VaultStore;
-  readonly stats: { commits: number; writes: number };
   readonly isClosed: () => boolean;
-  /** Runs `PRAGMA cipher_version` for native build verification diagnostics. */
-  readonly cipherVersion: () => Promise<string | null>;
   readonly close: () => Promise<void>;
 }
 
@@ -332,7 +321,6 @@ export async function openSqliteWalletDatabase(
   let closed = false;
   let closePromise: Promise<void> | null = null;
   let queue: Promise<void> = Promise.resolve();
-  const stats = { commits: 0, writes: 0 };
 
   const closedError = () => new WalletStorageError({ reason: "closed", message: "The wallet database is closed" });
 
@@ -361,27 +349,18 @@ export async function openSqliteWalletDatabase(
       }
     });
 
+  const storageError = (what: string) => (e: unknown) =>
+    e instanceof WalletStorageError
+      ? e
+      : new WalletStorageError({
+          reason: "io",
+          message: `SQLite ${what} failed: ${e instanceof Error ? e.message : e}`,
+        });
+
   const repo: WalletRepoShape = {
     load: Effect.tryPromise({
-      try: () =>
-        serialize(async () => {
-          await driver.exec("BEGIN");
-          try {
-            const loaded = await loadAllRows(driver);
-            await driver.exec("COMMIT");
-            return loaded;
-          } catch (e) {
-            await driver.exec("ROLLBACK").catch(() => undefined);
-            throw e;
-          }
-        }),
-      catch: (e) =>
-        e instanceof WalletStorageError
-          ? e
-          : new WalletStorageError({
-              reason: "io",
-              message: `SQLite load failed: ${e instanceof Error ? e.message : e}`,
-            }),
+      try: () => withTransaction(() => loadAllRows(driver)),
+      catch: storageError("load"),
     }),
     commit: (changes) =>
       changes.length === 0
@@ -389,8 +368,7 @@ export async function openSqliteWalletDatabase(
         : Effect.tryPromise({
             try: () => {
               // Validate identity and serialize directly into immutable SQL parameter tuples BEFORE
-              // queuing so caller mutations while waiting cannot alter committed values, without
-              // an extra JSON.parse(JSON.stringify(...)) deep clone.
+              // queuing so caller mutations while waiting cannot alter committed values.
               const ops = changes.map((c) => {
                 assertWalletChangeIdentity(c);
                 return c.value === null ? prepareDeleteOp(c.table, c.key) : preparePutOp(c.table, c.key, c.value);
@@ -399,17 +377,9 @@ export async function openSqliteWalletDatabase(
                 for (const op of ops) {
                   await driver.run(op.sql, op.params);
                 }
-                stats.commits++;
-                stats.writes += ops.length;
               });
             },
-            catch: (e) =>
-              e instanceof WalletStorageError
-                ? e
-                : new WalletStorageError({
-                    reason: "io",
-                    message: `SQLite commit failed: ${e instanceof Error ? e.message : e}`,
-                  }),
+            catch: storageError("commit"),
           }),
   };
 
@@ -503,16 +473,7 @@ export async function openSqliteWalletDatabase(
   return {
     repo,
     vaultStore,
-    stats,
     isClosed: () => closed,
-    cipherVersion: () =>
-      serialize(async () => {
-        const rows = await driver.getAll<Record<string, unknown>>("PRAGMA cipher_version");
-        const first = rows[0];
-        if (!first) return null;
-        const val = Object.values(first)[0];
-        return typeof val === "string" && val.length > 0 ? val : null;
-      }),
     close: () => {
       if (!closePromise) {
         closed = true;
@@ -526,45 +487,33 @@ export async function openSqliteWalletDatabase(
   };
 }
 
-// ── Row persistence helpers ──────────────────────────────────────────────
-
 interface PreparedWriteOp {
   readonly sql: string;
   readonly params: readonly SqlParam[];
 }
 
-function prepareDeleteOp(table: WalletChange["table"], key: string): PreparedWriteOp {
-  switch (table) {
-    case "meta":
-      return { sql: "DELETE FROM wallet_meta WHERE key = ?", params: [key] };
-    case "connections":
-      return { sql: "DELETE FROM wallet_connections WHERE organization_id = ?", params: [key] };
-    case "orgKeys":
-      return { sql: "DELETE FROM wallet_org_keys WHERE row_key = ?", params: [key] };
-    case "cursors":
-      return { sql: "DELETE FROM wallet_cursors WHERE organization_id = ?", params: [key] };
-    case "checkpoints":
-      return { sql: "DELETE FROM wallet_checkpoints WHERE row_key = ?", params: [key] };
-    case "records":
-      return { sql: "DELETE FROM wallet_records WHERE version_id = ?", params: [key] };
-    case "requests":
-      return { sql: "DELETE FROM wallet_requests WHERE request_id = ?", params: [key] };
-    case "grants":
-      return { sql: "DELETE FROM wallet_grants WHERE grant_id = ?", params: [key] };
-    case "revocations":
-      return { sql: "DELETE FROM wallet_revocations WHERE grant_id = ?", params: [key] };
-    case "bindings":
-      return { sql: "DELETE FROM wallet_bindings WHERE binding_key = ?", params: [key] };
-    case "auditEvents":
-      return { sql: "DELETE FROM wallet_audit_events WHERE row_key = ?", params: [key] };
-    case "holdings":
-      return { sql: "DELETE FROM wallet_holdings WHERE row_key = ?", params: [key] };
-    case "attachments":
-      return { sql: "DELETE FROM wallet_attachments WHERE id = ?", params: [key] };
-  }
+const DELETE_TARGETS: Record<WalletTable, readonly [table: string, keyColumn: string]> = {
+  meta: ["wallet_meta", "key"],
+  connections: ["wallet_connections", "organization_id"],
+  orgKeys: ["wallet_org_keys", "row_key"],
+  cursors: ["wallet_cursors", "organization_id"],
+  checkpoints: ["wallet_checkpoints", "row_key"],
+  records: ["wallet_records", "version_id"],
+  requests: ["wallet_requests", "request_id"],
+  grants: ["wallet_grants", "grant_id"],
+  revocations: ["wallet_revocations", "grant_id"],
+  bindings: ["wallet_bindings", "binding_key"],
+  auditEvents: ["wallet_audit_events", "row_key"],
+  holdings: ["wallet_holdings", "row_key"],
+  attachments: ["wallet_attachments", "id"],
+};
+
+function prepareDeleteOp(table: WalletTable, key: string): PreparedWriteOp {
+  const [sqlTable, keyColumn] = DELETE_TARGETS[table];
+  return { sql: `DELETE FROM ${sqlTable} WHERE ${keyColumn} = ?`, params: [key] };
 }
 
-function preparePutOp(table: WalletChange["table"], key: string, value: unknown): PreparedWriteOp {
+function preparePutOp(table: WalletTable, key: string, value: unknown): PreparedWriteOp {
   switch (table) {
     case "meta":
       return {
@@ -798,7 +747,7 @@ async function loadAllRows(driver: SqlDriver): Promise<WalletRow[]> {
     const value: OrgKeyRow = {
       organizationId: r.organization_id,
       keyId: r.key_id as KeyId,
-      position: Number(r.position),
+      position: r.position,
       status: r.status,
       publicKey: base64urlEncode(asBytes(r.public_key)) as PublicKey,
       rotation:
@@ -820,8 +769,8 @@ async function loadAllRows(driver: SqlDriver): Promise<WalletRow[]> {
       key: r.organization_id,
       value: {
         organizationId: r.organization_id,
-        cursor: Number(r.cursor),
-        lastNewsSeq: r.last_news_seq === null ? null : Number(r.last_news_seq),
+        cursor: r.cursor,
+        lastNewsSeq: r.last_news_seq,
       } satisfies CursorRow,
     });
   }
@@ -989,7 +938,7 @@ async function loadAllRows(driver: SqlDriver): Promise<WalletRow[]> {
         id: r.id,
         key: base64urlEncode(asBytes(r.key_bytes)),
         mediaType: r.media_type,
-        size: Number(r.size),
+        size: r.size,
         createdAt: r.created_at,
       } satisfies StoredAttachment,
     });

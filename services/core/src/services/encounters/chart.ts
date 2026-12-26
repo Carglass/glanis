@@ -12,8 +12,9 @@ import {
   isAbnormal,
   isNkaContent,
   type ObservationComponent,
-  type RecordVersion,
+  type RecordId,
   type Subject,
+  type VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -22,45 +23,54 @@ import { notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/encounters";
 import { getPatient } from "../../repos/patients";
-import { chainHeads, listVersions } from "../../repos/records";
-import { listResultHolds } from "../../repos/result-holds";
+import { batch } from "../../repos/query";
+import { chainHeads, listVersions, type UnsignedRecordVersion } from "../../repos/records";
+import { listResultHolds, type ResultHold } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
 import { actorOf, CLINICAL, requireRole, type Services } from "./context";
 
 export interface RecordState {
-  readonly versions: readonly RecordVersion[];
+  readonly versions: readonly UnsignedRecordVersion[];
   /** Current, non-retracted head of each record. */
-  readonly active: Map<string, RecordVersion>;
-  readonly retracted: Set<string>;
+  readonly active: Map<string, UnsignedRecordVersion>;
   readonly assertions: readonly StoredStatusAssertion[];
 }
 
+/** The records and versions these assertions withdraw. */
+export const withdrawnBy = (assertions: readonly StoredStatusAssertion[]) => {
+  const wrong = new Set<RecordId>();
+  const erroneous = new Set<VersionId>();
+  for (const {
+    assertion: { body },
+  } of assertions) {
+    if (body.status === "retracted-wrong-patient") wrong.add(body.recordId);
+    else erroneous.add(body.versionId);
+  }
+  return { wrong, erroneous };
+};
+
+export const stateOf = (
+  versions: readonly UnsignedRecordVersion[],
+  assertions: readonly StoredStatusAssertion[],
+): RecordState => {
+  const { wrong, erroneous } = withdrawnBy(assertions);
+  const active = new Map<string, UnsignedRecordVersion>();
+  for (const head of chainHeads(versions)) {
+    const h = head.header.body;
+    if (!wrong.has(h.recordId) && !erroneous.has(h.versionId)) active.set(h.recordId, head);
+  }
+  return { versions, active, assertions };
+};
+
 export const recordState = (org: string, subject: string) =>
-  Effect.gen(function* () {
-    const versions = yield* listVersions(org, subject);
-    const assertions = yield* listStatusAssertions(org, subject);
-    const wrongRecords = new Set<string>();
-    const erroneousVersions = new Set<string>();
-    for (const {
-      assertion: { body },
-    } of assertions) {
-      if (body.status === "retracted-wrong-patient") wrongRecords.add(body.recordId);
-      else erroneousVersions.add(body.versionId);
-    }
-    const active = new Map<string, RecordVersion>();
-    const retracted = new Set<string>();
-    for (const head of chainHeads(versions)) {
-      const h = head.header.body;
-      if (wrongRecords.has(h.recordId) || erroneousVersions.has(h.versionId)) retracted.add(h.recordId);
-      else active.set(h.recordId, head);
-    }
-    return { versions, active, retracted, assertions } satisfies RecordState;
-  });
+  Effect.map(batch([listVersions(org, subject), listStatusAssertions(org, subject)]), ([versions, assertions]) =>
+    stateOf(versions, assertions),
+  );
 
-export const isNka = (v: RecordVersion) => isNkaContent(v.content);
+export const isNka = (v: UnsignedRecordVersion) => isNkaContent(v.content);
 
-const activeRecord = (v: RecordVersion, releaseAt?: string): ActiveRecord => {
+const activeRecord = (v: UnsignedRecordVersion, releaseAt?: string): ActiveRecord => {
   const { title, code, clinicalStatus, text, effectiveAt, onsetAt, allergy, medication, observations, imaging } =
     v.content;
   return {
@@ -93,7 +103,7 @@ export const retractionView = (a: StoredStatusAssertion): RecordRetraction => ({
   issuedAt: a.assertion.body.issuedAt,
 });
 
-export const isActiveStatus = (v: RecordVersion) => (v.content.clinicalStatus ?? "active") === "active";
+export const isActiveStatus = (v: UnsignedRecordVersion) => (v.content.clinicalStatus ?? "active") === "active";
 
 // LOINC codes of the vital signs captured at rooming.
 const VITAL_CODES: Record<keyof Vitals | "bmi", { code: string; display: string; unit: string }> = {
@@ -149,11 +159,11 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
  * Results not yet in the patient's feed, by version: when each is due. A hold past that time goes out with
  * the patient's next sync and stays held until then.
  */
+export const heldUntil = (holds: readonly ResultHold[]): ReadonlyMap<string, string> =>
+  new Map(holds.map((h) => [h.versionId, h.releaseAt]));
+
 export const heldResults = (organizationId: string, subject: string) =>
-  Effect.map(
-    listResultHolds(organizationId, { subject }),
-    (holds): ReadonlyMap<string, string> => new Map(holds.map((h) => [h.versionId, h.releaseAt])),
-  );
+  Effect.map(listResultHolds(organizationId, { subject }), heldUntil);
 
 /**
  * The patient's current problems, medications, allergies, latest vitals and recent results. `held` maps a
@@ -171,7 +181,7 @@ export const summarize = (
       .sort((a, b) => b.header.body.signedOffAt.localeCompare(a.header.body.signedOffAt));
   const allergyHeads = by("allergies").filter(isActiveStatus);
   const allergies = allergyHeads.filter((v) => !isNka(v));
-  const measured = (v: RecordVersion) => {
+  const measured = (v: UnsignedRecordVersion) => {
     const date = v.content.effectiveAt;
     return date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : v.header.body.signedOffAt;
   };
@@ -188,7 +198,7 @@ export const summarize = (
     .sort((a, b) => measured(b).localeCompare(measured(a)))
     .slice(0, 10);
   const released = results.filter((v) => !held.has(v.header.body.versionId));
-  const labels = (records: RecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
+  const labels = (records: UnsignedRecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,
     smartVersions: {

@@ -57,10 +57,6 @@ const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined 
 
 export const unitSymbol = (ucum: string): string => own(UNIT_SYMBOLS, ucum) ?? ucum;
 
-/** The unit a canonical measurement displays in for a unit system. */
-export const displayUnit = (canonicalUnit: string, system: UnitSystem): string =>
-  system === "us-customary" ? (own(US_CUSTOMARY, canonicalUnit)?.unit ?? canonicalUnit) : canonicalUnit;
-
 /** A canonical measurement converted for display in `system`, unrounded. */
 export function toDisplay(value: number, canonicalUnit: string, system: UnitSystem): { value: number; unit: string } {
   const c = system === "us-customary" ? own(US_CUSTOMARY, canonicalUnit) : undefined;

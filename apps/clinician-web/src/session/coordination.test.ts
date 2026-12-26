@@ -15,12 +15,12 @@ it("signals repeated locks without identifiers when BroadcastChannel is unavaila
   const channel = openSessionChannel(receive);
   notify("glanis.pendingLogout", "ended");
   notify("glanis.session", "unrecognized");
-  channel.post({ type: "ended" });
-  channel.post({ type: "ended" });
-  channel.post({ type: "signed-in" });
+  channel.post("ended");
+  channel.post("ended");
+  channel.post("signed-in");
   channel.close();
   notify("glanis.session", "ended");
-  expect(receive.mock.calls).toEqual([[{ type: "ended" }], [{ type: "ended" }], [{ type: "signed-in" }]]);
+  expect(receive.mock.calls).toEqual([["ended"], ["ended"], ["signed-in"]]);
   expect(storage.setItem.mock.calls.map(([, v]) => v)).toEqual(["ended", "ended", "signed-in"]);
   expect(storage.removeItem).toHaveBeenCalledTimes(3);
 });
