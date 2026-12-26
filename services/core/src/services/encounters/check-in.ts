@@ -4,8 +4,14 @@ import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import { conflict, notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
-import { type EncounterRow, getEncounterByAppointment, getStaff, insertEncounter } from "../../repos/encounters";
-import { getPatient } from "../../repos/patients";
+import {
+  type EncounterRow,
+  getEncounterByAppointment,
+  getStaff,
+  insertEncounter,
+  type StaffRow,
+} from "../../repos/encounters";
+import { getPatient, type Patient } from "../../repos/patients";
 import type { Services } from "./context";
 import { defaultTemplate, emptyDocumentation, templateById } from "./templates";
 
@@ -24,6 +30,14 @@ export interface CheckInEncounterInput {
   readonly source: CheckInSource;
   readonly actor: AuditActor;
   readonly at: string;
+  /**
+   * Set only when the caller inserted the appointment in this same transaction: no encounter can exist
+   * for it yet, and these are the rows the caller read for it, so none of the three is queried again.
+   */
+  readonly newAppointment?: {
+    readonly patient: Pick<Patient, "displayName">;
+    readonly clinician: Pick<StaffRow, "active" | "role">;
+  };
 }
 
 /**
@@ -32,17 +46,18 @@ export interface CheckInEncounterInput {
  */
 export const openEncounterAtCheckIn = (
   input: CheckInEncounterInput,
-): Effect.Effect<{ encounterId: string; created: boolean }, NotFound | Conflict | SqlError, Services> =>
+): Effect.Effect<{ encounterId: string }, NotFound | Conflict | SqlError, Services> =>
   Effect.gen(function* () {
     const org = input.organizationId;
-    if (input.appointmentId !== null) {
+    if (input.appointmentId !== null && !input.newAppointment) {
       const existing = yield* getEncounterByAppointment(org, input.appointmentId);
-      if (existing) return { encounterId: existing.id, created: false };
+      if (existing) return { encounterId: existing.id };
     }
-    const patient = yield* getPatient(org, input.subject);
+    const patient = input.newAppointment?.patient ?? (yield* getPatient(org, input.subject));
     if (!patient) return yield* notFound("Patient");
     if (input.clinicianId !== null) {
-      const staff = (yield* getStaff(org, [input.clinicianId])).get(input.clinicianId);
+      const staff =
+        input.newAppointment?.clinician ?? (yield* getStaff(org, [input.clinicianId])).get(input.clinicianId);
       if (!staff?.active || staff.role !== "physician")
         return yield* conflict("The attending clinician is not an active member of this clinic");
     }
@@ -53,7 +68,7 @@ export const openEncounterAtCheckIn = (
     const row: EncounterRow = {
       organizationId: org,
       id: newId(),
-      subject: patient.subject,
+      subject: input.subject,
       appointmentId: input.appointmentId,
       clinicianId: input.clinicianId,
       visitType: input.visitType,
@@ -78,14 +93,14 @@ export const openEncounterAtCheckIn = (
       // Lost a race with a concurrent check-in of the same appointment.
       const existing = input.appointmentId ? yield* getEncounterByAppointment(org, input.appointmentId) : undefined;
       if (!existing) return yield* conflict("This appointment is already checked in");
-      return { encounterId: existing.id, created: false };
+      return { encounterId: existing.id };
     }
     yield* appendAudit(org, {
       type: "encounter-opened",
       at: input.at,
       actor: input.actor,
-      subject: patient.subject,
+      subject: input.subject,
       details: { encounterId: row.id, appointmentId: input.appointmentId, source: input.source },
     });
-    return { encounterId: row.id, created: true };
+    return { encounterId: row.id };
   });

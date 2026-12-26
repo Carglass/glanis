@@ -1,4 +1,4 @@
-import type { Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
+import type { ChartRecord, Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
 import {
   Crypto,
   type CryptoShape,
@@ -6,9 +6,11 @@ import {
   contentHash,
   contentIssues,
   type Digest,
+  type GrantId,
   hashCanonical,
   labelsAtSignOff,
   newId,
+  type OrganizationId,
   RecordId,
   type RecordVersion,
   type RecordVersionHeader,
@@ -23,12 +25,13 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
-import { careTeam, getHostedOrganization, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
+import { careTeam, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
+import { batch } from "../repos/query";
 import {
   disclosureStats,
   getReceivedForOpen,
-  insertDisclosure,
+  insertDisclosuresBatch,
   listReceivedHeaders,
   markAccessed,
 } from "../repos/received";
@@ -44,13 +47,14 @@ import {
   wasSignedOff,
 } from "../repos/records";
 import { listResultHolds } from "../repos/result-holds";
-import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction } from "./context";
+import { accessRequestView } from "./consent";
+import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
+import { heldUntil, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
 import { requireCurrentActor } from "./staff-authority";
 
-const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 // Bind the full reviewed note to its patient and draft, even for edits in the same millisecond.
 const revision = (crypto: CryptoShape, d: Draft) =>
   hashCanonical(crypto, {
@@ -67,13 +71,16 @@ const staleDraft = () => conflict("This note changed. Review the latest saved dr
 const draftView = (crypto: CryptoShape, d: Draft) => ({
   revision: revision(crypto, d),
   id: d.id,
-  subject: d.subject,
   category: d.category,
   labels: d.labels,
   content: d.content,
   updatedAt: d.updatedAt,
 });
 
+/**
+ * Draft saves write no audit event, so they skip the clinic lock. The draft row orders them against
+ * sign-off, which locks that row and deletes it in the transaction that inserts the signed version.
+ */
 export const createDraft = (
   c: ClinicianPrincipal,
   subject: string,
@@ -83,7 +90,7 @@ export const createDraft = (
   Forbidden | NotFound | Conflict | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
-  orgTransaction(
+  orgWrite(
     c.organizationId,
     Effect.gen(function* () {
       yield* requireCurrentActor(c);
@@ -110,7 +117,8 @@ export const createDraft = (
         updatedAt: at,
       };
       if (!(yield* insertDraft(draft))) {
-        const existing = yield* getDraft(c.organizationId, draft.id, { lock: true });
+        const existing = yield* getDraft(c.organizationId, draft.id);
+        // The draft is missing when a sign-off committed while this read waited for its row.
         if (!existing || revision(crypto, existing) !== revision(crypto, draft)) return yield* staleDraft();
         return draftView(crypto, existing);
       }
@@ -121,6 +129,7 @@ export const createDraft = (
     }),
   );
 
+/** Skips the clinic lock, as `createDraft` does. */
 export const editDraft = (
   c: ClinicianPrincipal,
   draftId: string,
@@ -130,11 +139,11 @@ export const editDraft = (
   Forbidden | NotFound | Conflict | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
-  orgTransaction(
+  orgWrite(
     c.organizationId,
     Effect.gen(function* () {
       yield* requireCurrentActor(c);
-      const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
+      const draft = yield* getDraft(c.organizationId, draftId);
       if (!draft) return yield* notFound("Draft");
       const crypto = yield* Crypto;
       const updated = { ...draft, ...input, updatedAt: yield* nowIso };
@@ -166,19 +175,18 @@ export const signOff = (
       yield* requireCurrentActor(c);
       const crypto = yield* Crypto;
       const { nodeId } = yield* NodeIdentity;
-      const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
+      const draft = yield* getDraft(c.organizationId, draftId);
       if (!draft) return yield* notFound("Draft");
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const issues = contentIssues(draft.category, draft.content);
       if (issues.length > 0) return yield* invalid("This note's structured fields do not fit its category", { issues });
-      const org = yield* getHostedOrganization(c.organizationId);
       const at = yield* nowIso;
       const headerBody: RecordVersionHeader = {
         type: "record-version",
         recordId: draft.id,
         versionId: VersionId.make(newId()),
         previousVersionId: null,
-        organizationId: org.id,
+        organizationId: c.organizationId,
         nodeId,
         subject: draft.subject,
         author: { clinicianId: c.clinicianId, role: c.role },
@@ -189,12 +197,12 @@ export const signOff = (
         taxonomyVersion: TAXONOMY_VERSION,
         contentHash: contentHash(crypto, draft.content),
       };
-      const header = yield* signAsOrganization(org.id, headerBody);
+      const header = yield* signAsOrganization(c.organizationId, headerBody);
       const version: RecordVersion = { header, content: draft.content };
       yield* insertVersion(version);
       yield* deleteDraft(c.organizationId, draftId);
-      yield* feedOrHold(org.id, draft.subject, [headerBody], at);
-      yield* appendAudit(org.id, {
+      yield* feedOrHold(c.organizationId, draft.subject, [headerBody], at);
+      yield* appendAudit(c.organizationId, {
         type: "record-signed-off",
         at,
         actor: actorOf(c),
@@ -204,6 +212,12 @@ export const signOff = (
       return version;
     }),
   );
+
+/** Drops the signatures, which no clinician screen reads. The stored version and the patient's feed keep them. */
+export const chartRecord = ({ header, content }: RecordVersion): ChartRecord => ({
+  header: { body: header.body },
+  content,
+});
 
 /**
  * The clinician's view of one patient. Viewing the organization's own records
@@ -218,21 +232,26 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
-      const patient = yield* getPatient(org, subject);
+      const [patient, statuses, versions, drafts, held, manifest, requests, grants, holds] = yield* batch([
+        getPatient(org, subject),
+        listStatusAssertions(org, subject),
+        listVersions(org, subject),
+        listDrafts(org, subject),
+        listReceivedHeaders(org, subject),
+        getManifest(org, subject),
+        listRequests(org, subject),
+        listGrants(org, subject),
+        listResultHolds(org, { subject }),
+      ]);
       if (!patient) return yield* notFound("Patient");
-      const recordStatuses = (yield* listStatusAssertions(org, subject)).map((r) => r.assertion.body);
+      const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
+      const recordStatuses = statuses.map((r) => r.assertion.body);
       const wrongPatient = new Set(
         recordStatuses.filter((s) => s.status === "retracted-wrong-patient").map((s) => s.recordId),
       );
-      const records = (yield* listVersions(org, subject)).filter((r) => !wrongPatient.has(r.header.body.recordId));
-      const drafts = yield* listDrafts(org, subject);
+      const records = versions.filter((r) => !wrongPatient.has(r.header.body.recordId));
       const crypto = yield* Crypto;
-      const held = yield* listReceivedHeaders(org, subject);
       const received = held.filter((r) => r.state === "active");
-      const manifest = yield* getManifest(org, subject);
-      const requests = yield* listRequests(org, subject);
-      const grants = yield* listGrants(org, subject);
-      const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
       let readable = received;
       if (received.length > 0) {
         const team = yield* careTeam(org);
@@ -285,22 +304,15 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
             lastDeliveryAt: stats.get(g.grant.body.id)?.last ?? null,
           })),
         manifest: manifest ? { categories: manifest.body.categories, issuedAt: manifest.body.issuedAt } : null,
-        requests: requests.map((r) => ({
-          id: r.request.body.id,
-          categories: r.request.body.categories,
-          sensitivityScopes: r.request.body.sensitivityScopes,
-          purpose: r.request.body.purpose,
-          requestedDurationDays: r.request.body.requestedDurationDays,
-          status: r.status,
-          createdAt: r.request.body.createdAt,
-          requester: r.request.body.requester.displayName,
-        })),
+        requests: requests.map((r) => accessRequestView(r.request.body, r.status)),
         // A hold past its release time stays until the patient's next sync releases it.
-        resultHolds: (yield* listResultHolds(org, { subject })).map((h) => ({
+        resultHolds: holds.map((h) => ({
           recordId: RecordId.make(h.recordId),
           versionId: VersionId.make(h.versionId),
           releaseAt: h.releaseAt,
         })),
+        // From every version and assertion: `records` leaves out wrong-patient records, the summary lists their retractions.
+        summary: summarize(stateOf(versions, statuses), patient.subject, heldUntil(holds)),
       };
     }),
   );
@@ -317,8 +329,8 @@ export const openReceived = (
 ): Effect.Effect<
   {
     version: RecordVersion;
-    sourceOrganization: { id: import("@glanis/domain").OrganizationId; name: string };
-    grantId: import("@glanis/domain").GrantId;
+    sourceOrganization: { id: OrganizationId; name: string };
+    grantId: GrantId;
   },
   NotFound | Forbidden | SqlError,
   SqlClient.SqlClient | Crypto
@@ -329,7 +341,7 @@ export const openReceived = (
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
         const at = yield* nowIso;
-        const r = yield* getReceivedForOpen(c.organizationId, versionId, { lock: true });
+        const r = yield* getReceivedForOpen(c.organizationId, versionId);
         // Sealed versions are hidden from every clinical view.
         if (r?.state !== "active") return { kind: "missing" as const };
         // Every held version's headers & accepted attachments count; attachments are loaded once.
@@ -352,7 +364,11 @@ export const openReceived = (
           return { kind: "denied" as const };
         }
         yield* markAccessed(c.organizationId, versionId, at);
-        yield* insertDisclosure(c.organizationId, grant.grant.body.id, r.version.header.body, at);
+        yield* insertDisclosuresBatch(
+          c.organizationId,
+          [{ grantId: grant.grant.body.id, header: r.version.header.body }],
+          at,
+        );
         yield* appendAudit(c.organizationId, {
           type: "record-accessed",
           at,

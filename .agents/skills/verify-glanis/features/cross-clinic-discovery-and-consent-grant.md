@@ -8,6 +8,7 @@ Cross-clinic discovery and consent grant let a second clinic see only the non-se
 - `request-submit` creates a pending access request from the second clinic, displays the `Request sent to the patient` confirmation status, and lists the request as `pending`.
 - `grant-review-warnings` shows the pending request in the Patient App `Requests` tab with safety warnings when `Medications` are shared without `Pregnancy`.
 - `grant-approve-deliver` signs and submits the grant, delivers matching records from the patient wallet, and lists metadata-only rows in the `Received records` table (`Shared with us` section) at the receiving clinic.
+- `refused-delivery` offers a record the clinic refused again after 5 minutes in the background, or at once on `Sync now`, and explains the refusal in the Patient App `Activity` tab.
 - `received-open` opens a delivered record on explicit clinician click (`Open`), revealing its clinical content and logging an audited read.
 
 ## How to get to it (user POV)
@@ -42,8 +43,11 @@ Preconditions:
   Assert HTTP `200`, `grants[0].status === "active"`, `grants[0].deliveredCount === 2`, `"Penicillin"` does **not** appear anywhere in `CHART_JSON` (metadata-only listing), and save `NORTHSIDE_SUBJECT` and `ALLERGY_VERSION_ID` for [Grant revocation and audit trail](./grant-revocation-and-audit-trail.md).
 - **Proof.** Save `approval-warning.png` + `approval-warning.aria.txt` (from `patientTabId`), `received-opened.png` + `received-opened.aria.txt` (from `clinicianTabId`), and `chart-api.txt` under `.verify-artifacts/cross-clinic-discovery-and-consent-grant/<run-id>/`.
 
+- **Refused delivery (automated).** Run `pnpm test services/core/src/test/refused-delivery.test.ts apps/patient-mobile/src/screens/ActivityScreen.test.tsx apps/patient-mobile/src/WalletContext.sync.test.tsx`. The first file replaces the phone and links it to a second Northside chart, so Northside refuses the allergy its first chart already holds. It checks the 5-minute wait and every way to skip it: explicit sync, explicit delivery, re-link, new grant, reopened wallet and a clock set back. The other two check the `Activity` text for each reason and that `Sync now` offers refused records again.
+
 ## Gotchas
 
+- A record the clinic refused is not uploaded again by the 15-second auto-sync for 5 minutes. After clearing the cause of a refusal, `click` `"Sync now"` instead of waiting. For a second chart at the same clinic, `Activity` reads `The clinic could not add records you shared because it already holds them in another chart. It may have two charts for you. Ask the clinic to check.`
 - The pregnancy safety warning requires **both** a `Medications` record being shared **and** an unshared `Pregnancy` record held from another clinic. If either record was omitted in Feature 2, the warning will not render — report a failure and do not skip the warning check.
 - After the 15-second auto-sync pulls a pending request, the `Requests` tab renders a badge (`accessibilityLabel="1 pending"`), changing the tab's accessible name from `"Requests"` to include the pending count. Match the `tab` starting with `"Requests"` in the fresh snapshot.
 - `PatientChart` lists received records without clinical content; listing does not count as opening. **Never** `curl /v1/received/<medications-version-id>` before running Feature 5, or that medication will be recorded as opened (sealed on revocation instead of deleted).

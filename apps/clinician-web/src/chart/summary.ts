@@ -1,8 +1,6 @@
 import type { Chart, ReceivedSummary } from "@glanis/api-contract";
 import type { CategoryId } from "@glanis/domain";
 
-/** Pure rules behind the chart's summary and record views. */
-
 export const superseded = (records: Chart["records"]) => new Set(records.map((r) => r.header.body.previousVersionId));
 export const inError = (statuses: Chart["recordStatuses"]) =>
   new Set(statuses.filter((s) => s.status === "entered-in-error").map((s) => s.versionId));

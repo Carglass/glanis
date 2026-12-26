@@ -1,9 +1,10 @@
 import { BUILTIN_SOAP_TEMPLATE, type NoteTemplate } from "@glanis/api-contract";
 import { newId } from "@glanis/domain";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
-import { useTemplates } from "../encounters/client";
+import { templatesKey, useTemplates } from "../encounters/client";
+import { useAppointmentTypes } from "../scheduling/queries";
 
 export function Templates() {
   const templates = useTemplates();
@@ -50,10 +51,7 @@ function Editor({ template, close }: { template: NoteTemplate; close: () => void
   const [sections, setSections] = useState(template.sections);
   const [phrases, setPhrases] = useState(() => template.phrases.map((p) => ({ ...p, id: newId() })));
   const qc = useQueryClient();
-  const types = useQuery({
-    queryKey: ["template-visit-types"],
-    queryFn: () => call((api) => api.scheduling.listAppointmentTypes()),
-  });
+  const types = useAppointmentTypes();
   const save = useMutation({
     mutationFn: () =>
       call((api) =>
@@ -68,7 +66,7 @@ function Editor({ template, close }: { template: NoteTemplate; close: () => void
         }),
       ),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["templates"] });
+      void qc.invalidateQueries({ queryKey: templatesKey });
       close();
     },
   });
@@ -89,7 +87,7 @@ function Editor({ template, close }: { template: NoteTemplate; close: () => void
             Default for
             <select value={visitType} onChange={(e) => setType(e.target.value)}>
               <option value="">No specific visit type</option>
-              {types.data?.appointmentTypes.map((t) => (
+              {types.data?.map((t) => (
                 <option key={t.id}>{t.name}</option>
               ))}
             </select>

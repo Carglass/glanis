@@ -1,18 +1,9 @@
 import { type CryptoShape, makeCryptoNoble } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { makeAttachmentStore, memoryBlobStore } from "./attachments";
 import type { StagedWalletArea, StagedWalletTarget } from "./backup";
 import { assertWalletChangeIdentity, type WalletRow, type WalletTable } from "./rows";
-import {
-  AttachmentStore,
-  type AttachmentStoreShape,
-  KeyVault,
-  type KeyVaultShape,
-  WalletRepo,
-  type WalletRepoShape,
-  WalletStorageError,
-} from "./services";
+import { type AttachmentStoreShape, type KeyVaultShape, type WalletRepoShape, WalletStorageError } from "./services";
 import { makeKeyVault, memoryVaultStore } from "./vault";
 
 /** An in-memory `WalletRepo` that counts commits and row writes, so tests can prove idle syncs write nothing. */
@@ -84,7 +75,6 @@ export interface MemoryWalletBackend {
   readonly vaultStore: ReturnType<typeof memoryVaultStore>;
   readonly attachments: AttachmentStoreShape;
   readonly blobs: ReturnType<typeof memoryBlobStore>;
-  readonly vaultKey: Uint8Array;
   readonly stagingTarget: StagedWalletTarget;
 }
 
@@ -114,11 +104,7 @@ export function makeMemoryWalletBackend(
           blobs.files.clear();
           for (const [name, bytes] of stagedBlobs.files) blobs.files.set(name, bytes.slice());
         },
-        discard: async () => {
-          stagedRepo.tables.clear();
-          stagedVaultStore.replaceAll(new Map(), null);
-          stagedBlobs.files.clear();
-        },
+        discard: async () => {},
       };
     },
   };
@@ -128,17 +114,6 @@ export function makeMemoryWalletBackend(
     vaultStore,
     attachments,
     blobs,
-    vaultKey,
     stagingTarget,
   };
 }
-
-export const MemoryWalletRepo: Layer.Layer<WalletRepo> = Layer.sync(WalletRepo, makeMemoryWalletRepo);
-export const MemoryKeyVault: Layer.Layer<KeyVault> = Layer.sync(KeyVault, () =>
-  makeKeyVault(memoryVaultStore(), makeCryptoNoble().randomBytes(32), makeCryptoNoble()),
-);
-export const MemoryAttachmentStore: Layer.Layer<AttachmentStore> = Layer.sync(AttachmentStore, () =>
-  makeAttachmentStore(memoryBlobStore(), makeCryptoNoble()),
-);
-/** The three wallet services in memory: fast tests with no native modules. */
-export const MemoryWalletLayer = Layer.mergeAll(MemoryWalletRepo, MemoryKeyVault, MemoryAttachmentStore);

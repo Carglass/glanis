@@ -146,5 +146,3 @@ export function world(crypto: CryptoShape) {
     restrictionId,
   };
 }
-
-export type World = ReturnType<typeof world>;

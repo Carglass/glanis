@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
-import { usePatients } from "../workspace/queries";
+import { CURRENT_PATIENTS_STALE_MS, usePatients } from "../workspace/queries";
 import { PatientDetails } from "../workspace/Registration";
 import { LinkStatus } from "./AccessSection";
 import { PatientChart } from "./PatientChart";
@@ -37,8 +37,8 @@ function OpenChart({ subject }: { subject: Subject }) {
   return <PatientChart subject={subject} />;
 }
 
-function RegistrationRoute({ subject }: { subject: Subject }) {
-  const patients = usePatients();
+export function RegistrationRoute({ subject }: { subject: Subject }) {
+  const patients = usePatients(CURRENT_PATIENTS_STALE_MS);
   const patient = patients.data?.patients.find((p) => p.subject === subject);
   if (!patient) return <p>{patients.isPending ? "Loading…" : "Registration unavailable"}</p>;
   return (

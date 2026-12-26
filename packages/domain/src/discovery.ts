@@ -1,20 +1,13 @@
 import type { Grant } from "./consent";
 import type { OrganizationId } from "./primitives";
-import {
-  CATEGORIES,
-  CATEGORY_IDS,
-  type CategoryId,
-  type ClinicianLabel,
-  PATIENT_RESTRICTED,
-  type SensitivityLabel,
-} from "./taxonomy";
+import { CATEGORIES, CATEGORY_IDS, type CategoryId, PATIENT_RESTRICTED, type SensitivityLabel } from "./taxonomy";
 
 /** What discovery and approval screens need to know about one record the patient holds. */
 export interface HeldRecordSummary {
   organizationId: OrganizationId;
   category: CategoryId;
-  /** Effective labels: clinician labels, label assertions and patient restrictions. */
-  labels: ReadonlySet<SensitivityLabel> | readonly SensitivityLabel[];
+  /** The labels in the signed record header. */
+  labels: readonly SensitivityLabel[];
 }
 
 export interface DiscoveryPreferences {
@@ -23,9 +16,6 @@ export interface DiscoveryPreferences {
   /** Categories the patient chose to hide. */
   exclude: readonly CategoryId[];
 }
-
-const labelCount = (r: HeldRecordSummary) =>
-  Array.isArray(r.labels) ? r.labels.length : (r.labels as Set<string>).size;
 
 /**
  * Categories the patient holds records in, authored by organizations other
@@ -38,7 +28,7 @@ export function discoverableCategories(
   const elsewhere = records.filter((r) => r.organizationId !== recipient);
   return CATEGORY_IDS.filter((c) => elsewhere.some((r) => r.category === c)).map((category) => {
     const inCategory = elsewhere.filter((r) => r.category === category);
-    const shownByDefault = CATEGORIES[category].discoverableByDefault && inCategory.some((r) => labelCount(r) === 0);
+    const shownByDefault = CATEGORIES[category].discoverableByDefault && inCategory.some((r) => r.labels.length === 0);
     return { category, shownByDefault };
   });
 }
@@ -47,7 +37,7 @@ export function discoverableCategories(
 export function manifestCategories(
   records: readonly HeldRecordSummary[],
   recipient: OrganizationId,
-  prefs: DiscoveryPreferences = { include: [], exclude: [] },
+  prefs: DiscoveryPreferences,
 ): CategoryId[] {
   return discoverableCategories(records, recipient)
     .filter(({ category, shownByDefault }) =>
@@ -74,8 +64,7 @@ export function withheldWarnings(
   for (const category of draft.categories) {
     const count = elsewhere.filter((r) => {
       if (r.category !== category) return false;
-      const labels = [...(r.labels as Iterable<SensitivityLabel>)];
-      return labels.some((l) => l === PATIENT_RESTRICTED || !draft.includeSensitive.includes(l as ClinicianLabel));
+      return r.labels.some((l) => l === PATIENT_RESTRICTED || !draft.includeSensitive.includes(l));
     }).length;
     if (count > 0) warnings.push({ kind: "records-withheld", category, count });
   }

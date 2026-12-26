@@ -4,9 +4,14 @@ import type {
   PatientBookInput,
   PatientCheckInInput,
   PatientSchedulingOverview,
+  Request,
+  RescheduleInput,
   Slot,
   SlotsResult,
 } from "@glanis/api-contract";
+
+type Group = Client["patientScheduling"];
+type SlotsQuery = Request<"patientScheduling", "slots">["query"];
 
 /**
  * Booking, rescheduling, cancelling and self-check-in at one linked clinic, with the device's own
@@ -14,54 +19,22 @@ import type {
  */
 export interface PatientScheduling {
   overview(): Promise<PatientSchedulingOverview>;
-  slots(query: {
-    appointmentTypeId: string;
-    from: string;
-    to: string;
-    movingId?: string;
-    clinicianId?: string;
-  }): Promise<SlotsResult>;
+  slots(query: SlotsQuery): Promise<SlotsResult>;
   appointments(): Promise<PatientAppointment[]>;
   book(input: PatientBookInput): Promise<PatientAppointment>;
-  reschedule(
-    appointmentId: string,
-    input: { expectedRevision: number; start: string; clinicianId?: string },
-  ): Promise<PatientAppointment>;
+  reschedule(appointmentId: string, input: RescheduleInput): Promise<PatientAppointment>;
   cancel(appointmentId: string, expectedRevision: number, reason?: string): Promise<PatientAppointment>;
   checkIn(appointmentId: string, input: PatientCheckInInput): Promise<PatientAppointment>;
 }
-
-type Group = Client["patientScheduling"];
 
 /** Builds the client; `run` supplies the device's group and handles a revoked credential. */
 export function makePatientScheduling(run: <A>(call: (api: Group) => Promise<A>) => Promise<A>): PatientScheduling {
   return {
     overview: () => run((api) => api.overview()),
-    slots: (query) =>
-      run((api) =>
-        api.slots({
-          query: {
-            appointmentTypeId: query.appointmentTypeId,
-            from: query.from,
-            to: query.to,
-            ...(query.movingId ? { movingId: query.movingId } : {}),
-            ...(query.clinicianId === undefined ? {} : { clinicianId: query.clinicianId as never }),
-          },
-        }),
-      ),
+    slots: (query) => run((api) => api.slots({ query })),
     appointments: () => run((api) => api.appointments()).then((r) => [...r.appointments]),
     book: (input) => run((api) => api.book({ payload: input })),
-    reschedule: (appointmentId, input) =>
-      run((api) =>
-        api.reschedule({
-          params: { appointmentId },
-          payload: {
-            expectedRevision: input.expectedRevision,
-            start: input.start,
-            ...(input.clinicianId === undefined ? {} : { clinicianId: input.clinicianId as never }),
-          },
-        }),
-      ),
+    reschedule: (appointmentId, payload) => run((api) => api.reschedule({ params: { appointmentId }, payload })),
     cancel: (appointmentId, expectedRevision, reason) =>
       run((api) =>
         api.cancel({ params: { appointmentId }, payload: { expectedRevision, ...(reason ? { reason } : {}) } }),
@@ -69,8 +42,6 @@ export function makePatientScheduling(run: <A>(call: (api: Group) => Promise<A>)
     checkIn: (appointmentId, input) => run((api) => api.checkIn({ params: { appointmentId }, payload: input })),
   };
 }
-
-// ── Presentation helpers (pure, shared by the app and tests) ───────────
 
 export type CheckInAvailability = "too-early" | "open" | "closed" | "done" | "unavailable";
 
@@ -98,15 +69,13 @@ interface WallClock {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/**
- * The clinic's wall clock at `instant`. Mobile `Intl` engines differ (Hermes on iOS and Android):
- * prefer `formatToParts`, fall back to parsing the fixed `en-US` numeric format, and as a last
- * resort show the device's own time rather than failing the screen.
- */
-export function wallClockIn(instant: string, timeZone: string): WallClock {
-  const date = new Date(instant);
-  try {
-    const f = new Intl.DateTimeFormat("en-US", {
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** One formatter per zone: building one is slow, and lists format every slot. Throws on an unknown zone. */
+const formatterFor = (timeZone: string): Intl.DateTimeFormat => {
+  let f = formatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
       timeZone,
       hour12: false,
       year: "numeric",
@@ -115,6 +84,20 @@ export function wallClockIn(instant: string, timeZone: string): WallClock {
       hour: "numeric",
       minute: "numeric",
     });
+    formatters.set(timeZone, f);
+  }
+  return f;
+};
+
+/**
+ * The clinic's wall clock at `instant`. Mobile `Intl` engines differ (Hermes on iOS and Android):
+ * prefer `formatToParts`, fall back to parsing the fixed `en-US` numeric format, and as a last
+ * resort show the device's own time rather than failing the screen.
+ */
+export function wallClockIn(instant: string, timeZone: string): WallClock {
+  const date = new Date(instant);
+  try {
+    const f = formatterFor(timeZone);
     if (typeof f.formatToParts === "function") {
       const parts: Record<string, string> = {};
       for (const p of f.formatToParts(date)) parts[p.type] = p.value;
