@@ -27,22 +27,10 @@ export function packDeliveryBatches(
   let items: DeliveryItem[] = [];
   let bytes = 0;
 
-  const proofSizeCache = new Map<DeliverySourceProof["sourceLink"], Map<DeliverySourceProof["binding"], number>>();
-  const measureProof = (sourceLink: DeliverySourceProof["sourceLink"], binding: DeliverySourceProof["binding"]) => {
-    let byBinding = proofSizeCache.get(sourceLink);
-    if (!byBinding) {
-      byBinding = new Map();
-      proofSizeCache.set(sourceLink, byBinding);
-    }
-    let cached = byBinding.get(binding);
-    if (cached === undefined) {
-      cached = utf8Encode(JSON.stringify({ sourceLink, binding })).length;
-      byBinding.set(binding, cached);
-    }
-    return cached;
-  };
+  const measureProof = (p: DeliverySourceProof) => utf8Encode(JSON.stringify(p)).length;
 
   for (const bundle of bundles) {
+    const proof: DeliverySourceProof = { sourceLink: bundle.sourceLink, binding: bundle.binding };
     const itemPayload: Omit<DeliveryItem, "proofIndex"> = {
       version: bundle.version,
       ...(bundle.labelAssertions.length > 0 ? { labelAssertions: bundle.labelAssertions } : {}),
@@ -50,43 +38,24 @@ export function packDeliveryBatches(
     };
     const itemSize = utf8Encode(JSON.stringify(itemPayload)).length + 18; // + `"proofIndex":NNN,`
     let proofIndex = proofs.findIndex((p) => p.sourceLink === bundle.sourceLink && p.binding === bundle.binding);
-    let proofSize = proofIndex === -1 ? measureProof(bundle.sourceLink, bundle.binding) : 0;
+    let proofSize = proofIndex === -1 ? measureProof(proof) : 0;
     if (items.length > 0 && (items.length === MAX_DELIVERY_BUNDLES || bytes + itemSize + proofSize > maxBytes)) {
       batches.push({ proofs, bundles: items });
       proofs = [];
       items = [];
       bytes = 0;
       proofIndex = -1;
-      proofSize = measureProof(bundle.sourceLink, bundle.binding);
+      proofSize = measureProof(proof);
     }
     if (proofIndex === -1) {
       proofIndex = proofs.length;
-      proofs.push({ sourceLink: bundle.sourceLink, binding: bundle.binding });
+      proofs.push(proof);
       bytes += proofSize;
     }
     items.push({ ...itemPayload, proofIndex });
     bytes += itemSize;
   }
   if (items.length > 0) batches.push({ proofs, bundles: items });
-  return batches;
-}
-
-/** Splits items into requests bounded by count and by serialized size. A lone oversized item goes alone. */
-export function deliveryBatches<T>(bundles: readonly T[], maxBytes = DELIVERY_BATCH_BYTES): T[][] {
-  const batches: T[][] = [];
-  let current: T[] = [];
-  let bytes = 0;
-  for (const bundle of bundles) {
-    const size = utf8Encode(JSON.stringify(bundle)).length;
-    if (current.length > 0 && (current.length === MAX_DELIVERY_BUNDLES || bytes + size > maxBytes)) {
-      batches.push(current);
-      current = [];
-      bytes = 0;
-    }
-    current.push(bundle);
-    bytes += size;
-  }
-  if (current.length > 0) batches.push(current);
   return batches;
 }
 

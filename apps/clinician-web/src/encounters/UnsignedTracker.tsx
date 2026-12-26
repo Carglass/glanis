@@ -1,25 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import type { EncounterStatus } from "@glanis/api-contract";
+import { OPEN_ENCOUNTER_STATUSES } from "@glanis/api-contract";
+import { useEffect, useState } from "react";
 import { classify } from "../api/runtime";
 import { useTracker } from "./client";
 import { useEncounterText } from "./messages";
-import { ageBand, type EncounterCapabilities, formatAge, liveAgeSeconds, OPEN_STATUSES, unsignedByAge } from "./model";
+import { ageBand, formatAge, liveAgeSeconds } from "./model";
 import { StatusBadge, useEncounterEnv } from "./shared";
-import type { EncounterStatus } from "./wire";
 
 /**
  * The unsigned-encounter tracker: every open encounter, oldest first, so charts close promptly.
  * Rows carry no clinical content (admins see it too). Opening one is up to the host (`onOpen`), so
  * the route lives with the workspace shell.
  */
-export function UnsignedTracker({
-  onOpen,
-  caps: override,
-}: {
-  onOpen?: (encounterId: string) => void;
-  caps?: EncounterCapabilities;
-}) {
-  const { et, time, dateTime } = useEncounterText();
-  const { caps, me } = useEncounterEnv(override);
+export function UnsignedTracker({ onOpen }: { onOpen: (encounterId: string) => void }) {
+  const { et, timeOrDate } = useEncounterText();
+  const { caps, me } = useEncounterEnv();
   const tracker = useTracker(caps.viewTracker);
   const [status, setStatus] = useState<EncounterStatus | "all">("all");
   // All open encounters by default: walk-ins may have no clinician assigned yet.
@@ -30,15 +25,12 @@ export function UnsignedTracker({
     return () => clearInterval(timer);
   }, []);
 
-  const rows = useMemo(() => {
-    const all = unsignedByAge(tracker.data?.rows ?? []);
-    return all.filter(
-      (r) => (status === "all" || r.status === status) && (!mine || r.clinician?.clinicianId === me.id),
-    );
-  }, [tracker.data, status, mine, me.id]);
+  const rows = (tracker.data ?? []).filter(
+    (r) => (status === "all" || r.status === status) && (!mine || r.clinician?.clinicianId === me.id),
+  );
 
   if (!caps.viewTracker) return <div className="empty">{et("error.forbidden")}</div>;
-  const fetchedAt = tracker.data?.fetchedAt ?? now;
+  const fetchedAt = tracker.dataUpdatedAt || now;
   const overdue = rows.filter((r) => ageBand(liveAgeSeconds(r, fetchedAt, now)) !== "today").length;
 
   return (
@@ -59,7 +51,7 @@ export function UnsignedTracker({
           onChange={(e) => setStatus(e.target.value as EncounterStatus | "all")}
         >
           <option value="all">{et("tracker.all")}</option>
-          {OPEN_STATUSES.map((s) => (
+          {OPEN_ENCOUNTER_STATUSES.map((s) => (
             <option key={s} value={s}>
               {et(`status.${s}`)}
             </option>
@@ -98,13 +90,12 @@ export function UnsignedTracker({
                 <th>{et("tracker.col.visit")}</th>
                 <th>{et("tracker.col.arrived")}</th>
                 <th>{et("tracker.col.age")}</th>
-                {onOpen && caps.viewEncounter && <th aria-label={et("tracker.open")} />}
+                {caps.viewEncounter && <th aria-label={et("tracker.open")} />}
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => {
                 const age = liveAgeSeconds(r, fetchedAt, now);
-                const sameDay = new Date(r.arrivedAt).toDateString() === new Date(now).toDateString();
                 return (
                   <tr key={r.id} className={`age-${ageBand(age)}`}>
                     <td>
@@ -116,10 +107,10 @@ export function UnsignedTracker({
                     <td>{r.clinician?.displayName ?? <span className="muted">{et("tracker.unassigned")}</span>}</td>
                     <td>{r.visitType ?? "—"}</td>
                     <td>
-                      <time dateTime={r.arrivedAt}>{sameDay ? time(r.arrivedAt) : dateTime(r.arrivedAt)}</time>
+                      <time dateTime={r.arrivedAt}>{timeOrDate(r.arrivedAt)}</time>
                     </td>
                     <td className="enc-age">{formatAge(age)}</td>
-                    {onOpen && caps.viewEncounter && (
+                    {caps.viewEncounter && (
                       <td>
                         <button type="button" className="small" onClick={() => onOpen(r.id)}>
                           {et("tracker.open")}

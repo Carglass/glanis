@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { brotliCompress, deflate, gunzip, gzip, constants as zlibConstants, zstdCompress } from "node:zlib";
+import { brotliCompress, gunzip, gzip, constants as zlibConstants, zstdCompress } from "node:zlib";
 import { BadRequest, PayloadTooLarge, UnsupportedMediaType } from "@glanis/api-contract";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
@@ -8,22 +8,21 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 const brotliAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
-const deflateAsync = promisify(deflate);
 const zstdCompressAsync = promisify(zstdCompress);
 const gunzipAsync = promisify(gunzip);
 
 /** Responses smaller than this rarely shrink enough to justify compression overhead. */
 const MIN_COMPRESS_BYTES = 512;
 
-export type ContentEncoding = "zstd" | "br" | "gzip" | "deflate";
+type ContentEncoding = "zstd" | "br" | "gzip";
 
-const ENCODING_PREFERENCE: readonly ContentEncoding[] = ["zstd", "br", "gzip", "deflate"];
+const ENCODING_PREFERENCE: readonly ContentEncoding[] = ["zstd", "br", "gzip"];
 
 /**
  * Parses an HTTP `Accept-Encoding` header (RFC 9110 §12.5.3) and picks the highest-priority
  * supported encoding, respecting `q=0` exclusions and client quality weights.
  */
-export function negotiateEncoding(acceptEncoding: string | undefined): ContentEncoding | null {
+function negotiateEncoding(acceptEncoding: string | undefined): ContentEncoding | null {
   if (!acceptEncoding) return null;
   const weights = new Map<string, number>();
   let wildcard: number | undefined;
@@ -42,7 +41,7 @@ export function negotiateEncoding(acceptEncoding: string | undefined): ContentEn
       }
     }
     if (name === "*") wildcard = q;
-    else weights.set(name === "x-gzip" ? "gzip" : name, q);
+    else weights.set(name, q);
   }
   let best: ContentEncoding | null = null;
   let bestQ = 0;
@@ -83,8 +82,6 @@ async function compressBuffer(raw: Uint8Array, encoding: ContentEncoding): Promi
       });
     case "gzip":
       return await gzipAsync(raw, { level: 6 });
-    case "deflate":
-      return await deflateAsync(raw, { level: 6 });
   }
 }
 
@@ -132,7 +129,7 @@ export function decompressRequestBody(
 }
 
 /**
- * Compresses responses (`br`, `gzip`, `deflate`) for cookie-less requests (bearer / public API,
+ * Compresses responses for cookie-less requests (bearer / public API,
  * including all Patient App traffic). Cookie-authenticated browser requests are intentionally left
  * uncompressed to avoid BREACH side-channel exposure.
  */
@@ -142,15 +139,7 @@ export const compressionMiddleware = <E, R>(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const response = yield* httpEffect;
-    if (
-      request.method === "HEAD" ||
-      request.headers.cookie !== undefined ||
-      response.status < 200 ||
-      response.status === 204 ||
-      response.status === 304 ||
-      response.headers["content-encoding"] !== undefined ||
-      response.body._tag !== "Uint8Array"
-    ) {
+    if (request.method === "HEAD" || request.headers.cookie !== undefined || response.body._tag !== "Uint8Array") {
       return response;
     }
     const raw = response.body.body;

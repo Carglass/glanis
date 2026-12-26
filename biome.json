@@ -8,9 +8,6 @@
   "files": {
     "includes": [
       "**",
-      "!**/pnpm-lock.yaml",
-      "!**/.expo",
-      "!**/dist",
       "!assets",
       "!**/*.md",
       "!packages/api-contract/openapi.json",
@@ -37,7 +34,6 @@
         "noImportCycles": "error",
         "noEvolvingTypes": "error",
         "noDeprecatedImports": "error",
-        "noImplicitAnyLet": "error",
         "noVar": "error",
         "useErrorMessage": "error",
         "noUnusedExpressions": "error"
@@ -112,43 +108,14 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
-                "paths": {
-                  "effect": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/index": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/testing": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ai": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/chat": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/cli": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/cluster": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/crypto": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/devtools": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/encoding": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/eventlog": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/http": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/http-api": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/jose": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/net": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/observability": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/persistence": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/process": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/protobuf": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/reactivity": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/graphql": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/rpc": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/schema": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/socket": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/sql": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/workflow": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/workers": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ui": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ui/testing": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ui/html": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ui/html/testing": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`.",
-                  "effect/ui/kit": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`."
-                },
                 "patterns": [
                   {
-                    "group": ["effect/*/index", "effect/**/internal/**"],
+                    "group": [
+                      "effect",
+                      "effect/{index,testing,ai,chat,cli,cluster,crypto,devtools,encoding,eventlog,http,http-api,jose,net,observability,persistence,process,protobuf,reactivity,graphql,rpc,schema,socket,sql,workflow,workers,ui,ui/testing,ui/html,ui/html/testing,ui/kit}",
+                      "effect/*/index",
+                      "effect/**/internal/**"
+                    ],
                     "message": "Metro bundles cannot tree-shake Effect barrels (~4.4 MB vs ~21 MB). Import one module at a time, e.g. `import * as Schema from \"effect/Schema\"`."
                   }
                 ]

@@ -201,9 +201,7 @@ function Discovery({ subject, chart }: { subject: Subject; chart: Chart }) {
                     {purpose(r.purpose.code)} · {r.requester} · {dateTime(r.createdAt)}
                   </div>
                 </div>
-                <span className={`badge ${r.status === "granted" ? "ok" : r.status === "declined" ? "off" : ""}`}>
-                  {r.status}
-                </span>
+                <span className={r.status === "granted" ? "badge ok" : "badge"}>{r.status}</span>
               </li>
             ))}
           </ul>

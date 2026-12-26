@@ -2,6 +2,7 @@ import { Digest, type RecordContent, type Subject } from "@glanis/domain";
 
 import { describe, expect, it } from "vitest";
 import { DraftAutosaver } from "../drafts/autosaver";
+import { EncounterDocs } from "../encounters/registry";
 import { OPENED_TTL_MS, WorkspaceStore } from "./store";
 
 const maya = "subject-maya" as Subject;
@@ -16,6 +17,9 @@ const store = () =>
         isTransient: () => false,
         describe: () => "failed",
       }),
+    new EncounterDocs(() => {
+      throw new Error("no encounter is open");
+    }),
   );
 
 it("remembers chart views independently until close or sign-out", () => {

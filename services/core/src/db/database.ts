@@ -21,7 +21,7 @@ export const driverOf = (sql: SqlClient.SqlClient): DatabaseDriver => (sql.drive
  * Keeps `date` (OID 1082) as text to match `@effect/sql-pg` and owns the
  * underlying `PGlite` lifecycle cleanly via `Effect.acquireRelease`.
  */
-export function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
   const acquire = Effect.gen(function* () {
     const liveClient = yield* Effect.acquireRelease(
       Effect.tryPromise({
@@ -46,7 +46,7 @@ export function pgliteLayer(dataDir?: string): Layer.Layer<SqlClient.SqlClient, 
   return PgliteClient.layerFrom(acquire);
 }
 
-export function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
+function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClient, SqlError> {
   // `@effect/sql-pg` reads `sslmode` from the URL but not `sslrootcert`: a private CA is passed explicitly,
   // with certificate and host name verification left on.
   const sslrootcert = new URL(connectionString).searchParams.get("sslrootcert");

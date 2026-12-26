@@ -262,24 +262,23 @@ export const STARTER_CATALOG: readonly CatalogEntry[] = [
     { system: icd10cm, code: cm, display, synonyms: words(syn), domains: ["condition"] },
     ...(sct ? [{ system: snomed, code: sct, display, synonyms: words(syn), domains: ["condition"] } as const] : []),
   ]),
-  ...MEDICATIONS.flatMap(([display, syn, rx, atcCode]): CatalogEntry[] => [
-    {
-      system: rxnorm,
-      code: rx,
-      display,
-      synonyms: words(syn),
-      domains: ["medication", "substance"],
-      allergenCategory: "medication",
-    },
-    {
-      system: atc,
-      code: atcCode,
-      display,
-      synonyms: words(syn),
-      domains: ["medication", "substance"],
-      allergenCategory: "medication",
-    },
-  ]),
+  ...MEDICATIONS.flatMap(([display, syn, rx, atcCode]) =>
+    (
+      [
+        [rxnorm, rx],
+        [atc, atcCode],
+      ] as const
+    ).map(
+      ([system, code]): CatalogEntry => ({
+        system,
+        code,
+        display,
+        synonyms: words(syn),
+        domains: ["medication", "substance"],
+        allergenCategory: "medication",
+      }),
+    ),
+  ),
   ...SUBSTANCES,
   ...LABS.map(
     ([code, display, syn, unit]): CatalogEntry => ({
