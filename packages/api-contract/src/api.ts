@@ -17,7 +17,7 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { EncountersApi } from "./encounters";
+import { Chart, EncountersApi } from "./encounters";
 import { BadRequest, DomainErrors, Forbidden, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
 import { PracticeApi } from "./practice";
 import { PatientSchedulingApi, SchedulingApi } from "./scheduling";
@@ -25,7 +25,6 @@ import {
   AccessRequestInput,
   Applied,
   AuthProviders,
-  Chart,
   Clinician,
   ClinicianDeviceRevocationInput,
   ClinicianSession,
@@ -68,7 +67,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "6.0.0";
+export const CONTRACT_VERSION = "6.1.0";
 
 // ── Authentication ──────────────────────────────────────────────────────
 

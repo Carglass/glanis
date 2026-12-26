@@ -333,6 +333,8 @@ export function WalletProvider({
   }, []);
 
   const sync = useCallback(() => {
+    // The patient asked: also offer the records a clinic refused a moment ago.
+    sessionRef.current?.wallet.retryRefused();
     if (sessionRef.current && !fiberRef.current) startSyncFor(sessionRef.current);
     fiberRef.current?.wake();
   }, [startSyncFor]);

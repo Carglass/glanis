@@ -1,0 +1,270 @@
+// @vitest-environment happy-dom
+import type { ActiveRecord, Chart, ClinicalSummary } from "@glanis/api-contract";
+import type { Subject } from "@glanis/domain";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DraftAutosaver } from "../drafts/autosaver";
+import { I18nProvider } from "../i18n/context";
+import type { ChartSearch } from "../search";
+import { PatientChart } from "./PatientChart";
+
+const maya = "subject-1" as Subject;
+const AT = "2026-01-01T00:00:00.000Z";
+
+const node = vi.hoisted(() => ({
+  /** Requests that write a "chart viewed" entry to the patient's activity log. */
+  views: [] as string[],
+  api: {} as unknown,
+  session: {} as unknown,
+  search: {} as unknown,
+  navigated: () => {},
+}));
+
+vi.mock("../api/runtime", () => ({
+  call: async (request: (api: unknown) => unknown) => request(node.api),
+  classify: (e: unknown) => ({ message: String(e) }),
+}));
+vi.mock("../session/session", () => ({ useSignedIn: () => node.session }));
+vi.mock("@tanstack/react-router", () => ({
+  getRouteApi: () => ({
+    useSearch: () => node.search,
+    useNavigate: () => (to: { search: (prev: unknown) => unknown }) => {
+      node.search = to.search(node.search);
+      node.navigated();
+    },
+  }),
+  Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+}));
+
+interface Entry {
+  readonly id: string;
+  readonly category: "conditions" | "results";
+  readonly title: string;
+  readonly releaseAt?: string;
+}
+
+/** The clinic's record of one patient, answering as Core does: the chart and its summary come from the same rows. */
+function clinic() {
+  let entries: Entry[] = [
+    { id: "asthma", category: "conditions", title: "Asthma" },
+    { id: "lipids", category: "results", title: "Lipid panel", releaseAt: "2999-01-01T00:00:00.000Z" },
+  ];
+  let drafts = [
+    { id: "draft-1", revision: "r1", subject: maya, category: "conditions", labels: [], updatedAt: AT },
+  ].map((d) => ({ ...d, content: { title: "Migraine" } }));
+  const active = (category: Entry["category"]) =>
+    entries
+      .filter((e) => e.category === category)
+      .map((e) => ({ ...e, recordId: e.id, versionId: e.id, labels: [], signedOffAt: AT }) as unknown as ActiveRecord);
+  const summary = () =>
+    ({
+      subject: maya,
+      problems: active("conditions"),
+      medications: [],
+      allergies: [],
+      noKnownAllergies: true,
+      latestVitals: null,
+      recentResults: active("results"),
+      retractions: [],
+    }) as unknown as ClinicalSummary;
+  const chart = () =>
+    ({
+      patient: {
+        subject: maya,
+        displayName: "Maya Day",
+        birthDate: "1990-07-05",
+        linked: false,
+        deviceRevokedAt: null,
+      },
+      records: entries.map((e) => ({
+        header: {
+          body: { recordId: e.id, versionId: e.id, subject: maya, category: e.category, labels: [], signedOffAt: AT },
+        },
+        content: { title: e.title },
+      })),
+      recordStatuses: [],
+      drafts,
+      received: [],
+      grants: [],
+      manifest: null,
+      requests: [],
+      resultHolds: entries.flatMap((e) =>
+        e.releaseAt ? [{ recordId: e.id, versionId: e.id, releaseAt: e.releaseAt }] : [],
+      ),
+      summary: summary(),
+    }) as unknown as Chart;
+  return {
+    /** What another clinician signs meanwhile. */
+    add: (e: Entry) => {
+      entries = [...entries, e];
+    },
+    api: {
+      clinician: {
+        chart: async () => {
+          node.views.push("chart");
+          return chart();
+        },
+        signOffDraft: async () => {
+          drafts = [];
+          entries = [...entries, { id: "migraine", category: "conditions", title: "Migraine" }];
+        },
+      },
+      encounters: {
+        clinicalSummary: async () => {
+          node.views.push("clinical-summary");
+          return summary();
+        },
+        listForPatient: async () => ({ encounters: [] }),
+        retractRecord: async ({ params }: { params: { recordId: string } }) => {
+          entries = entries.filter((e) => e.id !== params.recordId);
+        },
+        releaseResult: async () => {
+          entries = entries.map(({ releaseAt: _, ...e }) => e);
+        },
+      },
+      terminology: { clinicalSettings: async () => ({ unitSystem: "metric" }) },
+    },
+  };
+}
+
+let container: HTMLElement;
+let unmount: () => Promise<void>;
+let server: ReturnType<typeof clinic>;
+
+async function open(search: ChartSearch = {}) {
+  node.search = search;
+  const root = createRoot(container);
+  // Nothing refetches because of its age: only an invalidation updates the page.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  const show = () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <PatientChart subject={maya} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+  node.navigated = show;
+  unmount = async () => {
+    await act(async () => root.unmount());
+    client.clear();
+  };
+  await act(async () => show());
+  await until(() => container.querySelector("[role=tabpanel]"));
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // The record table renders only the rows that fit its height.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  container = document.createElement("div");
+  document.body.append(container);
+  server = clinic();
+  node.api = server.api;
+  node.views = [];
+  const draft = new DraftAutosaver({
+    save: async () => ({ id: "unused", revision: "r1" as never }),
+    isTransient: () => false,
+    describe: String,
+  });
+  node.session = {
+    session: { clinician: { role: "physician", organization: { name: "Clinic" } } },
+    workspace: { draft: () => draft },
+  };
+});
+afterEach(async () => {
+  await unmount();
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function until<T>(find: () => T | null | undefined | false): Promise<T> {
+  for (let i = 0; i < 100; i++) {
+    const found = find();
+    if (found) return found;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  }
+  throw new Error(`Not found in: ${container.textContent}`);
+}
+const button = (label: string, within = "") =>
+  until(() =>
+    [...container.querySelectorAll<HTMLButtonElement>(`${within} button`)].find(
+      (b) => b.textContent?.trim() === label && !b.disabled,
+    ),
+  );
+const click = async (label: string, within?: string) => {
+  const target = await button(label, within);
+  await act(async () => target.click());
+};
+async function section(name: string) {
+  const tab = await until(() =>
+    [...container.querySelectorAll<HTMLElement>("[role=tab]")].find((x) => x.textContent?.startsWith(name)),
+  );
+  await act(async () => {
+    tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  });
+  await until(() => tab.getAttribute("aria-selected") === "true");
+}
+const card = (title: string) => container.querySelector(`section[aria-label="${title}"]`)?.textContent ?? "";
+
+it("opens on Summary with one audited view of the patient", async () => {
+  await open();
+  // The first render that has the chart has the summary.
+  expect(card("Active problems")).toContain("Asthma");
+  expect(card("Recent results")).toContain("Lipid panel");
+  expect(card("Allergies")).toContain("No known allergies recorded here");
+  await until(() => card("Recent visits").includes("No visits yet."));
+  expect(node.views).toEqual(["chart"]);
+
+  await section("Notes");
+  await section("Summary");
+  expect(node.views).toEqual(["chart"]);
+});
+
+it("updates the summary on Refresh", async () => {
+  await open();
+  server.add({ id: "gout", category: "conditions", title: "Gout" });
+  await click("Refresh");
+  await until(() => card("Active problems").includes("Gout"));
+  expect(node.views).toEqual(["chart", "chart"]);
+});
+
+it("shows a signed-off note in the summary", async () => {
+  await open({ section: "notes" });
+  await click("Sign off", ".rows");
+  await until(() => !container.querySelector(".rows"));
+  await section("Summary");
+  await until(() => card("Active problems").includes("Migraine"));
+});
+
+it("drops a retracted record from the summary", async () => {
+  await open({ section: "record" });
+  await click("Correct or retract", "tr");
+  const [action, reason] = await until(() => {
+    const form = container.querySelector("form");
+    return form && ([form.querySelector("select"), [...form.querySelectorAll("textarea")].at(-1)] as const);
+  });
+  const enter = (element: HTMLElement | null | undefined, value: string, event: string) =>
+    act(async () => {
+      if (!element) throw new Error("No field");
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
+      element.dispatchEvent(new Event(event, { bubbles: true }));
+    });
+  await enter(action, "entered-in-error", "change");
+  await enter(reason, "Never diagnosed", "input");
+  await click("Confirm retraction");
+  await until(() => !container.querySelector("form"));
+  await section("Summary");
+  await until(() => card("Active problems").includes("None recorded."));
+});
+
+it("clears the hold in the summary when the result is released from it", async () => {
+  await open();
+  expect(card("Recent results")).toContain("Not yet released to the patient");
+  await click("Release now");
+  await until(() => !card("Recent results").includes("Not yet released to the patient"));
+  expect(card("Recent results")).toContain("Lipid panel");
+});

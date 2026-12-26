@@ -1,5 +1,6 @@
 import {
   AllergyDetails,
+  CategoryId,
   ClinicalDate,
   ClinicianId,
   ClinicianLabel,
@@ -14,6 +15,7 @@ import {
   RecordContent as RecordContentSchema,
   RecordId,
   RecordVersion,
+  StatusAssertion,
   Subject,
   type UnitSystem,
   VersionId,
@@ -25,7 +27,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
 import { DomainErrors } from "./errors";
 import { CheckInSource } from "./scheduling";
-import { ChartRecord } from "./schemas";
+import { ChartRecord, Draft, GrantSummary, Patient, ReceivedSummary, RequestSummary } from "./schemas";
 
 /**
  * Clinic day & encounters (docs/intent/clinic-day-and-encounters.md §3–5): rooming, visit
@@ -471,6 +473,23 @@ export const ClinicalSummary = Schema.Struct({
   retractions: Schema.Array(RecordRetraction),
 });
 export type ClinicalSummary = typeof ClinicalSummary.Type;
+
+/** One patient's chart at the clinic. Here, not in `schemas.ts`, because it embeds `ClinicalSummary`. */
+export const Chart = Schema.Struct({
+  patient: Patient,
+  records: Schema.Array(ChartRecord),
+  recordStatuses: Schema.Array(StatusAssertion),
+  drafts: Schema.Array(Draft),
+  received: Schema.Array(ReceivedSummary),
+  grants: Schema.Array(GrantSummary),
+  manifest: Schema.NullOr(Schema.Struct({ categories: Schema.Array(CategoryId), issuedAt: IsoDateTime })),
+  requests: Schema.Array(RequestSummary),
+  /** Results and imaging reports held for review, not yet sent to the patient. */
+  resultHolds: Schema.Array(Schema.Struct({ recordId: RecordId, versionId: VersionId, releaseAt: IsoDateTime })),
+  /** Same as `clinicalSummary`, from the same read as `records`: opening a chart is one request and one audited view. */
+  summary: ClinicalSummary,
+});
+export type Chart = typeof Chart.Type;
 
 // ── Inputs ──────────────────────────────────────────────────────────────
 
