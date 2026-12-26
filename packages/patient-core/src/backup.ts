@@ -64,8 +64,6 @@ function corrupt(message: string): never {
   throw new BackupError({ reason: "chunk-invalid", message });
 }
 
-// ── Local DMK recovery envelope ────────────────────────────
-
 /**
  * Seals the 256-bit Device Master Key into a one-chunk `glanis-dmk-envelope/v1` container using the
  * vault's recovery public key and PSK. Stored in private device files so a biometric change can
@@ -119,8 +117,6 @@ export async function openDmkEnvelope(
     psk?.fill(0);
   }
 }
-
-// ── Recovery code setup and rotation ───────────────────────
 
 /**
  * A recovery code's public identity: the hash of its ML-KEM-1024 recovery public key `rpk`. Compared
@@ -303,8 +299,6 @@ export async function noteCommittedRecoveryCode(
 export function recoveryBackupRequired(meta: WalletMeta): boolean {
   return meta.recoveryCodeId !== undefined && meta.lastBackupRecoveryCodeId !== meta.recoveryCodeId;
 }
-
-// ── Streaming backup export (glanis-backup/v1) ──────────────
 
 interface ManifestFrame {
   readonly kind: "manifest";
@@ -545,8 +539,6 @@ export async function exportBackupToBytes(
   );
   return { bytes: concatBytes(...parts), summary };
 }
-
-// ── Atomic staged restore ──────────────────────────────────
 
 /**
  * Isolated staging area for restore: holds a staging DB under the device's DMK, a staging vault,

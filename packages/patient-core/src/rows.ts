@@ -129,8 +129,6 @@ export type GrantRow = Omit<StoredGrant, "revocation" | "revocationAppliedAt">;
 /** Tuple-encoded binding key so organization IDs containing `→` cannot collide. */
 export const bindingKey = (source: string, target: string) => compositeKey(source, target);
 
-// ── Runtime row schemas (restore & storage boundary validation) ──────────
-
 const WalletMetaSchema = Schema.Struct({
   recoveryCodeChangedAt: Schema.NullOr(IsoDateTime),
   lastBackupAt: Schema.NullOr(IsoDateTime),

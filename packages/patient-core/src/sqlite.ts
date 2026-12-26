@@ -216,8 +216,6 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   }
 }
 
-// ── Binary BLOB encoding for PQC signatures ────────────────
-
 /**
  * Packs a list of ML-DSA-87 `Signature` objects into raw binary bytes so SQLite stores signatures
  * as `BLOB`s without base64url expansion.
@@ -281,8 +279,6 @@ function asBytes(value: unknown): Uint8Array {
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   throw new WalletStorageError({ reason: "corrupt", message: "Expected BLOB bytes from SQLite" });
 }
-
-// ── Single-connection serialized SQLite wallet database ──────────────────
 
 export interface SqliteWalletDatabase {
   readonly repo: WalletRepoShape;
@@ -490,8 +486,6 @@ export async function openSqliteWalletDatabase(
     },
   };
 }
-
-// ── Row persistence helpers ──────────────────────────────────────────────
 
 interface PreparedWriteOp {
   readonly sql: string;

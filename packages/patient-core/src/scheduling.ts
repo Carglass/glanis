@@ -43,8 +43,6 @@ export function makePatientScheduling(run: <A>(call: (api: Group) => Promise<A>)
   };
 }
 
-// ── Presentation helpers (pure, shared by the app and tests) ───────────
-
 export type CheckInAvailability = "too-early" | "open" | "closed" | "done" | "unavailable";
 
 /** Whether the app may offer self-check-in for `a` at instant `now`. */

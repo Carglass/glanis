@@ -264,8 +264,6 @@ export class PatientWallet {
     return this.closed;
   }
 
-  // ── Reading ───────────────────────────────────────────────────────────
-
   get snapshot(): Readonly<WalletState> {
     return this.state;
   }
@@ -393,8 +391,6 @@ export class PatientWallet {
       requesterOnly: false,
     };
   }
-
-  // ── Linking ───────────────────────────────────────────────────────────
 
   /** Links to an organization with a one-time code, creating a fresh key K_O in the vault. */
   async link(nodeUrl: string, code: string): Promise<Connection> {
@@ -1221,8 +1217,6 @@ export class PatientWallet {
     if (!ok) throw new Error("The organization's link statement does not verify");
   }
 
-  // ── Organization keys ───────────────────────────────────
-
   private trustedKeysIn(state: WalletState, organizationId: string): PublicKey[] {
     const revoked = new Set<string>(state.connections[organizationId]?.revokedOrgKeys ?? []);
     const chain = state.orgKeys[organizationId];
@@ -1371,8 +1365,6 @@ export class PatientWallet {
     }
     this.setOrgChain(conn.organizationId, chain);
   }
-
-  // ── Sync ──────────────────────────────────────────────────────────────
 
   /**
    * Pulls every feed, then does the follow-up work the patient app owns:
@@ -1800,8 +1792,6 @@ export class PatientWallet {
     }
   }
 
-  // ── Discovery ─────────────────────────────────────────────────────────
-
   async setDiscoveryPreferences(organizationId: string, prefs: { include: CategoryId[]; exclude: CategoryId[] }) {
     this.assertOpen();
     this.connection(organizationId).discovery = prefs;
@@ -1852,8 +1842,6 @@ export class PatientWallet {
       await this.flush();
     }
   }
-
-  // ── Consent ───────────────────────────────────────────────────────────
 
   private async withRequestLock<T>(requestId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.requestLocks.get(requestId) ?? Promise.resolve();
@@ -2169,8 +2157,6 @@ export class PatientWallet {
     return { sealed: [...res.sealed], deleted: [...res.deleted] };
   }
 
-  // ── Delivery ──────────────────────────────────────────────────────────
-
   /**
    * The evaluation context as the app sees it. Every fact in it was verified when the
    * wallet stored it: records against the organization's key chain, grants and revocations because
@@ -2351,8 +2337,6 @@ export class PatientWallet {
     return result;
   }
 
-  // ── Attachments ───────────────────────────────────────────────────────
-
   /** Stores a file encrypted under its own key; the key is kept in the wallet row. */
   async addAttachment(bytes: Uint8Array, mediaType: string): Promise<StoredAttachment> {
     this.assertOpen();
@@ -2393,8 +2377,6 @@ export class PatientWallet {
   } {
     return { services: this.services, state: this.state, lockSignal: this.aborter.signal };
   }
-
-  // ── Internals ─────────────────────────────────────────────────────────
 
   private assertOpen(): void {
     if (this.closed) throw new WalletLockedError();
