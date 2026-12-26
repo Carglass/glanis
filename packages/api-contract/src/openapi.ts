@@ -1,5 +1,5 @@
 import * as OpenApi from "effect/http-api/OpenApi";
-import { CONTRACT_VERSION, GlanisApi, SESSION_BINDING_HEADER } from "./api";
+import { AUDITED_READS, CONTRACT_VERSION, GlanisApi, SESSION_BINDING_HEADER } from "./api";
 
 /**
  * Builds the OpenAPI 3.1.0 document for the Glanis v1 HTTP API.
@@ -23,8 +23,10 @@ export function buildOpenApiSpec() {
     after.description = "Canonical decimal integer: `0`, or digits starting with 1-9 with no leading zeros.";
   }
   // Required for cookie callers only. Bearer callers have no session to bind.
-  for (const path of ["/v1/patients/{subject}/chart", "/v1/received/{versionId}"]) {
-    spec.paths[path]?.get?.parameters?.push({
+  for (const path of AUDITED_READS.values()) {
+    const parameters = spec.paths[path]?.get?.parameters;
+    if (!parameters) throw new Error(`AUDITED_READS names an unknown path: ${path}`);
+    parameters.push({
       in: "header",
       name: SESSION_BINDING_HEADER,
       required: false,

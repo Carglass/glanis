@@ -1,4 +1,5 @@
 import {
+  AUDITED_READS,
   ClinicianAuth,
   CurrentClinician,
   CurrentDevice,
@@ -74,7 +75,7 @@ export const authLayers = (
             ),
           // Tried after the bearer token. The contract names the production cookie; a plain-HTTP
           // development node reads its unprefixed development cookie instead.
-          session: (httpEffect, { credential, endpoint }) =>
+          session: (httpEffect, { credential, endpoint, group }) =>
             Effect.gen(function* () {
               const request = yield* HttpServerRequest.HttpServerRequest;
               const token = policy.secure ? bearer(credential) : yield* sessionCookie(policy);
@@ -93,7 +94,7 @@ export const authLayers = (
               // These GETs write an audit event and opening a received record changes retention.
               // Require the non-simple binding header even when Fetch Metadata is missing.
               if (
-                (endpoint.identifier === "chart" || endpoint.identifier === "openReceived") &&
+                AUDITED_READS.has(`${group.identifier}.${endpoint.identifier}`) &&
                 !request.headers[SESSION_BINDING_HEADER]
               ) {
                 return yield* forbidden("A session binding is required for audited reads");

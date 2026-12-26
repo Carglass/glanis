@@ -67,7 +67,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "6.2.0";
+export const CONTRACT_VERSION = "7.0.0";
 
 /** The authenticated caller of a clinician endpoint. */
 export interface ClinicianPrincipal {
@@ -111,11 +111,21 @@ export const DEV_SESSION_COOKIE = "glanis_session";
  */
 export const LOGIN_STATE_COOKIE = "__Host-glanis_oidc_login";
 /**
- * Required on cookie-authenticated chart and received-record reads, optional elsewhere: the session id the caller believes it holds. When the
- * cookie names another session (another tab signed in meanwhile), the request is refused with 401
- * and a logout revokes nothing.
+ * Required on cookie-authenticated `AUDITED_READS`, optional elsewhere: the session id the caller
+ * believes it holds. When the cookie names another session (another tab signed in meanwhile), the
+ * request is refused with 401 and a logout revokes nothing.
  */
 export const SESSION_BINDING_HEADER = "x-glanis-session";
+/**
+ * Clinician GETs that write an audit event, as `group.endpoint` and path. Add any new one here: a
+ * cookie caller must then send `SESSION_BINDING_HEADER`.
+ */
+export const AUDITED_READS: ReadonlyMap<string, string> = new Map([
+  ["clinician.chart", "/v1/patients/{subject}/chart"],
+  ["clinician.openReceived", "/v1/received/{versionId}"],
+  ["encounters.clinicalSummary", "/v1/patients/{subject}/clinical-summary"],
+  ["encounters.get", "/v1/encounters/{encounterId}"],
+]);
 /** The login-state cookie on a plain-HTTP development node. */
 export const DEV_LOGIN_STATE_COOKIE = "glanis_oidc_login";
 
