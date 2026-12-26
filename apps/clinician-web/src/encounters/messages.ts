@@ -175,6 +175,7 @@ const en = {
   "doc.meds.start": "Start medication",
   "doc.meds.instructions": "Instructions",
   "doc.meds.dose": "Dose",
+  "doc.meds.ambiguousDose": "Type {whole} or {decimal}.",
   "doc.meds.unit": "Unit",
   "doc.meds.route": "Route",
   "doc.meds.frequency": "Frequency",

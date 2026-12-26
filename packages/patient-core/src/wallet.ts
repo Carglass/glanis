@@ -447,7 +447,8 @@ export class PatientWallet {
     this.state.cursors[org.id] = { cursor: 0, lastNewsSeq: null };
     this.touch("cursors", org.id);
     await this.flush();
-    await this.sync();
+    // The clinic is linked and its code used up: a failed first read is retried by the next sync.
+    await this.sync().catch(() => undefined);
     return conn;
   }
 
@@ -1645,6 +1646,15 @@ export class PatientWallet {
       // A checkpoint by a key this wallet has not seen yet: follow the rotation chain, then check again.
       if (!checkpointOk()) await this.refreshOrgKeys(conn, true);
       if (!checkpointOk()) throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+      // A record or request by a key this wallet does not trust may only mean the first directory read
+      // failed. Applying the page would move the cursor past it for good, so a failure here must throw.
+      let signers = await this.entrySigners(conn, res.entries);
+      if (!signers) {
+        this.conditionalCache.delete(this.feedCacheKey(conn, cursor.cursor));
+        await this.refreshOrgKeys(conn, true);
+        if (!checkpointOk()) throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+        signers = await this.entrySigners(conn, res.entries, true);
+      }
       // Verify withdrawals before applying any of the page. A bad assertion must leave the
       // cursor retryable and the issuer out of this delivery pass.
       const assertions = res.entries.filter((entry) => entry.kind === "status-assertion");
@@ -1662,11 +1672,7 @@ export class PatientWallet {
       if (this.state.connections[conn.organizationId] !== conn)
         throw new Error(`${conn.organizationName} changed during sync`);
       if (this.state.cursors[conn.organizationId] !== stored) continue;
-      for (const [i, entry] of res.entries.entries()) {
-        this.apply(conn, entry);
-        // ML-DSA-87 verification is synchronous and slow on Hermes: let the UI run between chunks.
-        if (i % VERIFY_CHUNK === VERIFY_CHUNK - 1) await yieldToEventLoop();
-      }
+      for (const entry of res.entries) this.apply(conn, entry, signers.get(entry));
       const now = this.now();
       this.polledAt.set(conn.organizationId, now);
       if (res.entries.length > 0) {
@@ -1704,17 +1710,51 @@ export class PatientWallet {
     }
   }
 
-  private apply(conn: Connection, entry: FeedEntry): void {
+  /**
+   * The trusted key that signed each record and access request this wallet would store. Null when one
+   * has none, unless `skipUnknown`: after a successful directory read, such an entry is not trusted.
+   */
+  private entrySigners(
+    conn: Connection,
+    entries: readonly FeedEntry[],
+    skipUnknown: true,
+  ): Promise<Map<FeedEntry, PublicKey>>;
+  private entrySigners(conn: Connection, entries: readonly FeedEntry[]): Promise<Map<FeedEntry, PublicKey> | null>;
+  private async entrySigners(conn: Connection, entries: readonly FeedEntry[], skipUnknown = false) {
+    const keys = this.trustedKeys(conn.organizationId);
+    const signers = new Map<FeedEntry, PublicKey>();
+    for (const [i, entry] of entries.entries()) {
+      // ML-DSA-87 verification is synchronous and slow on Hermes: let the UI run between chunks.
+      if (i % VERIFY_CHUNK === VERIFY_CHUNK - 1) await yieldToEventLoop();
+      let signer: PublicKey | undefined;
+      if (entry.kind === "record-version") {
+        const v = entry.payload;
+        const h = v.header.body;
+        // Only accept records about this patient's subject at the organization. One already held stays.
+        if (h.organizationId !== conn.organizationId || h.subject !== conn.subject) continue;
+        if (this.state.records[h.versionId]) continue;
+        signer = keys.find((k) => verifyRecordVersion(this.crypto, v, k));
+      } else if (entry.kind === "access-request") {
+        const r = entry.payload;
+        if (r.body.organizationId !== conn.organizationId || r.body.patientRef !== conn.subject) continue;
+        if (this.state.requests[r.body.id]) continue;
+        signer = keys.find((k) => isSignedBy(this.crypto, r, k));
+      } else continue;
+      if (signer) signers.set(entry, signer);
+      else if (!skipUnknown) return null;
+    }
+    return signers;
+  }
+
+  /** `signer` is the key `entrySigners` found; it is checked again in case it was revoked meanwhile. */
+  private apply(conn: Connection, entry: FeedEntry, signer: PublicKey | undefined): void {
+    const signed = signer !== undefined && this.trustedKeys(conn.organizationId).includes(signer);
     switch (entry.kind) {
       case "record-version": {
         const v = entry.payload;
         const h = v.header.body;
-        // Only accept records signed by the organization's chain, about this patient's subject there.
-        if (h.organizationId !== conn.organizationId || h.subject !== conn.subject) return;
-        if (!this.trustedKeys(conn.organizationId).some((k) => verifyRecordVersion(this.crypto, v, k))) return;
         // Version IDs are unique per author: another organization can never replace this one's record.
-        const held = this.state.records[h.versionId];
-        if (held) return;
+        if (!signed || this.state.records[h.versionId]) return;
         this.state.records[h.versionId] = { version: v, sourceOrganizationId: conn.organizationId };
         this.touch("records", h.versionId);
         return;
@@ -1744,9 +1784,7 @@ export class PatientWallet {
       }
       case "access-request": {
         const r = entry.payload;
-        if (r.body.organizationId !== conn.organizationId || r.body.patientRef !== conn.subject) return;
-        if (!this.signedByOrg(conn.organizationId, r)) return;
-        if (this.state.requests[r.body.id]) return;
+        if (!signed || this.state.requests[r.body.id]) return;
         this.state.requests[r.body.id] = {
           request: r,
           state: "pending",
