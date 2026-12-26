@@ -239,14 +239,26 @@ const en = {
   "chart.invalidSubject": "This is not a patient identifier.",
 } as const satisfies Record<string, string | PluralMessage>;
 
-interface PluralMessage {
+export interface PluralMessage {
   readonly one: string;
   readonly other: string;
 }
 export type MessageKey = keyof typeof en;
-type Messages = { readonly [K in MessageKey]: string | PluralMessage };
 
-const catalogs: Record<string, Messages> = { en };
+/** Finds a message, picks its plural form by `{count}` and fills its `{name}` placeholders. */
+export function translator<K extends string>(messages: Readonly<Record<K, string | PluralMessage>>, locale: string) {
+  const plural = new Intl.PluralRules(locale);
+  return (key: K, params: Readonly<Record<string, string | number>> = {}): string => {
+    const message = messages[key];
+    const template =
+      typeof message === "string"
+        ? message
+        : plural.select(Number(params.count ?? 0)) === "one"
+          ? message.one
+          : message.other;
+    return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
+  };
+}
 
 export interface I18n {
   readonly locale: string;
@@ -260,29 +272,15 @@ export interface I18n {
   readonly purpose: (p: PurposeCode) => string;
 }
 
-/** Picks the first browser language that has a catalog; dates and numbers follow the browser's own locale. */
+/** English text; dates, numbers and plurals follow the browser's own locale. */
 export function makeI18n(): I18n {
-  const { languages } = navigator;
-  const locale = languages[0] ?? "en";
-  const catalog =
-    languages.map((l) => catalogs[l] ?? catalogs[l.split("-")[0] ?? ""]).find((c) => c !== undefined) ?? en;
-  const plural = new Intl.PluralRules(locale);
+  const locale = navigator.languages[0] ?? "en";
   const dateTimeFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
   const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
-  const t: I18n["t"] = (key, params = {}) => {
-    const message = catalog[key];
-    const template =
-      typeof message === "string"
-        ? message
-        : plural.select(Number(params.count ?? 0)) === "one"
-          ? message.one
-          : message.other;
-    return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
-  };
   return {
     locale,
-    t,
+    t: translator(en, locale),
     dateTime: (iso) => dateTimeFormat.format(new Date(iso)),
     time: (iso) => timeFormat.format(new Date(iso)),
     date: (iso) => {

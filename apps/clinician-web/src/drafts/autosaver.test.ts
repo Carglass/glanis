@@ -117,6 +117,13 @@ describe("DraftAutosaver", () => {
     expect(autosaver.getState().status).toBe("error");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(calls).toHaveLength(1);
+    autosaver.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(2);
+    await settle(new Refused("invalid"));
+    autosaver.update({ title: "Shorter note" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls).toHaveLength(3);
   });
 
   it("does not save a draft without a title", async () => {

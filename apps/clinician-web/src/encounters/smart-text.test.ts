@@ -1,7 +1,7 @@
+import type { ActiveRecord } from "@glanis/api-contract";
 import { RecordId, Subject, VersionId } from "@glanis/domain";
 import { describe, expect, it } from "vitest";
 import { expandAll, expandAt, insertAt, type SmartSource } from "./smart-text";
-import type { ActiveRecord } from "./wire";
 
 const rec = (title: string, extra: Partial<ActiveRecord> = {}): ActiveRecord => ({
   recordId: RecordId.make(title),
@@ -13,7 +13,7 @@ const rec = (title: string, extra: Partial<ActiveRecord> = {}): ActiveRecord => 
   ...extra,
 });
 
-const src: SmartSource = {
+const src = {
   rooming: {
     chiefComplaint: "Cough",
     vitals: { systolicMmHg: 130, diastolicMmHg: 85 },
@@ -30,7 +30,7 @@ const src: SmartSource = {
     recentResults: [rec("HbA1c", { text: "6.1 %", effectiveAt: "2026-11-20" })],
     retractions: [],
   },
-};
+} satisfies SmartSource;
 const phrases = [{ trigger: ".normalexam", text: "Lungs clear. Heart regular." }];
 
 describe("smart text", () => {
@@ -56,7 +56,7 @@ describe("smart text", () => {
     const held = rec("Lipid panel", { releaseAt: "2026-12-20T00:00:00.000Z" });
     const with_ = (recentResults: ActiveRecord[]) => ({
       ...src,
-      summary: src.summary && { ...src.summary, recentResults },
+      summary: { ...src.summary, recentResults },
     });
     expect(expandAt(".results", 8, [], with_([held]))?.text).toBe("No recent results.");
     expect(expandAt(".results", 8, [], with_([held, rec("HbA1c")]))?.text).toBe("- HbA1c");
@@ -68,7 +68,6 @@ describe("smart text", () => {
   });
 
   it("inherits labels only from data that was inserted", () => {
-    if (!src.summary) throw new Error("missing fixture");
     const labels: string[] = [];
     const data: SmartSource = {
       ...src,
@@ -82,7 +81,6 @@ describe("smart text", () => {
   });
 
   it("tracks versions of inserted chart text even without sensitivity labels", () => {
-    if (!src.summary) throw new Error("Missing fixture");
     const versions: string[] = [];
     const data: SmartSource = {
       ...src,

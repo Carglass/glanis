@@ -1,14 +1,15 @@
 import type { Appointment, AppointmentStatus, Patient, Provider } from "@glanis/api-contract";
-import type { Subject } from "@glanis/domain";
+import type { ClinicianId, Subject } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { call, classify } from "../api/runtime";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { call } from "../api/runtime";
 import { useSignedIn } from "../session/session";
 import { patientMatcher } from "../workspace/patientSearch";
 import { CURRENT_PATIENTS_STALE_MS, patientsKey, usePatients } from "../workspace/queries";
 import { Registration } from "../workspace/Registration";
 import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
+import { ErrorLine, Field } from "./form";
 import {
   useAppointments,
   useCheckInCode,
@@ -47,7 +48,7 @@ export function DeskCalendar() {
   const timeZone = settings.data?.timeZone ?? "UTC";
   const [day, setDay] = useState<string | null>(null);
   const [view, setView] = useState<"day" | "provider">("day");
-  const [providerId, setProviderId] = useState<string>("");
+  const [providerId, setProviderId] = useState<ClinicianId | "">("");
   const [panel, setPanel] = useState<Panel>(null);
   const [showClosed, setShowClosed] = useState(true);
   const [now, setNow] = useState(Date.now);
@@ -151,7 +152,11 @@ export function DeskCalendar() {
             Provider week
           </button>
           {view === "provider" && (
-            <select aria-label="Provider" value={provider} onChange={(e) => setProviderId(e.target.value)}>
+            <select
+              aria-label="Provider"
+              value={provider}
+              onChange={(e) => setProviderId(e.target.value as ClinicianId)}
+            >
               {providers.data?.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.displayName}
@@ -197,11 +202,7 @@ export function DeskCalendar() {
         {view === "day" ? dayLabel(shownDay) : `Week of ${dayLabel(firstDay)}`} · {timeZone} · {counts.scheduled}{" "}
         scheduled · {counts.checked_in} checked in · {counts.no_show} no-show · {counts.cancelled} cancelled
       </p>
-      {error && (
-        <p role="alert" className="error">
-          {classify(error).message}
-        </p>
-      )}
+      <ErrorLine error={error} />
       {readiness && readiness.missing.length > 0 && (
         <p role="status" className="notice sched-setup">
           {notReady}
@@ -307,25 +308,6 @@ const countByStatus = (list: readonly Appointment[]) => {
   return out;
 };
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as `children`.
-    <label className="sched-field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function ErrorLine({ error }: { error: unknown }) {
-  if (!error) return null;
-  return (
-    <p role="alert" className="error">
-      {classify(error).message}
-    </p>
-  );
-}
-
 function AppointmentPanel({
   a,
   timeZone,
@@ -346,8 +328,6 @@ function AppointmentPanel({
   const [mode, setMode] = useState<"none" | "check-in" | "cancel" | "reschedule">("none");
   const [reason, setReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
-  const [encounterId, setEncounterId] = useState<string | null>(a.encounterId);
-  const visit = encounterId ?? a.encounterId;
   const done = () => {
     setMode("none");
     void invalidate();
@@ -360,11 +340,9 @@ function AppointmentPanel({
           payload: { expectedRevision: a.revision, ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}) },
         }),
       ),
-    onSuccess: (r) => {
-      setEncounterId(r.encounterId);
-      done();
-    },
+    onSuccess: done,
   });
+  const visit = checkIn.data?.encounterId ?? a.encounterId;
   const cancel = useMutation({
     mutationFn: () =>
       call((api) =>
@@ -530,11 +508,11 @@ function SlotPicker({
 }: {
   appointmentTypeId: string;
   movingId?: string;
-  clinicianId: string;
+  clinicianId: ClinicianId | "";
   day: string;
   timeZone: string;
-  value: { start: string; clinicianId: string } | null;
-  onChange: (v: { start: string; clinicianId: string }) => void;
+  value: ChosenSlot | null;
+  onChange: (v: ChosenSlot) => void;
   /** Moves the picker to another day (the next open time). */
   onDay: (day: string) => void;
 }) {
@@ -552,14 +530,12 @@ function SlotPicker({
   if (!appointmentTypeId) return <p className="muted">Choose an appointment type to see open times.</p>;
   if (slots.isPending) return <p className="muted">Loading open times…</p>;
   if (slots.error) return <ErrorLine error={slots.error} />;
-  if (!slots.data?.slots.length) {
-    const next = slots.data?.nextAvailable;
+  if (!slots.data.slots.length) {
+    const next = slots.data.nextAvailable;
     const providerName = clinicianId ? providers.data?.find((p) => p.id === clinicianId)?.displayName : undefined;
     return (
       <div className="sched-help" role="status">
-        <p className="muted">
-          {emptySlotsMessage(slots.data?.empty ?? null, { dayLabel: dayLabel(day), providerName })}
-        </p>
+        <p className="muted">{emptySlotsMessage(slots.data.empty, { dayLabel: dayLabel(day), providerName })}</p>
         {next && (
           <button type="button" className="small" onClick={() => onDay(dayOf(Date.parse(next.start), timeZone))}>
             Next open: {dateTimeLabel(next.start, timeZone)}
@@ -589,6 +565,11 @@ function SlotPicker({
       })}
     </div>
   );
+}
+
+interface ChosenSlot {
+  readonly start: string;
+  readonly clinicianId: ClinicianId;
 }
 
 /** Most registrations the picker lists at once; a search narrows the rest. */
@@ -631,7 +612,7 @@ export function PatientPicker({ value, onChange }: { value: Subject | ""; onChan
           </button>
         </div>
         <Registration
-          initial={{ displayName: name }}
+          initialName={name}
           onSaved={((token) => (p: Patient) => {
             if (attempt.current !== token) return;
             // Keep the new patient selectable even before (or without) the list refresh.
@@ -734,13 +715,13 @@ function ProviderSelect({
   anyLabel,
 }: {
   providers: readonly Provider[];
-  value: string;
-  onChange: (id: string) => void;
+  value: ClinicianId | "";
+  onChange: (id: ClinicianId | "") => void;
   anyLabel?: string;
 }) {
   return (
     <Field label="Provider">
-      <select required={!anyLabel} value={value} onChange={(e) => onChange(e.target.value)}>
+      <select required={!anyLabel} value={value} onChange={(e) => onChange(e.target.value as ClinicianId | "")}>
         <option value="">{anyLabel ?? "Select…"}</option>
         {providers.map((p) => (
           <option key={p.id} value={p.id}>
@@ -762,7 +743,7 @@ function BookingPanel({
   providers: readonly Provider[];
   timeZone: string;
   day: string;
-  defaultProvider: string;
+  defaultProvider: ClinicianId | "";
   onDone: (a: Appointment) => void;
 }) {
   const invalidate = useInvalidateAppointments();
@@ -770,23 +751,21 @@ function BookingPanel({
   const [typeId, setTypeId] = useState("");
   const [clinicianId, setClinicianId] = useState(defaultProvider);
   const [day, setDay] = useState(initialDay);
-  const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
+  const [slot, setSlot] = useState<ChosenSlot | null>(null);
   const [reason, setReason] = useState("");
   const book = useMutation({
-    mutationFn: () => {
-      if (!slot) return Promise.reject(new Error("No slot selected"));
-      return call((api) =>
+    mutationFn: (slot: ChosenSlot) =>
+      call((api) =>
         api.scheduling.book({
           payload: {
             subject: subject as Subject,
             appointmentTypeId: typeId,
-            clinicianId: slot.clinicianId as never,
+            clinicianId: slot.clinicianId,
             start: slot.start,
             ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
           },
         }),
-      );
-    },
+      ),
     onSuccess: (a) => {
       void invalidate();
       onDone(a);
@@ -801,7 +780,7 @@ function BookingPanel({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (slot && subject) book.mutate();
+          if (slot && subject) book.mutate(slot);
         }}
       >
         <TypeSelect
@@ -866,22 +845,20 @@ function ReschedulePanel({
 }) {
   const providers = useDeskProviders();
   const [day, setDay] = useState(dayOf(Date.parse(a.start), timeZone));
-  const [clinicianId, setClinicianId] = useState<string>(a.clinicianId);
-  const [slot, setSlot] = useState<{ start: string; clinicianId: string } | null>(null);
+  const [clinicianId, setClinicianId] = useState<ClinicianId | "">(a.clinicianId);
+  const [slot, setSlot] = useState<ChosenSlot | null>(null);
   const move = useMutation({
-    mutationFn: () => {
-      if (!slot) return Promise.reject(new Error("No slot selected"));
-      return call((api) =>
+    mutationFn: (slot: ChosenSlot) =>
+      call((api) =>
         api.scheduling.reschedule({
           params: { appointmentId: a.id },
           payload: {
             start: slot.start,
             expectedRevision: a.revision,
-            ...(slot.clinicianId !== a.clinicianId ? { clinicianId: slot.clinicianId as never } : {}),
+            ...(slot.clinicianId !== a.clinicianId ? { clinicianId: slot.clinicianId } : {}),
           },
         }),
-      );
-    },
+      ),
     onSuccess: onDone,
   });
   return (
@@ -889,7 +866,7 @@ function ReschedulePanel({
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
-        if (slot) move.mutate();
+        if (slot) move.mutate(slot);
       }}
     >
       <ProviderSelect
@@ -936,7 +913,7 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
   const invalidate = useInvalidateAppointments();
   const [subject, setSubject] = useState<Subject | "">("");
   const [typeId, setTypeId] = useState("");
-  const [clinicianId, setClinicianId] = useState("");
+  const [clinicianId, setClinicianId] = useState<ClinicianId | "">("");
   const [reason, setReason] = useState("");
   const pending = useRef<{ body: string; id: string } | null>(null);
   const walkIn = useMutation({
@@ -950,7 +927,7 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
             submissionId,
             subject: subject as Subject,
             appointmentTypeId: typeId,
-            clinicianId: clinicianId as never,
+            clinicianId: clinicianId as ClinicianId,
             ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}),
           },
         }),

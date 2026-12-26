@@ -20,8 +20,9 @@ const SOURCES: Record<NonNullable<RecordContent["medication"]>["source"], string
   external: "Outside prescriber",
 };
 
-/** A coding as `ICD-10-CM F32.9`. */
-export function CodeTag({ code }: { code: Coding }) {
+/** A coding as `ICD-10-CM F32.9`, or an Uncoded badge. */
+export function CodeTag({ code }: { code: Coding | undefined }) {
+  if (!code) return <span className="badge warn">Uncoded</span>;
   return (
     <code className="code-tag" title={code.system}>
       {codeSystemName(code.system)} {code.code}

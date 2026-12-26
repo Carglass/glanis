@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
+import { ErrorLine } from "../scheduling/form";
 import { chartKey, patientsKey } from "./queries";
 
 interface Fields {
@@ -16,22 +17,22 @@ interface Fields {
 
 export function Registration({
   patient,
-  initial,
+  initialName = "",
   onSaved,
 }: {
   patient?: Patient;
-  /** Prefills a new registration (ignored when editing `patient`). */
-  initial?: Partial<Fields>;
+  /** A new registration's name, prefilled. */
+  initialName?: string;
   onSaved: (p: Patient) => void;
 }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const [fields, setFields] = useState<Fields>(() => ({
-    displayName: patient?.displayName ?? initial?.displayName ?? "",
-    birthDate: patient?.birthDate ?? initial?.birthDate ?? "",
-    mrn: patient?.mrn ?? initial?.mrn ?? "",
-    phone: patient?.phone ?? initial?.phone ?? "",
-    email: patient?.email ?? initial?.email ?? "",
+    displayName: patient?.displayName ?? initialName,
+    birthDate: patient?.birthDate ?? "",
+    mrn: patient?.mrn ?? "",
+    phone: patient?.phone ?? "",
+    email: patient?.email ?? "",
   }));
   const [card, setCard] = useState("");
   const [cardState, setCardState] = useState<"filled" | "invalid" | null>(null);
@@ -125,17 +126,13 @@ export function Registration({
         <button className="primary" type="submit">
           {patient ? "Save details" : t("patients.registerSubmit")}
         </button>
-        {save.error && (
-          <p role="alert" className="error">
-            {classify(save.error).message}
-          </p>
-        )}
+        <ErrorLine error={save.error} />
         {patient && save.error && classify(save.error).kind === "conflict" && (
           <button type="button" onClick={() => reload.mutate()}>
             Discard edits and reload registration
           </button>
         )}
-        {reload.error && <p role="alert">{classify(reload.error).message}</p>}
+        <ErrorLine error={reload.error} />
         {save.error && classify(save.error).code === "possible_duplicate" && (
           <button type="button" onClick={() => save.mutate(true)}>
             Confirm separate patient

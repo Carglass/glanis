@@ -65,21 +65,38 @@ export const StaffRef = Schema.Struct({
 });
 export type StaffRef = typeof StaffRef.Type;
 
+/** The most sections a note or template holds. */
+export const MAX_NOTE_SECTIONS = 30;
+
 // ── Rooming ─────────────────────────────────────────────────────────────
 
-const measure = (minimum: number, maximum: number) =>
-  Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum, maximum })));
+/** Values outside these are refused as typos or unit mix-ups. */
+export const VITAL_BOUNDS = {
+  systolicMmHg: [40, 300],
+  diastolicMmHg: [20, 200],
+  heartRateBpm: [20, 300],
+  temperatureC: [25, 45],
+  respiratoryRate: [2, 80],
+  spo2Pct: [50, 100],
+  heightCm: [20, 260],
+  weightKg: [0.5, 500],
+} as const;
 
-/** Vital signs. Every value is optional; out-of-range values are refused as typos. */
+const measure = (key: keyof typeof VITAL_BOUNDS) => {
+  const [minimum, maximum] = VITAL_BOUNDS[key];
+  return Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum, maximum })));
+};
+
+/** Vital signs. Every value is optional. */
 export const Vitals = Schema.Struct({
-  systolicMmHg: measure(40, 300),
-  diastolicMmHg: measure(20, 200),
-  heartRateBpm: measure(20, 300),
-  temperatureC: measure(25, 45),
-  respiratoryRate: measure(2, 80),
-  spo2Pct: measure(50, 100),
-  heightCm: measure(20, 260),
-  weightKg: measure(0.5, 500),
+  systolicMmHg: measure("systolicMmHg"),
+  diastolicMmHg: measure("diastolicMmHg"),
+  heartRateBpm: measure("heartRateBpm"),
+  temperatureC: measure("temperatureC"),
+  respiratoryRate: measure("respiratoryRate"),
+  spo2Pct: measure("spo2Pct"),
+  heightCm: measure("heightCm"),
+  weightKg: measure("weightKg"),
 });
 export type Vitals = typeof Vitals.Type;
 
@@ -249,7 +266,7 @@ export const DocumentationInput = Schema.Struct({
   sourceVersionIds: Schema.optionalKey(Schema.Array(VersionId).check(Schema.isMaxLength(20000))),
   sourceLabels: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   templateId: Schema.NullOr(Identifier),
-  sections: defaultEmpty(NoteSection, 30),
+  sections: defaultEmpty(NoteSection, MAX_NOTE_SECTIONS),
   diagnoses: defaultEmpty(Diagnosis, 50),
   problemUpdates: defaultEmpty(ProblemUpdate, 100),
   orders: Schema.optionalKey(Schema.Array(DocumentationOrder).check(Schema.isMaxLength(50))),
@@ -299,7 +316,7 @@ export const NoteTemplateInput = Schema.Struct({
   name: NonEmpty(200),
   /** Appointment type name this template is the default for; null for none. Unique per clinic. */
   visitType: Schema.NullOr(NonEmpty(200)),
-  sections: Schema.Array(TemplateSection).check(Schema.isMinLength(1), Schema.isMaxLength(30)),
+  sections: Schema.Array(TemplateSection).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_NOTE_SECTIONS)),
   phrases: defaultEmpty(Phrase, 200),
 });
 export type NoteTemplateInput = typeof NoteTemplateInput.Type;

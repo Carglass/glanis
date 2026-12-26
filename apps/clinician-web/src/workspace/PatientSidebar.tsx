@@ -20,13 +20,10 @@ export function PatientSidebar() {
   const params = useParams({ strict: false });
   const patients = usePatients();
   const [query, setQuery] = useState("");
-  const deferredQuery = useDeferredValue(query.trim().toLowerCase());
+  const deferredQuery = useDeferredValue(query);
   const [adding, setAdding] = useState(false);
   const list = patients.data?.patients ?? [];
-  const shown = useMemo(
-    () => (deferredQuery ? list.filter(patientMatcher(deferredQuery)) : list),
-    [list, deferredQuery],
-  );
+  const shown = useMemo(() => list.filter(patientMatcher(deferredQuery)), [list, deferredQuery]);
   const clinic = session.clinician.organization.name;
   const preloadSchedule = session.clinician.role === "admin" ? preloadRoute.schedulingAdmin : preloadRoute.deskCalendar;
 

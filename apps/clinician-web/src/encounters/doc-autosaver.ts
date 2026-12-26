@@ -22,7 +22,7 @@ import { sameJson } from "./model";
  * edits are re-sent at the new revision automatically; when it changed, the user chooses theirs or
  * mine; when the encounter was signed or cancelled meanwhile, the edits can no longer be saved.
  */
-export type DocSaveStatus =
+type DocSaveStatus =
   /** Nothing loaded yet. */
   | "idle"
   | "saved"
@@ -127,11 +127,6 @@ export class DocAutosaver<T> {
   /** Changes whenever the local copy changes (an edit, or the node's copy loaded over it). */
   get changeMark(): number {
     return this.local;
-  }
-
-  /** The node holds exactly what is on screen. */
-  get isClean(): boolean {
-    return this.state.doc !== null && !this.hasUnsavedChanges && this.state.status === "saved";
   }
 
   /** Replaces the local copy with the node's. */

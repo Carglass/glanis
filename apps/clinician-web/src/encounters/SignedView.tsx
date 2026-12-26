@@ -1,14 +1,13 @@
-import type { Subject } from "@glanis/domain";
+import type { Encounter, SignedEncounter } from "@glanis/api-contract";
+import { formatVitals } from "@glanis/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { classify } from "../api/runtime";
+import { CodeTag } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
 import { chartKey } from "../workspace/queries";
 import { addAddendum, encounterKey } from "./client";
 import { useEncounterText } from "./messages";
-import { summarizeVitals } from "./model";
-
-import type { Encounter, SignedEncounter } from "./wire";
 
 /**
  * A signed encounter: the locked note exactly as signed, the signature, what was published, and the
@@ -24,10 +23,10 @@ export function SignedView({
   published: SignedEncounter["published"] | null;
   canAddendum: boolean;
 }) {
-  const { et, dateTime } = useEncounterText();
+  const { et, category, dateTime } = useEncounterText();
   const doc = encounter.documentation;
   const r = encounter.rooming;
-  const vitals = summarizeVitals(r.vitals, useUnits());
+  const vitals = formatVitals(r.vitals, useUnits());
   return (
     <div className="stack-lg">
       <section className="card enc-signed">
@@ -86,7 +85,7 @@ export function SignedView({
             <ul>
               {doc.diagnoses.map((d) => (
                 <li key={`${d.code.system}|${d.code.code}`}>
-                  <code className="enc-code">{d.code.code}</code> {d.title}
+                  <CodeTag code={d.code} /> {d.title}
                   {d.primary && <span className="badge ok">{et("doc.dx.primary")}</span>}
                 </li>
               ))}
@@ -96,7 +95,7 @@ export function SignedView({
         {doc.orders?.map((order) => (
           <div key={JSON.stringify(order)} className="enc-note-block">
             <h3>
-              {order.kind} · {order.title}
+              {et(`doc.orders.kind.${order.kind}`)} · {order.title}
             </h3>
             <p>{order.instructions}</p>
           </div>
@@ -113,7 +112,7 @@ export function SignedView({
             <ul className="enc-outputs">
               {published.map((v) => (
                 <li key={v.header.body.versionId}>
-                  <span className="cat">{v.header.body.category}</span> {v.content.title}
+                  <span className="cat">{category(v.header.body.category)}</span> {v.content.title}
                 </li>
               ))}
             </ul>
@@ -145,7 +144,7 @@ function Addenda({ encounter, canAdd }: { encounter: Encounter; canAdd: boolean 
         !old || old.addenda.some((a) => a.id === added.id) ? old : { ...old, addenda: [...old.addenda, added] },
       );
       void qc.invalidateQueries({ queryKey: encounterKey(encounter.id) });
-      void qc.invalidateQueries({ queryKey: chartKey(encounter.subject as Subject) });
+      void qc.invalidateQueries({ queryKey: chartKey(encounter.subject) });
     },
   });
   return (

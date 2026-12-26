@@ -61,7 +61,6 @@ describe("DocAutosaver", () => {
     expect(calls).toEqual([{ doc: { text: "ab" }, expected: 1 }]);
     await settle(snap(2, "ab"));
     expect(saver.getState()).toMatchObject({ status: "saved", revision: 2 });
-    expect(saver.isClean).toBe(true);
   });
 
   it("keeps one save in flight and sends edits made meanwhile next, at the new revision", async () => {
@@ -75,7 +74,7 @@ describe("DocAutosaver", () => {
     expect(saver.hasUnsavedChanges).toBe(true);
     expect(calls[1]).toEqual({ doc: { text: "two" }, expected: 2 });
     await settle(snap(3, "two"));
-    expect(saver.isClean).toBe(true);
+    expect(saver.getState().status).toBe("saved");
   });
 
   it("replays the very same write after a network failure before newer edits", async () => {
@@ -129,7 +128,6 @@ describe("DocAutosaver", () => {
     expect(refetch).toHaveBeenCalledOnce();
     expect(calls[1]).toEqual({ doc: { text: "mine" }, expected: 2 });
     await settle(snap(3, "mine"));
-    expect(saver.isClean).toBe(true);
   });
 
   it("asks the user when someone else changed this part, and keeps mine on request", async () => {
@@ -165,7 +163,6 @@ describe("DocAutosaver", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     await settle(new Fail("conflict"));
     expect(saver.getState()).toMatchObject({ status: "saved", revision: 2 });
-    expect(saver.isClean).toBe(true);
   });
 
   it("reports closed when the encounter was signed meanwhile, keeping the text for copying", async () => {
@@ -231,6 +228,15 @@ describe("DocAutosaver", () => {
     saver.cancelSignOff();
     expect(await second).toBeNull();
 
-    expect(await saver.prepareSign()).toBe(3);
+    // Locked and unlocked while the flush was in flight: nobody reviewed what is there now.
+    saver.update(() => ({ text: "xyz" }));
+    const third = saver.prepareSign();
+    await vi.advanceTimersByTimeAsync(0);
+    saver.pause();
+    saver.resume();
+    await settle(snap(4, "xyz"));
+    expect(await third).toBeNull();
+
+    expect(await saver.prepareSign()).toBe(4);
   });
 });

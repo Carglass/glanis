@@ -1,7 +1,7 @@
+import type { DocumentationInput, Encounter, RoomingInput } from "@glanis/api-contract";
 import { withoutWrongPatientItems } from "@glanis/api-contract";
 import type { DocAutosaver, Snapshot } from "./doc-autosaver";
 import { isOpen, roomingInput, type VitalKey } from "./model";
-import type { DocumentationInput, Encounter, RoomingInput } from "./wire";
 
 export type DocKind = "rooming" | "documentation";
 export type DocFor<K extends DocKind> = K extends "rooming" ? RoomingInput : DocumentationInput;
@@ -51,10 +51,6 @@ export class EncounterDocs {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
-
-  get userId(): string | null {
-    return this.user;
-  }
 
   bind(userId: string): void {
     if (this.user !== userId) this.wipe();
@@ -154,15 +150,9 @@ export class EncounterDocs {
     return [...ids];
   }
 
-  /** Saves every part; resolves `true` when nothing is left unsaved. Gives up after `timeoutMs`. */
-  async flushAll(timeoutMs = 5_000): Promise<boolean> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const flushes = Promise.all([...this.docs.values()].map((d) => d.saver.flush()));
-    const timeout = new Promise<boolean[]>((resolve) => {
-      timer = setTimeout(() => resolve([false]), timeoutMs);
-    });
-    const results = await Promise.race([flushes, timeout]);
-    clearTimeout(timer);
+  /** Saves every part; resolves `true` when nothing is left unsaved. */
+  async flushAll(): Promise<boolean> {
+    const results = await Promise.all([...this.docs.values()].map((d) => d.saver.flush()));
     return !this.incomplete.size && results.every(Boolean);
   }
 

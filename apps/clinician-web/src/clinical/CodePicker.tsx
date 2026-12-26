@@ -134,3 +134,7 @@ export function CodePicker({
 
 /** A picked concept as a stored `Coding`. */
 export const codingOf = (c: Concept) => ({ system: c.system, code: c.code, display: c.display });
+
+/** The title, and the code when there is one, of an entry started from a pick. */
+export const pickedEntry = (pick: CodePick) =>
+  pick.kind === "coded" ? { title: pick.concept.display, code: codingOf(pick.concept) } : { title: pick.text };

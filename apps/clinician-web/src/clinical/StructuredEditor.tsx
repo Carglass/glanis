@@ -17,6 +17,7 @@ import { type ReactNode, useState } from "react";
 import { CodePicker, codingOf } from "./CodePicker";
 import { DateInput } from "./DateInput";
 import { ambiguousDecimal, parseDecimal } from "./decimal";
+import { put, without } from "./optional";
 import { CodeTag, RecordDetails } from "./RecordDetails";
 
 export type Structured = Omit<RecordContent, "title" | "text">;
@@ -31,17 +32,6 @@ const DOMAINS: Partial<Record<CategoryId, TerminologyDomain>> = {
 /** Whether the composer offers structured fields for a category. */
 export const hasStructuredEditor = (category: CategoryId) =>
   category in DOMAINS || category === "results" || category === "imaging";
-
-/** Drops one optional key, so a cleared field leaves no `undefined` behind in the canonical content. */
-function without<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K> {
-  const { [key]: _, ...rest } = value;
-  return rest;
-}
-
-/** Sets or clears one optional key. */
-function put<T extends object, K extends keyof T>(value: T, key: K, next: T[K] | undefined | ""): T {
-  return next === undefined || next === "" ? (without(value, key) as T) : { ...value, [key]: next };
-}
 
 /** What a decimal looks like part-way through typing: `-`, `3.`, `0,5`. */
 const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
@@ -485,7 +475,7 @@ export function ObservationRow({
   return (
     <fieldset className="structured-row observation-row">
       <legend className="observation-name">
-        {value.name} {value.code ? <CodeTag code={value.code} /> : <span className="badge warn">Uncoded</span>}
+        {value.name} <CodeTag code={value.code} />
       </legend>
       <Labeled label="Value">
         <input

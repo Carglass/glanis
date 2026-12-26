@@ -191,10 +191,18 @@ fieldset.bare {
   flex-direction: column;
   gap: 16px;
 }
-.account-list {
+.account-list,
+.patient-list,
+.rows,
+.tabstrip ul,
+.observations,
+.observation-rows,
+.summary-list {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.account-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -254,9 +262,6 @@ fieldset.bare {
   margin: 0;
 }
 .patient-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -305,24 +310,11 @@ fieldset.bare {
   gap: 20px;
   max-width: 1280px;
 }
-.chart-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
 .columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 20px;
   align-items: start;
-}
-.col {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  min-width: 0;
 }
 .card {
   background: var(--surface);
@@ -339,9 +331,6 @@ fieldset.bare {
   margin-bottom: 12px;
 }
 .rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
 }
@@ -355,14 +344,6 @@ fieldset.bare {
 }
 .rows li:first-child {
   border-top: none;
-}
-.record > div:first-child {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.record p {
-  color: var(--muted);
 }
 .cat {
   font-size: 11px;
@@ -395,11 +376,6 @@ fieldset.bare {
 .badge.warn {
   background: var(--warn-soft);
   color: var(--warn);
-}
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 .link-code {
   display: flex;
@@ -510,9 +486,6 @@ kbd {
   overflow-x: auto;
 }
 .tabstrip ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   gap: 4px;
 }
@@ -804,6 +777,15 @@ kbd {
   .sidebar {
     border-right: none;
     border-bottom: 1px solid var(--border);
+    gap: 10px;
+    padding: 12px 16px;
+  }
+  .patient-list {
+    max-height: 9rem;
+    overflow: auto;
+  }
+  .topbar {
+    flex-wrap: wrap;
   }
   .columns {
     grid-template-columns: 1fr;
@@ -828,7 +810,6 @@ kbd {
   width: auto;
 }
 .staff-row label {
-  display: flex;
   flex-direction: row;
   align-items: center;
 }
@@ -842,29 +823,11 @@ kbd {
 .clinic-links a.active {
   background: var(--accent-soft);
 }
-@media (max-width: 960px) {
-  .patient-list {
-    max-height: 9rem;
-    overflow: auto;
-  }
-  .sidebar {
-    gap: 10px;
-    padding: 12px 16px;
-  }
-  .topbar {
-    flex-wrap: wrap;
-  }
-}
 
 /* Coded entry and structured records */
 .code-picker {
   position: relative;
   min-width: 0;
-}
-.code-picker .enc-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 .code-options {
   position: absolute;
@@ -874,7 +837,6 @@ kbd {
   top: 100%;
   margin: 4px 0 0;
   padding: 4px;
-  list-style: none;
   max-height: 18rem;
   overflow: auto;
   background: var(--surface);
@@ -918,11 +880,6 @@ kbd {
 .record-tags:empty {
   display: none;
 }
-.observations {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
 .observations .flagged,
 .summary-list .flagged > strong {
   color: var(--danger);
@@ -951,7 +908,6 @@ kbd {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  margin: 0;
 }
 .structured {
   border: 1px solid var(--border);
@@ -975,9 +931,6 @@ kbd {
   min-width: 0;
 }
 .observation-rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -998,13 +951,7 @@ kbd {
   gap: 16px;
 }
 .summary-card h2 {
-  font-size: 15px;
   margin: 0 0 8px;
-}
-.summary-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }
 .summary-list li {
   padding: 6px 0;
@@ -1038,7 +985,6 @@ kbd {
   background: var(--accent-soft);
 }
 .request-prompt p {
-  margin: 0;
   flex: 1 1 240px;
 }
 .shared-group h3 {
@@ -1050,7 +996,6 @@ kbd {
   margin: 8px 0;
 }
 .code-options > p {
-  margin: 0;
   padding: 8px 10px;
   font-size: 13px;
 }

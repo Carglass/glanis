@@ -99,7 +99,7 @@ export function Shell() {
       {paletteOpen && (
         <LazyChunk
           chunk={commandPaletteChunk}
-          props={{ open: paletteOpen, onOpenChange: setPaletteOpen, onSignOut: confirmSignOut }}
+          props={{ onOpenChange: setPaletteOpen, onSignOut: confirmSignOut }}
           loading={null}
           errorFallback={(retry) => (
             <PaletteErrorDialog label={t("shell.commands")} onRetry={retry} onClose={() => setPaletteOpen(false)} />

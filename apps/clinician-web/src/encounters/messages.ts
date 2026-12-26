@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useI18n } from "../i18n/context";
+import { type PluralMessage, translator } from "../i18n/messages";
 
 /**
  * The encounter UI's strings, kept beside it (the same shape as the main catalog: `{name}`
@@ -27,7 +28,7 @@ const en = {
   "tracker.unassigned": "Unassigned",
   "tracker.open": "Open",
   "tracker.count": { one: "{count} open encounter", other: "{count} open encounters" },
-  "tracker.overdue": { one: "{count} older than a day", other: "{count} older than a day" },
+  "tracker.overdue": "{count} older than a day",
   "tracker.refresh": "Refresh",
 
   "enc.loading": "Loading encounter…",
@@ -40,7 +41,6 @@ const en = {
   "enc.tab.rooming": "Rooming",
   "enc.tab.documentation": "Visit note",
   "enc.tab.review": "Review & sign",
-  "enc.tab.note": "Signed note",
   "enc.notAllowed": "Your role cannot open encounters.",
   "enc.lifecycle": "Encounter progress",
 
@@ -81,14 +81,11 @@ const en = {
   "vital.systolicMmHg": "Systolic (mmHg)",
   "vital.diastolicMmHg": "Diastolic (mmHg)",
   "vital.heartRateBpm": "Heart rate (bpm)",
-  "vital.temperatureC": "Temperature (°C)",
+  "vital.temperatureC": "Temperature ({unit})",
   "vital.respiratoryRate": "Resp. rate (/min)",
   "vital.spo2Pct": "SpO₂ (%)",
-  "vital.heightCm": "Height (cm)",
-  "vital.weightKg": "Weight (kg)",
-  "vital.temperatureC.in": "Temperature ({unit})",
-  "vital.heightCm.in": "Height ({unit})",
-  "vital.weightKg.in": "Weight ({unit})",
+  "vital.heightCm": "Height ({unit})",
+  "vital.weightKg": "Weight ({unit})",
   "vital.bmi": "BMI",
   "vital.bmiNone": "needs height and weight",
   "vital.invalid": "Enter a number.",
@@ -131,7 +128,7 @@ const en = {
   "allergy.remove": "Remove",
   "allergy.reviewed": "Reviewed",
   "room.gap.chiefComplaint": "Enter the reason for visit.",
-  "room.gap.vitalsInvalid": "Correct the vitals out of range.",
+  "room.gap.vitalsInvalid": "Diastolic must be lower than systolic.",
   "room.gap.vitalsMissing": "Blood pressure or heart rate is missing.",
   "room.gap.medications": "Some medications are not reconciled.",
   "room.gap.allergies": "Allergies are not reviewed.",
@@ -139,7 +136,6 @@ const en = {
 
   "doc.heading": "Visit note",
   "doc.notStarted": "The visit has not started. Starting it lays out the note and marks the patient as being seen.",
-  "doc.readOnly": "Only the signing clinician edits the visit note.",
   "doc.template": "Template",
   "doc.insert": "Insert…",
   "doc.insertHint": "Type a token such as .vitals and press Tab, or pick one here.",
@@ -258,42 +254,16 @@ const en = {
   "cancel.cancelled": "Cancelled by {name} on {time}: {reason}",
   "cancel.unsaved": "Unsaved changes to this encounter will be discarded.",
 
-  "patient.heading": "Encounters",
-  "patient.none": "No encounters yet.",
-
   "error.forbidden": "Your role cannot do this.",
   "error.conflict": "This encounter changed meanwhile. It has been reloaded; check it and try again.",
 } as const satisfies Record<string, string | PluralMessage>;
 
-interface PluralMessage {
-  readonly one: string;
-  readonly other: string;
-}
-export type EncounterMessageKey = keyof typeof en;
-type Catalog = { readonly [K in EncounterMessageKey]: string | PluralMessage };
-
-const catalogs: Record<string, Catalog> = { en };
-
-export type EncounterT = (key: EncounterMessageKey, params?: Readonly<Record<string, string | number>>) => string;
-
-export function makeEncounterT(locale: string): EncounterT {
-  const catalog = catalogs[locale] ?? catalogs[locale.split("-")[0] ?? ""] ?? en;
-  const plural = new Intl.PluralRules(locale);
-  return (key, params = {}) => {
-    const message = catalog[key];
-    const template =
-      typeof message === "string"
-        ? message
-        : plural.select(Number(params.count ?? 0)) === "one"
-          ? message.one
-          : message.other;
-    return template.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));
-  };
-}
-
 /** The encounter strings plus the workspace's date and time formatting. */
 export function useEncounterText() {
   const i18n = useI18n();
-  const et = useMemo(() => makeEncounterT(i18n.locale), [i18n.locale]);
-  return { ...i18n, et };
+  const et = useMemo(() => translator(en, i18n.locale), [i18n.locale]);
+  /** Today's times alone; older ones with their date. */
+  const timeOrDate = (iso: string) =>
+    new Date(iso).toDateString() === new Date().toDateString() ? i18n.time(iso) : i18n.dateTime(iso);
+  return { ...i18n, et, timeOrDate };
 }

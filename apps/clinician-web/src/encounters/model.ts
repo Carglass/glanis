@@ -1,20 +1,7 @@
-import { computeBmi, formatVitals, signOffBlockers, vitalsView } from "@glanis/api-contract";
-import {
-  type ClinicianLabel,
-  FREQUENCIES,
-  fromDisplay,
-  ROUTES,
-  roundForDisplay,
-  toDisplay,
-  type UnitSystem,
-  unitSymbol,
-} from "@glanis/domain";
-import { parseDecimal } from "../clinical/decimal";
 import type {
   ActiveRecord,
   AllergyReview,
   ClinicalSummary,
-  Coding,
   Diagnosis,
   DocumentationInput,
   EncounterStatus,
@@ -26,7 +13,26 @@ import type {
   RoomingView,
   TrackerRow,
   Vitals,
-} from "./wire";
+} from "@glanis/api-contract";
+import {
+  formatVitals,
+  MAX_NOTE_SECTIONS,
+  OPEN_ENCOUNTER_STATUSES,
+  VITAL_BOUNDS,
+  vitalsView,
+} from "@glanis/api-contract";
+import type { Coding } from "@glanis/domain";
+import {
+  type ClinicianLabel,
+  FREQUENCIES,
+  fromDisplay,
+  ROUTES,
+  roundForDisplay,
+  toDisplay,
+  type UnitSystem,
+  unitSymbol,
+} from "@glanis/domain";
+import { parseDecimal } from "../clinical/decimal";
 
 /**
  * The pure rules the encounter UI applies: what each role may do in each status, vitals and BMI,
@@ -35,20 +41,10 @@ import type {
  * missing only after pressing a button. Billing and claim states are deliberately absent.
  */
 
-export const OPEN_STATUSES: readonly EncounterStatus[] = ["arrived", "roomed", "in_progress"];
-export const isOpen = (status: EncounterStatus): boolean => OPEN_STATUSES.includes(status);
-
-// ---- Roles ---------------------------------------------------------------------------------------
-
-export const CLINIC_ROLES = ["receptionist", "nurse", "physician", "admin"] as const;
-export type ClinicRole = (typeof CLINIC_ROLES)[number];
-
-export const asClinicRole = (role: string): ClinicRole | null =>
-  (CLINIC_ROLES as readonly string[]).includes(role) ? (role as ClinicRole) : null;
+export const isOpen = (status: EncounterStatus): boolean => OPEN_ENCOUNTER_STATUSES.includes(status);
 
 /** What this user may do with encounters, per the contract's role table. A 403 still wins. */
 export interface EncounterCapabilities {
-  readonly role: ClinicRole | null;
   /** The unsigned-encounter tracker (rows carry no clinical content). */
   readonly viewTracker: boolean;
   /** Open an encounter (clinical content). */
@@ -57,45 +53,36 @@ export interface EncounterCapabilities {
   readonly document: boolean;
   readonly sign: boolean;
   readonly addendum: boolean;
-  /** Versioned corrections and entered-in-error / wrong-patient retractions of chart entries. */
-  readonly correctRecords: boolean;
   /** Statuses in which this role may cancel an encounter. */
   readonly cancelIn: readonly EncounterStatus[];
 }
 
 export function capabilitiesFor(role: string): EncounterCapabilities {
-  const r = asClinicRole(role);
   const none: EncounterCapabilities = {
-    role: r,
     viewTracker: false,
     viewEncounter: false,
     room: false,
     document: false,
     sign: false,
     addendum: false,
-    correctRecords: false,
     cancelIn: [],
   };
-  switch (r) {
-    case "receptionist":
-      return none;
+  switch (role) {
     case "admin":
       return { ...none, viewTracker: true };
     case "nurse":
       return { ...none, viewTracker: true, viewEncounter: true, room: true, cancelIn: ["arrived", "roomed"] };
     case "physician":
       return {
-        role: r,
         viewTracker: true,
         viewEncounter: true,
         room: true,
         document: true,
         sign: true,
         addendum: true,
-        correctRecords: true,
-        cancelIn: OPEN_STATUSES,
+        cancelIn: OPEN_ENCOUNTER_STATUSES,
       };
-    case null:
+    default:
       return none;
   }
 }
@@ -120,44 +107,13 @@ export const roomingEditable = (status: EncounterStatus, caps: EncounterCapabili
 export const documentationEditable = (status: EncounterStatus, caps: EncounterCapabilities): boolean =>
   caps.document && status === "in_progress";
 
-// ---- Vitals --------------------------------------------------------------------------------------
-
 export type VitalKey = keyof Vitals;
-
-/** The node's bounds (it refuses values outside them as typos or unit mix-ups). */
-export const VITAL_BOUNDS: Readonly<Record<VitalKey, readonly [number, number]>> = {
-  systolicMmHg: [40, 300],
-  diastolicMmHg: [20, 200],
-  heartRateBpm: [20, 300],
-  temperatureC: [25, 45],
-  respiratoryRate: [2, 80],
-  spo2Pct: [50, 100],
-  heightCm: [20, 260],
-  weightKg: [0.5, 500],
-};
 
 export const VITAL_KEYS = Object.keys(VITAL_BOUNDS) as VitalKey[];
 
-/** BMI (kg/m²) to one decimal, or `null` without a usable height and weight. Same rule as the node. */
-export const bmi = (vitals: Vitals): number | null => computeBmi(vitals.heightCm, vitals.weightKg);
-
-export interface VitalIssue {
-  readonly key: VitalKey;
-  readonly problem: "range" | "bp-order";
-}
-
-export function vitalIssues(vitals: Vitals): readonly VitalIssue[] {
-  const issues: VitalIssue[] = [];
-  for (const key of VITAL_KEYS) {
-    const value = vitals[key];
-    if (value === undefined) continue;
-    const [min, max] = VITAL_BOUNDS[key];
-    if (!Number.isFinite(value) || value < min || value > max) issues.push({ key, problem: "range" });
-  }
-  const { systolicMmHg: sys, diastolicMmHg: dia } = vitals;
-  if (sys !== undefined && dia !== undefined && dia >= sys) issues.push({ key: "diastolicMmHg", problem: "bp-order" });
-  return issues;
-}
+/** The node refuses a diastolic pressure at or above the systolic. */
+export const bpInverted = ({ systolicMmHg: sys, diastolicMmHg: dia }: Vitals): boolean =>
+  sys !== undefined && dia !== undefined && dia >= sys;
 
 /** Parses a vitals input: empty clears it, otherwise a decimal number (comma accepted). */
 export function parseVital(raw: string): number | undefined | "invalid" {
@@ -168,7 +124,7 @@ export function parseVital(raw: string): number | undefined | "invalid" {
 }
 
 /** The canonical (metric UCUM) unit of each vital that converts between unit systems. */
-export const VITAL_UNITS: Readonly<Partial<Record<VitalKey, string>>> = {
+const VITAL_UNITS: Readonly<Partial<Record<VitalKey, string>>> = {
   temperatureC: "Cel",
   heightCm: "cm",
   weightKg: "kg",
@@ -205,18 +161,6 @@ export function vitalScale(key: VitalKey, units: UnitSystem): { min: string; max
     unit: unitSymbol(lo.unit),
   };
 }
-
-/** Sets or clears one vital (an absent key, never `undefined`, so the payload stays canonical). */
-export function setVital(vitals: Vitals, key: VitalKey, value: number | undefined): Vitals {
-  const { [key]: _, ...rest } = vitals;
-  return value === undefined ? rest : { ...rest, [key]: value };
-}
-
-export function summarizeVitals(v: Vitals, units: UnitSystem = "metric"): string {
-  return formatVitals(vitalsView(v), units);
-}
-
-// ---- Rooming -------------------------------------------------------------------------------------
 
 // The wire schema accepts an absent note, but rejects an explicit undefined.
 export function reconciliationItem(
@@ -276,12 +220,6 @@ export function startFrom(d: StartDraft): MedicationStart | null {
   };
 }
 
-export const MED_STATUSES = [
-  "taking",
-  "stopped",
-  "not-taking-as-prescribed",
-] as const satisfies readonly MedicationReconciliationStatus[];
-
 /** The editable rooming input from the node's view (server-computed BMI dropped). */
 export function roomingInput(view: RoomingView): RoomingInput {
   const { bmi: _bmi, ...vitals } = view.vitals;
@@ -305,7 +243,7 @@ export const BLOCKING_GAPS: readonly RoomingGap[] = ["chiefComplaint", "vitalsIn
 export function roomingGaps(doc: RoomingInput, activeMedicationIds: readonly string[]): readonly RoomingGap[] {
   const gaps: RoomingGap[] = [];
   if (!doc.chiefComplaint.trim()) gaps.push("chiefComplaint");
-  if (vitalIssues(doc.vitals).length > 0) gaps.push("vitalsInvalid");
+  if (bpInverted(doc.vitals)) gaps.push("vitalsInvalid");
   const v = doc.vitals;
   if (v.systolicMmHg === undefined || v.diastolicMmHg === undefined || v.heartRateBpm === undefined)
     gaps.push("vitalsMissing");
@@ -330,27 +268,15 @@ export function setNoKnownAllergies(
   nka: boolean,
   chartAllergies: readonly Pick<ActiveRecord, "recordId" | "versionId" | "title">[],
 ): AllergyReview {
-  if (nka) {
-    return {
-      state: "no-known-allergies",
-      items: chartAllergies.map((a) => ({
-        recordId: a.recordId,
-        versionId: a.versionId,
-        title: a.title,
-        status: "resolved" as const,
-      })),
-      added: [],
-    };
-  }
   return {
-    state: "reviewed",
-    items: chartAllergies.map((a) => ({
-      recordId: a.recordId,
-      versionId: a.versionId,
-      title: a.title,
-      status: "confirmed" as const,
+    state: nka ? "no-known-allergies" : "reviewed",
+    items: chartAllergies.map(({ recordId, versionId, title }) => ({
+      recordId,
+      versionId,
+      title,
+      status: nka ? "resolved" : "confirmed",
     })),
-    added: review.added,
+    added: nka ? [] : review.added,
   };
 }
 
@@ -368,8 +294,6 @@ export function reviewAllergy(
   };
 }
 
-// ---- Documentation -------------------------------------------------------------------------------
-
 export const EMPTY_DOCUMENTATION: DocumentationInput = {
   templateId: null,
   sections: [],
@@ -380,18 +304,6 @@ export const EMPTY_DOCUMENTATION: DocumentationInput = {
   carePlan: "",
   labels: [],
 };
-
-/** The default template for a visit type: the first that lists it, then the built-in SOAP, then any. */
-export function defaultTemplate(
-  templates: readonly NoteTemplate[],
-  visitType: string | null,
-): NoteTemplate | undefined {
-  return (
-    (visitType ? templates.find((t) => t.visitType === visitType) : undefined) ??
-    templates.find((t) => t.id === "builtin-soap") ??
-    templates[0]
-  );
-}
 
 /**
  * Lays the note out by a template: its sections in its order, existing text kept by key, and a new
@@ -414,21 +326,14 @@ export function applyTemplate(
   return { ...doc, templateId: template.id, sections: [...sections, ...extra] };
 }
 
-/** The most sections a note holds (`DocumentationInput.sections`). */
-export const MAX_SECTIONS = 30;
-
 /** Laying `doc` out by `template` (written sections kept) stays within the note's section limit. */
 export function templateFits(doc: DocumentationInput, template: NoteTemplate): boolean {
-  const keys = new Set(template.sections.map((s) => s.key));
-  const kept = doc.sections.filter((s) => !keys.has(s.key) && s.text.trim()).length;
-  return template.sections.length + kept <= MAX_SECTIONS;
+  return applyTemplate(doc, template).sections.length <= MAX_NOTE_SECTIONS;
 }
 
 export function setSectionText(doc: DocumentationInput, key: string, text: string): DocumentationInput {
   return { ...doc, sections: doc.sections.map((s) => (s.key === key ? { ...s, text } : s)) };
 }
-
-export const isCoded = (c: Coding): boolean => c.system.trim() !== "" && c.code.trim() !== "";
 
 /** Adds a diagnosis (the first becomes primary); the same code twice is ignored. */
 export function addDiagnosis(doc: DocumentationInput, d: Omit<Diagnosis, "primary">): DocumentationInput {
@@ -447,15 +352,6 @@ export function removeDiagnosis(doc: DocumentationInput, index: number): Documen
 
 export function makePrimary(doc: DocumentationInput, index: number): DocumentationInput {
   return { ...doc, diagnoses: doc.diagnoses.map((d, i) => ({ ...d, primary: i === index })) };
-}
-
-/** The node's pre-sign `missing` keys, computed locally with the contract's own rule. */
-export function missingForSign(
-  rooming: RoomingInput,
-  doc: DocumentationInput,
-  template: NoteTemplate | undefined,
-): readonly string[] {
-  return signOffBlockers(rooming, doc, template ?? null);
 }
 
 export interface PendingOutput {
@@ -490,7 +386,7 @@ export function pendingOutputs(
     ]),
   ];
   const out: PendingOutput[] = [{ category: "encounters", display: "Visit note", ...labelsOf(itemLabels) }];
-  const v = summarizeVitals(rooming.vitals, units);
+  const v = formatVitals(vitalsView(rooming.vitals), units);
   if (v) out.push({ category: "vitals", display: v });
   for (const d of doc.diagnoses)
     if (d.addToProblemList)
@@ -523,15 +419,6 @@ export function pendingOutputs(
   for (const p of doc.procedures) out.push({ category: "procedures", display: p.title, ...labelsOf(p.labels) });
   if (doc.carePlan.trim()) out.push({ category: "care-plan", display: "Care plan" });
   return out;
-}
-
-// ---- Tracker -------------------------------------------------------------------------------------
-
-/** Open encounters, oldest first, so charts close promptly. */
-export function unsignedByAge(rows: readonly TrackerRow[]): TrackerRow[] {
-  return rows
-    .filter((r) => isOpen(r.status))
-    .sort((a, b) => Date.parse(a.arrivedAt) - Date.parse(b.arrivedAt) || a.id.localeCompare(b.id));
 }
 
 const DAY_S = 24 * 60 * 60;
@@ -575,8 +462,6 @@ function canonical(value: unknown): unknown {
   }
   return value;
 }
-
-// ---- Cancellation --------------------------------------------------------------------------------
 
 /** Reasons offered when closing an encounter without signing (the node stores the text given). */
 export const CANCEL_REASONS = [
