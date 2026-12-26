@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { mergeVary } from "./compression";
 
 /**
  * Browser-facing cookie and origin policy for the clinician BFF.
@@ -24,7 +25,7 @@ export interface BrowserPolicy {
   readonly dev: boolean;
 }
 
-export const sessionCookieName = (p: BrowserPolicy) => (p.secure ? SESSION_COOKIE : DEV_SESSION_COOKIE);
+const sessionCookieName = (p: BrowserPolicy) => (p.secure ? SESSION_COOKIE : DEV_SESSION_COOKIE);
 export const loginStateCookieName = (p: BrowserPolicy) => (p.secure ? LOGIN_STATE_COOKIE : DEV_LOGIN_STATE_COOKIE);
 
 /** The session token the browser presented, if any. */
@@ -43,13 +44,7 @@ export const setSessionCookie = (p: BrowserPolicy, token: string) =>
 
 export const clearSessionCookie = (p: BrowserPolicy) =>
   HttpEffect.appendPreResponseHandler((_req, response) =>
-    Effect.orDie(
-      HttpServerResponse.setCookie(response, sessionCookieName(p), "", {
-        ...sessionCookieOptions(p),
-        maxAge: 0,
-        expires: new Date(0),
-      }),
-    ),
+    Effect.orDie(HttpServerResponse.expireCookie(response, sessionCookieName(p), sessionCookieOptions(p))),
   );
 
 /**
@@ -63,7 +58,6 @@ export const loginStateCookieOptions = (p: BrowserPolicy, maxAgeSeconds: number)
     sameSite: "lax",
     path: "/",
     maxAge: `${maxAgeSeconds} seconds`,
-    ...(maxAgeSeconds === 0 ? { expires: new Date(0) } : {}),
   }) as const;
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -85,7 +79,7 @@ export const isFromAnotherOrigin = (request: HttpServerRequest.HttpServerRequest
  * origin, or, on a development node only, the request's own `Host` (the web app's dev server
  * proxying `/v1` to the node keeps the browser's `Host`). A missing `Origin` is never trusted.
  */
-export const isTrustedOrigin = (p: BrowserPolicy, request: HttpServerRequest.HttpServerRequest): boolean => {
+const isTrustedOrigin = (p: BrowserPolicy, request: HttpServerRequest.HttpServerRequest): boolean => {
   const origin = request.headers.origin;
   if (!origin || origin === "null") return false;
   if (p.webOrigins.includes(origin)) return true;
@@ -162,11 +156,10 @@ export const corsMiddleware =
         const headers: Record<string, string> =
           "access-control-allow-origin" in allow ? { ...allow, "access-control-expose-headers": "ETag" } : allow;
         if (!("vary" in headers) || !response.headers.vary) return HttpServerResponse.setHeaders(response, headers);
-        const existing = response.headers.vary;
-        const merged = existing.split(",").some((p) => p.trim().toLowerCase() === "origin" || p.trim() === "*")
-          ? existing
-          : `${existing}, Origin`;
-        return HttpServerResponse.setHeaders(response, { ...headers, vary: merged });
+        return HttpServerResponse.setHeaders(response, {
+          ...headers,
+          vary: mergeVary(response.headers.vary, "Origin"),
+        });
       });
     });
   };

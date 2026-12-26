@@ -3,10 +3,7 @@ import { Crypto, type CryptoBackend, type CryptoShape, makeCrypto } from "@glani
 import * as Layer from "effect/Layer";
 
 /** A plain `Uint8Array` copy, so no `Buffer` (or its shared pool) escapes the layer. */
-const bytes = (b: ArrayBuffer | ArrayBufferView): Uint8Array =>
-  b instanceof ArrayBuffer
-    ? new Uint8Array(b.slice(0))
-    : new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+const bytes = (b: ArrayBuffer | Uint8Array): Uint8Array => new Uint8Array(b);
 
 const mlDsaPrivate = (seed: Uint8Array) =>
   nodeCrypto.createPrivateKey({ key: Buffer.from(seed), format: "raw-seed", asymmetricKeyType: "ml-dsa-87" });
@@ -17,7 +14,7 @@ const mlKemPrivate = (seed: Uint8Array) =>
  * Native backend on OpenSSL (`node:crypto`), checked against `@noble/*` byte for byte by the
  * conformance vectors. ML-DSA-87 signing through OpenSSL is always hedged.
  */
-export const nodeBackend: CryptoBackend = {
+const nodeBackend: CryptoBackend = {
   name: "node",
   sha384: (data) => bytes(nodeCrypto.createHash("sha384").update(data).digest()),
   hkdfSha384: (ikm, salt, info, length) => bytes(nodeCrypto.hkdfSync("sha384", ikm, salt, info, length)),
@@ -59,11 +56,7 @@ export const nodeBackend: CryptoBackend = {
 
 export const makeCryptoNode = (): CryptoShape => makeCrypto(nodeBackend);
 
-/**
- * The core's process-wide instance: one verification cache shared by every
- * request. Services reach it through `NodeDeps.crypto`.
- */
+/** Process-wide instance: one verification cache shared by every request. */
 export const coreCrypto: CryptoShape = makeCryptoNode();
 
-/** `Crypto` on Node's OpenSSL: the core's layer. */
 export const CryptoNodeLive: Layer.Layer<Crypto> = Layer.succeed(Crypto, coreCrypto);

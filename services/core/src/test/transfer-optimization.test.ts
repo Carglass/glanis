@@ -1,4 +1,4 @@
-import { brotliDecompressSync, gunzipSync, gzipSync, inflateSync, zstdDecompressSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync, gzipSync, zstdDecompressSync } from "node:zlib";
 import { OrganizationId } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -105,7 +105,7 @@ describe("patient <-> server data transfer optimizations", () => {
     await wallet.close();
   });
 
-  it("compresses cookie-less responses (zstd, br, gzip, deflate) and never compresses cookie requests", async () => {
+  it("compresses cookie-less responses (zstd, br, gzip) and never compresses cookie requests", async () => {
     const { conn, wallet } = await linkedPatient();
     // Uncompressed baseline
     const plainRes = await t.fetch(`${t.url}/v1/feed?after=0`, {
@@ -119,7 +119,6 @@ describe("patient <-> server data transfer optimizations", () => {
       ["zstd", zstdDecompressSync],
       ["br", brotliDecompressSync],
       ["gzip", gunzipSync],
-      ["deflate", inflateSync],
     ] as const) {
       const res = await t.fetch(`${t.url}/v1/feed?after=0`, {
         headers: {
@@ -139,7 +138,7 @@ describe("patient <-> server data transfer optimizations", () => {
     const noEnc = await t.fetch(`${t.url}/v1/feed?after=0`, {
       headers: {
         authorization: `Bearer ${conn.deviceToken}`,
-        "accept-encoding": "gzip;q=0, br;q=0, zstd;q=0, deflate;q=0",
+        "accept-encoding": "gzip;q=0, br;q=0, zstd;q=0",
       },
     });
     expect(noEnc.headers.get("content-encoding")).toBeNull();

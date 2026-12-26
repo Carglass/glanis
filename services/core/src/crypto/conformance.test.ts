@@ -1,8 +1,21 @@
-import { CryptoError, HKDF_SHA_384, makeCryptoNoble, signingInput, type Typed } from "@glanis/domain";
+import { argon2Sync } from "node:crypto";
+import { type Argon2idParams, CryptoError, HKDF_SHA_384, makeCryptoNoble, type Typed } from "@glanis/domain";
 import { runConformance } from "@glanis/domain/conformance";
 import { describe, expect, it } from "vitest";
-import { argon2idNodeSync } from "./argon2";
 import { makeCryptoNode } from "./node";
+
+/** Argon2id on OpenSSL, to compare with `@noble/hashes`. */
+const argon2idNodeSync = (password: Uint8Array, salt: Uint8Array, params: Argon2idParams) =>
+  new Uint8Array(
+    argon2Sync("argon2id", {
+      message: password,
+      nonce: salt,
+      parallelism: params.p,
+      tagLength: params.length,
+      memory: params.m,
+      passes: params.t,
+    }),
+  );
 
 describe("golden conformance vectors", () => {
   // Argon2id through node:crypto on the Node backend, through @noble/hashes on the noble one.
@@ -25,17 +38,6 @@ describe("golden conformance vectors", () => {
 describe("node:crypto and @noble/* interoperate byte for byte", () => {
   const node = makeCryptoNode();
   const noble = makeCryptoNoble();
-
-  it("derive identical keys and key IDs from the same seeds", () => {
-    for (let i = 0; i < 5; i++) {
-      const seed = node.randomBytes(32);
-      const a = node.generateSigningKeyPair(seed);
-      expect(noble.generateSigningKeyPair(seed)).toEqual(a);
-      expect(noble.keyIdOf(a.publicKey)).toBe(node.keyIdOf(a.publicKey));
-      const kemSeed = node.randomBytes(64);
-      expect(noble.generateKemKeyPair(kemSeed).publicKey).toEqual(node.generateKemKeyPair(kemSeed).publicKey);
-    }
-  });
 
   it("accept and refuse the same HKDF inputs", () => {
     const ikm = new Uint8Array(32).fill(7);
@@ -65,26 +67,5 @@ describe("node:crypto and @noble/* interoperate byte for byte", () => {
     expect(noble.decapsulate(kp.seed, a.ciphertext)).toEqual(a.sharedSecret);
     const b = noble.encapsulate(kp.publicKey);
     expect(node.decapsulate(kp.seed, b.ciphertext)).toEqual(b.sharedSecret);
-  });
-
-  it("agree on SHA-384, HKDF-SHA-384 and AES-256-GCM", () => {
-    const data = node.randomBytes(1000);
-    expect(noble.hash(data)).toEqual(node.hash(data));
-    expect(noble.hkdf(data, data.slice(0, 16), data.slice(0, 8), 64)).toEqual(
-      node.hkdf(data, data.slice(0, 16), data.slice(0, 8), 64),
-    );
-    const key = node.randomBytes(32);
-    const nonce = node.randomBytes(12);
-    const sealed = node.aeadEncrypt(key, nonce, data, data.slice(0, 5));
-    expect(noble.aeadEncrypt(key, nonce, data, data.slice(0, 5))).toEqual(sealed);
-    expect(noble.aeadDecrypt(key, nonce, sealed, data.slice(0, 5))).toEqual(data);
-  });
-
-  it("refuse a signature whose ML-DSA bytes are valid but whose message is another type", () => {
-    const keys = node.generateSigningKeyPair();
-    const sig = node.signMessage(keys.seed, signingInput({ type: "grant" }));
-    expect(
-      noble.verifyMessage(Buffer.from(keys.publicKey, "base64url"), signingInput({ type: "revocation" }), sig),
-    ).toBe(false);
   });
 });

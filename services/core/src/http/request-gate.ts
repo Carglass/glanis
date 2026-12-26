@@ -107,12 +107,6 @@ export const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoin
           HttpServerRequest.HttpServerRequest,
           withPlainBody(request, plainBytes, parsed),
         );
-      } else if (contentEncoding) {
-        nextEffect = Effect.provideService(
-          httpEffect,
-          HttpServerRequest.HttpServerRequest,
-          withPlainBody(request, plainBytes),
-        );
       }
     }
     return yield* Effect.catchIf(
