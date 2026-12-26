@@ -5,7 +5,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { unauthorized } from "../errors";
-import { etagMatches, feedCheckpointEtag } from "../http/etag";
+import { feedCheckpointEtag, parseFeedCheckpointEtag } from "../http/etag";
 import { appendAudit } from "../repos/audit";
 import { getFeedPollState, readFeed } from "../repos/feed";
 import { getLinkAuth, isValidDeviceTokenHash } from "../repos/patients";
@@ -25,10 +25,12 @@ export type PullFeedResult =
 /**
  * A device pulls its feed from a cursor.
  *
- * When the caller presents `If-None-Match` matching the organization's current audit head and no
- * feed entries exist past `after`, a single-query read-only fast path answers `notModified` without
- * taking an organization write lock, appending an empty-poll audit row, or computing a fresh ML-DSA-87
- * checkpoint signature. Device revocation is still enforced on every check.
+ * When the caller presents the tag of a checkpoint it holds and no feed entries exist past `after`, a
+ * single-query read-only fast path answers `notModified` without taking an organization write lock,
+ * appending an empty-poll audit row, or computing a fresh ML-DSA-87 checkpoint signature. The rest of
+ * the clinic may have moved the audit head since: the tag only has to name an event in this
+ * organization's log (a rewritten or restored log forces a full pull) and the key that is still active
+ * (a rotation or revocation does too). Device revocation is still enforced on every check.
  *
  * Otherwise, under the organization lock (serializing the checkpoint timestamp against grant
  * applications), entries are read, the pull is audited, and a fresh signed checkpoint is
@@ -40,12 +42,13 @@ export const pullFeed = (
   ifNoneMatch?: string,
 ): Effect.Effect<PullFeedResult, Unauthorized | SqlError | OrgSignerError, SqlClient.SqlClient | Crypto | OrgSigner> =>
   Effect.gen(function* () {
-    if (ifNoneMatch) {
+    const held = parseFeedCheckpointEtag(ifNoneMatch);
+    if (held) {
       const fast = yield* orgRead(
         device.organizationId,
         Effect.gen(function* () {
           const tokenHash = yield* CurrentDeviceTokenHash;
-          const state = yield* getFeedPollState(device.organizationId, device.subject, yield* nowIso);
+          const state = yield* getFeedPollState(device.organizationId, device.subject, yield* nowIso, held);
           if (!state || state.deviceRevokedAt !== null) {
             return yield* unauthorized("Device credential has been revoked");
           }
@@ -53,9 +56,9 @@ export const pullFeed = (
             return yield* unauthorized("Device credential is no longer valid");
           }
           // A held result whose time has come is released by the full pull below.
-          if (state.feedSeq > after || state.resultDue) return null;
-          const etag = feedCheckpointEtag(state.auditSeq, state.auditHead);
-          return etagMatches(ifNoneMatch, etag) ? ({ notModified: true, etag } as const) : null;
+          if (state.feedSeq > after || state.resultDue || !state.checkpointCurrent) return null;
+          // The caller's own tag: its cached checkpoint is still the one it names, not the current head.
+          return { notModified: true, etag: feedCheckpointEtag(held) } as const;
         }),
       );
       if (fast) return fast;
@@ -89,11 +92,13 @@ export const pullFeed = (
           head: event.hash,
           at,
         });
+        const keyId = checkpoint.signatures[0]?.keyId;
+        if (!keyId) return yield* Effect.die(new Error("signed checkpoint carries no signature"));
         return {
           notModified: false as const,
           entries,
           checkpoint,
-          etag: feedCheckpointEtag(event.seq, event.hash),
+          etag: feedCheckpointEtag({ seq: event.seq, head: event.hash, keyId }),
         };
       }),
     );
