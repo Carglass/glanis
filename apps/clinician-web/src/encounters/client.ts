@@ -1,10 +1,10 @@
+import type { DocumentationInput, Encounter, RoomingInput } from "@glanis/api-contract";
 import { ApiError } from "@glanis/api-contract";
 import type { Subject, VersionId } from "@glanis/domain";
 import { useQuery } from "@tanstack/react-query";
 import { call, classify } from "../api/runtime";
 import { DocAutosaver } from "./doc-autosaver";
 import { type DocFor, type DocKind, EncounterDocs, snapshotOf } from "./registry";
-import type { DocumentationInput, Encounter, RoomingInput } from "./wire";
 
 /**
  * Every encounter call the UI makes, through the shared `call` (so each request carries the
@@ -56,7 +56,7 @@ export function createEncounterDocs(): EncounterDocs {
   return docs;
 }
 
-export function useEncounter(id: string, enabled = true) {
+export function useEncounter(id: string, enabled: boolean) {
   return useQuery({
     queryKey: encounterKey(id),
     queryFn: () => call((api) => api.encounters.get({ params: { encounterId: id } })),
@@ -66,32 +66,27 @@ export function useEncounter(id: string, enabled = true) {
   });
 }
 
-export function useTracker(enabled = true) {
+export function useTracker(enabled: boolean) {
   return useQuery({
     queryKey: trackerKey,
-    queryFn: async () => ({
-      rows: (await call((api) => api.encounters.tracker())).encounters,
-      fetchedAt: Date.now(),
-    }),
+    queryFn: async () => (await call((api) => api.encounters.tracker())).encounters,
     enabled,
     refetchInterval: 60_000,
   });
 }
 
-export function usePatientEncounters(subject: Subject, enabled = true) {
+export function usePatientEncounters(subject: Subject) {
   return useQuery({
     queryKey: patientEncountersKey(subject),
     queryFn: async () => (await call((api) => api.encounters.listForPatient({ params: { subject } }))).encounters,
-    enabled,
     refetchOnWindowFocus: false,
   });
 }
 
-export function useClinicalSummary(subject: Subject | undefined, enabled = true) {
+export function useClinicalSummary(subject: Subject) {
   return useQuery({
-    queryKey: summaryKey(subject ?? ("" as Subject)),
-    queryFn: () => call((api) => api.encounters.clinicalSummary({ params: { subject: subject as Subject } })),
-    enabled: enabled && subject !== undefined,
+    queryKey: summaryKey(subject),
+    queryFn: () => call((api) => api.encounters.clinicalSummary({ params: { subject } })),
     refetchOnWindowFocus: false,
   });
 }
@@ -116,9 +111,6 @@ export const cancelEncounter = (encounterId: string, expectedRevision: number, r
 
 export const addAddendum = (encounterId: string, text: string, submissionId: string) =>
   call((api) => api.encounters.addAddendum({ params: { encounterId }, payload: { text, submissionId } }));
-
-export const validateEncounter = (encounterId: string) =>
-  call((api) => api.encounters.validate({ params: { encounterId } }));
 
 /** The node's 422 pre-sign `details.missing`, when that is what the error carries. */
 export function missingFrom(error: unknown): readonly string[] | null {

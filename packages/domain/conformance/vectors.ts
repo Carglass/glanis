@@ -76,7 +76,7 @@ export interface ConformanceVectors {
   };
 }
 
-export interface EvaluationBundleRef {
+interface EvaluationBundleRef {
   version: string;
   sourceLink: string;
   binding: string;

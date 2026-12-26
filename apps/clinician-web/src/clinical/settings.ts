@@ -5,7 +5,7 @@ import { call } from "../api/runtime";
 
 export const clinicalSettingsKey = ["clinical-settings"] as const;
 
-/** The clinic's terminology region and unit system. Changes rarely: cached for the session. */
+/** The clinic's terminology region and unit system. */
 export function useClinicalSettings() {
   return useQuery({
     queryKey: clinicalSettingsKey,

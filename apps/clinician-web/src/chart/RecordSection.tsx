@@ -4,7 +4,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { RecordDetails } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
-import { AmendRecord } from "./AmendRecord";
+import { AmendRecord, isCorrectable } from "./AmendRecord";
 import { DataTable, recordColumns } from "./DataTable";
 import { HeldResult } from "./ReleaseResult";
 import { currentRecords, inError, superseded } from "./summary";
@@ -35,7 +35,7 @@ export function RecordSection({
   const previous = useMemo(() => superseded(records), [records]);
   const errorVersions = useMemo(() => inError(statuses), [statuses]);
   const current = useMemo(() => currentRecords(records, statuses), [records, statuses]);
-  const held = useMemo(() => new Map(holds.map((h) => [h.versionId as string, h])), [holds]);
+  const held = useMemo(() => new Map(holds.map((h) => [h.versionId, h])), [holds]);
   const shown = history ? records : current;
   const i18n = useI18n();
   const { t } = i18n;
@@ -60,28 +60,27 @@ export function RecordSection({
           const version = r.header.body.versionId;
           const error = errorVersions.has(version);
           const historical = previous.has(version);
+          const hold = held.get(version);
           return (
             <div className="entry">
               {error && <span className="badge warn">Entered in error</span>}
-              {historical && <span className="badge off">Previous version</span>}
+              {historical && <span className="badge">Previous version</span>}
               <strong>{r.content.title}</strong>
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
               <RecordDetails category={r.header.body.category} content={r.content} />
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
-              {!historical && held.has(version) && (
+              {!historical && hold && (
                 <HeldResult
                   subject={subject}
                   recordId={r.header.body.recordId}
                   versionId={version}
-                  releaseAt={held.get(version)?.releaseAt ?? ""}
+                  releaseAt={hold.releaseAt}
                 />
               )}
               {!historical && session.clinician.role === "physician" && (
                 <button type="button" className="small" disabled={isEditing} onClick={() => setEditing(r)}>
-                  {["conditions", "medications", "allergies"].includes(r.header.body.category)
-                    ? "Correct or retract"
-                    : "Retract"}
+                  {isCorrectable(r.header.body.category) ? "Correct or retract" : "Retract"}
                 </button>
               )}
             </div>
@@ -132,7 +131,7 @@ export function RecordSection({
         data={data}
         columns={columns}
         getRowId={(r) => r.header.body.versionId}
-        sorting={sortingFor(view.sort, "signedOff", "title")}
+        sorting={sortingFor(view.sort, "title")}
         globalFilter={deferredFilter}
         emptyText={records.length === 0 ? t("record.none") : t("table.empty")}
         footer={(count) => t("table.count", { count, total: shown.length })}

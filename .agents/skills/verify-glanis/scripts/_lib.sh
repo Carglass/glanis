@@ -11,35 +11,23 @@ validate_run_id() {
   local repo_root="$1"
   local run_id="$2"
 
-  if [[ -z "$run_id" ]]; then
-    echo "ERROR: run-id must not be empty." >&2
-    return 1
-  fi
   if [[ "$run_id" == .* || "$run_id" == *".."* || ! "$run_id" =~ ^[A-Za-z0-9._-]+$ ]]; then
     echo "ERROR: Invalid run-id '$run_id' (must match ^[A-Za-z0-9._-]+$, must not start with '.' or contain '..')." >&2
     return 1
   fi
 
-  local feature_dir="$repo_root/.agents/skills/verify-glanis/features"
-  if [[ -d "$feature_dir" ]]; then
-    local f base
-    for f in "$feature_dir"/*.md; do
-      [[ -e "$f" ]] || continue
-      base="$(basename "$f" .md)"
-      if [[ "$run_id" == "$base" ]]; then
-        echo "ERROR: run-id '$run_id' collides with feature name '$base'. Pick a distinct run-id." >&2
-        return 1
-      fi
-    done
+  if [[ -e "$repo_root/.agents/skills/verify-glanis/features/$run_id.md" ]]; then
+    echo "ERROR: run-id '$run_id' collides with a feature name. Pick a distinct run-id." >&2
+    return 1
   fi
 }
 
-# Resolve a run-id or instance.env path strictly within $repo_root/.verify-artifacts/<valid-run-id>.
+# Resolve a run-id to its directory $repo_root/.verify-artifacts/<run-id>.
 # Rejects symlinks on .verify-artifacts, <run-id>, and instance.env.
 # Sets RESOLVED_RUN_ID, RESOLVED_RUN_DIR, RESOLVED_INSTANCE_ENV.
 resolve_run_target() {
   local repo_root="$1"
-  local arg="$2"
+  local run_id="$2"
   local artifacts_root="$repo_root/.verify-artifacts"
 
   if [[ -L "$artifacts_root" ]]; then
@@ -47,37 +35,9 @@ resolve_run_target() {
     return 1
   fi
 
-  local run_id run_dir env_file
-  if [[ "$arg" == *"/"* || "$arg" == *".env" ]]; then
-    if [[ -L "$arg" || ! -f "$arg" ]]; then
-      echo "ERROR: instance.env not found or is a symlink: $arg" >&2
-      return 1
-    fi
-    if [[ "$(basename "$arg")" != "instance.env" ]]; then
-      echo "ERROR: Path argument must point to an instance.env file inside $artifacts_root/<run-id>/" >&2
-      return 1
-    fi
-    local raw_parent parent_dir
-    raw_parent="$(dirname "$arg")"
-    if [[ -L "$raw_parent" ]]; then
-      echo "ERROR: Refusing to use symlinked run directory: $raw_parent" >&2
-      return 1
-    fi
-    parent_dir="$(cd "$raw_parent" && pwd -P)"
-    run_id="$(basename "$parent_dir")"
-    validate_run_id "$repo_root" "$run_id" || return 1
-    if [[ "$parent_dir" != "$artifacts_root/$run_id" ]]; then
-      echo "ERROR: Refusing to load instance.env outside this checkout's .verify-artifacts/: $arg" >&2
-      return 1
-    fi
-    run_dir="$artifacts_root/$run_id"
-    env_file="$run_dir/instance.env"
-  else
-    validate_run_id "$repo_root" "$arg" || return 1
-    run_id="$arg"
-    run_dir="$artifacts_root/$run_id"
-    env_file="$run_dir/instance.env"
-  fi
+  validate_run_id "$repo_root" "$run_id" || return 1
+  local run_dir="$artifacts_root/$run_id"
+  local env_file="$run_dir/instance.env"
 
   if [[ -L "$run_dir" ]]; then
     echo "ERROR: Refusing to use symlinked run directory: $run_dir" >&2
@@ -86,14 +46,6 @@ resolve_run_target() {
   if [[ -L "$env_file" ]]; then
     echo "ERROR: Refusing to load symlinked instance.env: $env_file" >&2
     return 1
-  fi
-  if [[ -d "$run_dir" ]]; then
-    local canonical_run_dir
-    canonical_run_dir="$(cd "$run_dir" && pwd -P)"
-    if [[ "$canonical_run_dir" != "$run_dir" ]]; then
-      echo "ERROR: Run directory resolved outside checkout artifacts root: $run_dir -> $canonical_run_dir" >&2
-      return 1
-    fi
   fi
 
   RESOLVED_RUN_ID="$run_id"
@@ -104,15 +56,8 @@ resolve_run_target() {
 sha256_stdin() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
   else
-    node -e '
-      const crypto = require("node:crypto");
-      const chunks = [];
-      process.stdin.on("data", (c) => chunks.push(c));
-      process.stdin.on("end", () => console.log(crypto.createHash("sha256").update(Buffer.concat(chunks)).digest("hex")));
-    '
+    shasum -a 256 | awk '{print $1}'
   fi
 }
 

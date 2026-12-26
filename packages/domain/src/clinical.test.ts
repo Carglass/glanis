@@ -71,6 +71,15 @@ describe("unit localization", () => {
 });
 
 describe("structured record content", () => {
+  it("shows recorded doses and results unrounded", () => {
+    const dosed = (value: number, unit: string) =>
+      describeDosage({ medication: { status: "active", source: "prescribed", dosage: { dose: { value, unit } } } });
+    expect(dosed(0.0625, "mg")).toBe("0.0625 mg");
+    expect(dosed(0.0004, "g")).toBe("0.0004 g");
+    expect(describeObservation({ name: "Troponin", value: 0.0004, unit: "ug/L" })).toBe("Troponin 0.0004 ug/L");
+    expect(describeObservation({ name: "Ratio", value: 1.23456 })).toBe("Ratio 1.23456");
+  });
+
   it("accepts exactly one value per lab observation", () => {
     const is = Schema.is(LabObservation);
     expect(is({ name: "Glucose", value: 5.1, unit: "mmol/L" })).toBe(true);
