@@ -140,6 +140,7 @@ const en = {
   "summary.noVisits": "No visits yet.",
   "summary.openVisit": "Open visit",
   "summary.none": "None recorded.",
+  "summary.failed": "Could not load.",
   "summary.shared": "Shared by the patient from other organizations",
   "summary.available": "Other clinics hold {categories} for this patient, not covered by an active grant.",
   "summary.requestAccess": "Request access",

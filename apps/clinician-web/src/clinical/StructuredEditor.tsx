@@ -16,6 +16,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { CodePicker, codingOf } from "./CodePicker";
 import { DateInput } from "./DateInput";
+import { ambiguousDecimal, parseDecimal } from "./decimal";
 import { CodeTag, RecordDetails } from "./RecordDetails";
 
 export type Structured = Omit<RecordContent, "title" | "text">;
@@ -42,13 +43,6 @@ function put<T extends object, K extends keyof T>(value: T, key: K, next: T[K] |
   return next === undefined || next === "" ? (without(value, key) as T) : { ...value, [key]: next };
 }
 
-const numberOrUndefined = (raw: string): number | undefined => {
-  const s = raw.trim().replace(",", ".");
-  if (s === "") return undefined;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : undefined;
-};
-
 /** What a decimal looks like part-way through typing: `-`, `3.`, `0,5`. */
 const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
 
@@ -56,6 +50,7 @@ const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
  * A decimal input that keeps what is typed (`3.`, `0,`) while it still means the stored number, so the
  * next digit lands after the separator. Keystrokes that cannot form a number are ignored, and leaving
  * the field shows the stored number, so an unfinished `-` or `.` never looks like an entered value.
+ * An ambiguous `1,000` stores nothing, stays visible and blocks the form until it is rewritten.
  */
 export function DecimalInput({
   value,
@@ -65,17 +60,33 @@ export function DecimalInput({
   onChange: (n: number | undefined) => void;
 }) {
   const [raw, setRaw] = useState("");
+  const shown = parseDecimal(raw) === value ? raw : (value?.toString() ?? "");
+  const ambiguous = ambiguousDecimal(shown);
+  const problem = ambiguous ? `Type ${ambiguous.whole} or ${ambiguous.decimal}` : "";
   return (
-    <input
-      inputMode="decimal"
-      value={numberOrUndefined(raw) === value ? raw : (value?.toString() ?? "")}
-      onChange={(e) => {
-        if (!PARTIAL_DECIMAL.test(e.target.value)) return;
-        setRaw(e.target.value);
-        onChange(numberOrUndefined(e.target.value));
-      }}
-      onBlur={() => setRaw("")}
-    />
+    <>
+      <input
+        ref={(el) => {
+          el?.setCustomValidity(problem);
+        }}
+        inputMode="decimal"
+        value={shown}
+        aria-invalid={ambiguous !== null || undefined}
+        onChange={(e) => {
+          if (!PARTIAL_DECIMAL.test(e.target.value)) return;
+          setRaw(e.target.value);
+          onChange(parseDecimal(e.target.value));
+        }}
+        onBlur={() => {
+          if (!ambiguous) setRaw("");
+        }}
+      />
+      {problem && (
+        <span role="alert" className="error">
+          {problem}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -261,6 +272,9 @@ function MedicationFields({ value, onChange }: FieldsProps) {
   // An older entry without details starts from the status its clinical status implies.
   const m: MedicationDetails = value.medication ?? { status: medicationStatus(value), source: "patient-reported" };
   const d = m.dosage ?? {};
+  // Clearing the dose drops its unit from the record: keep it for the number typed next.
+  const [cleared, setCleared] = useState<{ unit: string; code: string | undefined } | null>(null);
+  const unit = d.dose?.unit ?? (cleared && value.medication && cleared.code === value.code?.code ? cleared.unit : "mg");
   const set = (next: MedicationDetails) => {
     const clean = next.status === "stopped" ? next : without(next, "stoppedAt");
     onChange({ ...value, medication: clean as MedicationDetails, clinicalStatus: MED_STATUS_CLINICAL[next.status] });
@@ -301,14 +315,15 @@ function MedicationFields({ value, onChange }: FieldsProps) {
         <Labeled label="Dose">
           <DecimalInput
             value={d.dose?.value}
-            onChange={(v) =>
-              setDosage(put(d, "dose", v === undefined ? undefined : { value: v, unit: d.dose?.unit ?? "mg" }))
-            }
+            onChange={(v) => {
+              if (v === undefined) setCleared({ unit, code: value.code?.code });
+              setDosage(put(d, "dose", v === undefined ? undefined : { value: v, unit }));
+            }}
           />
         </Labeled>
         <Labeled label="Dose unit">
           <select
-            value={d.dose?.unit ?? "mg"}
+            value={unit}
             disabled={!d.dose}
             onChange={(e) => d.dose && setDosage({ ...d, dose: { ...d.dose, unit: e.target.value } })}
           >
@@ -468,7 +483,7 @@ export function ObservationRow({
   const [raw, setRaw] = useState("");
   const stored = value.value !== undefined ? String(value.value) : (value.valueText ?? "");
   const rawMeansStored =
-    value.value !== undefined ? numberOrUndefined(raw) === value.value : raw === (value.valueText ?? "");
+    value.value !== undefined ? parseDecimal(raw) === value.value : raw === (value.valueText ?? "");
   const shownValue = raw !== "" && rawMeansStored ? raw : stored;
   return (
     <fieldset className="structured-row observation-row">
@@ -482,7 +497,7 @@ export function ObservationRow({
           onChange={(e) => {
             const typed = e.target.value;
             setRaw(typed);
-            const n = /^-?\d+([.,]\d+)?$/.test(typed.trim()) ? numberOrUndefined(typed) : undefined;
+            const n = /^-?\d+([.,]\d+)?$/.test(typed.trim()) ? parseDecimal(typed) : undefined;
             const base = without(without(without(value, "value"), "valueText"), "valueCode");
             onChange(n !== undefined ? { ...base, value: n } : { ...base, valueText: typed });
           }}

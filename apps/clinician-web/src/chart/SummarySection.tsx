@@ -35,7 +35,7 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
     <div className="stack-lg">
       {summary.error && <p role="alert">{classify(summary.error).message}</p>}
       <div className="summary-grid">
-        <SummaryCard title={t("summary.allergies")} pending={summary.isPending}>
+        <SummaryCard title={t("summary.allergies")} pending={summary.isPending} failed={summary.isLoadingError}>
           {s && s.allergies.length > 0 ? (
             <Entries records={s.allergies} />
           ) : s?.noKnownAllergies ? (
@@ -50,17 +50,17 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
             <p className="small-text">{t("summary.sharedAllergies")}</p>
           )}
         </SummaryCard>
-        <SummaryCard title={t("summary.problems")} pending={summary.isPending}>
+        <SummaryCard title={t("summary.problems")} pending={summary.isPending} failed={summary.isLoadingError}>
           {s && s.problems.length > 0 ? <Entries records={s.problems} /> : <p className="muted">{t("summary.none")}</p>}
         </SummaryCard>
-        <SummaryCard title={t("summary.medications")} pending={summary.isPending}>
+        <SummaryCard title={t("summary.medications")} pending={summary.isPending} failed={summary.isLoadingError}>
           {s && s.medications.length > 0 ? (
             <Entries records={s.medications} />
           ) : (
             <p className="muted">{t("summary.none")}</p>
           )}
         </SummaryCard>
-        <SummaryCard title={t("summary.vitals")} pending={summary.isPending}>
+        <SummaryCard title={t("summary.vitals")} pending={summary.isPending} failed={summary.isLoadingError}>
           {s?.latestVitals ? (
             <p>
               {formatVitals(s.latestVitals.vitals, units)}
@@ -73,7 +73,7 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
             <p className="muted">{t("summary.noVitals")}</p>
           )}
         </SummaryCard>
-        <SummaryCard title={t("summary.results")} pending={summary.isPending}>
+        <SummaryCard title={t("summary.results")} pending={summary.isPending} failed={summary.isLoadingError}>
           {results.length > 0 ? (
             <Entries records={results} subject={subject} />
           ) : (
@@ -108,12 +108,29 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
   );
 }
 
-function SummaryCard({ title, pending, children }: { title: string; pending: boolean; children: ReactNode }) {
+/** A card whose facts never loaded says so: an empty card is a clinical statement ("None recorded."). */
+function SummaryCard({
+  title,
+  pending,
+  failed = false,
+  children,
+}: {
+  title: string;
+  pending: boolean;
+  failed?: boolean;
+  children: ReactNode;
+}) {
   const { t } = useI18n();
   return (
     <section className="card summary-card" aria-label={title}>
       <h2>{title}</h2>
-      {pending ? <p className="muted">{t("chart.loading")}</p> : children}
+      {pending ? (
+        <p className="muted">{t("chart.loading")}</p>
+      ) : failed ? (
+        <p className="error">{t("summary.failed")}</p>
+      ) : (
+        children
+      )}
     </section>
   );
 }

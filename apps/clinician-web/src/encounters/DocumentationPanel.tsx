@@ -11,6 +11,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
 import { CodePicker, codingOf } from "../clinical/CodePicker";
 import { DateInput } from "../clinical/DateInput";
+import { ambiguousDecimal } from "../clinical/decimal";
 import { ItemLabels, LabelSuggestions } from "../clinical/ItemLabels";
 import { CodeTag } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
@@ -488,6 +489,7 @@ function MedicationChangesCard({
       )
     : [];
   const start = draft ? startFrom(draft) : null;
+  const ambiguousDose = draft && ambiguousDecimal(draft.dose);
   const add = () => {
     if (!start) return;
     set((d) => ({ ...d, medicationChanges: [...d.medicationChanges, start] }));
@@ -577,7 +579,7 @@ function MedicationChangesCard({
             {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
           </p>
           <div className="enc-add-row enc-add-row-wide">
-            <Field label={et("doc.meds.dose")}>
+            <Field label={et("doc.meds.dose")} error={ambiguousDose && et("doc.meds.ambiguousDose", ambiguousDose)}>
               <input
                 inputMode="decimal"
                 value={draft.dose}

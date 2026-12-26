@@ -1369,6 +1369,47 @@ describe("remote kill", () => {
 });
 
 describe("organization key directory", () => {
+  it("keeps records signed by an older key retryable when the key directory fails during linking", async () => {
+    const a = await harbor().clinician.registerPatient({
+      payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" },
+    });
+    const d = await harbor().clinician.createDraft({
+      params: { subject: a.subject },
+      payload: {
+        clientDraftId: globalThis.crypto.randomUUID(),
+        category: "allergies",
+        labels: [],
+        content: { title: "Latex allergy" },
+      },
+    });
+    await harbor().clinician.signOffDraft({
+      params: { draftId: d.id },
+      payload: { expectedRevision: d.revision },
+    });
+    await t.node.runEffect(rotateOrganizationKey(harborId));
+
+    let failDirectory = true;
+    const wallet = await openMemoryWallet({
+      now: () => t.clock.now(),
+      fetch: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        return failDirectory && url.includes(`/organizations/${harborId}/keys`)
+          ? new Response("{}", { status: 503 })
+          : t.fetch(input, init);
+      },
+    });
+    const { code } = await harbor().clinician.issueLinkCode({ params: { subject: a.subject } });
+    // The link itself is committed; only reading the records needs the directory.
+    await wallet.link(t.url, code).catch(() => undefined);
+    expect(conn(wallet, harborId).status).toBe("active");
+    await expect(wallet.sync()).rejects.toThrow();
+    expect(wallet.records()).toHaveLength(0);
+
+    failDirectory = false;
+    await wallet.sync();
+    expect(wallet.records()).toHaveLength(1);
+  });
+
   it("publishes public keys and rotations, and the wallet follows a rotation from its pinned key", async () => {
     const { wallet, b } = await sharedPatient();
     const pinned = conn(wallet, "org-northside").organizationKey;
