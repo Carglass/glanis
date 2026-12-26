@@ -140,8 +140,6 @@ export const MODALITIES: readonly Coding[] = [
   choice(CODE_SYSTEMS.dicom, "ECG", "Electrocardiography"),
 ];
 
-// ── Sensitivity suggestions ─────────────────────────────────────────────
-
 /** A sensitivity label a coded entry suggests. The clinician decides; suggestions never apply themselves. */
 export interface LabelSuggestion {
   readonly label: ClinicianLabel;

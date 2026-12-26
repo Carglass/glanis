@@ -20,9 +20,9 @@ import {
   type AddendumRow,
   type EncounterRow,
   type EncounterSummaryRow,
-  getEncounter,
+  type EncounterViewRow,
+  getEncounterForView,
   getStaff,
-  isMisfiled,
   listAddenda,
   listOpenEncounterSummaries,
   listPatientEncounterSummaries,
@@ -31,26 +31,26 @@ import {
 import { getPatient } from "../../repos/patients";
 import { type ClinicianPrincipal, nowIso, nowMillis, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
-import type { RecordState } from "./chart";
 import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "./context";
-import { checkDraftSources, inspectSources, withoutWrongPatientUpdates } from "./sources";
+import { checkDraftSources, inspectSources, type SourceState, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
-const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string | null): StaffRef | null => {
+const staffRef = (staff: Map<string, StaffRow>, id: ClinicianId | null, role?: string | null): StaffRef | null => {
   if (id === null) return null;
   const s = staff.get(id);
-  return { clinicianId: id as ClinicianId, displayName: s?.displayName ?? id, role: role ?? s?.role ?? "" };
+  return { clinicianId: id, displayName: s?.displayName ?? id, role: role ?? s?.role ?? "" };
 };
 
-export interface EncounterViewPreload {
-  readonly state?: RecordState;
+interface EncounterViewPreload {
+  readonly patient?: EncounterViewRow["patient"];
+  readonly state?: SourceState | undefined;
   readonly addenda?: readonly AddendumRow[];
 }
 
 export const encounterView = (row: EncounterRow, preload: EncounterViewPreload = {}) =>
   Effect.gen(function* () {
     const org = row.organizationId;
-    const patient = yield* getPatient(org, row.subject);
+    const patient = preload.patient ?? (yield* getPatient(org, row.subject));
     if (!patient) return yield* Effect.die(new Error(`encounter ${row.id} has no patient`));
     // Only signed encounters can carry addenda.
     const addenda =
@@ -108,30 +108,13 @@ export const encounterView = (row: EncounterRow, preload: EncounterViewPreload =
     return view;
   });
 
-const summaryRows = (rows: readonly EncounterSummaryRow[]) =>
+const summaryRows = (organizationId: string, rows: readonly EncounterSummaryRow[]) =>
   Effect.gen(function* () {
-    const org = rows[0]?.organizationId;
-    const staff = org
-      ? yield* getStaff(
-          org,
-          rows.map((r) => r.clinicianId).filter((x): x is ClinicianId => x !== null),
-        )
-      : new Map<string, StaffRow>();
-    return rows.map(
-      (e): EncounterSummary => ({
-        misfiled: e.misfiled,
-        id: e.id,
-        subject: e.subject,
-        patientName: e.patientName,
-        status: e.status,
-        clinician: staffRef(staff, e.clinicianId),
-        visitType: e.visitType,
-        appointmentId: e.appointmentId,
-        arrivedAt: e.arrivedAt,
-        signedAt: e.signedAt,
-        cancelledAt: e.cancelledAt,
-      }),
+    const staff = yield* getStaff(
+      organizationId,
+      rows.map((r) => r.clinicianId).filter((x): x is ClinicianId => x !== null),
     );
+    return rows.map(({ clinicianId, ...e }): EncounterSummary => ({ ...e, clinician: staffRef(staff, clinicianId) }));
   });
 
 /** Open encounters, oldest first. No clinical content: practice admins see it too. */
@@ -141,7 +124,7 @@ export const tracker = (c: ClinicianPrincipal) =>
     const now = yield* nowMillis;
     const rows = yield* orgRead(
       c.organizationId,
-      Effect.flatMap(listOpenEncounterSummaries(c.organizationId), summaryRows),
+      Effect.flatMap(listOpenEncounterSummaries(c.organizationId), (rows) => summaryRows(c.organizationId, rows)),
     );
     return {
       encounters: rows.map(
@@ -160,7 +143,7 @@ export const listForPatient = (c: ClinicianPrincipal, subject: string) =>
       c.organizationId,
       Effect.gen(function* () {
         if (!(yield* getPatient(c.organizationId, subject))) return yield* notFound("Patient");
-        return yield* summaryRows(yield* listPatientEncounterSummaries(c.organizationId, subject));
+        return yield* summaryRows(c.organizationId, yield* listPatientEncounterSummaries(c.organizationId, subject));
       }),
     );
     return { encounters };
@@ -177,8 +160,10 @@ export const getEncounterView = (
       c.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
-        const row = yield* getEncounter(c.organizationId, encounterId);
-        if (!row) return yield* notFound("Encounter");
+        const found = yield* getEncounterForView(c.organizationId, encounterId);
+        if (!found) return yield* notFound("Encounter");
+        if (found.misfiled) return yield* notFound("Visit retracted as wrong patient");
+        const row = found.encounter;
         yield* appendAudit(c.organizationId, {
           type: "chart-viewed",
           at: yield* nowIso,
@@ -186,8 +171,7 @@ export const getEncounterView = (
           subject: row.subject,
           details: { encounterId: row.id },
         });
-        if (yield* isMisfiled(row)) return yield* notFound("Visit retracted as wrong patient");
-        return yield* encounterView(row);
+        return yield* encounterView(row, { patient: found.patient });
       }),
     );
   });

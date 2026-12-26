@@ -1,7 +1,7 @@
 import type { Concept } from "@glanis/api-contract";
 import { codeSystemName, type TerminologyDomain } from "@glanis/domain";
 import { useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useId, useState } from "react";
+import { useId, useState } from "react";
 import { call } from "../api/runtime";
 
 export type CodePick =
@@ -20,18 +20,17 @@ export function CodePicker({
   label,
   onPick,
   allowUncoded,
-  disabled,
 }: {
   domain: TerminologyDomain;
   label: string;
   onPick: (pick: CodePick) => void;
   allowUncoded: boolean;
-  disabled?: boolean;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const query = useDeferredValue(text.trim());
+  // Never deferred or debounced: Enter would then pick an option found for earlier text.
+  const query = text.trim();
   const listId = useId();
   const search = useQuery({
     queryKey: ["terminology", domain, query],
@@ -65,7 +64,6 @@ export function CodePicker({
           autoComplete="off"
           value={text}
           maxLength={100}
-          disabled={disabled}
           onChange={(e) => {
             setText(e.target.value);
             setActive(0);
@@ -136,3 +134,7 @@ export function CodePicker({
 
 /** A picked concept as a stored `Coding`. */
 export const codingOf = (c: Concept) => ({ system: c.system, code: c.code, display: c.display });
+
+/** The title, and the code when there is one, of an entry started from a pick. */
+export const pickedEntry = (pick: CodePick) =>
+  pick.kind === "coded" ? { title: pick.concept.display, code: codingOf(pick.concept) } : { title: pick.text };

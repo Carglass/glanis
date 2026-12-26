@@ -9,7 +9,6 @@ import * as Layer from "effect/Layer";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { OrgSigner } from "../crypto/org-signer";
 import type { NodeIdentity } from "../services/context";
-import { openEncounterAtCheckIn } from "../services/encounters/check-in";
 import type { TerminologyProvider } from "../terminology/search";
 
 import { corsMiddleware } from "./auth";
@@ -31,7 +30,7 @@ const handlers = (options: AppOptions) =>
   Layer.mergeAll(
     encounterHandlers,
     terminologyHandlers,
-    schedulingHandlers({ openEncounter: openEncounterAtCheckIn }),
+    schedulingHandlers,
     authHandlers(options),
     publicHandlers(options),
     practiceHandlers,

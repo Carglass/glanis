@@ -5,11 +5,12 @@ import type {
   ScheduleTemplateInput,
   SchedulingSettings,
 } from "@glanis/api-contract";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
-import { call, classify } from "../api/runtime";
-import { useSignedIn } from "../session/session";
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+import { call } from "../api/runtime";
+import { useTemplates } from "../encounters/client";
 import { bookingReadiness } from "./booking-help";
+import { ErrorLine, Field } from "./form";
 import {
   useAppointmentTypes,
   useInvalidateScheduling,
@@ -22,10 +23,8 @@ import "./scheduling.css";
 
 /** Practice admin: scheduling settings, provider schedule templates and appointment types. */
 export function SchedulingAdmin() {
-  const { session } = useSignedIn();
-  if (session.clinician.role !== "admin") return <p>Administrator access required.</p>;
   return (
-    <div className="stack-lg sched-admin">
+    <div className="stack-lg">
       <h1>Scheduling setup</h1>
       <ReadinessCard />
       <SettingsCard />
@@ -101,33 +100,6 @@ function ReadinessCard() {
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as `children`.
-    <label className="sched-field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function ErrorLine({ error }: { error: unknown }) {
-  if (!error) return null;
-  return (
-    <p role="alert" className="error">
-      {classify(error).message}
-    </p>
-  );
-}
-
-const zones = (): string[] => {
-  try {
-    return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf("timeZone");
-  } catch {
-    return [];
-  }
-};
-
 function SettingsCard() {
   const settings = useSchedulingSettings();
   return (
@@ -146,13 +118,18 @@ function SettingsForm({ initial }: { initial: SchedulingSettings }) {
     mutationFn: () => call((api) => api.scheduling.updateSettings({ payload: s })),
     onSuccess: () => void invalidate(),
   });
-  const num = (key: keyof SchedulingSettings, label: string, min: number, max: number) => (
+  const num = (
+    key: Exclude<keyof SchedulingSettings, "timeZone" | "selfCheckInRequiresCode">,
+    label: string,
+    min: number,
+    max: number,
+  ) => (
     <Field label={label}>
       <input
         type="number"
         min={min}
         max={max}
-        value={s[key] as number}
+        value={s[key]}
         onChange={(e) => setS({ ...s, [key]: Number(e.target.value) })}
       />
     </Field>
@@ -168,7 +145,7 @@ function SettingsForm({ initial }: { initial: SchedulingSettings }) {
       <Field label="Time zone">
         <input list="sched-zones" value={s.timeZone} onChange={(e) => setS({ ...s, timeZone: e.target.value })} />
         <datalist id="sched-zones">
-          {zones().map((z) => (
+          {Intl.supportedValuesOf("timeZone").map((z) => (
             <option key={z} value={z} />
           ))}
         </datalist>
@@ -204,13 +181,6 @@ const EMPTY_TYPE: AppointmentTypeInput = {
   noteTemplateId: null,
 };
 
-function useNoteTemplates() {
-  return useQuery({
-    queryKey: ["note-templates"],
-    queryFn: () => call((api) => api.encounters.listTemplates()).then((r) => r.templates),
-  });
-}
-
 function TypesCard() {
   const types = useAppointmentTypes();
   const [adding, setAdding] = useState(false);
@@ -238,9 +208,10 @@ function TypesCard() {
 
 function TypeRow({ type }: { type: AppointmentType }) {
   const [editing, setEditing] = useState(false);
-  const templates = useNoteTemplates();
+  const templates = useTemplates();
   const template = templates.data?.find((t) => t.id === type.noteTemplateId);
-  if (editing) return <TypeForm initial={type} id={type.id} onDone={() => setEditing(false)} />;
+  const { id, ...input } = type;
+  if (editing) return <TypeForm initial={input} id={id} onDone={() => setEditing(false)} />;
   return (
     <div className="sched-row">
       <strong>{type.name}</strong>
@@ -257,14 +228,8 @@ function TypeRow({ type }: { type: AppointmentType }) {
 
 function TypeForm({ initial, id, onDone }: { initial: AppointmentTypeInput; id?: string; onDone: () => void }) {
   const invalidate = useInvalidateScheduling();
-  const templates = useNoteTemplates();
-  const [t, setT] = useState<AppointmentTypeInput>({
-    name: initial.name,
-    durationMinutes: initial.durationMinutes,
-    patientBookable: initial.patientBookable,
-    active: initial.active,
-    noteTemplateId: initial.noteTemplateId,
-  });
+  const templates = useTemplates();
+  const [t, setT] = useState(initial);
   const save = useMutation({
     mutationFn: () =>
       call((api) =>

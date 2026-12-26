@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 
-export { classify, errorText, type Failure, type FailureKind, isTransient } from "./failure";
+export { classify, isTransient } from "./failure";
 
 /**
  * The one bridge between React and the node: a `ManagedRuntime` holding the generated
@@ -15,7 +15,7 @@ export { classify, errorText, type Failure, type FailureKind, isTransient } from
  * page's own origin, which Vite proxies to the node in development, so the session cookie stays
  * first-party and `SameSite=Strict`.
  */
-export class Api extends Context.Service<Api, GlanisClient>()("glanis/clinician-web/Api") {}
+class Api extends Context.Service<Api, GlanisClient>()("glanis/clinician-web/Api") {}
 
 export const nodeBaseUrl: string = import.meta.env.VITE_GLANIS_NODE_URL || window.location.origin;
 
@@ -35,7 +35,7 @@ const ApiLive = Layer.effect(
   makeClient({ baseUrl: nodeBaseUrl, credentials: "include", sessionBinding: () => boundSession }),
 );
 
-export const runtime = ManagedRuntime.make(ApiLive);
+const runtime = ManagedRuntime.make(ApiLive);
 
 const unauthenticatedListeners = new Set<() => void>();
 
@@ -70,13 +70,11 @@ export const call = <A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>):
 export const probe = <A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>): Promise<A> => run(request, false);
 
 /** How long a lock or sign-out waits on the node's logout before treating it as unreachable (and owed). */
-export const LOGOUT_TIMEOUT_MS = 5_000;
+const LOGOUT_TIMEOUT_MS = 5_000;
 
 /**
  * Ends one session: a logout bound to `sessionId` (when known), on a client of its own so the
  * page's current binding is untouched. A newer session in the cookie is left alone by the node.
- * A node that does not answer within `LOGOUT_TIMEOUT_MS` counts as unreachable, so a lock or
- * sign-out never hangs on it (the logout stays owed and is retried).
  */
 export async function logoutSession(sessionId: string | null): Promise<void> {
   const exit = await Effect.runPromiseExit(

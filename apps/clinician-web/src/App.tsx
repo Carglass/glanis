@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { I18nProvider, useI18n } from "./i18n/context";
+import { useI18n } from "./i18n/context";
 import { createRetryableLazy, LazyChunk } from "./LazyBoundary";
 import { watchExpiry } from "./phi/expiring-store";
 import { LockScreen } from "./session/LockScreen";
@@ -9,15 +9,12 @@ import { onInitialSessionReady, SessionProvider, useSession } from "./session/se
 
 const signedInChunk = createRetryableLazy(() => import("./SignedIn"));
 onInitialSessionReady(signedInChunk.preload);
-const EMPTY_PROPS: Record<string, never> = {};
 
 export function App() {
   return (
-    <I18nProvider>
-      <SessionProvider>
-        <Root />
-      </SessionProvider>
-    </I18nProvider>
+    <SessionProvider>
+      <Root />
+    </SessionProvider>
   );
 }
 
@@ -48,8 +45,7 @@ function Root() {
         <LazyChunk
           key={key}
           chunk={signedInChunk}
-          props={EMPTY_PROPS}
-          resetKey={key}
+          props={{}}
           loading={
             <AuthCard>
               <p className="muted">{t("signin.loading")}</p>

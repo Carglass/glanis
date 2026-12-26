@@ -10,18 +10,16 @@ export function ItemLabels({
   codings,
   value,
   onChange,
-  disabled,
 }: {
   /** The entry's name, for accessible control names. */
   name: string;
   codings: readonly (Coding | undefined)[];
   value: readonly ClinicianLabel[];
   onChange: (labels: ClinicianLabel[]) => void;
-  disabled?: boolean;
 }) {
   const { label } = useI18n();
   const suggestions = unappliedSuggestions(codings, value);
-  const add = (l: ClinicianLabel) => onChange([...new Set([...value, l])].sort());
+  const add = (l: ClinicianLabel) => onChange([...value, l].sort());
   return (
     <div className="item-labels">
       {value.map((l) => (
@@ -31,7 +29,6 @@ export function ItemLabels({
             type="button"
             className="link"
             aria-label={`Remove ${label(l)} from ${name}`}
-            disabled={disabled}
             onClick={() => onChange(value.filter((x) => x !== l))}
           >
             ×
@@ -43,7 +40,6 @@ export function ItemLabels({
           key={`suggest-${l}`}
           type="button"
           className="small suggestion"
-          disabled={disabled}
           title={`Suggested by ${suggestions
             .filter((s) => s.label === l)
             .map((s) => s.coding.code)
@@ -57,7 +53,6 @@ export function ItemLabels({
         className="label-add"
         aria-label={`Add a sensitivity label to ${name}`}
         value=""
-        disabled={disabled}
         onChange={(e) => {
           if (e.target.value) add(e.target.value as ClinicianLabel);
         }}
@@ -78,12 +73,10 @@ export function LabelSuggestions({
   codings,
   value,
   onApply,
-  disabled,
 }: {
   codings: readonly (Coding | undefined)[];
   value: readonly ClinicianLabel[];
   onApply: (label: ClinicianLabel) => void;
-  disabled?: boolean;
 }) {
   const { label } = useI18n();
   const suggestions = unappliedSuggestions(codings, value);
@@ -92,7 +85,7 @@ export function LabelSuggestions({
     <p className="label-suggestions" role="status">
       <span className="muted">Codes suggest:</span>{" "}
       {[...new Set(suggestions.map((s) => s.label))].map((l) => (
-        <button key={l} type="button" className="small suggestion" disabled={disabled} onClick={() => onApply(l)}>
+        <button key={l} type="button" className="small suggestion" onClick={() => onApply(l)}>
           + {label(l)}{" "}
           <span className="muted">
             (

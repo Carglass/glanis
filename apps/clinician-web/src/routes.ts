@@ -22,7 +22,6 @@ export const practiceChunk = createRetryableLazy(() =>
 /** Preloads only the JS chunk for a route (never triggers API calls or audited reads). */
 export const preloadRoute = {
   chart: chartRouteChunk.preload,
-  encounter: encounterPageChunk.preload,
   tracker: unsignedTrackerChunk.preload,
   deskCalendar: deskCalendarChunk.preload,
   schedulingAdmin: schedulingAdminChunk.preload,

@@ -1,17 +1,14 @@
+import { once } from "node:events";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, extname, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { extname, resolve, sep } from "node:path";
+import { buffer } from "node:stream/consumers";
 import type * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { createNode, type GlanisNode } from "../../services/core/src/node";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(HERE, "../..");
-const CLINICIAN_DIST = resolve(REPO_ROOT, "e2e/.dist-clinician-web");
-const PATIENT_WEB_DIST = resolve(REPO_ROOT, "e2e/.dist-patient-web");
+import { CLINICIAN_DIST, PATIENT_WEB_DIST } from "./global-setup";
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
@@ -62,48 +59,19 @@ class TickingOffsetClock implements Clock.Clock {
   }
 }
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
-  return new Promise((resolveBody, rejectBody) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolveBody(Buffer.concat(chunks)));
-    req.on("error", rejectBody);
-  });
-}
-
 async function handleNodeRequest(node: GlanisNode, req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
-    const host = req.headers.host ?? "127.0.0.1";
-    const url = `http://${host}${req.url ?? "/"}`;
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(req.headers)) {
-      if (value === undefined) continue;
-      if (Array.isArray(value)) {
-        headers.set(key, value.join(key.toLowerCase() === "cookie" ? "; " : ", "));
-      } else {
-        headers.set(key, value);
-      }
-    }
-    const method = req.method ?? "GET";
-    const init: RequestInit = { method, headers };
-    if (method !== "GET" && method !== "HEAD") {
-      const body = await readBody(req);
-      if (body.length > 0) {
-        init.body = new Uint8Array(body);
-      }
-    }
-    const response = await node.fetch(new Request(url, init));
+    const body = await buffer(req);
+    const response = await node.fetch(
+      new Request(`http://${req.headers.host}${req.url}`, {
+        method: req.method ?? "GET",
+        headers: req.headers as Record<string, string>,
+        ...(body.length > 0 ? { body: new Uint8Array(body) } : {}),
+      }),
+    );
     res.statusCode = response.status;
-    const setCookies = response.headers.getSetCookie();
-    response.headers.forEach((value, key) => {
-      if (key.toLowerCase() === "set-cookie") return;
-      res.setHeader(key, value);
-    });
-    if (setCookies.length > 0) {
-      res.setHeader("set-cookie", setCookies);
-    }
-    const payload = Buffer.from(await response.arrayBuffer());
-    res.end(payload);
+    res.setHeaders(response.headers);
+    res.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {
     res.statusCode = 500;
     res.setHeader("content-type", "text/plain; charset=utf-8");
@@ -126,38 +94,18 @@ function serveStatic(distDir: string, req: IncomingMessage, res: ServerResponse)
   res.end(readFileSync(target));
 }
 
-function listen(server: Server): Promise<number> {
-  return new Promise((resolvePort, rejectPort) => {
-    server.once("error", rejectPort);
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address() as AddressInfo | null;
-      if (!addr) {
-        rejectPort(new Error("Server failed to bind ephemeral port"));
-        return;
-      }
-      resolvePort(addr.port);
-    });
-  });
-}
-
-function closeServer(server: Server): Promise<void> {
-  return new Promise((resolveClose) => {
-    server.close(() => resolveClose());
-  });
-}
-
-function parseArg(flag: string): string | undefined {
-  const index = process.argv.indexOf(flag);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+async function listen(server: Server): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return (server.address() as AddressInfo).port;
 }
 
 async function main(): Promise<void> {
-  const nodeId = parseArg("--node-id") ?? `e2e-${process.pid}`;
-  const startTime = parseArg("--time");
+  const startTime = process.argv[2];
   const clock = startTime ? new TickingOffsetClock(startTime) : undefined;
 
   const node = await createNode({
-    nodeId,
+    nodeId: "e2e",
     seed: true,
     ...(clock ? { clock } : {}),
     app: {
@@ -171,8 +119,7 @@ async function main(): Promise<void> {
     void handleNodeRequest(node, req, res);
   });
   const clinicianServer = createServer((req, res) => {
-    const reqUrl = req.url ?? "/";
-    if (reqUrl === "/v1" || reqUrl.startsWith("/v1/") || reqUrl.startsWith("/v1?")) {
+    if (req.url?.startsWith("/v1/")) {
       void handleNodeRequest(node, req, res);
       return;
     }
@@ -192,20 +139,16 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     if (closing) return;
     closing = true;
-    await Promise.all([closeServer(patientServer), closeServer(clinicianServer), closeServer(coreServer)]);
     await node.close();
     process.exit(0);
   };
 
   process.on("SIGTERM", () => void shutdown());
-  process.on("SIGINT", () => void shutdown());
   process.stdin.resume();
   process.stdin.on("end", () => void shutdown());
-  process.stdin.on("close", () => void shutdown());
 
   process.stdout.write(
     `${JSON.stringify({
-      nodeId,
       coreUrl: `http://127.0.0.1:${corePort}`,
       clinicianUrl: `http://127.0.0.1:${clinicianPort}`,
       patientUrl: `http://127.0.0.1:${patientPort}`,
