@@ -29,7 +29,6 @@ import {
   evaluateGrant,
   type Grant,
   makeCryptoNoble,
-  OrganizationId,
   parseJson,
   type Signed,
   Subject,
@@ -45,6 +44,7 @@ const OUT = fileURLToPath(new URL("../../../../packages/domain/conformance/vecto
 const node = makeCryptoNode();
 const noble = makeCryptoNoble();
 const hex = (b: Uint8Array | Buffer) => Buffer.from(b).toString("hex");
+const fromHex = (h: string) => Buffer.from(h, "hex");
 const b64u = (b: Uint8Array | Buffer) => Buffer.from(b).toString("base64url");
 const assert = (cond: unknown, what: string) => {
   if (!cond) throw new Error(`vector generation check failed: ${what}`);
@@ -160,57 +160,53 @@ write("jcs.json", jcs);
 
 // ── base64url (RFC 4648 §5, strict) ─────────────────────────────────────
 
+const base64urlValid: [string, string][] = [
+  ["empty", ""],
+  ["f", "66"],
+  ["fo", "666f"],
+  ["foo", "666f6f"],
+  ["foob", "666f6f62"],
+  ["all URL-safe alphabet characters", "fbff"],
+  ["high bytes", "fffefdfcfb"],
+];
+const base64urlInvalid: [string, string, string][] = [
+  ["padding", "Zg==", "base64url-padding"],
+  ["standard base64 '+'", "-+8", "base64url-character"],
+  ["standard base64 '/'", "_/8", "base64url-character"],
+  ["whitespace", "Zm 9", "base64url-character"],
+  ["non-zero trailing bits (one byte)", "Zh", "base64url-trailing-bits"],
+  ["non-zero trailing bits (two bytes)", "Zm9", "base64url-trailing-bits"],
+  ["impossible length", "Zm9vY", "base64url-length"],
+];
 const base64url = {
-  valid: [
-    ["empty", ""],
-    ["f", "66"],
-    ["fo", "666f"],
-    ["foo", "666f6f"],
-    ["foob", "666f6f62"],
-    ["all URL-safe alphabet characters", "fbff"],
-    ["high bytes", "fffefdfcfb"],
-  ].map(([name, bytes]) => {
-    const text = b64u(Buffer.from(bytes as string, "hex"));
-    assert(base64urlEncode(Buffer.from(bytes as string, "hex")) === text, `base64url ${name}`);
-    return { name: name as string, bytes: bytes as string, text };
+  valid: base64urlValid.map(([name, bytes]) => {
+    const text = b64u(Buffer.from(bytes, "hex"));
+    assert(base64urlEncode(Buffer.from(bytes, "hex")) === text, `base64url ${name}`);
+    return { name, bytes, text };
   }),
-  invalid: [
-    ["padding", "Zg==", "base64url-padding"],
-    ["standard base64 '+'", "-+8", "base64url-character"],
-    ["standard base64 '/'", "_/8", "base64url-character"],
-    ["whitespace", "Zm 9", "base64url-character"],
-    ["non-zero trailing bits (one byte)", "Zh", "base64url-trailing-bits"],
-    ["non-zero trailing bits (two bytes)", "Zm9", "base64url-trailing-bits"],
-    ["impossible length", "Zm9vY", "base64url-length"],
-  ].map(([name, text, error]) => {
-    assert(failureOf(() => base64urlDecode(text as string)) === error, `base64url ${name}`);
-    return { name: name as string, text: text as string, error: error as string };
+  invalid: base64urlInvalid.map(([name, text, error]) => {
+    assert(failureOf(() => base64urlDecode(text)) === error, `base64url ${name}`);
+    return { name, text, error };
   }),
 };
 write("base64url.json", base64url);
-
-// ── SHA-384 and HKDF-SHA-384 ────────────────────────────────────────────
 
 const knownSha384: Record<string, string> = {
   "": "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
   "616263": "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
 };
-const sha384 = [
+const sha384Cases: [string, string][] = [
   ["empty (FIPS 180-4)", ""],
   ["abc (FIPS 180-4)", "616263"],
   ["canonical JSON", hex(canonicalBytes({ type: "x", n: 1, s: "é" }))],
   ["1000 bytes", hex(Uint8Array.from({ length: 1000 }, (_, i) => i % 251))],
-].map(([name, input]) => {
-  const digest = hex(
-    nodeCrypto
-      .createHash("sha384")
-      .update(Buffer.from(input as string, "hex"))
-      .digest(),
-  );
-  assert(hex(noble.hash(Buffer.from(input as string, "hex"))) === digest, `sha384 ${name} noble`);
-  const known = knownSha384[input as string];
+];
+const sha384 = sha384Cases.map(([name, input]) => {
+  const digest = nodeCrypto.createHash("sha384").update(input, "hex").digest("hex");
+  assert(hex(noble.hash(Buffer.from(input, "hex"))) === digest, `sha384 ${name} noble`);
+  const known = knownSha384[input];
   assert(known === undefined || known === digest, `sha384 ${name} known answer`);
-  return { name: name as string, input: input as string, digest };
+  return { name, input, digest };
 });
 write("sha-384.json", sha384);
 
@@ -238,42 +234,27 @@ const hkdf = [
     length: 32,
   },
 ].map((c) => {
-  const okm = hex(
-    Buffer.from(
-      nodeCrypto.hkdfSync(
-        "sha384",
-        Buffer.from(c.ikm, "hex"),
-        Buffer.from(c.salt, "hex"),
-        Buffer.from(c.info, "hex"),
-        c.length,
-      ),
-    ),
-  );
-  assert(
-    hex(noble.hkdf(Buffer.from(c.ikm, "hex"), Buffer.from(c.salt, "hex"), Buffer.from(c.info, "hex"), c.length)) ===
-      okm,
-    `hkdf ${c.name}`,
-  );
+  const [ikm, salt, info] = [fromHex(c.ikm), fromHex(c.salt), fromHex(c.info)];
+  const okm = Buffer.from(nodeCrypto.hkdfSync("sha384", ikm, salt, info, c.length)).toString("hex");
+  assert(hex(noble.hkdf(ikm, salt, info, c.length)) === okm, `hkdf ${c.name}`);
   return { ...c, okm };
 });
 write("hkdf-sha-384.json", hkdf);
 
-// ── ML-DSA-87 keys and key IDs ──────────────────────────────────────────
-
-const dsaSeeds = [
+const dsaSeeds: [string, string][] = [
   ["seed of zeros", "00".repeat(32)],
   ["seed 0x01..0x20", Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString("hex")],
   ["seed of 0xff", "ff".repeat(32)],
 ];
 const dsaKeys = dsaSeeds.map(([name, seed]) => {
   const key = nodeCrypto.createPrivateKey({
-    key: Buffer.from(seed as string, "hex"),
+    key: Buffer.from(seed, "hex"),
     format: "raw-seed",
     asymmetricKeyType: "ml-dsa-87",
   });
   const publicKey = b64u(nodeCrypto.createPublicKey(key).export({ format: "raw-public" }) as Buffer);
-  assert(noble.publicKeyFromSeed(Buffer.from(seed as string, "hex")) === publicKey, `ml-dsa keygen ${name}`);
-  return { name: name as string, seed: seed as string, publicKey, key };
+  assert(noble.publicKeyFromSeed(Buffer.from(seed, "hex")) === publicKey, `ml-dsa keygen ${name}`);
+  return { name, seed, publicKey, key };
 });
 const keyIdPreimage = (pk: string) =>
   Buffer.concat([
@@ -403,25 +384,20 @@ write("ml-dsa-87.json", {
   signed: signedCases,
 });
 
-// ── ML-KEM-1024 ─────────────────────────────────────────────────────────
-
-const kemSeeds = [
+const kemSeeds: [string, string][] = [
   ["seed of zeros", "00".repeat(64)],
   ["seed 0x01..0x40", Buffer.from(Array.from({ length: 64 }, (_, i) => i + 1)).toString("hex")],
 ];
 const kemKeys = kemSeeds.map(([name, seed]) => {
   const priv = nodeCrypto.createPrivateKey({
-    key: Buffer.from(seed as string, "hex"),
+    key: Buffer.from(seed, "hex"),
     format: "raw-seed",
     asymmetricKeyType: "ml-kem-1024",
   });
   const pub = nodeCrypto.createPublicKey(priv);
   const publicKey = b64u(pub.export({ format: "raw-public" }) as Buffer);
-  assert(
-    b64u(noble.generateKemKeyPair(Buffer.from(seed as string, "hex")).publicKey) === publicKey,
-    `ml-kem keygen ${name}`,
-  );
-  return { name: name as string, seed: seed as string, publicKey, pub };
+  assert(b64u(noble.generateKemKeyPair(Buffer.from(seed, "hex")).publicKey) === publicKey, `ml-kem keygen ${name}`);
+  return { name, seed, publicKey, pub };
 });
 write("ml-kem-1024.json", {
   keygen: kemKeys.map(({ name, seed, publicKey }) => ({ name, seed, publicKey })),
@@ -439,8 +415,6 @@ write("ml-kem-1024.json", {
     };
   }),
 });
-
-// ── AES-256-GCM ─────────────────────────────────────────────────────────
 
 const gcmCases = [
   {
@@ -521,8 +495,6 @@ write("aes-256-gcm.json", {
   ],
 });
 
-// ── Audit chain ─────────────────────────────────────────────────────────
-
 const auditInputs: AuditEventInput[] = [
   {
     type: "patient-registered",
@@ -566,8 +538,6 @@ const auditExpected = auditInputs.map((input) => {
 write("audit-chain.json", [
   { name: "four events from GENESIS_HASH", organizationId: ORG_A, inputs: auditInputs, expected: auditExpected },
 ]);
-
-// ── grantCovers and canRead ─────────────────────────────────────────────
 
 const w = world(node);
 const objects: Record<string, unknown> = {};
@@ -928,5 +898,4 @@ const canReadCases = [
 
 write("evaluation.json", { organizationKeys, objects, grantCases, canReadCases });
 
-assert(OrganizationId.make(ORG_A) === ORG_A, "sanity");
 console.log(`conformance vectors written to ${OUT}`);

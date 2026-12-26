@@ -1,6 +1,8 @@
 import type { AccessRequestInput, Conflict, Forbidden, Invalid, NotFound, Unauthorized } from "@glanis/api-contract";
 import {
   type AccessRequest,
+  type CategoryId,
+  type ClinicianLabel,
   Crypto,
   type CryptoShape,
   type DiscoveryManifest,
@@ -24,27 +26,28 @@ import type { OrgSigner, OrgSignerError } from "../crypto/org-signer";
 import { conflict, forbidden, invalid, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
 import {
-  dueForExpiryForOrg,
-  dueForExpiryForPatient,
+  dueForExpiry,
   endGrant,
   getGrant,
   getManifest,
   getRequest,
   insertGrant,
   insertRequest,
+  type RequestStatus,
   setRequestStatus,
   upsertManifest,
 } from "../repos/consent";
 import { appendFeed } from "../repos/feed";
-import { careTeam, getHostedOrganization, listOrganizations } from "../repos/organizations";
+import { careTeam, listOrganizations } from "../repos/organizations";
 import { getLinkAuth, getPatient, isValidDeviceTokenHash, type PatientLinkAuth } from "../repos/patients";
 import {
+  actorOf,
   type ClinicianPrincipal,
   CurrentDeviceTokenHash,
   DAY_MS,
   type DevicePrincipal,
   nowIso,
-  orgRead,
+  orgQuery,
   orgTransaction,
 } from "./context";
 import { signAsOrganization } from "./org-keys";
@@ -131,6 +134,17 @@ export const putManifest = (
     );
   });
 
+export const accessRequestView = <S extends RequestStatus>(body: AccessRequest, status: S) => ({
+  id: body.id,
+  categories: body.categories,
+  sensitivityScopes: body.sensitivityScopes,
+  purpose: body.purpose,
+  requestedDurationDays: body.requestedDurationDays,
+  status,
+  createdAt: body.createdAt,
+  requester: body.requester.displayName,
+});
+
 export const createAccessRequest = (
   c: ClinicianPrincipal,
   subject: string,
@@ -138,8 +152,8 @@ export const createAccessRequest = (
 ): Effect.Effect<
   {
     id: RequestId;
-    categories: readonly import("@glanis/domain").CategoryId[];
-    sensitivityScopes: readonly import("@glanis/domain").ClinicianLabel[];
+    categories: readonly CategoryId[];
+    sensitivityScopes: readonly ClinicianLabel[];
     purpose: AccessRequestInput["purpose"];
     requestedDurationDays: number;
     status: "pending";
@@ -167,11 +181,10 @@ export const createAccessRequest = (
           return yield* invalid("Categories are not in the patient's discovery manifest", { categories: unknown });
         }
       }
-      const org = yield* getHostedOrganization(c.organizationId);
       const body: AccessRequest = {
         type: "access-request",
         id: RequestId.make(newId()),
-        organizationId: org.id,
+        organizationId: c.organizationId,
         patientRef: patient.subject,
         requester: { clinicianId: c.clinicianId, displayName: c.displayName, role: c.role },
         categories: [...new Set(input.categories)],
@@ -180,29 +193,20 @@ export const createAccessRequest = (
         requestedDurationDays: input.requestedDurationDays,
         createdAt: at,
       };
-      const request = yield* signAsOrganization(org.id, body);
+      const request = yield* signAsOrganization(c.organizationId, body);
       yield* insertRequest(request);
-      yield* appendFeed(org.id, subject, "access-request", at, {
+      yield* appendFeed(c.organizationId, subject, "access-request", at, {
         signedBytes: signingInput(body),
         signatures: request.signatures,
       });
-      yield* appendAudit(org.id, {
+      yield* appendAudit(c.organizationId, {
         type: "request-created",
         at,
-        actor: { kind: "clinician", id: c.clinicianId },
+        actor: actorOf(c),
         subject: patient.subject,
         details: { requestId: body.id, categories: body.categories },
       });
-      return {
-        id: body.id,
-        categories: body.categories,
-        sensitivityScopes: body.sensitivityScopes,
-        purpose: body.purpose,
-        requestedDurationDays: body.requestedDurationDays,
-        status: "pending" as const,
-        createdAt: body.createdAt,
-        requester: body.requester.displayName,
-      };
+      return accessRequestView(body, "pending" as const);
     }),
   );
 
@@ -222,7 +226,7 @@ export const declineRequest = (
       Effect.gen(function* () {
         yield* assertCurrentDeviceLink(device);
         const at = yield* nowIso;
-        const r = yield* getRequest(device.organizationId, decline.body.requestId, { lock: true });
+        const r = yield* getRequest(device.organizationId, decline.body.requestId);
         if (!r || r.request.body.patientRef !== device.subject) return yield* notFound("Request");
         // Replaying a decline is idempotent; a request decided otherwise is a conflict.
         if (r.status === "declined") return r.decidedAt ?? at;
@@ -302,7 +306,7 @@ export const applyGrant = (
           }
         }
         if (g.sourceRequestId) {
-          const r = yield* getRequest(device.organizationId, g.sourceRequestId, { lock: true });
+          const r = yield* getRequest(device.organizationId, g.sourceRequestId);
           if (!r || r.request.body.patientRef !== device.subject) return yield* notFound("Request");
           if (r.status !== "pending") return yield* conflict(`Request is already ${r.status}`);
           // An approval may narrow a request, never widen it.
@@ -433,14 +437,13 @@ export const expireDue = (
   at: string,
 ): Effect.Effect<HoldingChanges, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
-    const all: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
-    const dueIds = yield* dueForExpiryForPatient(organizationId, subject, at);
+    const all: HoldingChanges = { sealed: [], deleted: [] };
+    const dueIds = yield* dueForExpiry(organizationId, at, subject);
     for (const grantId of dueIds) {
       const changes = yield* expireGrant(organizationId, grantId, at);
       if (changes) {
         all.sealed.push(...changes.sealed);
         all.deleted.push(...changes.deleted);
-        all.unsealed.push(...changes.unsealed);
       }
     }
     return all;
@@ -460,7 +463,7 @@ export const sweepExpiredGrants: Effect.Effect<string[], SqlError, SqlClient.Sql
     const expired: string[] = [];
     for (const org of orgs) {
       const now = yield* nowIso;
-      const dueIds = yield* orgRead(org.id, dueForExpiryForOrg(org.id, now)).pipe(
+      const dueIds = yield* orgQuery(org.id, dueForExpiry(org.id, now)).pipe(
         Effect.catchCause((cause) =>
           Effect.logError(`listing due grants at ${org.id} failed`, cause).pipe(Effect.as([] as string[])),
         ),

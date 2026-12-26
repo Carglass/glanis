@@ -6,7 +6,6 @@ export const isoOrNull = (v: unknown): string | null => (v === null || v === und
 export const json = (v: unknown) => JSON.stringify(v);
 export const toUint8Array = (v: unknown): Uint8Array => {
   if (v instanceof Uint8Array) return v;
-  if (v instanceof ArrayBuffer) return new Uint8Array(v);
   throw new Error(`Expected BYTEA Uint8Array, received ${typeof v}`);
 };
 
@@ -14,7 +13,7 @@ export const toUint8Array = (v: unknown): Uint8Array => {
 export const fromSignedBytes = <T extends Typed>(
   signedBytes: unknown,
   signatures: readonly Signature[],
-  expectedType?: string,
+  expectedType: string,
 ): Signed<T> => ({
   body: parseSignedBytesBody<T>(toUint8Array(signedBytes), expectedType),
   signatures,
@@ -24,10 +23,10 @@ export const fromSignedBytes = <T extends Typed>(
 export const fromCanonicalBytes = <T>(bytes: unknown): T => parseJson(toUint8Array(bytes)) as T;
 
 /** Safe row chunk size for multi-row INSERTs (stays well below PostgreSQL's 65,535 bind parameter limit). */
-export const BATCH_CHUNK_SIZE = 500;
+const BATCH_CHUNK_SIZE = 500;
 
-export function* chunks<T>(items: readonly T[], size = BATCH_CHUNK_SIZE): Generator<readonly T[]> {
-  for (let i = 0; i < items.length; i += size) {
-    yield items.slice(i, i + size);
+export function* chunks<T>(items: readonly T[]): Generator<readonly T[]> {
+  for (let i = 0; i < items.length; i += BATCH_CHUNK_SIZE) {
+    yield items.slice(i, i + BATCH_CHUNK_SIZE);
   }
 }

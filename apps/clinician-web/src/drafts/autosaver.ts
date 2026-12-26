@@ -18,7 +18,7 @@ export interface DraftFields {
   readonly structured?: Omit<RecordContent, "title" | "text">;
 }
 
-export type SaveStatus =
+type SaveStatus =
   /** Nothing to save yet. */
   | "empty"
   /** Edited, waiting for the debounce (or for a title). */
@@ -49,10 +49,9 @@ export interface AutosaverOptions {
   readonly isTransient: (error: unknown) => boolean;
   readonly describe: (error: unknown) => string;
   readonly debounceMs?: number;
-  readonly now?: () => number;
 }
 
-export const EMPTY_FIELDS: DraftFields = { category: "conditions", labels: [], title: "", text: "" };
+const EMPTY_FIELDS: DraftFields = { category: "conditions", labels: [], title: "", text: "" };
 
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
 
@@ -84,11 +83,9 @@ export class DraftAutosaver {
   private signOffEpoch = 0;
   private readonly listeners = new Set<() => void>();
   private readonly debounceMs: number;
-  private readonly now: () => number;
 
   constructor(private readonly options: AutosaverOptions) {
     this.debounceMs = options.debounceMs ?? 800;
-    this.now = options.now ?? Date.now;
   }
 
   getState = (): DraftState => this.state;
@@ -117,32 +114,31 @@ export class DraftAutosaver {
 
   /** Resumes a draft the server already holds. */
   load(saved: SavedDraft, fields: DraftFields): void {
-    this.cancelTimers();
-    this.generation++;
-    this.uncertain = undefined;
-    this.revision++;
-    this.savedRevision = this.revision;
-    this.attempts = 0;
-    this.set({
+    this.replace({
       fields,
       saved: { id: saved.id, revision: saved.revision },
       status: "saved",
-      savedAt: this.now(),
+      savedAt: Date.now(),
       error: null,
       retryAt: null,
     });
   }
 
-  /** Starts a new, empty draft. The caller flushes the current one first. */
-  reset(): void {
-    this.clientDraftId = newId();
+  /** Drops everything in flight for the current draft and shows `state`, with nothing left to save. */
+  private replace(state: DraftState): void {
     this.cancelTimers();
     this.generation++;
     this.uncertain = undefined;
     this.revision++;
     this.savedRevision = this.revision;
     this.attempts = 0;
-    this.set({ fields: EMPTY_FIELDS, saved: null, status: "empty", savedAt: null, error: null, retryAt: null });
+    this.set(state);
+  }
+
+  /** Starts a new, empty draft. The caller flushes the current one first. */
+  reset(): void {
+    this.clientDraftId = newId();
+    this.replace({ fields: EMPTY_FIELDS, saved: null, status: "empty", savedAt: null, error: null, retryAt: null });
   }
 
   /** Keep local work when a retry conflicts with a changed or already signed draft. */
@@ -250,7 +246,7 @@ export class DraftAutosaver {
           this.set({
             saved: { id: saved.id, revision: saved.revision },
             status: clean ? "saved" : "dirty",
-            savedAt: this.now(),
+            savedAt: Date.now(),
             error: null,
             retryAt: null,
           });
@@ -263,7 +259,7 @@ export class DraftAutosaver {
             this.uncertain = attempt;
             const delay = RETRY_DELAYS_MS[Math.min(this.attempts, RETRY_DELAYS_MS.length - 1)] ?? 30_000;
             this.attempts++;
-            this.set({ status: "offline", error: this.options.describe(error), retryAt: this.now() + delay });
+            this.set({ status: "offline", error: this.options.describe(error), retryAt: Date.now() + delay });
             this.clearRetry();
             this.retry = setTimeout(() => {
               this.retry = undefined;

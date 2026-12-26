@@ -115,25 +115,24 @@ export function makeExternalOrgSigner(
 
   // Suspended: the active key is chosen when the signing Effect runs, so a revocation before then is seen.
   const getActive = (orgId: OrganizationId): Effect.Effect<ExternalKeyEntry, OrgSignerError> =>
-    Effect.suspend(() => getActiveNow(orgId));
-  const getActiveNow = (orgId: OrganizationId): Effect.Effect<ExternalKeyEntry, OrgSignerError> => {
-    const entries = byOrg.get(orgId);
-    if (!entries || entries.length === 0) {
-      return Effect.fail(
-        new OrgSignerError({ reason: "unknown-organization", message: `No ${backend.tier} keys for ${orgId}` }),
-      );
-    }
-    const active = entries.find((e) => e.info.status === "active");
-    if (!active) {
-      return Effect.fail(
-        new OrgSignerError({
-          reason: "no-active-key",
-          message: `Organization ${orgId} has no active ${backend.tier} key`,
-        }),
-      );
-    }
-    return Effect.succeed(active);
-  };
+    Effect.suspend(() => {
+      const entries = byOrg.get(orgId);
+      if (!entries || entries.length === 0) {
+        return Effect.fail(
+          new OrgSignerError({ reason: "unknown-organization", message: `No ${backend.tier} keys for ${orgId}` }),
+        );
+      }
+      const active = entries.find((e) => e.info.status === "active");
+      if (!active) {
+        return Effect.fail(
+          new OrgSignerError({
+            reason: "no-active-key",
+            message: `Organization ${orgId} has no active ${backend.tier} key`,
+          }),
+        );
+      }
+      return Effect.succeed(active);
+    });
 
   const signWithEntry = (entry: ExternalKeyEntry, message: Uint8Array): Effect.Effect<Signature, OrgSignerError> =>
     Effect.gen(function* () {
@@ -164,8 +163,6 @@ export function makeExternalOrgSigner(
     });
 
   return {
-    tier: backend.tier,
-
     createKey: (organizationId, validFrom) =>
       Effect.gen(function* () {
         const existing = byOrg.get(organizationId)?.find((e) => e.info.status === "active");
@@ -195,9 +192,6 @@ export function makeExternalOrgSigner(
         byOrg.set(organizationId, list);
         return info;
       }),
-
-    signMessage: (organizationId, message) =>
-      Effect.flatMap(getActive(organizationId), (active) => signWithEntry(active, message)),
 
     sign: <T extends Typed>(organizationId: OrganizationId, body: T) =>
       Effect.flatMap(getActive(organizationId), (active) =>
@@ -258,7 +252,6 @@ export function makeExternalOrgSigner(
         const staged: StagedOrgKeyRotation = {
           statement,
           newKey: successor.info,
-          oldKeyId: active.info.keyId,
           commit: () =>
             Effect.gen(function* () {
               // A stale callback (after abort, or a second commit) never changes custody.

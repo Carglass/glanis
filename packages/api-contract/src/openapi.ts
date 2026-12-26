@@ -1,5 +1,5 @@
 import * as OpenApi from "effect/http-api/OpenApi";
-import { CONTRACT_VERSION, FEED_AFTER_MAX, GlanisApi, SESSION_BINDING_HEADER } from "./api";
+import { CONTRACT_VERSION, GlanisApi, SESSION_BINDING_HEADER } from "./api";
 
 /**
  * Builds the OpenAPI 3.1.0 document for the Glanis v1 HTTP API.
@@ -17,14 +17,10 @@ export function buildOpenApiSpec() {
   const spec = OpenApi.fromApi(documented);
   // Effect emits URL-param codecs using the encoded string regex (FiniteFromString), losing the
   // integer and bounds checks on `after`. Replace with the exact integer range enforced at runtime.
-  const feedGet = spec.paths["/v1/feed"]?.get;
-  if (feedGet?.parameters) {
-    for (const param of feedGet.parameters) {
-      if (param.name === "after" && param.in === "query") {
-        param.schema = { type: "integer", minimum: 0, maximum: FEED_AFTER_MAX };
-        param.description = "Canonical decimal integer: `0`, or digits starting with 1-9 with no leading zeros.";
-      }
-    }
+  const after = spec.paths["/v1/feed"]?.get?.parameters?.find((p) => p.name === "after");
+  if (after) {
+    after.schema = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+    after.description = "Canonical decimal integer: `0`, or digits starting with 1-9 with no leading zeros.";
   }
   // Required for cookie callers only. Bearer callers have no session to bind.
   for (const path of ["/v1/patients/{subject}/chart", "/v1/received/{versionId}"]) {

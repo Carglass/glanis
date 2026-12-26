@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
@@ -26,6 +25,7 @@
     "@types/react": "~19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "happy-dom": "^21.0.4",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
   }

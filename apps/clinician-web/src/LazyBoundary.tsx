@@ -58,7 +58,7 @@ export function createRetryableLazy<T extends AnyComponent>(
     preload: () => {
       void load().catch(() => undefined);
     },
-    getComponent: () => current as unknown as ComponentType<ComponentProps<T>>,
+    getComponent: () => current as ComponentType<ComponentProps<T>>,
     reset: () => {
       current = lazy(load);
     },

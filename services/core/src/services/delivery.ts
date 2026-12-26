@@ -84,9 +84,6 @@ interface Phase1Restriction {
   readonly restriction: Signed<PatientRestriction>;
   readonly signedBytes: Uint8Array;
   readonly bodyHash: Digest;
-  readonly patientKeyId: KeyId;
-  readonly patientKey: PublicKey;
-  readonly linkGeneration: number;
 }
 
 interface Phase1Bundle {
@@ -105,7 +102,6 @@ interface Phase1Bundle {
 }
 
 interface Phase1Result {
-  readonly linkSnapshot: PatientLinkAuth;
   readonly bundles: readonly Phase1Bundle[];
   readonly reliedOrgKeyIds: readonly KeyId[];
   readonly allVerifiedLabelAssertions: readonly Phase1LabelAssertion[];
@@ -117,8 +113,6 @@ interface VerifiedProof {
   readonly sourceLinkSignedBytes: Uint8Array;
   readonly bindingSignedBytes: Uint8Array;
   readonly sourceLinkKeyId: KeyId | undefined;
-  readonly sourceOrgId: OrganizationId;
-  readonly sourceSubject: string;
   readonly kaValid: boolean;
   readonly kbValid: boolean;
 }
@@ -183,8 +177,6 @@ function verifyDeliveryPhase1(
       sourceLinkSignedBytes,
       bindingSignedBytes,
       sourceLinkKeyId,
-      sourceOrgId: sourceLinkBody.organizationId,
-      sourceSubject: sourceLinkBody.subject,
       kaValid,
       kbValid,
     };
@@ -196,14 +188,8 @@ function verifyDeliveryPhase1(
 
   for (const item of items) {
     for (const a of item.labelAssertions ?? []) {
-      let bodyHash: Digest;
-      let signedBytes: Uint8Array;
-      try {
-        bodyHash = hashCanonical(crypto, a.body);
-        signedBytes = signingInput(a.body);
-      } catch {
-        continue;
-      }
+      const bodyHash = hashCanonical(crypto, a.body);
+      const signedBytes = signingInput(a.body);
       const entry = verifiedLabelsByHash.get(bodyHash) ?? { signedBytes, bodyHash, signers: [] };
       for (const publicKey of keysFor(a.body.organizationId)) {
         const keyId = crypto.keyIdOf(publicKey);
@@ -217,24 +203,11 @@ function verifyDeliveryPhase1(
 
     for (const r of item.restrictions ?? []) {
       if (r.body.organizationId !== device.organizationId || r.body.patientRef !== device.subject) continue;
-      let bodyHash: Digest;
-      let signedBytes: Uint8Array;
-      try {
-        bodyHash = hashCanonical(crypto, r.body);
-        if (verifiedRestrictionsByHash.has(bodyHash)) continue;
-        signedBytes = signingInput(r.body);
-      } catch {
-        continue;
-      }
+      const bodyHash = hashCanonical(crypto, r.body);
+      if (verifiedRestrictionsByHash.has(bodyHash)) continue;
+      const signedBytes = signingInput(r.body);
       if (!verifySignedBytes(crypto, signedBytes, r.signatures, linkSnapshot.patientKey)) continue;
-      verifiedRestrictionsByHash.set(bodyHash, {
-        restriction: r,
-        signedBytes,
-        bodyHash,
-        patientKeyId: linkSnapshot.patientKeyId,
-        patientKey: linkSnapshot.patientKey,
-        linkGeneration: linkSnapshot.linkGeneration,
-      });
+      verifiedRestrictionsByHash.set(bodyHash, { restriction: r, signedBytes, bodyHash });
     }
   }
 
@@ -258,7 +231,8 @@ function verifyDeliveryPhase1(
     const contentHashValid = digest(crypto, contentCanonicalBytes) === h.contentHash;
 
     // Source organization's link is treated strictly as cryptographic evidence, NEVER a locked DB row.
-    const proofMatchesRecord = vp.sourceOrgId === h.organizationId && vp.sourceSubject === h.subject;
+    const proofMatchesRecord =
+      vp.proof.sourceLink.body.organizationId === h.organizationId && vp.proof.sourceLink.body.subject === h.subject;
     const sourceLinkKeyId = proofMatchesRecord ? vp.sourceLinkKeyId : undefined;
 
     // Re-attach every verified assertion in the batch that applies to this record/version.
@@ -293,7 +267,6 @@ function verifyDeliveryPhase1(
   });
 
   return {
-    linkSnapshot,
     bundles: phase1Bundles,
     reliedOrgKeyIds: [...reliedOrgKeyIds],
     allVerifiedLabelAssertions,
@@ -333,7 +306,6 @@ export const ingestDelivery = (
     const crypto = yield* Crypto;
     const currentTokenHash = yield* CurrentDeviceTokenHash;
 
-    // ── Phase 1: Targeted read-only snapshot + ALL signature verification OUTSIDE orgTransaction ──
     const relevantOrgs = collectBatchOrgIds(proofs, bundles);
     const relevantOrgKeys = yield* listOrganizationKeysForOrgs(relevantOrgs);
     const nonRevokedOrgKeys = new Map<OrganizationId, PublicKey[]>();
@@ -354,12 +326,9 @@ export const ingestDelivery = (
 
     const phase1 = verifyDeliveryPhase1(crypto, device, proofs, bundles, linkSnapshot, nonRevokedOrgKeys);
 
-    // ── Phase 2: Commit inside orgTransaction with fixed lock order and ZERO cryptography ──
     return yield* orgTransaction(
       device.organizationId,
       Effect.gen(function* () {
-        // Lock order #1: audit_heads FOR UPDATE (acquired by orgTransaction).
-        // Lock order #2: Authorization row — this organization's patient_links row FOR SHARE.
         const lockedLink = yield* getLinkAuth(device.organizationId, device.subject, { lock: "share" });
         if (!lockedLink || lockedLink.deviceRevokedAt !== null) {
           return yield* unauthorized("Device credential has been revoked");
@@ -368,10 +337,9 @@ export const ingestDelivery = (
           return yield* unauthorized("Device credential is no longer valid");
         }
         const patientKeyCurrent =
-          lockedLink.patientKeyId === phase1.linkSnapshot.patientKeyId &&
-          lockedLink.linkGeneration === phase1.linkSnapshot.linkGeneration;
+          lockedLink.patientKeyId === linkSnapshot.patientKeyId &&
+          lockedLink.linkGeneration === linkSnapshot.linkGeneration;
 
-        // Lock order #3: Relied-on key-directory rows FOR SHARE in deterministic key_id order.
         const keyStatuses = yield* lockOrganizationKeysForShare(phase1.reliedOrgKeyIds);
         // Retired keys stay valid for verification; only revoked (or missing) keys are rejected.
         const isOrgKeyValid = (keyId: KeyId | undefined): boolean => {
@@ -384,7 +352,6 @@ export const ingestDelivery = (
         const at = yield* nowIso;
         yield* expireDue(device.organizationId, device.subject, at);
 
-        // Lock order #4: Target grant row FOR UPDATE.
         const stored = yield* getGrant(device.organizationId, grantId, { lock: true });
         if (!stored || stored.grant.body.patientRef !== device.subject) return yield* notFound("Grant");
         if (stored.status !== "active") return yield* conflict(`Grant is ${stored.status}`);
@@ -413,9 +380,9 @@ export const ingestDelivery = (
               object: r.restriction,
               bodyHash: r.bodyHash,
               signedBytes: r.signedBytes,
-              signerKey: r.patientKey,
-              signerKeyId: r.patientKeyId,
-              linkGeneration: r.linkGeneration,
+              signerKey: linkSnapshot.patientKey,
+              signerKeyId: linkSnapshot.patientKeyId,
+              linkGeneration: linkSnapshot.linkGeneration,
             });
           }
         }
@@ -490,9 +457,7 @@ export const ingestDelivery = (
             rejected.push({ versionId, reasons: evaluation.reasons });
             continue;
           }
-          const header = pb.raw.version.header.body;
-          const keys = disclosureKeys(header);
-          if (keys.some((key) => withdrawn.has(key))) {
+          if (disclosureKeys(h).some((key) => withdrawn.has(key))) {
             rejected.push({ versionId, reasons: ["record-retracted"] });
             continue;
           }
@@ -507,7 +472,7 @@ export const ingestDelivery = (
             };
             toInsert.push({
               bundle: cleanBundle,
-              precomputed: {
+              bytes: {
                 headerSignedBytes: pb.headerSignedBytes,
                 contentCanonicalBytes: pb.contentCanonicalBytes,
                 sourceLinkSignedBytes: pb.sourceLinkSignedBytes,
@@ -515,10 +480,8 @@ export const ingestDelivery = (
               },
             });
             newHeaders.push({
-              organizationId: device.organizationId,
               versionId: h.versionId,
               recordId: h.recordId,
-              subject: device.subject,
               sourceOrgId: h.organizationId,
               category: h.category,
               headerBody: h,
@@ -530,7 +493,7 @@ export const ingestDelivery = (
             // Disclosed under every active grant that covers it, not only the one delivering it.
             reconcile = true;
           }
-          disclosures.push({ grantId, header });
+          disclosures.push({ grantId, header: h });
           accepted.push(versionId);
         }
 
