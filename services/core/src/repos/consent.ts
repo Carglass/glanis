@@ -287,21 +287,17 @@ export const endGrant = (
     `;
   });
 
-/** Active grants for one organization whose expiry time has passed (called inside `orgRead`). */
-export const dueForExpiryForOrg = (
-  organizationId: OrganizationId,
-  now: string,
-): Effect.Effect<GrantId[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const nowMs = new Date(Date.parse(now)).toISOString();
-    const rows = yield* sql<{ id: GrantId }>`
+/** Active grants for one organization whose expiry time has passed (called through `orgQuery`). */
+export const dueForExpiryForOrg = (organizationId: OrganizationId, now: string): Query<GrantId[]> =>
+  query(
+    (sql) => sql<{ id: GrantId }>`
       SELECT id FROM grants
-       WHERE organization_id = ${organizationId} AND status = 'active' AND expires_at <= ${nowMs}::timestamptz
+       WHERE organization_id = ${organizationId} AND status = 'active'
+         AND expires_at <= ${new Date(Date.parse(now)).toISOString()}::timestamptz
        ORDER BY expires_at
-    `;
-    return rows.map((r) => r.id);
-  });
+    `,
+    (rows) => rows.map((r) => r.id),
+  );
 
 /** Active grants for one patient whose expiry time has passed (backed by `grants_active_subject_expiry`). */
 export const dueForExpiryForPatient = (
