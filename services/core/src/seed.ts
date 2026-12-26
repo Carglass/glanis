@@ -1,8 +1,7 @@
 import { ClinicianId, Crypto, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
-import { OrgSigner, type OrgSignerError } from "./crypto/org-signer";
+import { OrgSigner } from "./crypto/org-signer";
 import { createClinician, createHostedOrganization, listOrganizations } from "./repos/organizations";
 import { nowIso } from "./services/context";
 import { hashSecret } from "./tokens";
@@ -14,7 +13,7 @@ import { hashSecret } from "./tokens";
  *
  * Signing keys are created inside `OrgSigner`; PostgreSQL stores only public keys.
  */
-export const DEV_ORGANIZATIONS = [
+const DEV_ORGANIZATIONS = [
   {
     id: "org-harbor",
     name: "Harbor Family Clinic",
@@ -36,12 +35,8 @@ export const DEV_ORGANIZATIONS = [
   },
 ] as const;
 
-export const seedDevelopmentData: Effect.Effect<
-  boolean,
-  SqlError | OrgSignerError,
-  SqlClient.SqlClient | Crypto | OrgSigner
-> = Effect.gen(function* () {
-  if ((yield* listOrganizations).length > 0) return false;
+export const seedDevelopmentData = Effect.gen(function* () {
+  if ((yield* listOrganizations).length > 0) return;
   const sql = yield* SqlClient.SqlClient;
   const crypto = yield* Crypto;
   const signer = yield* OrgSigner;
@@ -65,5 +60,4 @@ export const seedDevelopmentData: Effect.Effect<
       }
     }),
   );
-  return true;
 });

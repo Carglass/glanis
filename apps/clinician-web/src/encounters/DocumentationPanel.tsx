@@ -1,18 +1,31 @@
+import type {
+  ActiveRecord,
+  ClinicalSummary,
+  DocumentationInput,
+  NoteTemplate,
+  Phrase,
+  ProblemUpdate,
+  RoomingInput,
+} from "@glanis/api-contract";
+import { MAX_NOTE_SECTIONS } from "@glanis/api-contract";
+import type { Coding } from "@glanis/domain";
 import {
+  CODE_SYSTEMS,
+  codeSystemName,
   DOSE_UNITS,
   describeDosage,
   FREQUENCIES,
   ROUTES,
-  CODE_SYSTEMS as SYSTEMS,
   type TerminologyDomain,
   unitSymbol,
 } from "@glanis/domain";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { LabelPicker } from "../chart/NotesSection";
-import { CodePicker, codingOf } from "../clinical/CodePicker";
+import { CodePicker, codingOf, pickedEntry } from "../clinical/CodePicker";
 import { DateInput } from "../clinical/DateInput";
 import { ambiguousDecimal } from "../clinical/decimal";
 import { ItemLabels, LabelSuggestions } from "../clinical/ItemLabels";
+import { put } from "../clinical/optional";
 import { CodeTag } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
 import type { DocAutosaver } from "./doc-autosaver";
@@ -20,7 +33,6 @@ import { useEncounterText } from "./messages";
 import {
   addDiagnosis,
   isStopping,
-  MAX_SECTIONS,
   type MedicationStart,
   makePrimary,
   removeDiagnosis,
@@ -30,25 +42,10 @@ import {
   templateFits,
   toggleStop,
 } from "./model";
-import { Field, occurrenceKeys, SaveIndicator, StaleLine } from "./shared";
+import { Field, occurrenceKeys, onEnter, PickedTitle, SaveIndicator, StaleLine } from "./shared";
 import { BUILTIN_TOKENS, expandAt, expansionFor, insertAt, type SmartSource, smartTemplate } from "./smart-text";
-import type {
-  ActiveRecord,
-  ClinicalSummary,
-  Coding,
-  DocumentationInput,
-  NoteTemplate,
-  Phrase,
-  ProblemUpdate,
-  RoomingInput,
-} from "./wire";
 
-const CODE_SYSTEMS = [
-  { system: SYSTEMS.icd10, label: "ICD-10" },
-  { system: SYSTEMS.icd10cm, label: "ICD-10-CM" },
-  { system: SYSTEMS.icd11, label: "ICD-11" },
-  { system: SYSTEMS.snomed, label: "SNOMED CT" },
-] as const;
+const DX_SYSTEMS = [CODE_SYSTEMS.icd10, CODE_SYSTEMS.icd10cm, CODE_SYSTEMS.icd11, CODE_SYSTEMS.snomed] as const;
 
 /**
  * The visit note: template sections with smart text, coded diagnoses, and inline chart maintenance
@@ -95,12 +92,7 @@ export function DocumentationPanel({
     <div className="enc-doc stack-lg">
       <div className="enc-panel-head">
         <h2>{et("doc.heading")}</h2>
-        <SaveIndicator
-          state={state}
-          onRetry={() => saver.retryNow()}
-          onTheirs={() => saver.takeTheirs()}
-          onMine={() => saver.keepMine()}
-        />
+        <SaveIndicator saver={saver} />
       </div>
       {state.status === "closed" && <UnsavedCopy doc={doc} />}
       <fieldset className="bare stack-lg" disabled={locked}>
@@ -118,7 +110,6 @@ export function DocumentationPanel({
                   if (fits) set((d) => smartTemplate(d, next, src));
                 }}
               >
-                {doc.templateId === null && <option value="" />}
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
@@ -126,7 +117,7 @@ export function DocumentationPanel({
                 ))}
               </select>
             </Field>
-            {templateError && <p className="error">{et("doc.templateTooMany", { max: MAX_SECTIONS })}</p>}
+            {templateError && <p className="error">{et("doc.templateTooMany", { max: MAX_NOTE_SECTIONS })}</p>}
             <p className="muted small-text">{et("doc.insertHint")}</p>
           </div>
           {doc.sections.map((s) => (
@@ -256,11 +247,11 @@ function SectionEditor({
   );
 }
 
-type Set = (change: (d: DocumentationInput) => DocumentationInput) => void;
+type SetDoc = (change: (d: DocumentationInput) => DocumentationInput) => void;
 
-function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
+function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: SetDoc }) {
   const { et } = useEncounterText();
-  const [draft, setDraft] = useState({ system: CODE_SYSTEMS[0].system as string, code: "", title: "" });
+  const [draft, setDraft] = useState({ system: DX_SYSTEMS[0] as string, code: "", title: "" });
   const addCoded = (code: Coding, title: string) =>
     set((d) => addDiagnosis(d, { code, title, addToProblemList: false, labels: [] }));
   const add = () => {
@@ -280,7 +271,7 @@ function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       ) : (
         <ul className="enc-lines">
           {doc.diagnoses.map((d, i) => (
-            <li key={`${d.code.system}|${d.code.code}`} className="enc-line-wrap">
+            <li key={`${d.code.system}|${d.code.code}`}>
               <span className="enc-line-title">
                 <CodeTag code={d.code} /> {d.title}
               </span>
@@ -306,16 +297,12 @@ function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
                   {et("doc.dx.onset")}
                   <DateInput
                     value={d.onsetAt}
-                    onChange={(onsetAt) => {
+                    onChange={(onsetAt) =>
                       set((x) => ({
                         ...x,
-                        diagnoses: x.diagnoses.map((y, j) => {
-                          if (j !== i) return y;
-                          const { onsetAt: _, ...rest } = y;
-                          return onsetAt ? { ...rest, onsetAt } : rest;
-                        }),
-                      }));
-                    }}
+                        diagnoses: x.diagnoses.map((y, j) => (j === i ? put(y, "onsetAt", onsetAt) : y)),
+                      }))
+                    }
                   />
                 </label>
               )}
@@ -345,9 +332,9 @@ function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
         <div className="enc-add-row">
           <Field label={et("doc.dx.system")}>
             <select value={draft.system} onChange={(e) => setDraft({ ...draft, system: e.target.value })}>
-              {CODE_SYSTEMS.map((c) => (
-                <option key={c.system} value={c.system}>
-                  {c.label}
+              {DX_SYSTEMS.map((system) => (
+                <option key={system} value={system}>
+                  {codeSystemName(system)}
                 </option>
               ))}
             </select>
@@ -365,12 +352,7 @@ function DiagnosesCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
               value={draft.title}
               maxLength={500}
               onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  add();
-                }
-              }}
+              onKeyDown={onEnter(add)}
             />
           </Field>
           <button type="button" onClick={add} disabled={!draft.code.trim()}>
@@ -389,7 +371,7 @@ function ProblemsCard({
 }: {
   doc: DocumentationInput;
   summary: ClinicalSummary | undefined;
-  set: Set;
+  set: SetDoc;
 }) {
   const { et } = useEncounterText();
   const problems = summary?.problems ?? [];
@@ -437,23 +419,18 @@ function ProblemsCard({
                   }}
                 >
                   <option value="">{et("doc.problems.keep")}</option>
-                  {(["active", "resolved", "inactive"] as const)
-                    .filter((s) => s !== (p.clinicalStatus ?? "active"))
-                    .map((s) => (
-                      <option key={s} value={s}>
-                        {et(`doc.problems.${s}`)}
-                      </option>
-                    ))}
+                  {(["resolved", "inactive"] as const).map((s) => (
+                    <option key={s} value={s}>
+                      {et(`doc.problems.${s}`)}
+                    </option>
+                  ))}
                 </select>
                 {update?.clinicalStatus === "resolved" && (
                   <label className="enc-inline">
                     {et("doc.problems.resolvedOn")}
                     <DateInput
                       value={update.resolvedAt}
-                      onChange={(resolvedAt) => {
-                        const { resolvedAt: _, ...rest } = update;
-                        setUpdate(p, resolvedAt ? { ...rest, resolvedAt } : rest);
-                      }}
+                      onChange={(resolvedAt) => setUpdate(p, put(update, "resolvedAt", resolvedAt))}
                     />
                   </label>
                 )}
@@ -466,8 +443,6 @@ function ProblemsCard({
   );
 }
 
-type Start = MedicationStart;
-
 function MedicationChangesCard({
   doc,
   summary,
@@ -475,7 +450,7 @@ function MedicationChangesCard({
 }: {
   doc: DocumentationInput;
   summary: ClinicalSummary | undefined;
-  set: Set;
+  set: SetDoc;
 }) {
   const { et } = useEncounterText();
   const [draft, setDraft] = useState<StartDraft | null>(null);
@@ -495,7 +470,7 @@ function MedicationChangesCard({
     set((d) => ({ ...d, medicationChanges: [...d.medicationChanges, start] }));
     setDraft(null);
   };
-  const patchStart = (i: number, change: Partial<Start>) =>
+  const patchStart = (i: number, change: Partial<MedicationStart>) =>
     set((d) => ({
       ...d,
       medicationChanges: d.medicationChanges.map((c, j) => (j === i && c.action === "start" ? { ...c, ...change } : c)),
@@ -530,9 +505,9 @@ function MedicationChangesCard({
         ))}
         {doc.medicationChanges.map((c, i) =>
           c.action === "start" ? (
-            <li key={changeKeys[i]} className="enc-line-wrap">
+            <li key={changeKeys[i]}>
               <span className="enc-line-title">
-                {c.title} {c.code ? <CodeTag code={c.code} /> : <span className="badge warn">Uncoded</span>}
+                {c.title} <CodeTag code={c.code} />
                 {describeStart(c) && <span className="muted"> · {describeStart(c)}</span>}
               </span>
               <span className="badge ok">{et("doc.meds.starting")}</span>
@@ -560,9 +535,7 @@ function MedicationChangesCard({
           allowUncoded
           onPick={(pick) =>
             setDraft({
-              ...(pick.kind === "coded"
-                ? { title: pick.concept.display, code: codingOf(pick.concept) }
-                : { title: pick.text }),
+              ...pickedEntry(pick),
               dose: "",
               unit: "mg",
               route: ROUTES[0]?.code ?? "",
@@ -574,10 +547,7 @@ function MedicationChangesCard({
         />
       ) : (
         <div className="enc-start stack">
-          <p>
-            <strong>{draft.title}</strong>{" "}
-            {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
-          </p>
+          <PickedTitle entry={draft} />
           <div className="enc-add-row enc-add-row-wide">
             <Field label={et("doc.meds.dose")} error={ambiguousDose && et("doc.meds.ambiguousDose", ambiguousDose)}>
               <input
@@ -630,12 +600,7 @@ function MedicationChangesCard({
               value={draft.instructions}
               maxLength={2000}
               onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  add();
-                }
-              }}
+              onKeyDown={onEnter(add)}
             />
           </Field>
           <div className="row-actions">
@@ -652,19 +617,9 @@ function MedicationChangesCard({
   );
 }
 
-const describeStart = (c: Start) =>
-  describeDosage({
-    medication: {
-      status: "active",
-      source: "prescribed",
-      dosage: {
-        ...(c.dose ? { dose: c.dose } : {}),
-        ...(c.route ? { route: c.route } : {}),
-        ...(c.frequency ? { frequency: c.frequency } : {}),
-        ...(c.asNeeded ? { asNeeded: true } : {}),
-      },
-    },
-  }) + (c.instructions ? ` — ${c.instructions}` : "");
+const describeStart = (c: MedicationStart) =>
+  describeDosage({ medication: { status: "active", source: "prescribed", dosage: c } }) +
+  (c.instructions ? ` — ${c.instructions}` : "");
 
 const ORDER_KINDS = ["lab", "imaging", "referral", "prescription"] as const;
 type OrderKind = (typeof ORDER_KINDS)[number];
@@ -683,7 +638,7 @@ const ORDER_FIND = {
 } as const;
 
 /** Labs, imaging, referrals and prescriptions: published at sign-off (prescriptions as medications). */
-function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
+function OrdersCard({ doc, set }: { doc: DocumentationInput; set: SetDoc }) {
   const { et } = useEncounterText();
   const [kind, setKind] = useState<OrderKind>("lab");
   // Picked from the terminology or explicitly recorded as Uncoded.
@@ -713,10 +668,10 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       <p className="muted">{et("doc.orders.delivery")}</p>
       <ul className="enc-lines">
         {orders.map((o, i) => (
-          <li key={keys[i]} className="enc-line-wrap">
+          <li key={keys[i]}>
             <span className="badge">{et(`doc.orders.kind.${o.kind}`)}</span>
             <span className="enc-line-title">
-              {o.title} {o.code ? <CodeTag code={o.code} /> : <span className="badge warn">Uncoded</span>}
+              {o.title} <CodeTag code={o.code} />
               <span className="muted"> · {o.instructions}</span>
             </span>
             <ItemLabels
@@ -759,31 +714,17 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
             domain={ORDER_DOMAINS[kind]}
             label={et(ORDER_FIND[kind])}
             allowUncoded
-            onPick={(pick) =>
-              setDraft(
-                pick.kind === "coded"
-                  ? { title: pick.concept.display, code: codingOf(pick.concept), instructions: "" }
-                  : { title: pick.text.trim(), instructions: "" },
-              )
-            }
+            onPick={(pick) => setDraft({ ...pickedEntry(pick), instructions: "" })}
           />
         ) : (
           <>
-            <p>
-              <strong>{draft.title}</strong>{" "}
-              {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
-            </p>
+            <PickedTitle entry={draft} />
             <Field label={et("doc.orders.instructions")}>
               <input
                 value={draft.instructions}
                 maxLength={2000}
                 onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    add();
-                  }
-                }}
+                onKeyDown={onEnter(add)}
               />
             </Field>
             <div className="row-actions">
@@ -801,7 +742,7 @@ function OrdersCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
   );
 }
 
-function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
+function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: SetDoc }) {
   const { et } = useEncounterText();
   const [draft, setDraft] = useState<{ title: string; code?: Coding; performedAt: string; performer: string } | null>(
     null,
@@ -824,9 +765,9 @@ function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
       <h3>{et("doc.procedures")}</h3>
       <ul className="enc-lines">
         {doc.procedures.map((p, i) => (
-          <li key={procedureKeys[i]} className="enc-line-wrap">
+          <li key={procedureKeys[i]}>
             <span className="enc-line-title">
-              {p.title} {p.code ? <CodeTag code={p.code} /> : <span className="badge warn">Uncoded</span>}
+              {p.title} <CodeTag code={p.code} />
               {(p.performedAt || p.performer) && (
                 <span className="muted"> · {[p.performedAt, p.performer].filter(Boolean).join(" · ")}</span>
               )}
@@ -856,9 +797,7 @@ function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
           allowUncoded
           onPick={(pick) =>
             setDraft({
-              ...(pick.kind === "coded"
-                ? { title: pick.concept.display, code: codingOf(pick.concept) }
-                : { title: pick.text }),
+              ...pickedEntry(pick),
               performedAt: "",
               performer: "",
             })
@@ -866,10 +805,7 @@ function ProceduresCard({ doc, set }: { doc: DocumentationInput; set: Set }) {
         />
       ) : (
         <div className="enc-start stack">
-          <p>
-            <strong>{draft.title}</strong>{" "}
-            {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
-          </p>
+          <PickedTitle entry={draft} />
           <div className="enc-add-row">
             <Field label={et("doc.procedures.date")} hint={et("doc.procedures.dateHint")}>
               <DateInput value={draft.performedAt} onChange={(performedAt) => setDraft({ ...draft, performedAt })} />

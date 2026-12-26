@@ -1,9 +1,9 @@
+import type { Encounter } from "@glanis/api-contract";
 import { RecordId, Subject, VersionId } from "@glanis/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocAutosaver, type Snapshot } from "./doc-autosaver";
 import { EMPTY_DOCUMENTATION } from "./model";
 import { type DocFor, type DocKind, EncounterDocs, snapshotOf } from "./registry";
-import type { Encounter } from "./wire";
 
 const encounter = (revision: number, over: Partial<Encounter> = {}): Encounter => ({
   id: "e1",
@@ -116,7 +116,7 @@ describe("EncounterDocs", () => {
     });
     docs.observe(after);
     expect(documentation.getState().revision).toBe(2);
-    expect(documentation.isClean).toBe(true);
+    expect(documentation.getState().status).toBe("saved");
   });
 
   it("lock pauses unsaved parts and drops saved ones; resume saves at once", async () => {

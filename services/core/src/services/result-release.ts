@@ -12,7 +12,7 @@ import { appendAuditBatch } from "../repos/audit";
 import { getClinicalSettings } from "../repos/clinical-settings";
 import { appendFeedBatch, recordsInFeed } from "../repos/feed";
 import { deleteResultHolds, insertResultHolds, listResultHolds, type ResultHold } from "../repos/result-holds";
-import { type ClinicianPrincipal, nowIso, orgTransaction } from "./context";
+import { type ClinicianPrincipal, DAY_MS, nowIso, orgTransaction } from "./context";
 import { actorOf, PHYSICIAN, requireRole } from "./encounters/context";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -21,8 +21,6 @@ import { requireCurrentActor } from "./staff-authority";
  * like any record, but its feed entry is written only when it is released, so the patient's device and
  * every clinic the patient shares with see it from then on. The policy in force at sign-off decides.
  */
-
-const DAY_MS = 86_400_000;
 
 export interface SignedVersionRef {
   readonly versionId: string;

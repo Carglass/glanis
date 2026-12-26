@@ -1,7 +1,7 @@
 import type { Chart, ReceivedSummary } from "@glanis/api-contract";
 import type { CategoryId, Subject, VersionId } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
 import { RecordDetails } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
@@ -68,7 +68,7 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
           data={data}
           columns={columns}
           getRowId={(r) => r.versionId}
-          sorting={sortingFor(view.sort, "signedOff", "source")}
+          sorting={sortingFor(view.sort, "source")}
           globalFilter={deferredFilter}
           emptyText={chart.received.length === 0 ? t("received.none") : t("table.empty")}
           footer={(shown) => t("table.count", { count: shown, total: chart.received.length })}
@@ -112,10 +112,6 @@ export function ReceivedContent({
     // An open may find the grant revoked or expired: show the chart's current state.
     onSettled: () => qc.invalidateQueries({ queryKey: chartKey(subject) }),
   });
-  const { isSuccess, reset } = open;
-  useEffect(() => {
-    if (!content && isSuccess) reset();
-  }, [content, isSuccess, reset]);
 
   if (content) {
     return (
@@ -152,9 +148,9 @@ function Grants({ grants }: { grants: Chart["grants"] }) {
       {grants.length === 0 && <p className="muted">{t("grants.none")}</p>}
       <ul className="rows">
         {grants.map((g) => (
-          <li key={g.id} className="grant">
+          <li key={g.id}>
             <div>
-              <span className={`badge ${g.status === "active" ? "ok" : "off"}`}>
+              <span className={g.status === "active" ? "badge ok" : "badge"}>
                 {g.status === "active" ? t("grants.active") : t("grants.status", { status: g.status })}
               </span>{" "}
               {g.categories.map(category).join(", ")}

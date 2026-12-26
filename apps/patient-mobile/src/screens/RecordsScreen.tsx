@@ -25,17 +25,10 @@ export function RecordsScreen() {
     void revision;
     const all = wallet.records();
     const names = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
-    const byCat = new Map<string, typeof all>();
-    for (const r of all) {
-      const cat = r.version.header.body.category;
-      const list = byCat.get(cat);
-      if (list) list.push(r);
-      else byCat.set(cat, [r]);
-    }
-    const groups = CATEGORY_IDS.flatMap((c) => {
-      const items = byCat.get(c);
-      return items ? [{ category: c, items }] : [];
-    });
+    const groups = CATEGORY_IDS.map((category) => ({
+      category,
+      items: all.filter((r) => r.version.header.body.category === category),
+    })).filter((g) => g.items.length > 0);
     return { records: all, orgName: names, grouped: groups };
   }, [wallet, revision]);
   if (records.length === 0) {

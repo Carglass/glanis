@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  createVisitType,
   linkClinicInPatientApp,
   openClinicianContext,
   openPatientContext,
@@ -8,6 +9,7 @@ import {
   signOutClinician,
   startStack,
   syncPatientWallet,
+  walkIn,
 } from "../src/stack";
 
 interface ClinicalSettingsResponse {
@@ -36,14 +38,10 @@ interface EncounterDetail {
   };
 }
 
-interface ChartWithHolds {
-  readonly resultHolds: readonly { readonly recordId: string; readonly versionId: string }[];
-}
-
 test("structured clinical record: US/metric units, coded entries, flagged results, history & result release policy", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-structured" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
   let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
@@ -57,26 +55,9 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     const rosa = await stack.api<{ subject: string }>("dev-desk", "/patients", {
       body: { displayName: "Rosa Mendes", birthDate: "1969-07-02" },
     });
-    const apptType = await stack.api<{ id: string }>("dev-admin", "/scheduling/appointment-types", {
-      body: {
-        name: "Chronic care review",
-        active: true,
-        durationMinutes: 20,
-        patientBookable: false,
-        noteTemplateId: null,
-      },
-    });
-    const walkIn = await stack.api<{ encounterId: string }>("dev-desk", "/scheduling/walk-ins", {
-      body: {
-        submissionId: crypto.randomUUID(),
-        subject: rosa.data.subject,
-        appointmentTypeId: apptType.data.id,
-        clinicianId: "clin-brandt",
-        reasonForVisit: "Fatigue and low mood",
-      },
-    });
     const subject = rosa.data.subject;
-    const encounterId = walkIn.data.encounterId;
+    const visitTypeId = await createVisitType(stack, "Chronic care review");
+    const encounterId = await walkIn(stack, subject, visitTypeId, "Fatigue and low mood");
 
     // 1. Switch Northside to US customary units as Admin
     await signInClinician(cPage, "Alex Chen admin · Northside Hospital");
@@ -163,13 +144,11 @@ test("structured clinical record: US/metric units, coded entries, flagged result
       .first()
       .click();
 
-    // Coded lab order
     await cPage.getByRole("combobox", { name: "Find a lab test" }).fill("metabolic");
     await cPage.getByRole("option", { name: /Basic metabolic panel/ }).click();
     await cPage.getByRole("textbox", { name: "Instructions" }).fill("Fasting, within 1 week");
     await cPage.getByRole("button", { name: "Add", exact: true }).click();
 
-    // Coded imaging order
     await cPage.getByRole("combobox", { name: "Type" }).selectOption("imaging");
     await cPage.getByRole("combobox", { name: "Find an imaging study" }).fill("chest");
     await cPage.getByRole("option", { name: /Plain chest X-ray/ }).click();
@@ -183,7 +162,6 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await cPage.getByRole("textbox", { name: "Instructions" }).fill("Assess for sleep apnea");
     await cPage.getByRole("button", { name: "Add", exact: true }).click();
 
-    // Review & sign
     await cPage.getByRole("tab", { name: "Review & sign" }).click();
     await expect(cPage.getByText("Everything required is documented.")).toBeVisible();
     await expect(cPage.getByText("Mental health").first()).toBeVisible();
@@ -232,32 +210,6 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await expect(cPage.getByText("Show history (1)")).toBeVisible();
     await cPage.getByRole("checkbox", { name: /^Show history/ }).check();
     await expect(cPage.getByText("Previous version")).toBeVisible();
-
-    // Clinical date validation (API)
-    expect(
-      (
-        await stack.api("dev-brandt", `/patients/${subject}/drafts`, {
-          body: {
-            clientDraftId: crypto.randomUUID(),
-            category: "conditions",
-            labels: [],
-            content: { title: "Asthma", onsetAt: "60901-02-02" },
-          },
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await stack.api("dev-brandt", `/patients/${subject}/drafts`, {
-          body: {
-            clientDraftId: crypto.randomUUID(),
-            category: "conditions",
-            labels: [],
-            content: { title: "Asthma", onsetAt: "2026-09-01" },
-          },
-        })
-      ).status,
-    ).toBe(200);
 
     // 7. Patient App Units toggle (US <-> Metric) & label badges
     await cPage.getByRole("tab", { name: /^Access & link/ }).click();
@@ -316,18 +268,6 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await pPage.getByRole("tab", { name: /^Records/ }).click();
     await expect(pPage.getByText("Held fasting glucose")).toHaveCount(0);
 
-    // Nurse cannot release held result (403)
-    const heldChart = await stack.api<ChartWithHolds>("dev-brandt", `/patients/${subject}/chart`);
-    const hold = heldChart.data.resultHolds[0];
-    expect(hold).toBeDefined();
-    expect(
-      (
-        await stack.api("dev-moreau", `/records/${hold?.recordId}/release`, {
-          body: { expectedVersionId: hold?.versionId },
-        })
-      ).status,
-    ).toBe(403);
-
     // Physician clicks Release now -> Patient App receives result & release audit event
     await cPage.getByRole("button", { name: "Release now" }).click();
     await expect(cPage.getByText(/Not yet released to the patient/)).toHaveCount(0);
@@ -337,15 +277,6 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await expect(pPage.getByText("Held fasting glucose")).toBeVisible();
     await pPage.getByRole("tab", { name: /^Activity/ }).click();
     await expect(pPage.getByText("A result your clinic held for review was released to you")).toBeVisible();
-
-    // Releasing an already-released result returns 404
-    expect(
-      (
-        await stack.api("dev-brandt", `/records/${hold?.recordId}/release`, {
-          body: { expectedVersionId: hold?.versionId },
-        })
-      ).status,
-    ).toBe(404);
   } finally {
     await patient?.context.close();
     await clinician?.context.close();

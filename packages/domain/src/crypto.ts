@@ -3,7 +3,15 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 import { canonicalBytes, parseJson } from "./canonical";
-import { base64urlDecode, base64urlEncode, bytesToHex, concatBytes, utf8Decode, utf8Encode } from "./encoding";
+import {
+  base64urlDecode,
+  base64urlEncode,
+  bytesToHex,
+  concatBytes,
+  isBase64url,
+  utf8Decode,
+  utf8Encode,
+} from "./encoding";
 import { type Digest, KeyId, type PublicKey, SignatureValue, type SigningSeed } from "./primitives";
 
 /** The one signature algorithm on the allow-list. Anything else is rejected, never downgraded. */
@@ -15,7 +23,6 @@ export const ML_KEM_1024 = {
   seedLength: 64,
   publicKeyLength: 1568,
   ciphertextLength: 1568,
-  sharedSecretLength: 32,
 } as const;
 export const AES_256_GCM = { keyLength: 32, nonceLength: 12, tagLength: 16 } as const;
 /**
@@ -123,7 +130,7 @@ export interface CryptoShape {
   aeadDecrypt(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, aad?: Uint8Array): Uint8Array;
 }
 
-/** The `Crypto` service tag. Layers: `CryptoNobleLive` (here), `CryptoNodeLive` (`services/core`). */
+/** The `Crypto` service tag; `CryptoNodeLive` (`services/core`) is its layer. */
 export class Crypto extends Context.Service<Crypto, CryptoShape>()("glanis/Crypto") {}
 
 /** The bytes that are signed for `body`: `UTF8("glanis/v2/" + type + "\n") ‖ JCS(body)`. */
@@ -158,11 +165,6 @@ export class LruSet {
   }
 }
 
-export interface CryptoOptions {
-  /** Successful verifications remembered. */
-  verifyCacheSize?: number;
-}
-
 const fail = (reason: string, message: string): never => {
   throw new CryptoError({ reason, message });
 };
@@ -177,8 +179,8 @@ function decodeSeed(seed: SigningSeed | Uint8Array): Uint8Array {
 }
 
 /** Builds the `Crypto` service on top of one backend. */
-export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}): CryptoShape {
-  const verified = new LruSet(options.verifyCacheSize ?? 10_000);
+export function makeCrypto(backend: CryptoBackend, verifyCacheSize = 10_000): CryptoShape {
+  const verified = new LruSet(verifyCacheSize);
   const keyIdLabel = utf8Encode(KEY_ID_LABEL);
   const zero = new Uint8Array([0]);
 
@@ -196,14 +198,13 @@ export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}):
     // Keyed by SHA-384(publicKey ‖ sig ‖ M); both fixed-length, so the concatenation is unambiguous.
     const cacheKey = bytesToHex(backend.sha384(concatBytes(publicKey, signature, message)));
     if (verified.has(cacheKey)) return true;
-    let ok = false;
     try {
-      ok = backend.mlDsa87Verify(publicKey, message, signature);
+      if (!backend.mlDsa87Verify(publicKey, message, signature)) return false;
     } catch {
-      ok = false;
+      return false;
     }
-    if (ok) verified.add(cacheKey);
-    return ok;
+    verified.add(cacheKey);
+    return true;
   };
 
   const aad = (bytes: Uint8Array | undefined) => bytes ?? new Uint8Array(0);
@@ -281,8 +282,6 @@ export function makeCrypto(backend: CryptoBackend, options: CryptoOptions = {}):
     },
   };
 }
-
-// ── Domain helpers over the service ──────────────────────────────────────
 
 /** Sign `body` with one or more keys (a delivery binding needs two). */
 export function sign<T extends Typed>(crypto: CryptoShape, body: T, ...seeds: SigningSeed[]): Signed<T> {
@@ -363,7 +362,7 @@ export function verifySignedBytesWithKeys(
  * Parses the body JSON out of exact stored `signedBytes` (`glanis/v2/<type>\n` ‖ JCS(body)).
  * Fails if the domain prefix is missing or the JSON is not strict I-JSON.
  */
-export function parseSignedBytesBody<T extends Typed>(signedBytes: Uint8Array, expectedType?: string): T {
+export function parseSignedBytesBody<T extends Typed>(signedBytes: Uint8Array, expectedType: string): T {
   const text = utf8Decode(signedBytes);
   const newline = text.indexOf("\n");
   if (newline === -1) fail("invalid-signed-bytes", "Missing signing domain prefix newline");
@@ -371,7 +370,7 @@ export function parseSignedBytesBody<T extends Typed>(signedBytes: Uint8Array, e
   const expectedPrefix = `${SIGNING_DOMAIN}/`;
   if (!prefix.startsWith(expectedPrefix)) fail("invalid-signed-bytes", `Unexpected signing domain prefix: ${prefix}`);
   const type = prefix.slice(expectedPrefix.length);
-  if (expectedType !== undefined && type !== expectedType) {
+  if (type !== expectedType) {
     fail("invalid-signed-bytes", `Expected signed object type ${expectedType}, got ${type}`);
   }
   const body = parseJson(text.slice(newline + 1)) as T;
@@ -382,13 +381,8 @@ export function parseSignedBytesBody<T extends Typed>(signedBytes: Uint8Array, e
 }
 
 /** True for a well-formed ML-DSA-87 public key encoding (2592 bytes, strict base64url). */
-export function isValidPublicKey(publicKey: string): publicKey is PublicKey {
-  try {
-    return base64urlDecode(publicKey).length === ML_DSA_87.publicKeyLength;
-  } catch {
-    return false;
-  }
-}
+export const isValidPublicKey = (publicKey: string): publicKey is PublicKey =>
+  isBase64url(publicKey, ML_DSA_87.publicKeyLength);
 
 /** SHA-384 of `bytes`, base64url. */
 export function digest(crypto: CryptoShape, bytes: Uint8Array): Digest {

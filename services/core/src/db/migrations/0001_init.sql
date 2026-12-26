@@ -3,8 +3,6 @@
 -- FORCE ROW LEVEL SECURITY. Signed/hashed records store exact canonical BYTEA bytes as the sole
 -- source of truth (no duplicate jsonb projections).
 
--- ── Shared trigger functions ────────────────────────────────────────────
-
 CREATE FUNCTION glanis_reject_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'table % is append-only', TG_TABLE_NAME USING ERRCODE = 'check_violation';
@@ -34,8 +32,7 @@ CREATE TABLE organizations (
   id          text PRIMARY KEY,
   name        text NOT NULL,
   public_key  text NOT NULL,
-  hosted      boolean NOT NULL,
-  created_at  timestamptz NOT NULL DEFAULT now()
+  hosted      boolean NOT NULL
 );
 
 CREATE TABLE organization_keys (
@@ -48,8 +45,7 @@ CREATE TABLE organization_keys (
   retired_at      timestamptz,
   revoked_at      timestamptz,
   custody_tier    text NOT NULL CHECK (custody_tier IN ('memory', 'sealed-file', 'kms', 'pkcs11', 'external')),
-  backend_handle  text,
-  created_at      timestamptz NOT NULL DEFAULT now()
+  backend_handle  text
 );
 CREATE UNIQUE INDEX organization_keys_one_active ON organization_keys (organization_id) WHERE status = 'active';
 CREATE INDEX organization_keys_org ON organization_keys (organization_id, valid_from);
@@ -63,13 +59,6 @@ CREATE TABLE organization_key_rotations (
   rotated_at      timestamptz NOT NULL,
   PRIMARY KEY (organization_id, new_key_id)
 );
-CREATE INDEX organization_key_rotations_org_time ON organization_key_rotations (organization_id, rotated_at);
-CREATE TRIGGER organization_key_rotations_append_only BEFORE UPDATE OR DELETE ON organization_key_rotations
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER organization_key_rotations_no_truncate BEFORE TRUNCATE ON organization_key_rotations
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
-
--- ── Clinicians & BFF sessions ───────────────────────────────────────────
 
 CREATE TABLE clinicians (
   id              text PRIMARY KEY,
@@ -113,8 +102,6 @@ CREATE TABLE oidc_login_states (
   expires_at            timestamptz NOT NULL
 );
 CREATE INDEX oidc_login_states_expiry ON oidc_login_states (expires_at);
-
--- ── Patients, linking & key rotation ────────────────────────────────────
 
 CREATE TABLE patients (
   organization_id   text NOT NULL REFERENCES organizations(id),
@@ -188,10 +175,6 @@ CREATE TABLE patient_key_history (
   FOREIGN KEY (organization_id, subject) REFERENCES patients(organization_id, subject)
 );
 CREATE UNIQUE INDEX patient_key_history_key ON patient_key_history (patient_key_id);
-CREATE TRIGGER patient_key_history_append_only BEFORE UPDATE OR DELETE ON patient_key_history
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER patient_key_history_no_truncate BEFORE TRUNCATE ON patient_key_history
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE FUNCTION glanis_freeze_patient_links_signed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -219,8 +202,6 @@ END;
 $$;
 CREATE TRIGGER patient_links_freeze_signed BEFORE UPDATE ON patient_links
   FOR EACH ROW EXECUTE FUNCTION glanis_freeze_patient_links_signed();
-
--- ── Clinical drafts & immutable signed record versions ──────────────────
 
 CREATE TABLE drafts (
   id              text PRIMARY KEY,
@@ -251,12 +232,6 @@ CREATE TABLE record_versions (
 );
 CREATE INDEX record_versions_subject ON record_versions (organization_id, subject, signed_off_at DESC);
 CREATE INDEX record_versions_record ON record_versions (organization_id, record_id, signed_off_at, version_id);
-CREATE TRIGGER record_versions_append_only BEFORE UPDATE OR DELETE ON record_versions
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER record_versions_no_truncate BEFORE TRUNCATE ON record_versions
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
-
--- ── Hash-chained audit log & per-patient change feed ────────────────────
 
 CREATE TABLE audit_heads (
   organization_id text PRIMARY KEY REFERENCES organizations(id),
@@ -273,10 +248,6 @@ CREATE TABLE audit_events (
   hash_bytes      bytea NOT NULL CHECK (octet_length(hash_bytes) = 48),
   PRIMARY KEY (organization_id, seq)
 );
-CREATE TRIGGER audit_events_append_only BEFORE UPDATE OR DELETE ON audit_events
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE TABLE feed_heads (
   organization_id text NOT NULL,
@@ -306,12 +277,6 @@ CREATE TABLE feed_entries (
   CHECK ((kind IN ('access-request', 'status-assertion')) = (signed_bytes IS NOT NULL AND signatures IS NOT NULL)),
   CHECK ((kind = 'consent-ack') = (payload IS NOT NULL))
 );
-CREATE TRIGGER feed_entries_append_only BEFORE UPDATE OR DELETE ON feed_entries
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER feed_entries_no_truncate BEFORE TRUNCATE ON feed_entries
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
-
--- ── Consent, manifests, grants, received copies & disclosures ───────────
 
 CREATE TABLE discovery_manifests (
   organization_id       text NOT NULL,
@@ -439,10 +404,6 @@ CREATE TABLE disclosures (
   FOREIGN KEY (organization_id, grant_id) REFERENCES grants(organization_id, id)
 );
 CREATE INDEX disclosures_grant_stats ON disclosures (organization_id, grant_id) INCLUDE (disclosed_at);
-CREATE TRIGGER disclosures_append_only BEFORE UPDATE OR DELETE ON disclosures
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER disclosures_no_truncate BEFORE TRUNCATE ON disclosures
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE TABLE received_status_notices (
   organization_id text NOT NULL,
@@ -454,10 +415,6 @@ CREATE TABLE received_status_notices (
   PRIMARY KEY (organization_id, subject, status_key),
   FOREIGN KEY (organization_id, subject) REFERENCES patients(organization_id, subject)
 );
-CREATE TRIGGER received_status_append_only BEFORE UPDATE OR DELETE ON received_status_notices
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER received_status_no_truncate BEFORE TRUNCATE ON received_status_notices
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE TABLE received_attachments (
   organization_id          text NOT NULL,
@@ -473,12 +430,6 @@ CREATE TABLE received_attachments (
   received_at              timestamptz NOT NULL,
   PRIMARY KEY (organization_id, subject, body_hash)
 );
-CREATE TRIGGER received_attachments_append_only BEFORE UPDATE OR DELETE ON received_attachments
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER received_attachments_no_truncate BEFORE TRUNCATE ON received_attachments
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
-
--- ── Scheduling & check-in ───────────────────────────────────────────────
 
 CREATE TABLE scheduling_settings (
   organization_id              text PRIMARY KEY REFERENCES organizations(id),
@@ -582,9 +533,6 @@ CREATE TABLE appointment_status_events (
   CHECK ((actor_kind = 'staff') = (actor_clinician_id IS NOT NULL))
 );
 CREATE INDEX appointment_status_events_appointment ON appointment_status_events (organization_id, appointment_id, seq);
-CREATE TRIGGER appointment_status_events_append_only
-  BEFORE UPDATE OR DELETE ON appointment_status_events
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE TABLE check_in_codes (
   organization_id text NOT NULL REFERENCES organizations(id),
@@ -592,8 +540,6 @@ CREATE TABLE check_in_codes (
   code            text NOT NULL,
   PRIMARY KEY (organization_id, day)
 );
-
--- ── Encounters, addenda, status assertions & note templates ─────────────
 
 CREATE TABLE encounters (
   organization_id       text NOT NULL,
@@ -665,10 +611,6 @@ CREATE TABLE encounter_addenda (
   FOREIGN KEY (organization_id, version_id) REFERENCES record_versions(organization_id, version_id)
 );
 CREATE INDEX encounter_addenda_encounter ON encounter_addenda (organization_id, encounter_id, created_at);
-CREATE TRIGGER encounter_addenda_append_only BEFORE UPDATE OR DELETE ON encounter_addenda
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER encounter_addenda_no_truncate BEFORE TRUNCATE ON encounter_addenda
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE TABLE record_status_assertions (
   organization_id text NOT NULL,
@@ -692,10 +634,6 @@ CREATE UNIQUE INDEX record_status_entered_in_error ON record_status_assertions (
   WHERE status = 'entered-in-error';
 CREATE INDEX record_status_subject ON record_status_assertions (organization_id, subject, issued_at, id);
 CREATE INDEX record_status_record ON record_status_assertions (organization_id, record_id, issued_at, id);
-CREATE TRIGGER record_status_assertions_append_only BEFORE UPDATE OR DELETE ON record_status_assertions
-  FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation();
-CREATE TRIGGER record_status_assertions_no_truncate BEFORE TRUNCATE ON record_status_assertions
-  FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation();
 
 CREATE TABLE note_templates (
   organization_id text NOT NULL REFERENCES organizations(id),
@@ -710,6 +648,32 @@ CREATE TABLE note_templates (
 );
 CREATE UNIQUE INDEX note_templates_visit_type ON note_templates (organization_id, visit_type)
   WHERE visit_type IS NOT NULL;
+
+-- Rows in these tables are never changed or removed. (encounters has its own guard.)
+DO $$
+DECLARE
+  tbl text;
+  append_only_tables text[] := ARRAY[
+    'organization_key_rotations',
+    'patient_key_history',
+    'record_versions',
+    'audit_events',
+    'feed_entries',
+    'disclosures',
+    'received_status_notices',
+    'received_attachments',
+    'appointment_status_events',
+    'encounter_addenda',
+    'record_status_assertions'
+  ];
+BEGIN
+  FOREACH tbl IN ARRAY append_only_tables LOOP
+    EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION glanis_reject_mutation()',
+      tbl || '_append_only', tbl);
+    EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION glanis_reject_mutation()',
+      tbl || '_no_truncate', tbl);
+  END LOOP;
+END $$;
 
 -- ── Row-Level Security & narrow SECURITY DEFINER lookups ────────────────
 

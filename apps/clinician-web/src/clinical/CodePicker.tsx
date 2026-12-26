@@ -20,13 +20,11 @@ export function CodePicker({
   label,
   onPick,
   allowUncoded,
-  disabled,
 }: {
   domain: TerminologyDomain;
   label: string;
   onPick: (pick: CodePick) => void;
   allowUncoded: boolean;
-  disabled?: boolean;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -66,7 +64,6 @@ export function CodePicker({
           autoComplete="off"
           value={text}
           maxLength={100}
-          disabled={disabled}
           onChange={(e) => {
             setText(e.target.value);
             setActive(0);
@@ -137,3 +134,7 @@ export function CodePicker({
 
 /** A picked concept as a stored `Coding`. */
 export const codingOf = (c: Concept) => ({ system: c.system, code: c.code, display: c.display });
+
+/** The title, and the code when there is one, of an entry started from a pick. */
+export const pickedEntry = (pick: CodePick) =>
+  pick.kind === "coded" ? { title: pick.concept.display, code: codingOf(pick.concept) } : { title: pick.text };

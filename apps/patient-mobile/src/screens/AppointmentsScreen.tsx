@@ -1,5 +1,6 @@
 import type {
   PatientAppointment,
+  PatientCheckInInput,
   PatientSchedulingOverview,
   Slot,
   SlotsEmptyReason,
@@ -16,9 +17,9 @@ import {
 } from "@glanis/patient-core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Text, TextInput, View } from "react-native";
+import { errorText } from "../errorText";
 import { Badge, Button, Card, Chip, Muted, s } from "../ui";
 import { useWallet } from "../WalletContext";
-
 import { Approval } from "./RequestsScreen";
 
 const STATUS: Record<PatientAppointment["status"], { label: string; tone: "ok" | "warn" | "off" | "danger" }> = {
@@ -27,8 +28,6 @@ const STATUS: Record<PatientAppointment["status"], { label: string; tone: "ok" |
   cancelled: { label: "Cancelled", tone: "off" },
   no_show: { label: "Missed", tone: "warn" },
 };
-
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Why the chosen dates offer no times, in the patient's words. */
 const EMPTY_TEXT: Record<SlotsEmptyReason, string> = {
@@ -307,7 +306,7 @@ function Booking(props: {
   const { api, overview, reschedule } = props;
   const tz = overview.timeZone;
   const [typeId, setTypeId] = useState(reschedule?.appointmentTypeId ?? overview.appointmentTypes[0]?.id ?? "");
-  const [clinicianId, setClinicianId] = useState<string | null>(reschedule?.clinicianId ?? null);
+  const [clinicianId, setClinicianId] = useState<Slot["clinicianId"] | null>(reschedule?.clinicianId ?? null);
   const [result, setResult] = useState<SlotsResult | null>(null);
   const slots = result?.slots ?? null;
   const [error, setError] = useState<string | null>(null);
@@ -458,11 +457,7 @@ function CheckIn(props: {
   pendingConsent: readonly { id: string; purpose: { text: string } }[];
   busy: boolean;
   onCancel(): void;
-  onConfirm(input: {
-    checkInCode?: string;
-    reasonForVisit?: string;
-    contact?: { phone: string; email: string; expectedRevision: number };
-  }): void;
+  onConfirm(input: Omit<PatientCheckInInput, "expectedRevision">): void;
 }) {
   const { appointment: a, overview } = props;
   const [code, setCode] = useState("");

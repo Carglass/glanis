@@ -92,7 +92,8 @@ export function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-export function concatBytes(...parts: Uint8Array[]): Uint8Array {
+/** Concatenates without spreading `parts` into call arguments, so millions of small slices are safe. */
+export function joinBytes(parts: readonly Uint8Array[]): Uint8Array {
   let length = 0;
   for (const p of parts) length += p.length;
   const out = new Uint8Array(length);
@@ -103,6 +104,8 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
   }
   return out;
 }
+
+export const concatBytes = (...parts: Uint8Array[]): Uint8Array => joinBytes(parts);
 
 /** Constant-time byte-slice equality. */
 export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -217,5 +220,11 @@ export function utf8Decode(bytes: Uint8Array): string {
     i += n;
   }
   flush();
+  return out;
+}
+
+export function uint32be(n: number): Uint8Array {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, n);
   return out;
 }

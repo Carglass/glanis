@@ -1,6 +1,5 @@
 import {
   type ClinicianId,
-  isValidPublicKey,
   type KeyId,
   type OrganizationId,
   type OrgKeyRotation,
@@ -15,7 +14,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { CustodyTier, OrgKeyInfo, OrgKeyStatus } from "../crypto/org-signer";
 import { setOrgContext } from "../services/context";
 import { initAuditHead } from "./audit";
-import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
+import { fromSignedBytes, iso, isoOrNull, json } from "./rows";
 
 export interface Organization {
   readonly id: OrganizationId;
@@ -23,29 +22,6 @@ export interface Organization {
   /** Active ML-DSA-87 public key. */
   readonly publicKey: PublicKey;
   readonly hosted: boolean;
-}
-
-export interface OrganizationKeyRow {
-  readonly keyId: KeyId;
-  readonly organizationId: OrganizationId;
-  readonly alg: SignatureAlgorithm;
-  readonly publicKey: PublicKey;
-  readonly status: OrgKeyStatus;
-  readonly validFrom: string;
-  readonly retiredAt: string | null;
-  readonly revokedAt: string | null;
-  readonly custodyTier: CustodyTier | "external";
-  readonly backendHandle: string | null;
-}
-
-export interface StoredKeyRotation {
-  readonly organizationId: OrganizationId;
-  readonly oldKeyId: KeyId;
-  readonly newKeyId: KeyId;
-  readonly statement: Signed<OrgKeyRotation>;
-  readonly signedBytes: Uint8Array;
-  readonly signatures: Signed<OrgKeyRotation>["signatures"];
-  readonly rotatedAt: string;
 }
 
 export interface Clinician {
@@ -70,24 +46,6 @@ export const createHostedOrganization = (org: {
     yield* sql`INSERT INTO organizations (id, name, public_key, hosted) VALUES (${org.id}, ${org.name}, ${org.key.publicKey}, true)`;
     yield* insertOrganizationKey(org.key);
     yield* initAuditHead(org.id);
-  });
-
-/** Adds an organization hosted elsewhere to the key directory. */
-export const addKnownOrganization = (org: {
-  readonly id: OrganizationId;
-  readonly name: string;
-  readonly keyId: KeyId;
-  readonly publicKey: PublicKey;
-  readonly validFrom: string;
-}): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* setOrgContext(org.id);
-    yield* sql`INSERT INTO organizations (id, name, public_key, hosted) VALUES (${org.id}, ${org.name}, ${org.publicKey}, false)`;
-    yield* sql`
-      INSERT INTO organization_keys (key_id, organization_id, alg, public_key, status, valid_from, custody_tier)
-      VALUES (${org.keyId}, ${org.id}, 'ML-DSA-87', ${org.publicKey}, 'active', ${org.validFrom}::timestamptz, 'external')
-    `;
   });
 
 export const insertOrganizationKey = (key: OrgKeyInfo): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
@@ -151,55 +109,33 @@ export const activeOrganizationKeyId = (
 
 export const lockOrganizationActiveKey = (
   organizationId: OrganizationId,
-): Effect.Effect<OrganizationKeyRow | undefined, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<OrgKeyInfo | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      key_id: KeyId;
-      organization_id: OrganizationId;
-      alg: SignatureAlgorithm;
-      public_key: PublicKey;
-      status: OrgKeyStatus;
-      valid_from: Date | string;
-      retired_at: Date | string | null;
-      revoked_at: Date | string | null;
-      custody_tier: CustodyTier | "external";
-      backend_handle: string | null;
-    }>`
+    const rows = yield* sql<OrgKeyRow>`
       SELECT key_id, organization_id, alg, public_key, status, valid_from, retired_at, revoked_at, custody_tier, backend_handle
         FROM organization_keys
        WHERE organization_id = ${organizationId} AND status = 'active'
        FOR UPDATE
     `;
     const r = rows[0];
-    return r ? toOrgKeyRow(r) : undefined;
+    return r ? toOrgKey(r) : undefined;
   });
 
 export const lockOrganizationKey = (
   organizationId: OrganizationId,
   keyId: KeyId,
-): Effect.Effect<OrganizationKeyRow | undefined, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<OrgKeyInfo | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      key_id: KeyId;
-      organization_id: OrganizationId;
-      alg: SignatureAlgorithm;
-      public_key: PublicKey;
-      status: OrgKeyStatus;
-      valid_from: Date | string;
-      retired_at: Date | string | null;
-      revoked_at: Date | string | null;
-      custody_tier: CustodyTier | "external";
-      backend_handle: string | null;
-    }>`
+    const rows = yield* sql<OrgKeyRow>`
       SELECT key_id, organization_id, alg, public_key, status, valid_from, retired_at, revoked_at, custody_tier, backend_handle
         FROM organization_keys
        WHERE organization_id = ${organizationId} AND key_id = ${keyId}
        FOR UPDATE
     `;
     const r = rows[0];
-    return r ? toOrgKeyRow(r) : undefined;
+    return r ? toOrgKey(r) : undefined;
   });
 
 export const insertOrganizationKeyRotation = (
@@ -222,35 +158,19 @@ export const insertOrganizationKeyRotation = (
 
 export const listOrganizationKeyRotations = (
   organizationId: OrganizationId,
-): Effect.Effect<StoredKeyRotation[], SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<Signed<OrgKeyRotation>[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      organization_id: OrganizationId;
-      old_key_id: KeyId;
-      new_key_id: KeyId;
-      statement: Signed<OrgKeyRotation>;
-      signed_bytes: Uint8Array;
-      signatures: Signed<OrgKeyRotation>["signatures"];
-      rotated_at: Date | string;
-    }>`
-      SELECT organization_id, old_key_id, new_key_id, signed_bytes, signatures, rotated_at
+    const rows = yield* sql<{ signed_bytes: Uint8Array; signatures: Signed<OrgKeyRotation>["signatures"] }>`
+      SELECT signed_bytes, signatures
         FROM organization_key_rotations
        WHERE organization_id = ${organizationId}
        ORDER BY rotated_at
     `;
-    return rows.map((r) => ({
-      organizationId: r.organization_id,
-      oldKeyId: r.old_key_id,
-      newKeyId: r.new_key_id,
-      statement: fromSignedBytes<OrgKeyRotation>(r.signed_bytes, r.signatures, "org-key-rotation"),
-      signedBytes: toUint8Array(r.signed_bytes),
-      signatures: r.signatures,
-      rotatedAt: iso(r.rotated_at),
-    }));
+    return rows.map((r) => fromSignedBytes<OrgKeyRotation>(r.signed_bytes, r.signatures, "org-key-rotation"));
   });
 
-const toOrgKeyRow = (r: {
+interface OrgKeyRow {
   key_id: KeyId;
   organization_id: OrganizationId;
   alg: SignatureAlgorithm;
@@ -259,9 +179,11 @@ const toOrgKeyRow = (r: {
   valid_from: Date | string;
   retired_at: Date | string | null;
   revoked_at: Date | string | null;
-  custody_tier: CustodyTier | "external";
+  custody_tier: CustodyTier;
   backend_handle: string | null;
-}): OrganizationKeyRow => ({
+}
+
+const toOrgKey = (r: OrgKeyRow): OrgKeyInfo => ({
   keyId: r.key_id,
   organizationId: r.organization_id,
   alg: r.alg,
@@ -321,46 +243,24 @@ export const getHostedOrganization = (id: string): Effect.Effect<Organization, S
   });
 
 /** Lists all public organization keys via the SECURITY DEFINER directory lookup. */
-export const listOrganizationKeys: Effect.Effect<OrganizationKeyRow[], SqlError, SqlClient.SqlClient> = Effect.gen(
+export const listOrganizationKeys: Effect.Effect<OrgKeyInfo[], SqlError, SqlClient.SqlClient> = Effect.gen(
   function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      key_id: KeyId;
-      organization_id: OrganizationId;
-      alg: SignatureAlgorithm;
-      public_key: PublicKey;
-      status: OrgKeyStatus;
-      valid_from: Date | string;
-      retired_at: Date | string | null;
-      revoked_at: Date | string | null;
-      custody_tier: CustodyTier | "external";
-      backend_handle: string | null;
-    }>`SELECT * FROM glanis_list_organization_keys()`;
-    return rows.map(toOrgKeyRow);
+    const rows = yield* sql<OrgKeyRow>`SELECT * FROM glanis_list_organization_keys()`;
+    return rows.map(toOrgKey);
   },
 );
 
 /** Lists public organization keys for a specific set of organizations via SECURITY DEFINER. */
 export const listOrganizationKeysForOrgs = (
   orgIds: readonly string[],
-): Effect.Effect<OrganizationKeyRow[], SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<OrgKeyInfo[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     if (orgIds.length === 0) return [];
     const unique = [...new Set(orgIds)];
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      key_id: KeyId;
-      organization_id: OrganizationId;
-      alg: SignatureAlgorithm;
-      public_key: PublicKey;
-      status: OrgKeyStatus;
-      valid_from: Date | string;
-      retired_at: Date | string | null;
-      revoked_at: Date | string | null;
-      custody_tier: CustodyTier | "external";
-      backend_handle: string | null;
-    }>`SELECT * FROM glanis_list_organization_keys_for_orgs(${unique}::text[])`;
-    return rows.map(toOrgKeyRow);
+    const rows = yield* sql<OrgKeyRow>`SELECT * FROM glanis_list_organization_keys_for_orgs(${unique}::text[])`;
+    return rows.map(toOrgKey);
   });
 
 /**
@@ -399,24 +299,6 @@ export const verifiableOrganizationKeys: Effect.Effect<
   return byOrg;
 });
 
-/**
- * Refuses to start on a database written before ML-DSA-87: its organization
- * keys are Ed25519 and everything they signed no longer verifies. Foundation
- * data is not migrated; development nodes are reset.
- */
-export const assertPostQuantumKeys: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
-  const orgs = yield* listOrganizations;
-  const stale = orgs.filter((r) => !isValidPublicKey(r.publicKey)).map((r) => r.id);
-  if (stale.length > 0) {
-    return yield* Effect.die(
-      new Error(
-        `Organizations ${stale.join(", ")} have pre-ML-DSA-87 keys: reset this development database ` +
-          "(for the default dev node, delete services/core/.data) and start again.",
-      ),
-    );
-  }
-});
-
 export const createClinician = (
   c: Clinician & { readonly tokenHash: string; readonly devToken?: string },
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
@@ -427,20 +309,29 @@ export const createClinician = (
     `),
   );
 
+export interface ClinicianRow {
+  id: ClinicianId;
+  organization_id: OrganizationId;
+  display_name: string;
+  role: string;
+}
+
+export const toClinician = (r: ClinicianRow): Clinician => ({
+  id: r.id,
+  organizationId: r.organization_id,
+  displayName: r.display_name,
+  role: r.role,
+});
+
 /** Pre-organization clinician credential lookup via SECURITY DEFINER. */
 export const clinicianByTokenHash = (
   tokenHash: string,
 ): Effect.Effect<Clinician | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      id: ClinicianId;
-      organization_id: OrganizationId;
-      display_name: string;
-      role: string;
-    }>`SELECT id, organization_id, display_name, role FROM glanis_lookup_clinician(${tokenHash})`;
-    const r = rows[0];
-    return r ? { id: r.id, organizationId: r.organization_id, displayName: r.display_name, role: r.role } : undefined;
+    const rows = yield* sql<ClinicianRow>`
+      SELECT id, organization_id, display_name, role FROM glanis_lookup_clinician(${tokenHash})`;
+    return rows[0] ? toClinician(rows[0]) : undefined;
   });
 
 /** The organization's care team: its active clinician accounts. Requires org RLS context. */

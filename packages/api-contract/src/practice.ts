@@ -2,13 +2,10 @@ import { AuditActor, AuditEventType, ClinicianId, IsoDateTime } from "@glanis/do
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
+import { STAFF_ROLES } from "./encounters";
 import { DomainErrors } from "./errors";
 
-export { STAFF_ROLES as staffRoles } from "./encounters";
-
-import { STAFF_ROLES as staffRoles } from "./encounters";
-
-const Role = Schema.Literals(staffRoles);
+const Role = Schema.Literals(STAFF_ROLES);
 const StaffAccount = Schema.Struct({
   id: ClinicianId,
   displayName: Schema.String,

@@ -1,7 +1,6 @@
 import { CATEGORY_IDS, type CategoryId } from "@glanis/domain";
 import { getRouteApi } from "@tanstack/react-router";
 import type { SortingState } from "@tanstack/react-table";
-import { useId } from "react";
 import { useI18n } from "../i18n/context";
 import type { MessageKey } from "../i18n/messages";
 import { SORTS, type Sort } from "../search";
@@ -16,16 +15,16 @@ const SORT_LABELS: Record<Sort, MessageKey> = {
 };
 
 /** The sort choice as table state; `titleColumn` is the column the "title" choice sorts by. */
-export function sortingFor(sort: Sort, dateColumn: string, titleColumn: string): SortingState {
+export function sortingFor(sort: Sort, titleColumn: string): SortingState {
   switch (sort) {
     case "newest":
-      return [{ id: dateColumn, desc: true }];
+      return [{ id: "signedOff", desc: true }];
     case "oldest":
-      return [{ id: dateColumn, desc: false }];
+      return [{ id: "signedOff", desc: false }];
     case "category":
       return [
         { id: "category", desc: false },
-        { id: dateColumn, desc: true },
+        { id: "signedOff", desc: true },
       ];
     case "title":
       return [{ id: titleColumn, desc: false }];
@@ -40,13 +39,9 @@ export function TableToolbar(props: { filter: string; onFilter: (value: string) 
   const { t, category } = useI18n();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const id = useId();
   const setSearch = (patch: { cat?: CategoryId | undefined; sort?: Sort | undefined }) =>
     void navigate({
-      search: (prev) => {
-        const { cat, sort, ...rest } = { ...prev, ...patch };
-        return { ...rest, ...(cat === undefined ? {} : { cat }), ...(sort === undefined ? {} : { sort }) };
-      },
+      search: (prev) => ({ ...prev, ...patch }),
       replace: true,
     });
   return (
@@ -55,10 +50,9 @@ export function TableToolbar(props: { filter: string; onFilter: (value: string) 
         {t("table.filter")}
         <input type="search" value={props.filter} onChange={(e) => props.onFilter(e.target.value)} autoComplete="off" />
       </label>
-      <label htmlFor={`${id}-cat`}>
+      <label>
         {t("table.category")}
         <select
-          id={`${id}-cat`}
           value={search.cat ?? ""}
           onChange={(e) => setSearch({ cat: e.target.value ? (e.target.value as CategoryId) : undefined })}
         >
@@ -70,10 +64,9 @@ export function TableToolbar(props: { filter: string; onFilter: (value: string) 
           ))}
         </select>
       </label>
-      <label htmlFor={`${id}-sort`}>
+      <label>
         {t("table.sort")}
         <select
-          id={`${id}-sort`}
           value={search.sort ?? "newest"}
           onChange={(e) => setSearch({ sort: e.target.value === "newest" ? undefined : (e.target.value as Sort) })}
         >

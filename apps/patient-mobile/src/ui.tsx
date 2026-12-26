@@ -31,10 +31,6 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
   return <View style={[s.card, style]}>{children}</View>;
 }
 
-export function Title({ children }: { children: ReactNode }) {
-  return <Text style={s.title}>{children}</Text>;
-}
-
 export function Muted({ children }: { children: ReactNode }) {
   return <Text style={s.muted}>{children}</Text>;
 }

@@ -1,9 +1,9 @@
 import { recoveryBackupRequired } from "@glanis/patient-core";
-import { StatusBar } from "expo-status-bar";
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { pickBackupFile } from "./backupFileIo";
+import { errorText } from "./errorText";
+import { BootScreen, Frame, frameContent } from "./frame";
 import { ActivityScreen } from "./screens/ActivityScreen";
 import { AppointmentsScreen } from "./screens/AppointmentsScreen";
 import { RecordsScreen } from "./screens/RecordsScreen";
@@ -42,14 +42,8 @@ function LockGate({ gate }: { gate: LockGateState }) {
     return gate.phase === "biometric-invalidated" ? "envelope" : "main";
   });
   const [localError, setLocalError] = useState<string | null>(null);
-  const prevPhaseRef = useRef(gate.phase);
-  // Only select the envelope screen when transitioning into biometric-invalidated so explicit
-  // Back / Restore navigation is always respected.
   useEffect(() => {
-    if (gate.phase === "biometric-invalidated" && prevPhaseRef.current !== "biometric-invalidated") {
-      setMode("envelope");
-    }
-    prevPhaseRef.current = gate.phase;
+    if (gate.phase === "biometric-invalidated") setMode("envelope");
   }, [gate.phase]);
   useEffect(() => {
     if (gate.pendingRestoreFile) setMode("restore");
@@ -57,28 +51,10 @@ function LockGate({ gate }: { gate: LockGateState }) {
 
   if (gate.phase === "booting" || gate.phase === "unlocking") {
     return (
-      <SafeAreaView style={st.root}>
-        <StatusBar style="dark" />
-        {!gate.encrypted && (
-          <View style={st.devBanner}>
-            <Text style={st.devText}>Development build — wallet is not encrypted on this platform</Text>
-          </View>
-        )}
-        <View style={st.header}>
-          <View style={st.brand}>
-            <View style={st.mark} />
-            <Text style={st.brandText}>Glanis</Text>
-          </View>
-        </View>
-        <View style={st.lockContent}>
-          <Card>
-            <View style={st.bootRow}>
-              <ActivityIndicator color={colors.accent} />
-              <Muted>{gate.phase === "booting" ? "Checking wallet…" : "Unlocking wallet…"}</Muted>
-            </View>
-          </Card>
-        </View>
-      </SafeAreaView>
+      <BootScreen
+        devBanner={!gate.encrypted}
+        label={gate.phase === "booting" ? "Checking wallet…" : "Unlocking wallet…"}
+      />
     );
   }
 
@@ -86,20 +62,8 @@ function LockGate({ gate }: { gate: LockGateState }) {
   const shownError = localError ?? gate.error;
 
   return (
-    <SafeAreaView style={st.root}>
-      <StatusBar style="dark" />
-      {!gate.encrypted && (
-        <View style={st.devBanner}>
-          <Text style={st.devText}>Development build — wallet is not encrypted on this platform</Text>
-        </View>
-      )}
-      <View style={st.header}>
-        <View style={st.brand}>
-          <View style={st.mark} />
-          <Text style={st.brandText}>Glanis</Text>
-        </View>
-      </View>
-      <ScrollView contentContainerStyle={st.lockContent}>
+    <Frame devBanner={!gate.encrypted}>
+      <ScrollView contentContainerStyle={frameContent}>
         {shownError && (
           <View style={st.error}>
             <Text style={st.errorText}>{shownError}</Text>
@@ -178,7 +142,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
                   (f) => {
                     if (f) gate.setPendingRestoreFile(f);
                   },
-                  (e: unknown) => setLocalError(e instanceof Error ? e.message : String(e)),
+                  (e: unknown) => setLocalError(errorText(e)),
                 );
               }}
             />
@@ -214,7 +178,7 @@ function LockGate({ gate }: { gate: LockGateState }) {
           </Card>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </Frame>
   );
 }
 
@@ -239,18 +203,9 @@ function Shell() {
   const [pendingSetup, setPendingSetup] = useState<PendingRecovery | null>(null);
   const pending = wallet.pendingRequests().length;
   return (
-    <SafeAreaView style={st.root}>
-      <StatusBar style="dark" />
-      {!encrypted && (
-        <View style={st.devBanner}>
-          <Text style={st.devText}>Development build — wallet is not encrypted on this platform</Text>
-        </View>
-      )}
-      <View style={st.header}>
-        <View style={st.brand}>
-          <View style={st.mark} />
-          <Text style={st.brandText}>Glanis</Text>
-        </View>
+    <Frame
+      devBanner={!encrypted}
+      actions={
         <View style={st.headerActions}>
           <Pressable onPress={() => sync()} accessibilityRole="button" accessibilityLabel="Sync now">
             <Text style={st.sync}>{syncing ? "Syncing…" : "Sync"}</Text>
@@ -259,7 +214,8 @@ function Shell() {
             <Text style={st.lockBtn}>Lock</Text>
           </Pressable>
         </View>
-      </View>
+      }
+    >
       {error && (
         <View style={st.error}>
           <Text style={st.errorText}>{error}</Text>
@@ -290,7 +246,7 @@ function Shell() {
         </View>
       )}
       {!hasRecoveryCode ? (
-        <ScrollView contentContainerStyle={st.lockContent}>
+        <ScrollView contentContainerStyle={frameContent}>
           <Card>
             <Text style={s.title}>Set up your recovery code</Text>
             <Muted>
@@ -367,27 +323,12 @@ function Shell() {
           </View>
         </>
       )}
-    </SafeAreaView>
+    </Frame>
   );
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  devBanner: { backgroundColor: colors.warnSoft, paddingVertical: 6, paddingHorizontal: 12 },
-  devText: { color: colors.warn, fontSize: 12, textAlign: "center" },
-  lockContent: { padding: 16, gap: 14 },
-  bootRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 16 },
-  brand: { flexDirection: "row", alignItems: "center", gap: 8 },
-  mark: { width: 18, height: 18, borderRadius: 6, backgroundColor: colors.accent },
-  brandText: { fontSize: 18, fontWeight: "700", color: colors.text },
   sync: { color: colors.accent, fontWeight: "600", fontSize: 15 },
   lockBtn: { color: colors.muted, fontWeight: "600", fontSize: 15 },
   error: { marginHorizontal: 16, backgroundColor: colors.dangerSoft, borderRadius: 10, padding: 10 },

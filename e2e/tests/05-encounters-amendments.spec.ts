@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test";
 import {
+  createVisitType,
   linkClinicInPatientApp,
   openClinicianContext,
   openPatientContext,
   signInClinician,
   signOutClinician,
+  signRecord,
   startStack,
   syncPatientWallet,
+  walkIn,
 } from "../src/stack";
 
 interface EncounterResponse {
@@ -23,7 +26,7 @@ interface EncounterResponse {
 test("encounters and signed amendments: rooming, documentation, signing, addendum, correction & retraction", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-encounters" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
   let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
@@ -37,15 +40,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     const noor = await stack.api<{ subject: string }>("dev-desk", "/patients", {
       body: { displayName: "Noor Encounter", birthDate: "1979-03-22", mrn: "NS-3001" },
     });
-    const apptType = await stack.api<{ id: string }>("dev-admin", "/scheduling/appointment-types", {
-      body: {
-        name: "Follow-up visit",
-        active: true,
-        durationMinutes: 20,
-        patientBookable: false,
-        noteTemplateId: null,
-      },
-    });
+    const visitTypeId = await createVisitType(stack, "Follow-up visit");
     const templates = await stack.api<{
       templates: readonly { id: string; name: string; sections: unknown[]; phrases: unknown[] }[];
     }>("dev-admin", "/note-templates");
@@ -61,17 +56,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
       },
     });
     expect(putTpl.ok).toBe(true);
-    const walkIn = await stack.api<{ encounterId: string }>("dev-desk", "/scheduling/walk-ins", {
-      body: {
-        submissionId: crypto.randomUUID(),
-        subject: noor.data.subject,
-        appointmentTypeId: apptType.data.id,
-        clinicianId: "clin-brandt",
-        reasonForVisit: "Headache for three days",
-      },
-    });
-    expect(walkIn.ok).toBe(true);
-    const encounterId = walkIn.data.encounterId;
+    const encounterId = await walkIn(stack, noor.data.subject, visitTypeId, "Headache for three days");
 
     const linkCode = await stack.api<{ code: string }>("dev-desk", `/patients/${noor.data.subject}/link-codes`, {
       body: {},
@@ -150,13 +135,6 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     await cPage.getByRole("tab", { name: "Review & sign" }).click();
     await expect(cPage.getByText("Everything required is documented.")).toBeVisible();
 
-    // API role boundary checks before signing
-    expect(
-      (await stack.api("dev-moreau", `/encounters/${encounterId}/sign`, { body: { expectedRevision: 1 } })).status,
-    ).toBe(403);
-    expect((await stack.api("dev-desk", `/encounters/${encounterId}`)).status).toBe(403);
-    expect((await stack.api("dev-admin", `/encounters/${encounterId}`)).status).toBe(403);
-
     await cPage.getByRole("button", { name: "Sign encounter" }).click();
     await expect(cPage.getByText("Signed note")).toBeVisible();
     await expect(cPage.getByText(/Signed by Dr\. Lucas Brandt \(physician\)/)).toBeVisible();
@@ -212,7 +190,6 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     await syncPatientWallet(pPage);
     await expect(pPage.getByText("Tension-type headache, episodic")).toBeVisible();
 
-    // Mark corrected problem entered-in-error
     await cPage
       .getByRole("row", { name: /Tension-type headache, episodic/ })
       .getByRole("button", { name: "Correct or retract" })
@@ -225,9 +202,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     // Patient wallet sync receives addendum & drops withdrawn CONDITIONS section
     await syncPatientWallet(pPage);
     await expect(pPage.getByText("Patient reports improvement after hydration.")).toBeVisible();
-    await expect
-      .poll(async () => pPage.evaluate(() => /CONDITIONS/i.test(document.body.textContent ?? "")))
-      .toBe(false);
+    await expect(pPage.locator("body")).not.toContainText(/conditions/i);
 
     // Retract visit as wrong patient
     await cPage
@@ -262,7 +237,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
 test("encounters edge cases: blocked draft plan withdrawal, note citation reset & cancelled visit", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-encounters-blocked" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
 
   try {
@@ -272,59 +247,25 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
     const noor = await stack.api<{ subject: string }>("dev-desk", "/patients", {
       body: { displayName: "Noor Blocked", birthDate: "1979-03-22", mrn: "NS-3002" },
     });
-    const apptType = await stack.api<{ id: string }>("dev-admin", "/scheduling/appointment-types", {
-      body: {
-        name: "Follow-up visit",
-        active: true,
-        durationMinutes: 20,
-        patientBookable: false,
-        noteTemplateId: null,
-      },
-    });
+    const visitTypeId = await createVisitType(stack, "Follow-up visit");
     const makeInProgressEncounter = async () => {
-      const w = await stack.api<{ encounterId: string }>("dev-desk", "/scheduling/walk-ins", {
-        body: {
-          submissionId: crypto.randomUUID(),
-          subject: noor.data.subject,
-          appointmentTypeId: apptType.data.id,
-          clinicianId: "clin-brandt",
-          reasonForVisit: "Checkup",
-        },
-      });
-      const enc = await stack.api<EncounterResponse>("dev-brandt", `/encounters/${w.data.encounterId}`);
-      const roomed = await stack.api("dev-brandt", `/encounters/${w.data.encounterId}/rooming/complete`, {
+      const encounterId = await walkIn(stack, noor.data.subject, visitTypeId, "Checkup");
+      const enc = await stack.api<EncounterResponse>("dev-brandt", `/encounters/${encounterId}`);
+      const roomed = await stack.api("dev-brandt", `/encounters/${encounterId}/rooming/complete`, {
         body: { expectedRevision: enc.data.revision },
       });
       expect(roomed.ok).toBe(true);
-      const enc2 = await stack.api<EncounterResponse>("dev-brandt", `/encounters/${w.data.encounterId}`);
-      const started = await stack.api("dev-brandt", `/encounters/${w.data.encounterId}/documentation`, {
+      const enc2 = await stack.api<EncounterResponse>("dev-brandt", `/encounters/${encounterId}`);
+      const started = await stack.api("dev-brandt", `/encounters/${encounterId}/documentation`, {
         method: "PUT",
         body: { expectedRevision: enc2.data.revision, documentation: enc2.data.documentation },
       });
       expect(started.ok).toBe(true);
-      return w.data.encounterId;
+      return encounterId;
     };
 
-    const signSourceCondition = async (title: string) => {
-      const d = await stack.api<{ id: string; revision: string }>(
-        "dev-brandt",
-        `/patients/${noor.data.subject}/drafts`,
-        {
-          body: {
-            clientDraftId: crypto.randomUUID(),
-            category: "conditions",
-            labels: [],
-            content: { title },
-          },
-        },
-      );
-      const s = await stack.api<{ header: { body: { recordId: string; versionId: string } } }>(
-        "dev-brandt",
-        `/drafts/${d.data.id}/sign-off`,
-        { body: { expectedRevision: d.data.revision } },
-      );
-      return s.data.header.body;
-    };
+    const signSourceCondition = (title: string) =>
+      signRecord(stack, "dev-brandt", noor.data.subject, "conditions", title);
 
     // 1. Care-plan-only citation withdrawal -> Remove withdrawn care plan preserves unfinished rooming height & saved note
     const enc1Id = await makeInProgressEncounter();

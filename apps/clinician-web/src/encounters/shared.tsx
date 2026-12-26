@@ -1,20 +1,20 @@
-import { cloneElement, type ReactElement, useId } from "react";
+import { cloneElement, type KeyboardEvent, type ReactElement, useId, useSyncExternalStore } from "react";
+import { CodeTag } from "../clinical/RecordDetails";
 import { useSignedIn } from "../session/session";
 import "./encounters.css";
-import type { DocState } from "./doc-autosaver";
+import type { EncounterStatus } from "@glanis/api-contract";
+import type { Coding } from "@glanis/domain";
+import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
-import { capabilitiesFor, type EncounterCapabilities } from "./model";
-import type { EncounterStatus } from "./wire";
+import { capabilitiesFor } from "./model";
 
 /**
  * The signed-in user's encounter registry and capabilities. The registry is the session's
  * (`WorkspaceStore.encounters`), so locking, unlocking and signing out reach it.
  */
-export function useEncounterEnv(override?: EncounterCapabilities) {
+export function useEncounterEnv() {
   const { session, workspace } = useSignedIn();
-  const docs = workspace.encounters;
-  if (!docs) throw new Error("Encounter registry missing from signed-in workspace");
-  return { docs, caps: override ?? capabilitiesFor(session.clinician.role), me: session.clinician };
+  return { docs: workspace.encounters, caps: capabilitiesFor(session.clinician.role), me: session.clinician };
 }
 
 export function StatusBadge({ status }: { status: EncounterStatus }) {
@@ -45,40 +45,11 @@ export function Lifecycle({ status }: { status: EncounterStatus }) {
 }
 
 /** Autosave state, with the actions each state offers (retry, resolve a conflict). */
-export function SaveIndicator<T>({
-  state,
-  onRetry,
-  onTheirs,
-  onMine,
-}: {
-  state: DocState<T>;
-  onRetry: () => void;
-  onTheirs: () => void;
-  onMine: () => void;
-}) {
+export function SaveIndicator<T>({ saver }: { saver: DocAutosaver<T> }) {
+  const state = useSyncExternalStore(saver.subscribe, saver.getState);
   const { et, time } = useEncounterText();
-  const text = (() => {
-    switch (state.status) {
-      case "idle":
-        return et("save.idle");
-      case "saved":
-        return et("save.saved", { time: state.savedAt === null ? "" : time(state.savedAt) });
-      case "dirty":
-        return et("save.dirty");
-      case "saving":
-        return et("save.saving");
-      case "offline":
-        return et("save.offline", { time: state.retryAt === null ? "" : time(state.retryAt) });
-      case "held":
-        return et("save.held");
-      case "conflict":
-        return et("save.conflict");
-      case "closed":
-        return et("save.closed");
-      case "error":
-        return et("save.error", { error: state.error ?? "" });
-    }
-  })();
+  const at = state.status === "offline" ? state.retryAt : state.savedAt;
+  const text = et(`save.${state.status}`, { time: at === null ? "" : time(at), error: state.error ?? "" });
   const tone =
     state.status === "offline" || state.status === "held" || state.status === "conflict"
       ? "warn"
@@ -89,21 +60,37 @@ export function SaveIndicator<T>({
     <div className={`enc-save ${tone}`} role="status" aria-live="polite">
       <span>{text}</span>
       {(state.status === "offline" || state.status === "error") && (
-        <button type="button" className="small" onClick={onRetry}>
+        <button type="button" className="small" onClick={() => saver.retryNow()}>
           {et("save.retry")}
         </button>
       )}
       {state.status === "conflict" && (
         <>
-          <button type="button" className="small" onClick={onTheirs}>
+          <button type="button" className="small" onClick={() => saver.takeTheirs()}>
             {et("save.theirs")}
           </button>
-          <button type="button" className="small primary" onClick={onMine}>
+          <button type="button" className="small primary" onClick={() => saver.keepMine()}>
             {et("save.mine")}
           </button>
         </>
       )}
     </div>
+  );
+}
+
+/** Runs `add` on Enter instead of submitting. */
+export const onEnter = (add: () => void) => (e: KeyboardEvent) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  add();
+};
+
+/** What an add form is for: the picked entry, coded or not. */
+export function PickedTitle({ entry }: { entry: { readonly title: string; readonly code?: Coding } }) {
+  return (
+    <p>
+      <strong>{entry.title}</strong> <CodeTag code={entry.code} />
+    </p>
   );
 }
 

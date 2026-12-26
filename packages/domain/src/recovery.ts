@@ -1,7 +1,5 @@
 import { argon2id as nobleArgon2id, argon2idAsync as nobleArgon2idAsync } from "@noble/hashes/argon2.js";
-import * as Context from "effect/Context";
 import * as Data from "effect/Data";
-import * as Layer from "effect/Layer";
 import type { CryptoShape } from "./crypto";
 import { utf8Encode } from "./encoding";
 
@@ -38,8 +36,6 @@ export class RecoveryError extends Data.TaggedError("RecoveryError")<{
   readonly message: string;
 }> {}
 
-// ── Argon2id: pluggable ────────────────────────────────────
-
 /**
  * One Argon2id implementation. `m` is in KiB. Native implementations (`node:crypto` `argon2Sync`,
  * a device module) must produce output byte-identical to `@noble/hashes` (checked by the vectors).
@@ -48,8 +44,6 @@ export interface Argon2idShape {
   readonly name: string;
   derive(password: Uint8Array, salt: Uint8Array, params: Argon2idParams): Promise<Uint8Array>;
 }
-
-export class Argon2id extends Context.Service<Argon2id, Argon2idShape>()("glanis/Argon2id") {}
 
 /** Pure-JavaScript Argon2id, synchronous: the conformance runner's reference path. */
 export function argon2idNobleSync(password: Uint8Array, salt: Uint8Array, params: Argon2idParams): Uint8Array {
@@ -60,8 +54,7 @@ export function argon2idNobleSync(password: Uint8Array, salt: Uint8Array, params
  * Builds a pure-JavaScript Argon2id implementation that yields every `asyncTick` ms so UIs stay
  * responsive (shorter ticks keep frames below the 50 ms long-task threshold on web).
  */
-export function makeArgon2idNoble(options: { readonly asyncTick?: number } = {}): Argon2idShape {
-  const asyncTick = options.asyncTick ?? 25;
+export function makeArgon2idNoble(asyncTick: number): Argon2idShape {
   return {
     name: "noble",
     derive: (password, salt, params) =>
@@ -79,11 +72,7 @@ export function makeArgon2idNoble(options: { readonly asyncTick?: number } = {})
  * The pure-JavaScript fallback. It yields to the event loop while it works, so a UI stays
  * responsive, but it takes about 15 s at the v1 parameters on Hermes: devices use a native module.
  */
-export const argon2idNoble: Argon2idShape = makeArgon2idNoble({ asyncTick: 25 });
-
-export const Argon2idNobleLive: Layer.Layer<Argon2id> = Layer.succeed(Argon2id, argon2idNoble);
-
-// ── Recovery code: grouped base32 ────────────────────────────────────────
+export const argon2idNoble: Argon2idShape = makeArgon2idNoble(25);
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /** 256 bits as base32 is 52 characters (the last one carries 1 bit and 4 zero bits). */
@@ -139,8 +128,6 @@ export function parseRecoveryCode(code: string): Uint8Array {
   if ((buffer & ((1 << bits) - 1)) !== 0) throw invalid("The recovery code does not end correctly");
   return out;
 }
-
-// ── Derivations ──────────────────────────────────────────────────────────
 
 const EMPTY = new Uint8Array(0);
 

@@ -1,10 +1,10 @@
-import type { ClinicianPrincipal, StaffAccount, staffRoles } from "@glanis/api-contract";
+import type { ClinicianPrincipal, StaffAccount, StaffRole } from "@glanis/api-contract";
 import type { ClinicianId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { conflict, forbidden, notFound } from "../errors";
 import { appendAudit, listAudit } from "../repos/audit";
-import { nowIso, orgRead, orgTransaction } from "./context";
+import { actorOf, nowIso, orgRead, orgTransaction } from "./context";
 import { requireCurrentActor } from "./staff-authority";
 
 export const staff = (p: ClinicianPrincipal) =>
@@ -16,12 +16,10 @@ export const staff = (p: ClinicianPrincipal) =>
     }),
   );
 
-const actor = (p: ClinicianPrincipal) => ({ kind: "clinician" as const, id: p.clinicianId });
-
 export const updateStaff = (
   p: ClinicianPrincipal,
   id: ClinicianId,
-  input: { role: (typeof staffRoles)[number]; active: boolean; previousRole: string; previousActive: boolean },
+  input: { role: StaffRole; active: boolean; previousRole: string; previousActive: boolean },
 ) =>
   orgTransaction(
     p.organizationId,
@@ -39,7 +37,7 @@ export const updateStaff = (
       yield* sql`UPDATE clinicians SET role=${input.role},active=${input.active} WHERE organization_id=${p.organizationId} AND id=${id}`;
       yield* sql`UPDATE clinician_sessions SET revoked_at=${at}::timestamptz WHERE organization_id=${p.organizationId} AND clinician_id=${id} AND revoked_at IS NULL`;
       yield* appendAudit(p.organizationId, {
-        actor: actor(p),
+        actor: actorOf(p),
         subject: null,
         type: "staff-updated",
         at,
@@ -55,7 +53,7 @@ export const exportAudit = (p: ClinicianPrincipal) =>
     Effect.gen(function* () {
       yield* requireCurrentActor(p);
       yield* appendAudit(p.organizationId, {
-        actor: actor(p),
+        actor: actorOf(p),
         subject: null,
         type: "audit-exported",
         at: yield* nowIso,

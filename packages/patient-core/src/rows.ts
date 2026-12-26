@@ -14,7 +14,6 @@ import {
   OrganizationId,
   OrgKeyRotation,
   OrgKeyStatus,
-  PatientKeyRotation,
   PublicKey,
   RecordVersion,
   RequestDecline,
@@ -130,31 +129,12 @@ export type GrantRow = Omit<StoredGrant, "revocation" | "revocationAppliedAt">;
 /** Tuple-encoded binding key so organization IDs containing `→` cannot collide. */
 export const bindingKey = (source: string, target: string) => compositeKey(source, target);
 
-// ── Runtime row schemas (restore & storage boundary validation) ──────────
-
-const PendingRelinkRecordSchema = Schema.Struct({
-  nodeUrl: Schema.String,
-  codeHash: Schema.String,
-  organizationId: OrganizationId,
-  organizationName: Schema.String,
-  organizationPublicKey: PublicKey,
-  nodeId: NodeId,
-  subject: Subject,
-  linkGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  oldKeyId: KeyId,
-  expiresAt: IsoDateTime,
-  freshKeyId: KeyId,
-  freshPublicKey: PublicKey,
-  rotation: Signed(PatientKeyRotation),
-});
-
 const WalletMetaSchema = Schema.Struct({
   recoveryCodeChangedAt: Schema.NullOr(IsoDateTime),
   lastBackupAt: Schema.NullOr(IsoDateTime),
   restoredAt: Schema.NullOr(IsoDateTime),
   recoveryCodeId: Schema.optionalKey(Schema.String),
   lastBackupRecoveryCodeId: Schema.optionalKey(Schema.String),
-  pendingRelinks: Schema.optionalKey(Schema.Array(PendingRelinkRecordSchema)),
 });
 
 const ConnectionSchema = Schema.Struct({
@@ -248,27 +228,20 @@ const HoldingRowSchema = Schema.Struct({
   state: Schema.Literals(["held", "sealed", "deleted"]),
 });
 
-const StoredAttachmentSchema = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)),
-  key: Schema.String,
-  mediaType: Schema.String,
-  size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  createdAt: IsoDateTime,
-});
-
-const decodeMeta = Schema.decodeUnknownSync(WalletMetaSchema);
-const decodeConnection = Schema.decodeUnknownSync(ConnectionSchema);
-const decodeOrgKey = Schema.decodeUnknownSync(OrgKeyRowSchema);
-const decodeCursor = Schema.decodeUnknownSync(CursorRowSchema);
-const decodeCheckpoint = Schema.decodeUnknownSync(CheckpointRowSchema);
-const decodeRecord = Schema.decodeUnknownSync(StoredRecordSchema);
-const decodeRequest = Schema.decodeUnknownSync(StoredRequestSchema);
-const decodeGrant = Schema.decodeUnknownSync(GrantRowSchema);
-const decodeRevocation = Schema.decodeUnknownSync(RevocationRowSchema);
-const decodeBinding = Schema.decodeUnknownSync(BindingRowSchema);
-const decodeAuditEvent = Schema.decodeUnknownSync(AuditEvent);
-const decodeHolding = Schema.decodeUnknownSync(HoldingRowSchema);
-const decodeAttachment = Schema.decodeUnknownSync(StoredAttachmentSchema);
+const ROW_DECODERS = {
+  meta: Schema.decodeUnknownSync(WalletMetaSchema),
+  connections: Schema.decodeUnknownSync(ConnectionSchema),
+  orgKeys: Schema.decodeUnknownSync(OrgKeyRowSchema),
+  cursors: Schema.decodeUnknownSync(CursorRowSchema),
+  checkpoints: Schema.decodeUnknownSync(CheckpointRowSchema),
+  records: Schema.decodeUnknownSync(StoredRecordSchema),
+  requests: Schema.decodeUnknownSync(StoredRequestSchema),
+  grants: Schema.decodeUnknownSync(GrantRowSchema),
+  revocations: Schema.decodeUnknownSync(RevocationRowSchema),
+  bindings: Schema.decodeUnknownSync(BindingRowSchema),
+  auditEvents: Schema.decodeUnknownSync(AuditEvent),
+  holdings: Schema.decodeUnknownSync(HoldingRowSchema),
+} satisfies Record<Exclude<WalletTable, "attachments">, (value: unknown) => unknown>;
 
 /**
  * Checks that a put change's row key matches the identity embedded in its value so puts and
@@ -366,67 +339,12 @@ export function assertWalletChangeIdentity(change: WalletChange): void {
 
 /**
  * Validates a wallet row against its table's runtime schema and key identity before restoring it
- * into a staging database. Returns the normalized key and validated value.
+ * into a staging database. Returns the validated value.
  */
-export function validateWalletRow(
-  table: WalletTable,
-  key: string,
-  value: unknown,
-): { readonly key: string; readonly value: unknown } {
-  let normalizedKey = key;
-  let validated: unknown;
-  switch (table) {
-    case "meta":
-      validated = decodeMeta(value);
-      break;
-    case "connections":
-      validated = decodeConnection(value);
-      break;
-    case "orgKeys":
-      validated = decodeOrgKey(value);
-      break;
-    case "cursors":
-      validated = decodeCursor(value);
-      break;
-    case "checkpoints": {
-      const cp = decodeCheckpoint(value);
-      validated = cp;
-      // Upgrade any legacy [org, seq] key to the full checkpoint identity key.
-      const legacy = compositeKey(cp.organizationId, cp.checkpoint.body.seq);
-      if (key === legacy) normalizedKey = checkpointKey(cp.organizationId, cp.checkpoint);
-      break;
-    }
-    case "records":
-      validated = decodeRecord(value);
-      break;
-    case "requests":
-      validated = decodeRequest(value);
-      break;
-    case "grants":
-      validated = decodeGrant(value);
-      break;
-    case "revocations":
-      validated = decodeRevocation(value);
-      break;
-    case "bindings": {
-      const b = decodeBinding(value);
-      validated = b;
-      const legacy = `${b.source}→${b.target}`;
-      if (key === legacy) normalizedKey = bindingKey(b.source, b.target);
-      break;
-    }
-    case "auditEvents":
-      validated = decodeAuditEvent(value);
-      break;
-    case "holdings":
-      validated = decodeHolding(value);
-      break;
-    case "attachments":
-      validated = decodeAttachment(value);
-      break;
-  }
-  assertWalletChangeIdentity({ table, key: normalizedKey, value: validated });
-  return { key: normalizedKey, value: validated };
+export function validateWalletRow(table: keyof typeof ROW_DECODERS, key: string, value: unknown): unknown {
+  const validated = ROW_DECODERS[table](value);
+  assertWalletChangeIdentity({ table, key, value: validated });
+  return validated;
 }
 
 /** The row `key` of `table` currently holds in `state`, or `null` if it no longer exists. */
@@ -450,10 +368,7 @@ export function rowValue(state: WalletState, table: WalletTable, key: string): u
     case "checkpoints": {
       const [org, seq, head, at] = parts(key);
       const list = Object.hasOwn(state.checkpoints, org) ? state.checkpoints[org] : undefined;
-      const checkpoint = list?.find(
-        (c) =>
-          c.body.seq === seq && (head === undefined || c.body.head === head) && (at === undefined || c.body.at === at),
-      );
+      const checkpoint = list?.find((c) => c.body.seq === seq && c.body.head === head && c.body.at === at);
       return checkpoint ? ({ organizationId: org, checkpoint } satisfies CheckpointRow) : null;
     }
     case "records":
@@ -508,9 +423,7 @@ export function rowsOf(state: WalletState): WalletRow[] {
   add("meta", "wallet");
   for (const id of Object.keys(state.connections)) add("connections", id);
   for (const [org, chain] of Object.entries(state.orgKeys)) {
-    for (let position = 0; position < chain.length; position++) {
-      const k = chain[position];
-      if (!k) continue;
+    for (const [position, k] of chain.entries()) {
       rows.push({
         table: "orgKeys",
         key: compositeKey(org, k.keyId),

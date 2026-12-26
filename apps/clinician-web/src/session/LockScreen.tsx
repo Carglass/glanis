@@ -14,7 +14,7 @@ export function LockScreen({
   onPreloadWorkspace,
 }: {
   state: Extract<SessionState, { status: "locked" }>;
-  onPreloadWorkspace?: () => void;
+  onPreloadWorkspace: () => void;
 }) {
   const { t } = useI18n();
   const { workspace, devSignIn, oidcSignIn, resumeOidc, signOut } = useSession();

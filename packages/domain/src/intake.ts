@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { canonicalBytes, parseJson } from "./canonical";
-import { base64urlDecode, base64urlEncode, utf8Decode } from "./encoding";
+import { base64urlDecode, base64urlEncode } from "./encoding";
 import { IsoDate } from "./primitives";
 
 /**
@@ -35,7 +35,7 @@ export function decodeIntakeCard(text: string): IntakeCard | null {
   const t = text.trim();
   if (!t.startsWith(INTAKE_CARD_PREFIX)) return null;
   try {
-    return decodeCard(parseJson(utf8Decode(base64urlDecode(t.slice(INTAKE_CARD_PREFIX.length)))), {
+    return decodeCard(parseJson(base64urlDecode(t.slice(INTAKE_CARD_PREFIX.length))), {
       onExcessProperty: "error",
     });
   } catch {

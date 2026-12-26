@@ -190,7 +190,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
             <LabelSuggestions
               codings={[f.structured?.code, ...(f.structured?.observations ?? []).map((o) => o.code)]}
               value={f.labels}
-              onApply={(l) => draft.update({ labels: [...new Set([...f.labels, l])].sort() })}
+              onApply={(l) => draft.update({ labels: [...f.labels, l].sort() })}
             />
           </fieldset>
           <div className="compose-foot">

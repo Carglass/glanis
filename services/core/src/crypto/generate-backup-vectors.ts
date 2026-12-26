@@ -43,8 +43,6 @@ const assert = (cond: unknown, what: string) => {
 };
 const filled = (n: number, f: (i: number) => number) => new Uint8Array(n).map((_, i) => f(i) & 0xff);
 
-// ── Recovery codes ──────────────────────────────────────────────────────
-
 const codeSecrets: [string, Uint8Array][] = [
   ["all zero", new Uint8Array(32)],
   ["all ones", new Uint8Array(32).fill(0xff)],
@@ -100,8 +98,6 @@ const argon2id = [
   },
 ];
 
-// ── Recovery and device keys ────────────────────────────────────────────
-
 const masters: [string, Uint8Array][] = [
   ["from the Argon2id vector", viaNode],
   ["counting master", filled(64, (i) => i)],
@@ -119,29 +115,26 @@ const deviceKeys = [filled(32, (i) => 255 - i), new Uint8Array(32).fill(0x42)].m
   return { name: `dmk ${n}`, dmk: hex(dmk), sqlcipher: hex(k.sqlcipher), keyVault: hex(k.keyVault) };
 });
 
-// ── Containers ──────────────────────────────────────────────────────────
-
 const keys = recoveryKeysFromMaster(node, masters[1]?.[1] as Uint8Array);
 const recoverySalt = filled(16, (i) => 0x30 + i);
 const createdAt = "2026-12-06T10:00:00.000Z";
 const encapsulation = node.encapsulate(keys.publicKey);
 assert(hex(noble.decapsulate(keys.kemSeed, encapsulation.ciphertext)) === hex(encapsulation.sharedSecret), "decaps");
 
-const containerCases: { name: string; format: string; length: number }[] = [
+const containerCases: { name: string; format: typeof BACKUP_FORMAT | typeof DMK_ENVELOPE_FORMAT; length: number }[] = [
   { name: "backup, empty payload (one empty final chunk)", format: BACKUP_FORMAT, length: 0 },
   { name: "backup, one partial chunk", format: BACKUP_FORMAT, length: 1000 },
   { name: "backup, exactly one full final chunk", format: BACKUP_FORMAT, length: BACKUP_CHUNK_SIZE },
   { name: "backup, three chunks", format: BACKUP_FORMAT, length: 2 * BACKUP_CHUNK_SIZE + 17 },
   { name: "DMK envelope", format: DMK_ENVELOPE_FORMAT, length: 32 },
 ];
-const sha384 = (b: Uint8Array) => hex(new Uint8Array(nodeCrypto.createHash("sha384").update(b).digest()));
-const files = new Map<string, Uint8Array>();
+const sha384 = (b: Uint8Array) => nodeCrypto.createHash("sha384").update(b).digest("hex");
 const containers = containerCases.map((c) => {
   const payload = backupPattern(c.length);
   const file = sealContainer(
     node,
     {
-      format: c.format as typeof BACKUP_FORMAT,
+      format: c.format,
       salt: recoverySalt,
       recoveryPublicKey: keys.publicKey,
       psk: keys.psk,
@@ -150,9 +143,8 @@ const containers = containerCases.map((c) => {
     },
     payload,
   );
-  const opened = openContainerSync(noble, c.format as typeof BACKUP_FORMAT, file, keys);
+  const opened = openContainerSync(noble, c.format, file, keys);
   assert(hex(opened.plaintext) === hex(payload), `container ${c.name} round trip on noble`);
-  files.set(c.name, file);
   return {
     ...c,
     // Small files are committed whole; larger ones by their SHA-384.
@@ -236,8 +228,6 @@ const invalidContainers = [
   },
   { name: "wrong psk", base: "DMK envelope", mutation: { psk: "00".repeat(32) }, error: "chunk-auth-failed" },
 ];
-
-// ── Organization key-rotation chains ──────────────────────
 
 const org = OrganizationId.make("org-chain");
 const orgKeys = [1, 2, 3, 4].map((n) => node.generateSigningKeyPair(new Uint8Array(32).fill(n)));

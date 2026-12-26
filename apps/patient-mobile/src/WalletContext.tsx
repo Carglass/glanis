@@ -11,13 +11,14 @@ import {
   useState,
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import type { PickedBackupFile } from "./backupFileIo";
+import { errorText } from "./errorText";
 import {
   type BackupByteSource,
   DmkInvalidatedError,
   type ExportedBackupFile,
   type OpenedWalletSession,
   type PendingRecovery,
+  type PickedBackupFile,
 } from "./walletCustody";
 import { createWalletCustody } from "./walletStorage";
 
@@ -51,7 +52,6 @@ interface WalletContextValue {
 export interface LockGateState {
   phase: Exclude<LockPhase, "unlocked">;
   encrypted: boolean;
-  hasWallet: boolean;
   hasDmkEnvelope: boolean;
   error: string | null;
   pendingRestoreFile: PickedBackupFile | null;
@@ -69,10 +69,6 @@ export function useWallet(): WalletContextValue {
   return v;
 }
 
-const SYNC_INTERVAL_MS = 15_000;
-const SYNC_BACKOFF_INITIAL_MS = 2_000;
-const SYNC_BACKOFF_MAX_MS = 120_000;
-
 export function WalletProvider({
   children,
   renderLocked,
@@ -85,7 +81,6 @@ export function WalletProvider({
   const [lockEpoch, setLockEpoch] = useState(0);
   const [phase, setPhase] = useState<LockPhase>("booting");
   const [session, setSession] = useState<OpenedWalletSession | null>(null);
-  const [hasWallet, setHasWallet] = useState(false);
   const [hasDmkEnvelope, setHasDmkEnvelope] = useState(false);
   const [hasRecoveryCode, setHasRecoveryCode] = useState(false);
   const [recoveryEnvelopeNeedsRepair, setRecoveryEnvelopeNeedsRepair] = useState(false);
@@ -110,7 +105,6 @@ export function WalletProvider({
 
   const refreshStatus = useCallback(async () => {
     const st = await custody.status();
-    setHasWallet(st.hasWallet);
     setHasDmkEnvelope(st.hasDmkEnvelope);
   }, [custody]);
 
@@ -123,9 +117,6 @@ export function WalletProvider({
   const startSyncFor = useCallback((target: OpenedWalletSession) => {
     if (fiberRef.current || target.wallet.isClosed || appStateRef.current === "background") return;
     const handle = startSyncFiber({
-      intervalMs: SYNC_INTERVAL_MS,
-      backoffInitialMs: SYNC_BACKOFF_INITIAL_MS,
-      backoffMaxMs: SYNC_BACKOFF_MAX_MS,
       sync: async () => {
         if (busyRef.current || target.wallet.isClosed || appStateRef.current === "background") return;
         const hasActive = target.wallet.connections().some((c) => c.status === "active");
@@ -148,7 +139,7 @@ export function WalletProvider({
       onError: (e) => {
         setSyncing(false);
         if (!target.wallet.isClosed) {
-          setError(e instanceof Error ? e.message : String(e));
+          setError(errorText(e));
           setRevision((r) => r + 1);
         }
       },
@@ -225,7 +216,7 @@ export function WalletProvider({
         setError(e.message);
         setPhase("biometric-invalidated");
       } else {
-        setError((e instanceof Error ? e.message : String(e)) || "Could not unlock wallet");
+        setError(errorText(e) || "Could not unlock wallet");
         setPhase("locked");
       }
     }
@@ -244,7 +235,7 @@ export function WalletProvider({
         if (opEpoch !== epochRef.current) return;
         await refreshStatus().catch(() => undefined);
         if (opEpoch !== epochRef.current) return;
-        setError((e instanceof Error ? e.message : String(e)) || "Invalid recovery code");
+        setError(errorText(e) || "Invalid recovery code");
         setPhase((prev) => (prev === "unlocking" ? "biometric-invalidated" : prev));
       }
     },
@@ -267,7 +258,7 @@ export function WalletProvider({
         if (opEpoch !== epochRef.current) return;
         await refreshStatus().catch(() => undefined);
         if (opEpoch !== epochRef.current) return;
-        setError((e instanceof Error ? e.message : String(e)) || "Backup restore failed");
+        setError(errorText(e) || "Backup restore failed");
         setPhase("locked");
       }
     },
@@ -290,7 +281,6 @@ export function WalletProvider({
     };
   }, [refreshStatus, stopSync, unlock]);
 
-  // Immediate auto-lock on background transition with ZERO grace timer.
   // Bumps epoch even if no session is open yet so in-flight unlock/restore calls close on arrival.
   useEffect(() => {
     const onAppStateChange = (next: AppStateStatus) => {
@@ -306,7 +296,6 @@ export function WalletProvider({
     return () => sub.remove();
   }, [lock, startSyncFor]);
 
-  // Effect sync fiber: runs ONLY while unlocked and not backgrounded; stops immediately on lock.
   useEffect(() => {
     if (!session) return;
     startSyncFor(session);
@@ -324,7 +313,7 @@ export function WalletProvider({
       setError(null);
       return result;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       return undefined;
     } finally {
       setSyncing(false);
@@ -348,7 +337,7 @@ export function WalletProvider({
       setError(null);
       return pending;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
       return;
     } finally {
       setSyncing(false);
@@ -371,7 +360,7 @@ export function WalletProvider({
         setRevision((r) => r + 1);
         return true;
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
         return false;
       } finally {
         setSyncing(false);
@@ -401,7 +390,7 @@ export function WalletProvider({
     } catch (e) {
       if (sessionRef.current === current) {
         setRecoveryEnvelopeNeedsRepair(true);
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
       }
       return false;
     } finally {
@@ -420,7 +409,7 @@ export function WalletProvider({
       setRevision((r) => r + 1);
       return res;
     } catch (e) {
-      if (sessionRef.current === current) setError(e instanceof Error ? e.message : String(e));
+      if (sessionRef.current === current) setError(errorText(e));
       return;
     } finally {
       if (sessionRef.current === current) setSyncing(false);
@@ -442,7 +431,7 @@ export function WalletProvider({
       } catch (e) {
         if (opEpoch === epochRef.current) {
           if (current.wallet.isClosed) await lock();
-          setError(e instanceof Error ? e.message : String(e));
+          setError(errorText(e));
           // Resume sync on the surviving session when restore fails (wrong code / corrupt file).
           if (sessionRef.current === current && !current.wallet.isClosed) {
             startSyncFor(current);
@@ -461,7 +450,7 @@ export function WalletProvider({
       session
         ? {
             wallet: session.wallet,
-            encrypted: session.encrypted,
+            encrypted: custody.encrypted,
             hasRecoveryCode,
             recoveryEnvelopeNeedsRepair,
             recoveryActivated,
@@ -482,6 +471,7 @@ export function WalletProvider({
         : null,
     [
       session,
+      custody.encrypted,
       hasRecoveryCode,
       recoveryEnvelopeNeedsRepair,
       recoveryActivated,
@@ -506,7 +496,6 @@ export function WalletProvider({
         {renderLocked({
           phase: phase === "unlocked" ? "locked" : phase,
           encrypted: custody.encrypted,
-          hasWallet,
           hasDmkEnvelope,
           error,
           pendingRestoreFile,

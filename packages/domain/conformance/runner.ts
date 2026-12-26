@@ -20,8 +20,8 @@ import type { LinkStatement } from "../src/identity";
 import type { ClinicianId, OrganizationId, PublicKey, RecordId } from "../src/primitives";
 import type { RecordVersion } from "../src/records";
 import { argon2idNobleSync } from "../src/recovery";
-import { type Argon2idSync, runBackupVectors } from "./backup-runner";
-import { type ConformanceVectors, vectors as defaultVectors } from "./vectors";
+import { type Argon2idSync, eq, runBackupVectors } from "./backup-runner";
+import { vectors as v } from "./vectors";
 
 export interface CaseResult {
   set: string;
@@ -39,16 +39,7 @@ export interface ConformanceReport {
 
 type Obj = Record<string, unknown>;
 
-export interface ConformanceOptions {
-  /** The Argon2id implementation under test. */
-  argon2id?: Argon2idSync;
-}
-
-export function runConformance(
-  crypto: CryptoShape,
-  v: ConformanceVectors = defaultVectors,
-  options: ConformanceOptions = {},
-): ConformanceReport {
+export function runConformance(crypto: CryptoShape, argon2id: Argon2idSync = argon2idNobleSync): ConformanceReport {
   const results: CaseResult[] = [];
   const check = (set: string, name: string, fn: () => true | string) => {
     try {
@@ -58,7 +49,6 @@ export function runConformance(
       results.push({ set, name, ok: false, detail: `threw ${e instanceof Error ? e.message : String(e)}` });
     }
   };
-  const eq = (actual: string, expected: string) => actual === expected || `expected ${expected}, got ${actual}`;
   const fails = (fn: () => unknown, reason: string): true | string => {
     try {
       fn();
@@ -69,7 +59,6 @@ export function runConformance(
     }
   };
 
-  // ── JCS ──
   for (const c of v.jcs.valid) {
     check("jcs", c.name, () => eq(bytesToHex(canonicalBytes(parseJson(hexToBytes(c.input)))), c.canonical));
   }
@@ -77,7 +66,6 @@ export function runConformance(
     check("jcs", c.name, () => fails(() => canonicalBytes(parseJson(hexToBytes(c.input))), c.error));
   }
 
-  // ── base64url ──
   for (const c of v.base64url.valid) {
     check("base64url", c.name, () => {
       const r = eq(base64urlEncode(hexToBytes(c.bytes)), c.text);
@@ -86,7 +74,6 @@ export function runConformance(
   }
   for (const c of v.base64url.invalid) check("base64url", c.name, () => fails(() => base64urlDecode(c.text), c.error));
 
-  // ── SHA-384, HKDF-SHA-384 ──
   for (const c of v.sha384) check("sha384", c.name, () => eq(bytesToHex(crypto.hash(hexToBytes(c.input))), c.digest));
   for (const c of v.hkdf) {
     check("hkdf", c.name, () =>
@@ -94,10 +81,8 @@ export function runConformance(
     );
   }
 
-  // ── Key IDs ──
   for (const c of v.keyId) check("keyid", c.name, () => eq(crypto.keyIdOf(c.publicKey as PublicKey), c.keyId));
 
-  // ── ML-DSA-87 ──
   for (const c of v.mlDsa87.keygen) {
     check("ml-dsa-87", c.name, () => eq(crypto.publicKeyFromSeed(hexToBytes(c.seed)), c.publicKey));
   }
@@ -126,7 +111,6 @@ export function runConformance(
     return crypto.verify(modified, s1, keys.publicKey) ? "verified a modified body" : true;
   });
 
-  // ── ML-KEM-1024 ──
   for (const c of v.mlKem1024.keygen) {
     check("ml-kem-1024", c.name, () =>
       eq(base64urlEncode(crypto.generateKemKeyPair(hexToBytes(c.seed)).publicKey), c.publicKey),
@@ -143,7 +127,6 @@ export function runConformance(
     return eq(bytesToHex(crypto.decapsulate(kp.seed, ciphertext)), bytesToHex(sharedSecret));
   });
 
-  // ── AES-256-GCM ──
   for (const c of v.aes256Gcm.valid) {
     check("aes-256-gcm", c.name, () => {
       const [key, nonce, aad] = [hexToBytes(c.key), hexToBytes(c.nonce), hexToBytes(c.aad)];
@@ -162,7 +145,6 @@ export function runConformance(
     });
   }
 
-  // ── Audit chain ──
   check("audit", "genesis hash is 48 zero bytes", () => eq(bytesToHex(base64urlDecode(GENESIS_HASH)), "00".repeat(48)));
   for (const c of v.audit) {
     check("audit", c.name, () => {
@@ -185,7 +167,6 @@ export function runConformance(
     });
   }
 
-  // ── grantCovers / canRead ──
   const ev = v.evaluation;
   const ref = <T>(name: string): T => {
     const o = (ev.objects as Record<string, unknown>)[name];
@@ -240,7 +221,7 @@ export function runConformance(
   }
 
   // ── Backups, recovery and organization key chains ──
-  runBackupVectors(crypto, v.backup, check, options.argon2id ?? argon2idNobleSync);
+  runBackupVectors(crypto, v.backup, check, argon2id);
 
   const failed = results.filter((r) => !r.ok);
   return { backend: crypto.backend, passed: results.length - failed.length, failed, results };

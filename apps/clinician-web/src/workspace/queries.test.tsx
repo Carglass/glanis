@@ -42,7 +42,6 @@ const patient = (subject: Subject, displayName: string, linked = false): Patient
   linked,
   linkGeneration: null,
   deviceRevokedAt: null,
-  createdAt: "2026-01-01T00:00:00.000Z",
 });
 
 let container: HTMLElement;

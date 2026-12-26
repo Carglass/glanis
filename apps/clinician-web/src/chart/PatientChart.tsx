@@ -94,7 +94,7 @@ function IdentityBanner({ subject, chart, fetching }: { subject: Subject; chart:
   const refresh = useRefreshChart(subject);
   const p = chart.patient;
   const link = !p.linked
-    ? { className: "badge off", text: t("banner.notLinked") }
+    ? { className: "badge", text: t("banner.notLinked") }
     : p.deviceRevokedAt
       ? { className: "badge warn", text: `${t("banner.revoked")} · ${dateTime(p.deviceRevokedAt)}` }
       : { className: "badge ok", text: t("banner.linked") };

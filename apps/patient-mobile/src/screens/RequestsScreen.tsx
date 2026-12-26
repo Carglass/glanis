@@ -1,10 +1,4 @@
-import {
-  CATEGORY_IDS,
-  type CategoryId,
-  type ClinicianLabel,
-  LABEL_DISPLAY_NAMES,
-  PURPOSE_DISPLAY_NAMES,
-} from "@glanis/domain";
+import { CATEGORY_IDS, type CategoryId, LABEL_DISPLAY_NAMES, PURPOSE_DISPLAY_NAMES } from "@glanis/domain";
 import type { ApprovalChoices } from "@glanis/patient-core";
 import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
@@ -117,7 +111,7 @@ export function Approval({ requestId, onDone }: { requestId: string; onDone: () 
           <>
             <Muted>Also asked for sensitive records about:</Muted>
             <View style={s.chips}>
-              {r.sensitivityScopes.map((l: ClinicianLabel) => (
+              {r.sensitivityScopes.map((l) => (
                 <Chip
                   key={l}
                   label={LABEL_DISPLAY_NAMES[l]}
@@ -188,8 +182,8 @@ export function Approval({ requestId, onDone }: { requestId: string; onDone: () 
         disabled={choices.categories.length === 0}
         onPress={() => void run((w) => w.approve(requestId, choices)).then(onDone)}
       />
-      <Button kind="secondary" label="Decline" onPress={() => void run((w) => w.decline(requestId)).then(onDone)} />
-      <Button kind="secondary" label="Back" onPress={onDone} />
+      <Button label="Decline" onPress={() => void run((w) => w.decline(requestId)).then(onDone)} />
+      <Button label="Back" onPress={onDone} />
     </View>
   );
 }

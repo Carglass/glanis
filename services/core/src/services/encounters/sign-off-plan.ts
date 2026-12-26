@@ -74,13 +74,6 @@ const dosageOf = (m: Start) => ({
 
 const withoutReason = ({ statusReason: _, ...rest }: MedicationDetails) => rest;
 
-/** Content without the named keys. */
-const without = (content: RecordContent, ...keys: (keyof RecordContent)[]): RecordContent => {
-  const copy: Record<string, unknown> = { ...content };
-  for (const k of keys) delete copy[k];
-  return copy as RecordContent;
-};
-
 /**
  * Everything sign-off would publish, or what blocks it. Chart changes must name current,
  * non-retracted records of the right category for this patient.
@@ -92,7 +85,7 @@ export const planSignOff = (
   row: EncounterRow,
   template: NoteTemplate | null,
   state: RecordState,
-  ctx: SignOffContext = { units: "metric", signer: "" },
+  ctx: SignOffContext,
 ) => {
   const missing = signOffBlockers(row.rooming, row.documentation, template);
   const sources = inspectSources(row, state);
@@ -135,7 +128,7 @@ export const planSignOff = (
       [...labels, ...sources.labels, ...(d.sourceLabels ?? []), ...medicationLabels, ...itemLabels],
       {
         title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
-        text: note || "(empty)",
+        text: note,
         ...base,
       },
     ),
@@ -168,6 +161,7 @@ export const planSignOff = (
   for (const u of d.problemUpdates) {
     const v = head(u.recordId, "conditions", "problem");
     if (!v || v.content.clinicalStatus === u.clinicalStatus) continue;
+    const { resolvedAt: _, ...content } = v.content;
     const resolvedAt = u.clinicalStatus === "resolved" ? (u.resolvedAt ?? effectiveAt) : undefined;
     pubs.push({
       recordId: v.header.body.recordId,
@@ -175,7 +169,7 @@ export const planSignOff = (
       category: "conditions",
       labels,
       content: {
-        ...without(v.content, "resolvedAt"),
+        ...content,
         clinicalStatus: u.clinicalStatus,
         ...(resolvedAt ? { resolvedAt } : {}),
         ...(u.note ? { text: u.note } : {}),

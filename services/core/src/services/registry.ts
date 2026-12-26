@@ -64,28 +64,14 @@ const savePatient = (
         subject,
         details: { duplicateAcknowledged: Boolean(match) && !edit },
       });
-      return edit && previous
-        ? {
-            ...previous,
-            displayName,
-            birthDate,
-            mrn,
-            phone,
-            email,
-            revision: previous.revision + 1,
-          }
-        : {
-            subject,
-            displayName,
-            birthDate,
-            mrn,
-            phone,
-            email,
-            revision: 1,
-            linked: false,
-            linkGeneration: null,
-            deviceRevokedAt: null,
-            createdAt: at,
-          };
+      return {
+        ...(previous ?? { subject, linked: false, linkGeneration: null, deviceRevokedAt: null }),
+        displayName,
+        birthDate,
+        mrn,
+        phone,
+        email,
+        revision: (previous?.revision ?? 0) + 1,
+      };
     }),
   );

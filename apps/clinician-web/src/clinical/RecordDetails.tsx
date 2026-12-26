@@ -20,8 +20,9 @@ const SOURCES: Record<NonNullable<RecordContent["medication"]>["source"], string
   external: "Outside prescriber",
 };
 
-/** A coding as `ICD-10-CM F32.9`. */
-export function CodeTag({ code }: { code: Coding }) {
+/** A coding as `ICD-10-CM F32.9`, or an Uncoded badge. */
+export function CodeTag({ code }: { code: Coding | undefined }) {
+  if (!code) return <span className="badge warn">Uncoded</span>;
   return (
     <code className="code-tag" title={code.system}>
       {codeSystemName(code.system)} {code.code}
@@ -30,7 +31,7 @@ export function CodeTag({ code }: { code: Coding }) {
 }
 
 /** A clinical date as entered: a calendar date, or a date-time in the viewer's time zone. */
-export function useClinicalDate() {
+function useClinicalDate() {
   const { date, dateTime } = useI18n();
   return (value: string) =>
     Number.isNaN(Date.parse(value)) ? value : /^\d{4}-\d{2}-\d{2}$/.test(value) ? date(value) : dateTime(value);
@@ -41,11 +42,10 @@ export function useClinicalDate() {
  * status and dates, dosage, reaction, observations with flags, imaging metadata or measurements in
  * the clinic's unit system.
  */
-export function RecordDetails({ category, content }: { category: CategoryId | string; content: RecordContent }) {
+export function RecordDetails({ category, content: c }: { category: CategoryId | string; content: RecordContent }) {
   const units = useUnits();
   const when = useClinicalDate();
   const facts: string[] = [];
-  const c = content;
   if (category === "conditions") {
     if (c.onsetAt) facts.push(`Onset ${when(c.onsetAt)}`);
     if (c.resolvedAt) facts.push(`Resolved ${when(c.resolvedAt)}`);
@@ -78,7 +78,7 @@ export function RecordDetails({ category, content }: { category: CategoryId | st
           isUncoded(category as CategoryId, c) && <span className="badge warn">Uncoded</span>
         )}
         {status === "not-taking" && <span className="badge warn">Not taking as prescribed</span>}
-        {status === "stopped" && <span className="badge off">Stopped</span>}
+        {status === "stopped" && <span className="badge">Stopped</span>}
         {c.allergy?.criticality === "high" && <span className="badge warn">High criticality</span>}
       </div>
       {dosage && <p>{dosage}</p>}

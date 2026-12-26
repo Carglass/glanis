@@ -46,12 +46,12 @@ export interface CheckInEncounterInput {
  */
 export const openEncounterAtCheckIn = (
   input: CheckInEncounterInput,
-): Effect.Effect<{ encounterId: string; created: boolean }, NotFound | Conflict | SqlError, Services> =>
+): Effect.Effect<{ encounterId: string }, NotFound | Conflict | SqlError, Services> =>
   Effect.gen(function* () {
     const org = input.organizationId;
     if (input.appointmentId !== null && !input.newAppointment) {
       const existing = yield* getEncounterByAppointment(org, input.appointmentId);
-      if (existing) return { encounterId: existing.id, created: false };
+      if (existing) return { encounterId: existing.id };
     }
     const patient = input.newAppointment?.patient ?? (yield* getPatient(org, input.subject));
     if (!patient) return yield* notFound("Patient");
@@ -93,7 +93,7 @@ export const openEncounterAtCheckIn = (
       // Lost a race with a concurrent check-in of the same appointment.
       const existing = input.appointmentId ? yield* getEncounterByAppointment(org, input.appointmentId) : undefined;
       if (!existing) return yield* conflict("This appointment is already checked in");
-      return { encounterId: existing.id, created: false };
+      return { encounterId: existing.id };
     }
     yield* appendAudit(org, {
       type: "encounter-opened",
@@ -102,5 +102,5 @@ export const openEncounterAtCheckIn = (
       subject: input.subject,
       details: { encounterId: row.id, appointmentId: input.appointmentId, source: input.source },
     });
-    return { encounterId: row.id, created: true };
+    return { encounterId: row.id };
   });

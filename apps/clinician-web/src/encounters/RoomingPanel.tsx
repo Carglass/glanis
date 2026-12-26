@@ -1,28 +1,28 @@
+import type { ClinicalSummary, MedicationReconciliationItem, NewAllergy, RoomingInput } from "@glanis/api-contract";
+import { computeBmi, MedicationReconciliationStatus } from "@glanis/api-contract";
+import type { Coding } from "@glanis/domain";
 import { describeAllergy, type RecordContent, type UnitSystem } from "@glanis/domain";
 import { type Dispatch, type SetStateAction, useEffect, useState, useSyncExternalStore } from "react";
-import { CodePicker, codingOf } from "../clinical/CodePicker";
+import { CodePicker, pickedEntry } from "../clinical/CodePicker";
 import { ItemLabels } from "../clinical/ItemLabels";
+import { put } from "../clinical/optional";
 import { CodeTag } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
   allergyReviewConsistent,
-  bmi,
-  MED_STATUSES,
+  bpInverted,
   reconciliationItem,
   reviewAllergy,
   setNoKnownAllergies,
-  setVital,
   VITAL_KEYS,
   type VitalKey,
   vitalInput,
-  vitalIssues,
   vitalScale,
   vitalShown,
 } from "./model";
-import { Field, occurrenceKeys, SaveIndicator, Segmented, StaleLine } from "./shared";
-import type { ClinicalSummary, Coding, MedicationReconciliationItem, NewAllergy, RoomingInput } from "./wire";
+import { Field, occurrenceKeys, onEnter, PickedTitle, SaveIndicator, Segmented, StaleLine } from "./shared";
 
 /**
  * Rooming, for a desktop or a tablet in the exam room: reason for visit, vitals (with BMI),
@@ -53,12 +53,7 @@ export function RoomingPanel({
     <div className="enc-rooming stack-lg">
       <div className="enc-panel-head">
         <h2>{et("room.heading")}</h2>
-        <SaveIndicator
-          state={state}
-          onRetry={() => saver.retryNow()}
-          onTheirs={() => saver.takeTheirs()}
-          onMine={() => saver.keepMine()}
-        />
+        <SaveIndicator saver={saver} />
       </div>
       {!editable && <p className="notice">{et("room.readOnly")}</p>}
       <fieldset className="bare stack-lg" disabled={locked}>
@@ -120,7 +115,7 @@ const EMPTY_ALLERGY: AllergyDraft = {
   severity: "",
 };
 
-export function allergyFrom(d: AllergyDraft): NewAllergy {
+function allergyFrom(d: AllergyDraft): NewAllergy {
   const reaction = d.reaction.trim();
   return {
     title: d.title,
@@ -132,23 +127,6 @@ export function allergyFrom(d: AllergyDraft): NewAllergy {
     ...(d.severity ? { severity: d.severity } : {}),
   };
 }
-
-/** A new allergy's details as the record will carry them (sign-off applies the same defaults). */
-const allergyDetails = (a: NewAllergy): Pick<RecordContent, "allergy"> => ({
-  allergy: {
-    type: a.type ?? "allergy",
-    category: a.category ?? "medication",
-    ...(a.criticality ? { criticality: a.criticality } : {}),
-    ...(a.reaction ? { reaction: a.reaction } : {}),
-    ...(a.severity ? { severity: a.severity } : {}),
-  },
-});
-
-const CONVERTED_LABELS = {
-  temperatureC: "vital.temperatureC.in",
-  heightCm: "vital.heightCm.in",
-  weightKg: "vital.weightKg.in",
-} as const;
 
 /** Vitals whose typed text is not a number: the document still holds the previous value. */
 export const unparsedVitals = (raw: RawVitals, units: UnitSystem): VitalKey[] =>
@@ -184,13 +162,8 @@ function VitalsCard({
       return next;
     });
   }, [vitals, setRaw, units]);
-  const issues = vitalIssues(vitals);
-  const b = bmi(vitals);
-  // Metric labels name their unit; converted vitals name the clinic's.
-  const vitalLabel = (key: VitalKey, unit: string | null) => {
-    const converted = units === "metric" ? undefined : CONVERTED_LABELS[key as keyof typeof CONVERTED_LABELS];
-    return converted && unit ? et(converted, { unit }) : et(`vital.${key}`);
-  };
+  const inverted = bpInverted(vitals);
+  const b = computeBmi(vitals.heightCm, vitals.weightKg);
   return (
     <section className="card">
       <h3>{et("room.vitals")}</h3>
@@ -200,18 +173,17 @@ function VitalsCard({
           const stored = vitals[key];
           const shown = typed ?? (stored === undefined ? "" : vitalShown(key, stored, units));
           const parsedInput = typed === undefined ? undefined : vitalInput(key, typed, units);
-          const issue = issues.find((i) => i.key === key);
           const { min, max, unit } = vitalScale(key, units);
           const error =
             parsedInput === "invalid"
               ? et("vital.invalid")
-              : parsedInput === "range" || issue?.problem === "range"
+              : parsedInput === "range"
                 ? et("vital.range", { min, max })
-                : issue?.problem === "bp-order"
+                : inverted && key === "diastolicMmHg"
                   ? et("vital.bpOrder")
                   : null;
           return (
-            <Field key={key} label={vitalLabel(key, unit)} error={error}>
+            <Field key={key} label={et(`vital.${key}`, { unit: unit ?? "" })} error={error}>
               <input
                 inputMode="decimal"
                 autoComplete="off"
@@ -221,7 +193,7 @@ function VitalsCard({
                   const text = e.target.value;
                   setRaw((r) => ({ ...r, [key]: text }));
                   const parsed = vitalInput(key, text, units);
-                  if (typeof parsed !== "string") onChange(setVital(vitals, key, parsed));
+                  if (typeof parsed !== "string") onChange(put(vitals, key, parsed));
                 }}
               />
             </Field>
@@ -275,7 +247,7 @@ function MedicationsCard({
                 <Segmented
                   label={m.title}
                   value={line?.status}
-                  options={MED_STATUSES.map((v) => ({ value: v, label: et(`med.${v}`) }))}
+                  options={MedicationReconciliationStatus.literals.map((v) => ({ value: v, label: et(`med.${v}`) }))}
                   onChange={(status) => put(reconciliationItem(m, status, line?.note))}
                 />
                 {line && line.status !== "taking" && (
@@ -319,8 +291,8 @@ function AllergiesCard({
     onChange({ ...review, state: "reviewed", added: [...review.added, allergyFrom(draft)] });
     setDraft(null);
   };
-  const patchAdded = (i: number, labels: NewAllergy["labels"]) =>
-    onChange({ ...review, added: review.added.map((a, j) => (j === i ? { ...a, ...(labels ? { labels } : {}) } : a)) });
+  const patchAdded = (i: number, labels: NonNullable<NewAllergy["labels"]>) =>
+    onChange({ ...review, added: review.added.map((a, j) => (j === i ? { ...a, labels } : a)) });
   return (
     <section className="card">
       <div className="card-head">
@@ -375,10 +347,14 @@ function AllergiesCard({
           );
         })}
         {review.added.map((a, i) => (
-          <li key={addedKeys[i]} className="enc-line-wrap">
+          <li key={addedKeys[i]}>
             <span className="enc-line-title">
-              {a.title} {a.code ? <CodeTag code={a.code} /> : <span className="badge warn">Uncoded</span>}
-              <span className="muted"> · {describeAllergy(allergyDetails(a))}</span>
+              {a.title} <CodeTag code={a.code} />
+              {/* Sign-off applies the same defaults. */}
+              <span className="muted">
+                {" "}
+                · {describeAllergy({ allergy: { type: "allergy", category: "medication", ...a } })}
+              </span>
             </span>
             <span className="badge warn">{et("allergy.new")}</span>
             <ItemLabels
@@ -404,24 +380,16 @@ function AllergiesCard({
             label={et("allergy.substance")}
             allowUncoded
             onPick={(pick) =>
-              setDraft(
-                pick.kind === "coded"
-                  ? {
-                      ...EMPTY_ALLERGY,
-                      title: pick.concept.display,
-                      code: codingOf(pick.concept),
-                      category: pick.concept.allergenCategory ?? "medication",
-                    }
-                  : { ...EMPTY_ALLERGY, title: pick.text },
-              )
+              setDraft({
+                ...EMPTY_ALLERGY,
+                ...pickedEntry(pick),
+                category: (pick.kind === "coded" && pick.concept.allergenCategory) || EMPTY_ALLERGY.category,
+              })
             }
           />
         ) : (
           <div className="enc-start stack">
-            <p>
-              <strong>{draft.title}</strong>{" "}
-              {draft.code ? <CodeTag code={draft.code} /> : <span className="badge warn">Uncoded</span>}
-            </p>
+            <PickedTitle entry={draft} />
             <div className="enc-add-row enc-add-row-wide">
               <Field label={et("allergy.type")}>
                 <select
@@ -462,12 +430,7 @@ function AllergiesCard({
                   value={draft.reaction}
                   maxLength={1000}
                   onChange={(e) => setDraft({ ...draft, reaction: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addNew();
-                    }
-                  }}
+                  onKeyDown={onEnter(addNew)}
                 />
               </Field>
               <Field label={et("allergy.severity")}>

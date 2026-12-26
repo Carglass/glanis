@@ -2,8 +2,8 @@ import type {
   KeyId,
   OrganizationId,
   OrgKeyRotation,
+  OrgKeyStatus,
   PublicKey,
-  Signature,
   SignatureAlgorithm,
   Signed,
   Typed,
@@ -12,7 +12,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 
-export type OrgKeyStatus = "active" | "retired" | "revoked";
+export type { OrgKeyStatus };
 export type CustodyTier = "memory" | "sealed-file" | "kms" | "pkcs11";
 
 export interface OrgKeyInfo {
@@ -31,7 +31,6 @@ export interface OrgKeyInfo {
 export interface StagedOrgKeyRotation {
   readonly statement: Signed<OrgKeyRotation>;
   readonly newKey: OrgKeyInfo;
-  readonly oldKeyId: KeyId;
   /** Activates the successor key and retires the previous active key after DB commit coordination. */
   readonly commit: () => Effect.Effect<void, OrgSignerError>;
   /**
@@ -49,8 +48,6 @@ export class OrgSignerError extends Data.TaggedError("OrgSignerError")<{
     | "no-active-key"
     | "key-not-found"
     | "active-key-mismatch"
-    | "already-revoked"
-    | "already-exists"
     | "keyfile-corrupt"
     | "unseal-failed"
     | "io-error"
@@ -67,16 +64,10 @@ export class OrgSignerError extends Data.TaggedError("OrgSignerError")<{
  * It NEVER returns private key material (seeds or expanded secret keys).
  */
 export interface OrgSignerShape {
-  readonly tier: CustodyTier;
   /** Provisions the initial active ML-DSA-87 key for a newly hosted organization. */
   readonly createKey: (organizationId: OrganizationId, validFrom: string) => Effect.Effect<OrgKeyInfo, OrgSignerError>;
   /** Signs a Glanis domain body (`glanis/v2/<type>\n` ‖ JCS(body)) with the organization's active key. */
   readonly sign: <T extends Typed>(organizationId: OrganizationId, body: T) => Effect.Effect<Signed<T>, OrgSignerError>;
-  /** Signs raw message bytes (empty FIPS 204 context) with the organization's active key. */
-  readonly signMessage: (
-    organizationId: OrganizationId,
-    message: Uint8Array,
-  ) => Effect.Effect<Signature, OrgSignerError>;
   /** Lists public keys and metadata (active, retired, revoked) for an organization. */
   readonly keys: (organizationId: OrganizationId) => Effect.Effect<readonly OrgKeyInfo[], OrgSignerError>;
   /**

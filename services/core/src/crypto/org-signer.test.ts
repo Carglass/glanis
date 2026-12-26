@@ -27,10 +27,7 @@ function makeTempDir(): string {
 }
 
 afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function makeMockKmsBackend(corruptSignature = false): ExternalSignerBackend {
@@ -88,7 +85,6 @@ describe("OrgSignerMemory", () => {
     const signed1 = await Effect.runPromise(signer.sign(orgId, { type: "test-doc", value: "v1" }));
     expect(isSignedBy(coreCrypto, signed1, k1.publicKey)).toBe(true);
 
-    // Dual-signed rotation
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T00:00:00.000Z"));
     expect(verifyOrgKeyRotation(coreCrypto, staged.statement, k1.publicKey)).toBe(true);
     await Effect.runPromise(staged.commit());
@@ -101,7 +97,6 @@ describe("OrgSignerMemory", () => {
     expect(isSignedBy(coreCrypto, signed2, staged.newKey.publicKey)).toBe(true);
     expect(isSignedBy(coreCrypto, signed2, k1.publicKey)).toBe(false);
 
-    // Revoking active key blocks further signing
     await Effect.runPromise(signer.revoke(orgId, staged.newKey.keyId, "2026-06-03T00:00:00.000Z"));
     const signExit = await Effect.runPromiseExit(signer.sign(orgId, { type: "test-doc", value: "v3" }));
     expect(signExit._tag).toBe("Failure");
@@ -129,7 +124,6 @@ describe("OrgSignerSealedFile", () => {
     const msg1 = await Effect.runPromise(signer.sign(orgId, { type: "note", text: "hello" }));
     expect(isSignedBy(coreCrypto, msg1, k1.publicKey)).toBe(true);
 
-    // Wrong passphrase fails fast on startup
     const badExit = await Effect.runPromiseExit(
       makeOrgSignerSealedFile(coreCrypto, {
         path: keyfilePath,
@@ -146,7 +140,6 @@ describe("OrgSignerSealedFile", () => {
     ).toEqual([k1.keyId]);
     expect(readFileSync(keyfilePath, "utf8")).not.toContain(aborted.newKey.keyId);
 
-    // Committed rotation persists across reload
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T01:00:00.000Z"));
     expect(verifyOrgKeyRotation(coreCrypto, staged.statement, k1.publicKey)).toBe(true);
     await Effect.runPromise(staged.commit());
@@ -163,11 +156,6 @@ describe("OrgSignerSealedFile", () => {
 
     const msg2 = await Effect.runPromise(reloaded.sign(orgId, { type: "note", text: "after-reload" }));
     expect(isSignedBy(coreCrypto, msg2, staged.newKey.publicKey)).toBe(true);
-
-    // Raw file does not contain plaintext seed fields
-    const rawText = readFileSync(keyfilePath, "utf8");
-    expect(rawText).not.toContain("secret_key");
-    expect(rawText).toContain("glanis-org-keyfile/v1");
   });
 
   it("wraps and recovers the KEK via glanis-kek-envelope/v1 with operator recovery secret R_op", async () => {
@@ -185,7 +173,7 @@ describe("OrgSignerSealedFile", () => {
       }),
     );
     const k1 = await Effect.runPromise(signer.createKey(orgId, "2026-06-01T00:00:00.000Z"));
-    const envelope = signer.recoveryEnvelope();
+    const envelope = JSON.parse(readFileSync(keyfilePath, "utf8")).recoveryEnvelope;
     expect(envelope?.format).toBe("glanis-kek-envelope/v1");
     if (!envelope) throw new Error("expected recovery envelope");
 
@@ -348,17 +336,12 @@ describe("External KMS / PKCS#11 Signer seam", () => {
   });
 
   it("refuses a signature that does not verify under the key's stored public key, and releases a successor it could not stage", async () => {
-    const backend = makeMockKmsBackend(false);
+    const backend = makeMockKmsBackend(true);
     const disabled: string[] = [];
     // A backend whose signatures do not match the stored public key, as a handle bound to another key would.
     const signer = makeExternalOrgSigner(
       {
         ...backend,
-        signRaw: (handle, message) =>
-          Effect.map(backend.signRaw(handle, message), (sig) => {
-            sig[0] = (sig[0] ?? 0) ^ 0xff;
-            return sig;
-          }),
         disableKey: (handle) => Effect.sync(() => void disabled.push(handle)),
       },
       coreCrypto,

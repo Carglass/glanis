@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Query, query } from "./query";
+import { iso } from "./rows";
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -12,8 +13,6 @@ export interface ResultHold {
   readonly subject: string;
   readonly releaseAt: string;
 }
-
-const iso = (v: Date | string) => new Date(v).toISOString();
 
 export const insertResultHolds = (organizationId: string, holds: readonly ResultHold[]): Q<void> =>
   Effect.gen(function* () {

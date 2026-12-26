@@ -7,14 +7,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
 const RUNNER_PATH = resolve(HERE, "stack-runner.ts");
 
-export interface StackInfo {
-  readonly nodeId: string;
+interface StackInfo {
   readonly coreUrl: string;
   readonly clinicianUrl: string;
   readonly patientUrl: string;
 }
 
-export interface ApiResult<T = unknown> {
+interface ApiResult<T = unknown> {
   readonly status: number;
   readonly ok: boolean;
   readonly text: string;
@@ -27,16 +26,10 @@ export interface GlanisStack extends StackInfo {
   close(): Promise<void>;
 }
 
-export interface StartStackOptions {
-  readonly nodeId?: string;
-  /** Optional ISO timestamp to anchor both server and browser clocks (e.g. midday UTC for scheduling). */
-  readonly time?: string;
-}
-
-export async function startStack(options: StartStackOptions = {}): Promise<GlanisStack> {
+/** `time`: an ISO timestamp anchoring both server and browser clocks (e.g. midday UTC for scheduling). */
+export async function startStack(options: { readonly time?: string } = {}): Promise<GlanisStack> {
   const args = ["--import", "tsx", RUNNER_PATH];
-  if (options.nodeId) args.push("--node-id", options.nodeId);
-  if (options.time) args.push("--time", options.time);
+  if (options.time) args.push(options.time);
 
   const child: ChildProcessWithoutNullStreams = spawn(process.execPath, args, {
     cwd: REPO_ROOT,
@@ -127,13 +120,9 @@ export async function startStack(options: StartStackOptions = {}): Promise<Glani
 export async function openClinicianContext(
   browser: Browser,
   stack: GlanisStack,
-  options?: { locale?: string },
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
-    locale: options?.locale ?? "en-US",
-    timezoneId: "UTC",
-    acceptDownloads: true,
   });
   if (stack.startTime) {
     await context.clock.install({ time: new Date(stack.startTime) });
@@ -144,19 +133,22 @@ export async function openClinicianContext(
   return { context, page };
 }
 
+/** The recovery code shown on the page. */
+export async function readRecoveryCode(page: Page): Promise<string> {
+  const text = (await page.locator("body").textContent()) ?? "";
+  const code = text.match(/[A-Z0-9]{4}(?:-[A-Z0-9]{4}){4,}/)?.[0] ?? "";
+  expect(code, "Expected a recovery code on the page").toBeTruthy();
+  return code;
+}
+
 export async function openPatientContext(
   browser: Browser,
   stack: GlanisStack,
-  options?: { locale?: string },
 ): Promise<{ context: BrowserContext; page: Page; recoveryCode: string }> {
-  // Mobile viewport for the Expo / React Native Patient App.
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
-    locale: options?.locale ?? "en-US",
-    timezoneId: "UTC",
-    acceptDownloads: true,
   });
   if (stack.startTime) {
     await context.clock.install({ time: new Date(stack.startTime) });
@@ -166,10 +158,7 @@ export async function openPatientContext(
   await expect(page.getByText("Set up your recovery code")).toBeVisible();
   await page.getByRole("button", { name: "Generate recovery code" }).click();
   await expect(page.getByText("Save this recovery code now")).toBeVisible();
-  const recoveryCode = await page.evaluate(() => {
-    const match = (document.body.textContent ?? "").match(/[A-Z0-9]{4}(?:-[A-Z0-9]{4}){4,}/);
-    return match ? match[0] : "";
-  });
+  const recoveryCode = await readRecoveryCode(page);
   await page.getByRole("button", { name: "I saved my recovery code" }).click();
   await expect(page.locator('[role="tablist"]')).toBeVisible();
   await expect(page.getByText("Link a clinic")).toBeVisible();
@@ -203,7 +192,6 @@ export async function syncPatientWallet(patientPage: Page): Promise<void> {
   const syncBtn = patientPage.getByRole("button", { name: "Sync now" });
   const feedResponse = patientPage.waitForResponse(
     (res) => res.url().includes("/v1/feed") && (res.status() === 200 || res.status() === 304),
-    { timeout: 15_000 },
   );
   await syncBtn.click();
   await feedResponse;
@@ -216,4 +204,48 @@ export async function readIssuedCode(page: Page, labelPrefix: string): Promise<s
   const code = (await label.locator("xpath=following-sibling::code[1]").textContent())?.trim() ?? "";
   expect(code, `Expected issued code after "${labelPrefix}"`).toBeTruthy();
   return code;
+}
+
+/** Drafts and signs off one record over the API; returns the signed header's body. */
+export async function signRecord(stack: GlanisStack, token: string, subject: string, category: string, title: string) {
+  const draft = await stack.api<{ id: string; revision: string }>(token, `/patients/${subject}/drafts`, {
+    body: { clientDraftId: crypto.randomUUID(), category, labels: [], content: { title } },
+  });
+  expect(draft.ok).toBe(true);
+  const signed = await stack.api<{ header: { body: { recordId: string; versionId: string } } }>(
+    token,
+    `/drafts/${draft.data.id}/sign-off`,
+    { body: { expectedRevision: draft.data.revision } },
+  );
+  expect(signed.status).toBe(200);
+  return signed.data.header.body;
+}
+
+/** Adds a 20-minute Northside visit type that patients cannot book; returns its id. */
+export async function createVisitType(stack: GlanisStack, name: string): Promise<string> {
+  const type = await stack.api<{ id: string }>("dev-admin", "/scheduling/appointment-types", {
+    body: { name, active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
+  });
+  expect(type.ok).toBe(true);
+  return type.data.id;
+}
+
+/** Checks a walk-in in with Dr. Brandt; returns the encounter id. */
+export async function walkIn(
+  stack: GlanisStack,
+  subject: string,
+  appointmentTypeId: string,
+  reasonForVisit: string,
+): Promise<string> {
+  const res = await stack.api<{ encounterId: string }>("dev-desk", "/scheduling/walk-ins", {
+    body: {
+      submissionId: crypto.randomUUID(),
+      subject,
+      appointmentTypeId,
+      clinicianId: "clin-brandt",
+      reasonForVisit,
+    },
+  });
+  expect(res.ok).toBe(true);
+  return res.data.encounterId;
 }

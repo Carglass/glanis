@@ -21,9 +21,9 @@ export type Sort = (typeof SORTS)[number];
  * goes into the address bar, where it would reach history, logs and the `Referer` header.
  */
 export interface ChartSearch {
-  readonly section?: Section;
-  readonly cat?: CategoryId;
-  readonly sort?: Sort;
+  readonly section?: Section | undefined;
+  readonly cat?: CategoryId | undefined;
+  readonly sort?: Sort | undefined;
 }
 
 const Section = Schema.Literals(SECTIONS);
@@ -34,9 +34,5 @@ export function validateChartSearch(raw: Record<string, unknown>): ChartSearch {
   const section = Option.getOrUndefined(Schema.decodeUnknownOption(Section)(raw.section));
   const cat = Option.getOrUndefined(Schema.decodeUnknownOption(CategoryId)(raw.cat));
   const sort = Option.getOrUndefined(Schema.decodeUnknownOption(SortSchema)(raw.sort));
-  return {
-    ...(section === undefined ? {} : { section }),
-    ...(cat === undefined ? {} : { cat }),
-    ...(sort === undefined ? {} : { sort }),
-  };
+  return { section, cat, sort };
 }

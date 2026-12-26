@@ -3,7 +3,6 @@ import {
   type CategoryId,
   type ClinicianLabel,
   Crypto,
-  canonicalBytes,
   contentHash,
   labelsAtSignOff,
   newId,
@@ -12,7 +11,6 @@ import {
   type RecordVersion,
   type RecordVersionHeader,
   type Subject,
-  signingInput,
   TAXONOMY_VERSION,
   VersionId,
 } from "@glanis/domain";
@@ -96,14 +94,11 @@ export const publishBatch = (
     yield* followCommittedKey(c.organizationId);
 
     const versions: RecordVersion[] = [];
-    const batchRows: { version: RecordVersion; headerSignedBytes: Uint8Array; contentCanonicalBytes: Uint8Array }[] =
-      [];
     const fed: SignedVersionRef[] = [];
     const auditInputs: AuditEventInput[] = [];
 
     for (const p of pubs) {
       const prevLabels = p.previous?.header.body.labels ?? [];
-      const contentCanonicalBytes = canonicalBytes(p.content);
       const headerBody: RecordVersionHeader = {
         type: "record-version",
         recordId: p.recordId,
@@ -123,7 +118,6 @@ export const publishBatch = (
       const header = yield* signer.sign(c.organizationId, headerBody);
       const version: RecordVersion = { header, content: p.content };
       versions.push(version);
-      batchRows.push({ version, headerSignedBytes: signingInput(headerBody), contentCanonicalBytes });
       fed.push(headerBody);
       auditInputs.push({
         type: "record-signed-off",
@@ -139,7 +133,7 @@ export const publishBatch = (
       });
     }
 
-    yield* insertVersionsBatch(batchRows);
+    yield* insertVersionsBatch(versions);
     yield* feedOrHold(c.organizationId, subject, fed, at);
     yield* appendAuditBatch(c.organizationId, auditInputs);
     return versions;

@@ -97,8 +97,6 @@ export const signEncounter = (
           signedAt: at,
           signedBy: c.clinicianId,
           signedByRole: c.role,
-          clinicianId: row.clinicianId ?? c.clinicianId,
-          startedAt: row.startedAt ?? at,
           publishedVersionIds: published.map((v) => v.header.body.versionId),
           revision: row.revision + 1,
           updatedAt: at,

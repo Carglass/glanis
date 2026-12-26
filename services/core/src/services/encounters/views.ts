@@ -35,15 +35,15 @@ import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "
 import { checkDraftSources, inspectSources, type SourceState, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
-const staffRef = (staff: Map<string, StaffRow>, id: string | null, role?: string | null): StaffRef | null => {
+const staffRef = (staff: Map<string, StaffRow>, id: ClinicianId | null, role?: string | null): StaffRef | null => {
   if (id === null) return null;
   const s = staff.get(id);
-  return { clinicianId: id as ClinicianId, displayName: s?.displayName ?? id, role: role ?? s?.role ?? "" };
+  return { clinicianId: id, displayName: s?.displayName ?? id, role: role ?? s?.role ?? "" };
 };
 
-export interface EncounterViewPreload {
+interface EncounterViewPreload {
   readonly patient?: EncounterViewRow["patient"];
-  readonly state?: SourceState;
+  readonly state?: SourceState | undefined;
   readonly addenda?: readonly AddendumRow[];
 }
 
@@ -108,30 +108,13 @@ export const encounterView = (row: EncounterRow, preload: EncounterViewPreload =
     return view;
   });
 
-const summaryRows = (rows: readonly EncounterSummaryRow[]) =>
+const summaryRows = (organizationId: string, rows: readonly EncounterSummaryRow[]) =>
   Effect.gen(function* () {
-    const org = rows[0]?.organizationId;
-    const staff = org
-      ? yield* getStaff(
-          org,
-          rows.map((r) => r.clinicianId).filter((x): x is ClinicianId => x !== null),
-        )
-      : new Map<string, StaffRow>();
-    return rows.map(
-      (e): EncounterSummary => ({
-        misfiled: e.misfiled,
-        id: e.id,
-        subject: e.subject,
-        patientName: e.patientName,
-        status: e.status,
-        clinician: staffRef(staff, e.clinicianId),
-        visitType: e.visitType,
-        appointmentId: e.appointmentId,
-        arrivedAt: e.arrivedAt,
-        signedAt: e.signedAt,
-        cancelledAt: e.cancelledAt,
-      }),
+    const staff = yield* getStaff(
+      organizationId,
+      rows.map((r) => r.clinicianId).filter((x): x is ClinicianId => x !== null),
     );
+    return rows.map(({ clinicianId, ...e }): EncounterSummary => ({ ...e, clinician: staffRef(staff, clinicianId) }));
   });
 
 /** Open encounters, oldest first. No clinical content: practice admins see it too. */
@@ -141,7 +124,7 @@ export const tracker = (c: ClinicianPrincipal) =>
     const now = yield* nowMillis;
     const rows = yield* orgRead(
       c.organizationId,
-      Effect.flatMap(listOpenEncounterSummaries(c.organizationId), summaryRows),
+      Effect.flatMap(listOpenEncounterSummaries(c.organizationId), (rows) => summaryRows(c.organizationId, rows)),
     );
     return {
       encounters: rows.map(
@@ -160,7 +143,7 @@ export const listForPatient = (c: ClinicianPrincipal, subject: string) =>
       c.organizationId,
       Effect.gen(function* () {
         if (!(yield* getPatient(c.organizationId, subject))) return yield* notFound("Patient");
-        return yield* summaryRows(yield* listPatientEncounterSummaries(c.organizationId, subject));
+        return yield* summaryRows(c.organizationId, yield* listPatientEncounterSummaries(c.organizationId, subject));
       }),
     );
     return { encounters };

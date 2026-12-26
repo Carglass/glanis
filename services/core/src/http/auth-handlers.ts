@@ -172,7 +172,7 @@ export const authHandlers = (options: AppOptions) => {
 
   const clearLoginState = HttpEffect.appendPreResponseHandler((_req, response) =>
     Effect.orDie(
-      HttpServerResponse.setCookie(response, loginStateCookieName(policy), "", loginStateCookieOptions(policy, 0)),
+      HttpServerResponse.expireCookie(response, loginStateCookieName(policy), loginStateCookieOptions(policy, 0)),
     ),
   );
 
@@ -208,12 +208,8 @@ export const authHandlers = (options: AppOptions) => {
             // A page bound to its session ends only that one. It leaves the cookie alone: another tab
             // may have set a newer session under the same name, which a late deletion would wipe.
             const bound = (yield* HttpServerRequest.HttpServerRequest).headers[SESSION_BINDING_HEADER];
-            if (bound !== undefined) {
-              if (token) yield* revokeSessionToken(token, bound);
-              return;
-            }
-            if (token) yield* revokeSessionToken(token);
-            yield* clearSessionCookie(policy);
+            if (token) yield* revokeSessionToken(token, bound);
+            if (bound === undefined) yield* clearSessionCookie(policy);
           }),
         ),
       oidcStart: () =>

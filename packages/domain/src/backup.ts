@@ -1,7 +1,16 @@
 import * as Data from "effect/Data";
 import { CanonicalizationError, canonicalBytes, parseJson } from "./canonical";
 import { AES_256_GCM, type CryptoShape, ML_KEM_1024 } from "./crypto";
-import { base64urlDecode, base64urlEncode, bytesEqual, concatBytes, utf8Encode } from "./encoding";
+import {
+  base64urlDecode,
+  base64urlEncode,
+  bytesEqual,
+  concatBytes,
+  isBase64url,
+  joinBytes,
+  uint32be,
+  utf8Encode,
+} from "./encoding";
 import { isIsoDateTime } from "./primitives";
 import { RECOVERY_PSK_LENGTH, RECOVERY_SALT_LENGTH } from "./recovery";
 
@@ -64,12 +73,6 @@ const fail = (reason: BackupFailure, message: string): never => {
   throw new BackupError({ reason, message });
 };
 
-function uint32be(n: number): Uint8Array {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, n);
-  return out;
-}
-
 /** `uint64be(i)` as two 32-bit halves: no BigInt, so it runs the same on Hermes. */
 function uint64be(i: number): Uint8Array {
   const out = new Uint8Array(8);
@@ -128,13 +131,7 @@ export function parseContainerHeader(bytes: Uint8Array, expectedFormat: Containe
   exactKeys(kem, ["alg", "ciphertext"], "header.kem");
   if (kdf.alg !== "argon2id") fail("header-invalid", "header.kdf.alg must be argon2id");
   if (kem.alg !== "ML-KEM-1024") fail("header-invalid", "header.kem.alg must be ML-KEM-1024");
-  const decodes = (v: unknown, length: number) => {
-    try {
-      return typeof v === "string" && base64urlDecode(v).length === length;
-    } catch {
-      return false;
-    }
-  };
+  const decodes = (v: unknown, length: number) => typeof v === "string" && isBase64url(v, length);
   if (!decodes(kdf.salt, RECOVERY_SALT_LENGTH)) fail("header-invalid", "header.kdf.salt must be 16 bytes");
   if (!decodes(kem.ciphertext, ML_KEM_1024.ciphertextLength)) {
     fail("header-invalid", "header.kem.ciphertext must be an ML-KEM-1024 ciphertext");
@@ -167,22 +164,6 @@ export type ContainerWriterOptions = {
 );
 
 const EMPTY_BYTES = new Uint8Array(0);
-
-/** Concatenates byte arrays without spreading them into call arguments (safe for millions of tiny slices). */
-function joinBytes(parts: readonly Uint8Array[], totalLength?: number): Uint8Array {
-  let len = totalLength;
-  if (len === undefined) {
-    len = 0;
-    for (const part of parts) len += part.length;
-  }
-  const out = new Uint8Array(len);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
-}
 
 /**
  * Streams a container out: `start()` once, then `push()` plaintext as it is produced; it comes back as
@@ -260,8 +241,7 @@ export class ContainerWriter {
   }
 
   private seal(final: boolean): Uint8Array {
-    if (!final && this.pendingLength !== BACKUP_CHUNK_SIZE) fail("chunk-size-invalid", "Non-final chunks are 1 MiB");
-    const plaintext = joinBytes(this.pending, this.pendingLength);
+    const plaintext = joinBytes(this.pending);
     for (const part of this.pending) part.fill(0);
     this.pending = [];
     this.pendingLength = 0;
@@ -388,13 +368,12 @@ export class ContainerReader {
   end(): void {
     if (this.next() !== null) fail("missing-final", "Unread chunks remain: drain next() before end()");
     if (!this.header) fail("truncated", "The container ends before its header");
-    if (this.buffered > 0) fail(this.finalSeen ? "trailing-data" : "truncated", "The container ends mid-chunk");
+    if (this.buffered > 0) fail("truncated", "The container ends mid-chunk");
     if (!this.finalSeen) fail("missing-final", "The container ends without its final chunk");
   }
 
   private peek(n: number): Uint8Array | null {
     if (this.buffered < n) return null;
-    if (n === 0) return new Uint8Array(0);
     const first = this.buffer[this.headChunk] as Uint8Array;
     if (first.length - this.headOffset >= n) {
       return first.subarray(this.headOffset, this.headOffset + n);
@@ -456,17 +435,13 @@ export async function openContainer(
   crypto: CryptoShape,
   format: ContainerFormat,
   bytes: Uint8Array,
-  keysFor: (salt: Uint8Array, header: ContainerHeader) => ContainerKeys | Promise<ContainerKeys>,
+  keysFor: (salt: Uint8Array) => ContainerKeys | Promise<ContainerKeys>,
 ): Promise<{ header: ContainerHeader; plaintext: Uint8Array }> {
   const reader = new ContainerReader(crypto, format);
   reader.push(bytes);
   const first = reader.next();
   if (first?.kind !== "header") return fail("truncated", "The container ends before its header");
-  reader.unlock(await keysFor(first.salt, first.header));
-  const parts: Uint8Array[] = [];
-  for (let e = reader.next(); e !== null; e = reader.next()) if (e.kind === "chunk") parts.push(e.plaintext);
-  reader.end();
-  return { header: first.header, plaintext: joinBytes(parts) };
+  return openContainerSync(crypto, format, bytes, await keysFor(first.salt));
 }
 
 /** `openContainer` with keys already at hand: synchronous, for the conformance runner. */

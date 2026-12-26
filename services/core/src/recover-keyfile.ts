@@ -13,18 +13,13 @@
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
-import { base64urlDecode } from "@glanis/domain";
 import { coreCrypto } from "./crypto/node";
-import { checkKeyfileRecovery, recoverKeyfileOnReplacementHost } from "./crypto/org-signer-sealed-file";
-
-function fsyncPath(path: string): void {
-  const fd = openSync(path, "r");
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
+import {
+  checkKeyfileRecovery,
+  fsyncPath,
+  readSecretFile,
+  recoverKeyfileOnReplacementHost,
+} from "./crypto/org-signer-sealed-file";
 
 /** Puts `kek` at `out` atomically and durably, or accepts an `out` that already holds the same KEK. */
 function persistKekOutput(out: string, kek: Uint8Array): void {
@@ -63,8 +58,7 @@ if (!keyfile || !secretFile || (!check && !kekOut)) {
   process.exit(2);
 }
 try {
-  const raw = readFileSync(secretFile);
-  const secret = raw.length === 32 ? new Uint8Array(raw) : base64urlDecode(raw.toString("utf8").trim());
+  const secret = readSecretFile(secretFile);
   if (check) {
     checkKeyfileRecovery(coreCrypto, keyfile, secret);
     console.log(`${keyfile}: the recovery secret opens its envelope and every key that is not revoked.`);

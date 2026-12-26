@@ -1,5 +1,5 @@
 import type { DocumentationInput, RoomingInput } from "@glanis/api-contract";
-import { ClinicianId, findChainBreak, OrganizationId, Subject, VersionId } from "@glanis/domain";
+import { ClinicianId, findChainBreak, OrganizationId, type RecordId, type Subject, VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,9 +7,8 @@ import { coreCrypto } from "../crypto/node";
 import { listAudit } from "../repos/audit";
 import { readFeed } from "../repos/feed";
 import { signOff } from "../services/clinical";
-import { nowIso, orgRead, orgTransaction } from "../services/context";
+import { orgRead, orgTransaction } from "../services/context";
 import { retractRecord } from "../services/encounters/amendments";
-import { openEncounterAtCheckIn } from "../services/encounters/check-in";
 import { signEncounter } from "../services/encounters/signing";
 import {
   cancel as cancelAppointment,
@@ -18,7 +17,14 @@ import {
   reschedule,
   walkIn,
 } from "../services/scheduling";
-import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
+import {
+  checkIn as checkInAt,
+  openMemoryWallet,
+  runAsSchemaOwner,
+  signRecord,
+  startTestNode,
+  type TestNode,
+} from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
 
@@ -33,53 +39,45 @@ const nurse = () => t.clinician("dev-moreau").encounters;
 const desk = () => t.clinician("dev-desk").encounters;
 const admin = () => t.clinician("dev-admin").encounters;
 
-const checkIn = (
-  subject: string,
-  opts: { appointmentId?: string | null; visitType?: string | null; reason?: string | null } = {},
-) =>
-  t.node.runEffect(
-    orgTransaction(
-      ORG,
-      Effect.flatMap(nowIso, (at) =>
-        openEncounterAtCheckIn({
-          organizationId: ORG,
-          subject: Subject.make(subject),
-          appointmentId: opts.appointmentId === undefined ? `appt-${subject}` : opts.appointmentId,
-          clinicianId: ClinicianId.make("clin-brandt"),
-          visitType: opts.visitType ?? null,
-          reasonForVisit: opts.reason ?? null,
-          source: "front-desk",
-          actor: { kind: "clinician", id: "clin-desk" },
-          at,
-        }),
-      ),
-    ),
-  );
+const checkIn = (subject: Subject, opts?: Parameters<typeof checkInAt>[2]) => checkInAt(t, subject, opts);
+
+/** A visit checked in, roomed and documented, ready to sign. */
+async function documentedVisit(
+  subject: Subject,
+  opts?: Parameters<typeof checkInAt>[2],
+  overrides?: Partial<DocumentationInput>,
+) {
+  const { encounterId } = await checkIn(subject, opts);
+  const params = { encounterId };
+  const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
+  const visit = await physician().saveDocumentation({
+    params,
+    payload: { expectedRevision: roomed.revision, documentation: documentation(overrides) },
+  });
+  return { params, visit };
+}
+
+type HistoryTitle = "Lisinopril 10 mg" | "Atorvastatin 20 mg" | "Penicillin" | "Hypertension";
 
 /** A Northside patient with an active medication, an allergy and a problem signed before the visit. */
 async function patientWithHistory(displayName = "Maya Lind") {
   const c = t.clinician("dev-brandt").clinician;
   const patient = await c.registerPatient({ payload: { displayName, birthDate: "1980-04-02" } });
-  const records: Record<string, string> = {};
+  const ids: Partial<Record<HistoryTitle, RecordId>> = {};
   for (const [category, title] of [
     ["medications", "Lisinopril 10 mg"],
     ["medications", "Atorvastatin 20 mg"],
     ["allergies", "Penicillin"],
     ["conditions", "Hypertension"],
   ] as const) {
-    const d = await c.createDraft({
-      params: { subject: patient.subject },
-      payload: {
-        clientDraftId: globalThis.crypto.randomUUID(),
-        category,
-        labels: title === "Atorvastatin 20 mg" ? ["mental-health"] : [],
-        content: { title, clinicalStatus: "active", ...(category === "medications" ? { text: "Daily" } : {}) },
-      },
+    const v = await signRecord(c, patient.subject, {
+      category,
+      labels: title === "Atorvastatin 20 mg" ? ["mental-health"] : [],
+      content: { title, clinicalStatus: "active", ...(category === "medications" ? { text: "Daily" } : {}) },
     });
-    const v = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
-    records[title] = v.header.body.recordId;
+    ids[title] = v.header.body.recordId;
   }
-  return { subject: patient.subject, records };
+  return { subject: patient.subject, records: ids as Record<HistoryTitle, RecordId> };
 }
 
 const auditTypes = async () =>
@@ -122,19 +120,17 @@ describe("encounters", () => {
     await expect(t.node.runEffect(signOff(stale, "missing", "rev" as never))).rejects.toThrow(
       /Staff authorization changed/,
     );
-    // A desk account suspended after admission cannot check a patient in.
-    const desk = { ...stale, clinicianId: ClinicianId.make("clin-suspended"), role: "receptionist" };
+    // Nor can a principal whose account no longer exists check a patient in or change an appointment.
+    const desk = { ...stale, clinicianId: ClinicianId.make("clin-unknown"), role: "receptionist" };
     const walkInput = {
       subject: "missing",
       clinicianId: "clin-brandt",
       appointmentTypeId: "visit",
       reasonForVisit: null,
     };
-    await expect(t.node.runEffect(walkIn(desk, walkInput as never, null as never))).rejects.toThrow(
-      /Staff authorization changed/,
-    );
+    await expect(t.node.runEffect(walkIn(desk, walkInput as never))).rejects.toThrow(/Staff authorization changed/);
     await expect(
-      t.node.runEffect(checkInAppointment(desk, "missing", { expectedRevision: 1 } as never, null as never)),
+      t.node.runEffect(checkInAppointment(desk, "missing", { expectedRevision: 1 } as never)),
     ).rejects.toThrow(/Staff authorization changed/);
     for (const write of [
       reschedule(desk, "missing", {
@@ -151,22 +147,11 @@ describe("encounters", () => {
   });
   it("rolls back publication when the final encounter update fails", async () => {
     const { subject } = await patientWithHistory();
-    const { encounterId } = await checkIn(subject, { reason: "Test" });
-    const params = { encounterId };
-    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-    const visit = await physician().saveDocumentation({
-      params,
-      payload: { expectedRevision: roomed.revision, documentation: documentation() },
-    });
+    const { params, visit } = await documentedVisit(subject, { reason: "Test" });
     // This constraint fails only after the visit outputs have been inserted.
-    const failure = "ADD CONSTRAINT fail_final_write CHECK (status <> 'signed')";
-    if (t.schema && process.env.TEST_DATABASE_URL) {
-      await runAdminPostgresSql(process.env.TEST_DATABASE_URL, [`ALTER TABLE ${t.schema}.encounters ${failure}`]);
-    } else {
-      await t.node.runEffect(
-        Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`ALTER TABLE encounters ${failure}`)),
-      );
-    }
+    await runAsSchemaOwner(t, [
+      `ALTER TABLE ${t.schema ? `${t.schema}.` : ""}encounters ADD CONSTRAINT fail_final_write CHECK (status <> 'signed')`,
+    ]);
     const feed = () => t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
     const previous = await feed();
     await expect(physician().sign({ params, payload: { expectedRevision: visit.revision } })).rejects.toMatchObject({
@@ -175,15 +160,14 @@ describe("encounters", () => {
     expect(await feed()).toEqual(previous);
     expect((await physician().get({ params })).status).toBe("in_progress");
     const chart = await t.clinician("dev-brandt").clinician.chart({ params: { subject } });
-    expect(chart.records.some((r) => r.content.encounterId === encounterId)).toBe(false);
+    expect(chart.records.some((r) => r.content.encounterId === params.encounterId)).toBe(false);
   });
 
   it("runs check-in → rooming → documentation → atomic sign-off → addendum", async () => {
     const { subject, records } = await patientWithHistory();
     const opened = await checkIn(subject, { reason: "Cough" });
-    expect(opened.created).toBe(true);
     // A retried check-in for the same appointment returns the same encounter.
-    expect(await checkIn(subject, { reason: "Cough" })).toEqual({ encounterId: opened.encounterId, created: false });
+    expect(await checkIn(subject, { reason: "Cough" })).toEqual(opened);
     const encounterId = opened.encounterId;
 
     // Tracker: admins and clinicians see open encounters without clinical content.
@@ -219,13 +203,13 @@ describe("encounters", () => {
       },
       medicationReconciliation: [
         {
-          recordId: records["Lisinopril 10 mg"] as never,
+          recordId: records["Lisinopril 10 mg"],
           versionId: version("Lisinopril 10 mg"),
           title: "Lisinopril 10 mg",
           status: "taking",
         },
         {
-          recordId: records["Atorvastatin 20 mg"] as never,
+          recordId: records["Atorvastatin 20 mg"],
           versionId: version("Atorvastatin 20 mg"),
           title: "Incorrect submitted title",
           status: "stopped",
@@ -236,7 +220,7 @@ describe("encounters", () => {
         state: "reviewed",
         items: [
           {
-            recordId: records.Penicillin as never,
+            recordId: records.Penicillin,
             versionId: version("Penicillin"),
             title: "Penicillin",
             status: "confirmed",
@@ -293,7 +277,7 @@ describe("encounters", () => {
         documentation: documentation({
           problemUpdates: [
             {
-              recordId: records.Hypertension as never,
+              recordId: records.Hypertension,
               versionId: version("Hypertension"),
               clinicalStatus: "resolved",
               note: "Controlled off meds",
@@ -376,11 +360,7 @@ describe("encounters", () => {
 
     // Every output is in the patient's feed and the longitudinal record.
     const feed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
-    const fed = new Set(
-      feed
-        .filter((f) => f.kind === "record-version")
-        .map((f) => (f.payload as { header: { body: { versionId: string } } }).header.body.versionId),
-    );
+    const fed = new Set(feed.filter((f) => f.kind === "record-version").map((f) => f.payload.header.body.versionId));
     for (const v of signed.published) expect(fed.has(v.header.body.versionId)).toBe(true);
 
     const summary = await nurse().clinicalSummary({ params: { subject } });
@@ -501,13 +481,7 @@ describe("encounters", () => {
     expect(remaining.medications.map((m) => m.title)).toEqual(["Lisinopril 10 mg"]);
     expect(remaining.problems).toEqual([]);
     expect(remaining.allergies.map((a) => a.title)).toEqual(["Penicillin"]);
-    const second = await checkIn(subject, { appointmentId: "another", reason: "Follow-up" });
-    const params = { encounterId: second.encounterId };
-    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-    const visit = await physician().saveDocumentation({
-      params,
-      payload: { expectedRevision: roomed.revision, documentation: documentation() },
-    });
+    const { params, visit } = await documentedVisit(subject, { appointmentId: "another", reason: "Follow-up" });
     await physician().sign({ params, payload: { expectedRevision: visit.revision } });
     await expect(physician().addAddendum({ params, payload })).rejects.toMatchObject({ status: 409 });
     expect((await physician().get({ params })).addenda).toHaveLength(0);
@@ -660,20 +634,25 @@ describe("encounters", () => {
 
   it("corrects longitudinal records with versions and retracts them with signed assertions", async () => {
     const { subject, records } = await patientWithHistory();
-    const recordId = records["Lisinopril 10 mg"] as string;
+    const recordId = records["Lisinopril 10 mg"];
     const chart = await t.clinician("dev-brandt").clinician.chart({ params: { subject } });
-    const v1 = chart.records.find((r) => r.header.body.recordId === recordId)?.header.body.versionId as string;
+    const versionOf = (id: RecordId) => {
+      const version = chart.records.find((r) => r.header.body.recordId === id);
+      if (!version) throw new Error(`No record ${id} in the chart`);
+      return version.header.body.versionId;
+    };
+    const v1 = versionOf(recordId);
 
     await expect(
       nurse().correctRecord({
-        params: { recordId: recordId as never },
-        payload: { expectedVersionId: v1 as never, content: { title: "x" }, reason: "typo", labels: [] },
+        params: { recordId },
+        payload: { expectedVersionId: v1, content: { title: "x" }, reason: "typo", labels: [] },
       }),
     ).rejects.toMatchObject({ status: 403 });
     const v2 = await physician().correctRecord({
-      params: { recordId: recordId as never },
+      params: { recordId },
       payload: {
-        expectedVersionId: v1 as never,
+        expectedVersionId: v1,
         content: { title: "Lisinopril 20 mg", clinicalStatus: "active" },
         reason: "dose",
         labels: [],
@@ -681,9 +660,7 @@ describe("encounters", () => {
     });
     expect(v2.header.body.previousVersionId).toBe(v1);
     const correctionFeed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
-    const correction = correctionFeed.find(
-      (f) => f.kind === "audit-event" && (f.payload as { type: string }).type === "record-corrected",
-    );
+    const correction = correctionFeed.find((f) => f.kind === "audit-event" && f.payload.type === "record-corrected");
     expect(correction?.payload).toMatchObject({
       details: { previousVersionId: v1, versionId: v2.header.body.versionId },
     });
@@ -700,8 +677,8 @@ describe("encounters", () => {
     // A correction based on a superseded version is refused.
     await expect(
       physician().correctRecord({
-        params: { recordId: recordId as never },
-        payload: { expectedVersionId: v1 as never, content: { title: "Lisinopril 5 mg" }, reason: "dose", labels: [] },
+        params: { recordId },
+        payload: { expectedVersionId: v1, content: { title: "Lisinopril 5 mg" }, reason: "dose", labels: [] },
       }),
     ).rejects.toMatchObject({ status: 409 });
     expect((await physician().clinicalSummary({ params: { subject } })).medications.map((m) => m.title)).toContain(
@@ -710,7 +687,7 @@ describe("encounters", () => {
 
     // Entered in error: the current version is withdrawn from the summary.
     const eie = await physician().retractRecord({
-      params: { recordId: recordId as never },
+      params: { recordId },
       payload: { status: "entered-in-error", versionId: v2.header.body.versionId, reason: "wrong drug" },
     });
     expect(eie).toMatchObject({ status: "entered-in-error", versionId: v2.header.body.versionId });
@@ -721,16 +698,16 @@ describe("encounters", () => {
     expect(
       (
         await physician().retractRecord({
-          params: { recordId: recordId as never },
+          params: { recordId },
           payload: { status: "entered-in-error", versionId: v2.header.body.versionId, reason: "again" },
         })
       ).id,
     ).toBe(eie.id);
 
     // Wrong patient: the whole record is retracted and can no longer be corrected.
-    const allergy = records.Penicillin as string;
+    const allergy = records.Penicillin;
     await physician().retractRecord({
-      params: { recordId: allergy as never },
+      params: { recordId: allergy },
       payload: { status: "retracted-wrong-patient", reason: "filed on wrong chart" },
     });
     expect((await physician().clinicalSummary({ params: { subject } })).allergies).toEqual([]);
@@ -740,10 +717,9 @@ describe("encounters", () => {
     expect(head).toBeUndefined();
     await expect(
       physician().correctRecord({
-        params: { recordId: allergy as never },
+        params: { recordId: allergy },
         payload: {
-          expectedVersionId: chart.records.find((r) => r.header.body.recordId === allergy)?.header.body
-            .versionId as never,
+          expectedVersionId: versionOf(allergy),
           content: { title: "x" },
           reason: "x",
           labels: [],
@@ -754,10 +730,7 @@ describe("encounters", () => {
     // Both assertions reach the patient's feed, signed by the organization.
     const feed = await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)));
     const assertions = feed.filter((f) => f.kind === "status-assertion");
-    expect(assertions.map((a) => (a.payload as { body: { status: string } }).body.status)).toEqual([
-      "entered-in-error",
-      "retracted-wrong-patient",
-    ]);
+    expect(assertions.map((a) => a.payload.body.status)).toEqual(["entered-in-error", "retracted-wrong-patient"]);
     const types = (await auditTypes()).map((a) => a.type);
     expect(types.filter((x) => x === "record-retracted")).toHaveLength(2);
     expect(types.filter((x) => x === "record-corrected")).toHaveLength(1);
@@ -785,16 +758,11 @@ describe("encounters", () => {
 
     const c = t.clinician("dev-brandt").clinician;
     const { subject } = await c.registerPatient({ payload: { displayName: "Kai Ito", birthDate: "1970-07-07" } });
-    const d = await c.createDraft({
-      params: { subject },
-      payload: {
-        clientDraftId: crypto.randomUUID(),
-        category: "conditions",
-        labels: ["mental-health"],
-        content: { title: "Sensitive problem" },
-      },
+    const source = await signRecord(c, subject, {
+      category: "conditions",
+      labels: ["mental-health"],
+      content: { title: "Sensitive problem" },
     });
-    const source = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     const { encounterId } = await checkIn(subject, { visitType: "follow-up", reason: "BP check" });
     const e = await physician().get({ params: { encounterId } });
     expect(e.documentation).toMatchObject({ templateId: "fu", sections: [{ key: "interval" }, { key: "plan" }] });
@@ -921,16 +889,11 @@ describe("encounters", () => {
       const [source] = (await physician().clinicalSummary({ params: { subject } })).problems;
       if (!source) throw new Error("No source");
       const prepare = async (appointmentId: string) => {
-        const { encounterId } = await checkIn(subject, { appointmentId, reason: "Review" });
-        const params = { encounterId };
-        const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-        const visit = await physician().saveDocumentation({
-          params,
-          payload: {
-            expectedRevision: roomed.revision,
-            documentation: documentation({ sourceVersionIds: [source.versionId], carePlan: source.title }),
-          },
-        });
+        const { params, visit } = await documentedVisit(
+          subject,
+          { appointmentId, reason: "Review" },
+          { sourceVersionIds: [source.versionId], carePlan: source.title },
+        );
         return { params, payload: { expectedRevision: visit.revision } };
       };
       const visit = await prepare("first");
@@ -1012,16 +975,11 @@ describe("encounters", () => {
       m.title.startsWith("Atorvastatin"),
     );
     if (!med) throw new Error("Missing medication");
-    const { encounterId } = await checkIn(subject, { reason: "Visit" });
-    const params = { encounterId };
-    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-    const first = await physician().saveDocumentation({
-      params,
-      payload: {
-        expectedRevision: roomed.revision,
-        documentation: documentation({ sourceVersionIds: Array(7500).fill(med.versionId), carePlan: med.title }),
-      },
-    });
+    const { params, visit: first } = await documentedVisit(
+      subject,
+      { reason: "Visit" },
+      { sourceVersionIds: Array(7500).fill(med.versionId), carePlan: med.title },
+    );
     expect(first.documentation.sourceVersionIds).toBeUndefined();
     const next = await physician().saveDocumentation({
       params,
@@ -1044,20 +1002,15 @@ describe("encounters", () => {
     const { subject } = await patientWithHistory();
     const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
     if (!source) throw new Error("Missing source");
-    const { encounterId } = await checkIn(subject, { reason: "Review" });
-    const params = { encounterId };
-    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-    const visit = await physician().saveDocumentation({
-      params,
-      payload: {
-        expectedRevision: roomed.revision,
-        documentation: documentation({
-          carePlanSourceVersionIds: [source.versionId],
-          carePlan: "Review the cited treatment",
-          orders: [{ kind: "lab", title: "Independent lab", instructions: "Once" }],
-        }),
+    const { params, visit } = await documentedVisit(
+      subject,
+      { reason: "Review" },
+      {
+        carePlanSourceVersionIds: [source.versionId],
+        carePlan: "Review the cited treatment",
+        orders: [{ kind: "lab", title: "Independent lab", instructions: "Once" }],
       },
-    });
+    );
     expect(visit.documentation).not.toHaveProperty("carePlanSourceVersionIds");
     const draft =
       edit === "blanked"
@@ -1108,22 +1061,17 @@ describe("encounters", () => {
       const { subject } = await patientWithHistory();
       const source = (await physician().clinicalSummary({ params: { subject } })).medications[0];
       if (!source) throw new Error("Missing source");
-      const { encounterId } = await checkIn(subject, { reason: "Review" });
-      const params = { encounterId };
-      const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-      const cited = await physician().saveDocumentation({
-        params,
-        payload: {
-          expectedRevision: roomed.revision,
-          documentation: documentation({
-            carePlanSourceVersionIds: [source.versionId],
-            carePlan: "Cited plan",
-            ...(order === "targeted reset"
-              ? { orders: [{ kind: "lab" as const, title: "Independent lab", instructions: "Once" }] }
-              : {}),
-          }),
+      const { params, visit: cited } = await documentedVisit(
+        subject,
+        { reason: "Review" },
+        {
+          carePlanSourceVersionIds: [source.versionId],
+          carePlan: "Cited plan",
+          ...(order === "targeted reset"
+            ? { orders: [{ kind: "lab" as const, title: "Independent lab", instructions: "Once" }] }
+            : {}),
         },
-      });
+      );
       const retract = () =>
         physician().retractRecord({
           params: { recordId: source.recordId },
@@ -1326,13 +1274,7 @@ describe("encounters", () => {
   });
   it("withdraws the visit note and its addenda, not other outputs, when its problem-list diagnosis is misfiled", async () => {
     const { subject } = await patientWithHistory();
-    const { encounterId } = await checkIn(subject, { reason: "Cough" });
-    const params = { encounterId };
-    const roomed = await nurse().completeRooming({ params, payload: { expectedRevision: 1 } });
-    const visit = await physician().saveDocumentation({
-      params,
-      payload: { expectedRevision: roomed.revision, documentation: documentation() },
-    });
+    const { params, visit } = await documentedVisit(subject, { reason: "Cough" });
     const signed = await physician().sign({ params, payload: { expectedRevision: visit.revision } });
     await physician().addAddendum({
       params,
@@ -1340,18 +1282,9 @@ describe("encounters", () => {
     });
     // A separately signed record that only names the encounter is not part of its note.
     const c = t.clinician("dev-brandt").clinician;
-    const draft = await c.createDraft({
-      params: { subject },
-      payload: {
-        clientDraftId: crypto.randomUUID(),
-        category: "conditions",
-        labels: [],
-        content: { title: "Unrelated", clinicalStatus: "active", encounterId },
-      },
-    });
-    const named = await c.signOffDraft({
-      params: { draftId: draft.id },
-      payload: { expectedRevision: draft.revision },
+    const named = await signRecord(c, subject, {
+      category: "conditions",
+      content: { title: "Unrelated", clinicalStatus: "active", encounterId: params.encounterId },
     });
     await physician().retractRecord({
       params: { recordId: named.header.body.recordId },

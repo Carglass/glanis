@@ -5,9 +5,9 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 /**
  * Computes a weak RFC 9110 ETag from the canonical JSON response bytes.
- * Weak ETags (`W/"..."`) remain valid across content-coding transforms (`br`/`gzip`/`deflate`).
+ * Weak ETags (`W/"..."`) remain valid across content-coding transforms (`zstd`/`br`/`gzip`).
  */
-export function computeEtag(bytes: Uint8Array): string {
+function computeEtag(bytes: Uint8Array): string {
   const hash = createHash("sha256").update(bytes).digest("base64url").slice(0, 22);
   return `W/"${hash}"`;
 }
@@ -85,12 +85,12 @@ export const etagMiddleware = <E, R>(
     ) {
       return response;
     }
-    const etag = response.headers.etag ?? computeEtag(response.body.body);
+    const etag = computeEtag(response.body.body);
     if (etagMatches(request.headers["if-none-match"], etag)) {
       return HttpServerResponse.empty({
         status: 304,
         headers: { etag, "cache-control": response.headers["cache-control"] ?? "no-store" },
       });
     }
-    return response.headers.etag ? response : HttpServerResponse.setHeader(response, "etag", etag);
+    return HttpServerResponse.setHeader(response, "etag", etag);
   });

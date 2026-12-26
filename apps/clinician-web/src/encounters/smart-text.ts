@@ -1,7 +1,7 @@
+import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, RoomingInput } from "@glanis/api-contract";
 import { expandSmartText, vitalsView } from "@glanis/api-contract";
 import type { ClinicianLabel, UnitSystem, VersionId } from "@glanis/domain";
 import { applyTemplate } from "./model";
-import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, RoomingInput } from "./wire";
 
 /**
  * Smart text: live patient data and clinic phrases inserted into a note section. A clinician types a
@@ -37,7 +37,6 @@ function results(summary: ClinicalSummary): string {
 
 /** The text a token expands to, or `null` when it is not a known token (or the chart is not loaded). */
 export function expansionFor(token: string, phrases: readonly Phrase[], src: SmartSource): string | null {
-  if (!/^\.[a-z][a-z0-9-]*$/.test(token)) return null;
   const phrase = phrases.find((p) => p.trigger === token);
   if (!src.summary) return phrase?.text ?? null;
 

@@ -32,13 +32,11 @@ const IOS_EXCLUDE_SWIFT = `
   private func excludeGlanisWalletFromBackup() {
     let fm = FileManager.default
     guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-    for folder in ["SQLite", "glanis-wallet"] {
-      var dir = docs.appendingPathComponent(folder, isDirectory: true)
-      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = true
-      try? dir.setResourceValues(values)
-    }
+    var dir = docs.appendingPathComponent("glanis-wallet", isDirectory: true)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? dir.setResourceValues(values)
   }
 `;
 
@@ -46,7 +44,7 @@ const IOS_EXCLUDE_SWIFT = `
  * Expo config plugin enforcing wallet backup exclusion:
  * - Android: disables Auto Backup (`android:allowBackup="false"`) and installs explicit
  *   full-backup & API 31+ data-extraction exclusion rules for databases, files and sharedprefs.
- * - iOS: marks `Documents/SQLite` and `Documents/glanis-wallet` with `isExcludedFromBackup = true`
+ * - iOS: marks `Documents/glanis-wallet` with `isExcludedFromBackup = true`
  *   in AppDelegate at launch so iCloud / device backups never copy the SQLCipher DB or key files.
  */
 function withNoPlatformBackup(initialConfig) {

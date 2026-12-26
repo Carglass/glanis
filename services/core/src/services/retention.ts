@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { appendAuditBatch } from "../repos/audit";
-import type { StoredGrant } from "../repos/consent";
 import {
   deleteReceivedBatch,
   insertDisclosuresBatch,
@@ -20,21 +19,16 @@ import {
   type ReceivedHeader,
   receivedStatusKeys,
   setReceivedStateBatch,
-  type VerifiedAttachmentBodies,
 } from "../repos/received";
-import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
+import { type EvaluationPreload, nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 
 export interface HoldingChanges {
   sealed: string[];
   deleted: string[];
-  unsealed: string[];
 }
 
-export interface ReconcilePreload {
-  readonly linkVerified?: boolean;
+export interface ReconcilePreload extends EvaluationPreload {
   readonly held?: ReceivedHeader[];
-  readonly grants?: StoredGrant[];
-  readonly attachments?: VerifiedAttachmentBodies;
   readonly withdrawn?: ReadonlySet<string>;
 }
 
@@ -59,20 +53,14 @@ export const reconcileHoldings = (
 ): Effect.Effect<HoldingChanges, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     const held = preload.held ?? (yield* listReceivedHeaders(organizationId, subject));
-    const changes: HoldingChanges = { sealed: [], deleted: [], unsealed: [] };
+    const changes: HoldingChanges = { sealed: [], deleted: [] };
     if (held.length === 0) return changes;
-    const { ctx, grants } = yield* nodeVerifiedEvaluationContext(organizationId, subject, now, held, [], {
-      ...(preload.linkVerified !== undefined ? { linkVerified: preload.linkVerified } : {}),
-      ...(preload.grants !== undefined ? { grants: preload.grants } : {}),
-      ...(preload.attachments !== undefined ? { attachments: preload.attachments } : {}),
-    });
+    const { ctx, grants } = yield* nodeVerifiedEvaluationContext(organizationId, subject, now, held, [], preload);
     const withdrawn = preload.withdrawn ?? (yield* receivedStatusKeys(organizationId, subject));
     const active = grants.filter((g) => g.status === "active");
 
     const disclosures: { grantId: string; header: RecordVersionHeader }[] = [];
     const toUnseal: string[] = [];
-    const toSeal: string[] = [];
-    const toDelete: string[] = [];
     const auditInputs: AuditEventInput[] = [];
 
     for (const h of held) {
@@ -88,14 +76,11 @@ export const reconcileHoldings = (
       if (covered && h.state === "sealed") {
         toUnseal.push(h.versionId);
         auditInputs.push({ type: "record-unsealed", at: now, actor, subject, details });
-        changes.unsealed.push(h.versionId);
       } else if (!covered && h.state === "active") {
         if (h.firstAccessedAt) {
-          toSeal.push(h.versionId);
           auditInputs.push({ type: "record-sealed", at: now, actor, subject, details });
           changes.sealed.push(h.versionId);
         } else {
-          toDelete.push(h.versionId);
           auditInputs.push({ type: "record-deleted", at: now, actor, subject, details });
           changes.deleted.push(h.versionId);
         }
@@ -104,8 +89,8 @@ export const reconcileHoldings = (
 
     yield* insertDisclosuresBatch(organizationId, disclosures, now);
     yield* setReceivedStateBatch(organizationId, toUnseal, "active");
-    yield* setReceivedStateBatch(organizationId, toSeal, "sealed");
-    yield* deleteReceivedBatch(organizationId, toDelete);
+    yield* setReceivedStateBatch(organizationId, changes.sealed, "sealed");
+    yield* deleteReceivedBatch(organizationId, changes.deleted);
     yield* appendAuditBatch(organizationId, auditInputs);
     return changes;
   });

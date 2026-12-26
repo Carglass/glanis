@@ -3,7 +3,6 @@ import type { ClinicianId } from "@glanis/domain";
 import { type ReactNode, useEffect, useState } from "react";
 import { classify, probe } from "../api/runtime";
 import { useI18n } from "../i18n/context";
-import type { MessageKey } from "../i18n/messages";
 import { type SignInError, useSession } from "./session";
 
 interface Methods {
@@ -18,9 +17,7 @@ function useSignInMethods(): { methods: Methods | null; failed: boolean } {
     let live = true;
     (async () => {
       const providers = await probe((api) => api.auth.providers());
-      const accounts = providers.devLogin
-        ? (await probe((api) => api.public.devClinicians())).clinicians
-        : ([] as readonly DevClinicianAccount[]);
+      const accounts = providers.devLogin ? (await probe((api) => api.public.devClinicians())).clinicians : [];
       if (live) setMethods({ providers, accounts });
     })().catch(() => live && setFailed(true));
     return () => {
@@ -51,7 +48,7 @@ export function SignInPage({
   onPreloadWorkspace,
 }: {
   error: SignInError | null;
-  onPreloadWorkspace?: () => void;
+  onPreloadWorkspace: () => void;
 }) {
   const { t } = useI18n();
   const { devSignIn, oidcSignIn } = useSession();
@@ -59,11 +56,7 @@ export function SignInPage({
   const [busy, setBusy] = useState<ClinicianId | null>(null);
   const [devError, setDevError] = useState<string | null>(null);
   const shownError =
-    error === "unreachable" || failed
-      ? t("error.offline")
-      : error
-        ? t(`signin.error.${error}` as MessageKey)
-        : devError;
+    error === "unreachable" || failed ? t("error.offline") : error ? t(`signin.error.${error}`) : devError;
   return (
     <AuthCard title={t("signin.heading")}>
       {shownError && (
@@ -98,7 +91,7 @@ export function SignInPage({
                   onPointerEnter={onPreloadWorkspace}
                   onFocus={onPreloadWorkspace}
                   onClick={() => {
-                    onPreloadWorkspace?.();
+                    onPreloadWorkspace();
                     setBusy(c.id);
                     setDevError(null);
                     devSignIn(c.id)

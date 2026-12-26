@@ -1,4 +1,5 @@
-import type { Digest, NodeId } from "@glanis/domain";
+import type { ClinicianPrincipal } from "@glanis/api-contract";
+import type { AuditActor, Digest, NodeId } from "@glanis/domain";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,8 @@ import { driverOf } from "../db/database";
 import { batch, type Query, query } from "../repos/query";
 
 export type { ClinicianPrincipal, DevicePrincipal } from "@glanis/api-contract";
+
+export const actorOf = (c: ClinicianPrincipal): AuditActor => ({ kind: "clinician", id: c.clinicianId });
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -59,16 +62,7 @@ export const orgRead = <A, E, R>(
   organizationId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql
-      .withTransaction(
-        Effect.gen(function* () {
-          yield* setOrgContext(organizationId);
-          return yield* effect;
-        }),
-      )
-      .pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN READ ONLY")),
-  );
+  orgWrite(organizationId, effect).pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN READ ONLY"));
 
 /**
  * `orgRead` for a single query, in one round trip instead of four.
@@ -103,15 +97,8 @@ export const orgReadSnapshot = <A, E, R>(
   organizationId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql
-      .withTransaction(
-        Effect.gen(function* () {
-          yield* setOrgContext(organizationId);
-          return yield* effect;
-        }),
-      )
-      .pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")),
+  orgWrite(organizationId, effect).pipe(
+    Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"),
   );
 
 /**
