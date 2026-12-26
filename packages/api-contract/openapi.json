@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "6.0.0",
+    "version": "6.1.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -9191,6 +9191,1829 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "smartVersions": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          }
+                        },
+                        "smartLabels": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "mental-health",
+                                "sexual-reproductive-health",
+                                "hiv-sti",
+                                "substance-use",
+                                "genetic",
+                                "violence-abuse"
+                              ]
+                            }
+                          }
+                        },
+                        "subject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "problems": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "category": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "clinicalStatus": {
+                                "type": "string",
+                                "enum": [
+                                  "active",
+                                  "resolved",
+                                  "inactive"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "effectiveAt": {
+                                "type": "string"
+                              },
+                              "onsetAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "allergy": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "allergy",
+                                      "intolerance"
+                                    ]
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "enum": [
+                                      "medication",
+                                      "food",
+                                      "environment",
+                                      "biologic"
+                                    ]
+                                  },
+                                  "criticality": {
+                                    "type": "string",
+                                    "enum": [
+                                      "low",
+                                      "high",
+                                      "unable-to-assess"
+                                    ]
+                                  },
+                                  "reaction": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mild",
+                                      "moderate",
+                                      "severe"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "category"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "medication": {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "active",
+                                      "stopped",
+                                      "not-taking"
+                                    ]
+                                  },
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "prescribed",
+                                      "patient-reported",
+                                      "external"
+                                    ]
+                                  },
+                                  "prescriber": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "dosage": {
+                                    "type": "object",
+                                    "properties": {
+                                      "dose": {
+                                        "type": "object",
+                                        "properties": {
+                                          "value": {
+                                            "type": "number"
+                                          },
+                                          "unit": {
+                                            "type": "string",
+                                            "maxLength": 50
+                                          }
+                                        },
+                                        "required": [
+                                          "value",
+                                          "unit"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "route": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "frequency": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "asNeeded": {
+                                        "type": "boolean"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "stoppedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "statusReason": {
+                                    "type": "string",
+                                    "maxLength": 2000
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "source"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "observations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "code": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "value": {
+                                      "type": "number"
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "maxLength": 50
+                                    },
+                                    "valueCode": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "valueText": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    },
+                                    "referenceRange": {
+                                      "type": "object",
+                                      "properties": {
+                                        "low": {
+                                          "type": "number"
+                                        },
+                                        "high": {
+                                          "type": "number"
+                                        },
+                                        "text": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    "interpretation": {
+                                      "type": "string",
+                                      "enum": [
+                                        "normal",
+                                        "abnormal",
+                                        "low",
+                                        "high",
+                                        "critical-low",
+                                        "critical-high"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 100
+                              },
+                              "imaging": {
+                                "type": "object",
+                                "properties": {
+                                  "modality": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "bodySite": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "studyUid": {
+                                    "type": "string",
+                                    "maxLength": 64
+                                  },
+                                  "reportStatus": {
+                                    "type": "string",
+                                    "enum": [
+                                      "preliminary",
+                                      "final",
+                                      "amended"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "modality"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "abnormal": {
+                                "type": "boolean"
+                              },
+                              "releaseAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                }
+                              },
+                              "signedOffAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              }
+                            },
+                            "required": [
+                              "recordId",
+                              "versionId",
+                              "category",
+                              "title",
+                              "labels",
+                              "signedOffAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "medications": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "category": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "clinicalStatus": {
+                                "type": "string",
+                                "enum": [
+                                  "active",
+                                  "resolved",
+                                  "inactive"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "effectiveAt": {
+                                "type": "string"
+                              },
+                              "onsetAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "allergy": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "allergy",
+                                      "intolerance"
+                                    ]
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "enum": [
+                                      "medication",
+                                      "food",
+                                      "environment",
+                                      "biologic"
+                                    ]
+                                  },
+                                  "criticality": {
+                                    "type": "string",
+                                    "enum": [
+                                      "low",
+                                      "high",
+                                      "unable-to-assess"
+                                    ]
+                                  },
+                                  "reaction": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mild",
+                                      "moderate",
+                                      "severe"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "category"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "medication": {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "active",
+                                      "stopped",
+                                      "not-taking"
+                                    ]
+                                  },
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "prescribed",
+                                      "patient-reported",
+                                      "external"
+                                    ]
+                                  },
+                                  "prescriber": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "dosage": {
+                                    "type": "object",
+                                    "properties": {
+                                      "dose": {
+                                        "type": "object",
+                                        "properties": {
+                                          "value": {
+                                            "type": "number"
+                                          },
+                                          "unit": {
+                                            "type": "string",
+                                            "maxLength": 50
+                                          }
+                                        },
+                                        "required": [
+                                          "value",
+                                          "unit"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "route": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "frequency": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "asNeeded": {
+                                        "type": "boolean"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "stoppedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "statusReason": {
+                                    "type": "string",
+                                    "maxLength": 2000
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "source"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "observations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "code": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "value": {
+                                      "type": "number"
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "maxLength": 50
+                                    },
+                                    "valueCode": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "valueText": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    },
+                                    "referenceRange": {
+                                      "type": "object",
+                                      "properties": {
+                                        "low": {
+                                          "type": "number"
+                                        },
+                                        "high": {
+                                          "type": "number"
+                                        },
+                                        "text": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    "interpretation": {
+                                      "type": "string",
+                                      "enum": [
+                                        "normal",
+                                        "abnormal",
+                                        "low",
+                                        "high",
+                                        "critical-low",
+                                        "critical-high"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 100
+                              },
+                              "imaging": {
+                                "type": "object",
+                                "properties": {
+                                  "modality": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "bodySite": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "studyUid": {
+                                    "type": "string",
+                                    "maxLength": 64
+                                  },
+                                  "reportStatus": {
+                                    "type": "string",
+                                    "enum": [
+                                      "preliminary",
+                                      "final",
+                                      "amended"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "modality"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "abnormal": {
+                                "type": "boolean"
+                              },
+                              "releaseAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                }
+                              },
+                              "signedOffAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              }
+                            },
+                            "required": [
+                              "recordId",
+                              "versionId",
+                              "category",
+                              "title",
+                              "labels",
+                              "signedOffAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "allergies": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "category": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "clinicalStatus": {
+                                "type": "string",
+                                "enum": [
+                                  "active",
+                                  "resolved",
+                                  "inactive"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "effectiveAt": {
+                                "type": "string"
+                              },
+                              "onsetAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "allergy": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "allergy",
+                                      "intolerance"
+                                    ]
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "enum": [
+                                      "medication",
+                                      "food",
+                                      "environment",
+                                      "biologic"
+                                    ]
+                                  },
+                                  "criticality": {
+                                    "type": "string",
+                                    "enum": [
+                                      "low",
+                                      "high",
+                                      "unable-to-assess"
+                                    ]
+                                  },
+                                  "reaction": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mild",
+                                      "moderate",
+                                      "severe"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "category"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "medication": {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "active",
+                                      "stopped",
+                                      "not-taking"
+                                    ]
+                                  },
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "prescribed",
+                                      "patient-reported",
+                                      "external"
+                                    ]
+                                  },
+                                  "prescriber": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "dosage": {
+                                    "type": "object",
+                                    "properties": {
+                                      "dose": {
+                                        "type": "object",
+                                        "properties": {
+                                          "value": {
+                                            "type": "number"
+                                          },
+                                          "unit": {
+                                            "type": "string",
+                                            "maxLength": 50
+                                          }
+                                        },
+                                        "required": [
+                                          "value",
+                                          "unit"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "route": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "frequency": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "asNeeded": {
+                                        "type": "boolean"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "stoppedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "statusReason": {
+                                    "type": "string",
+                                    "maxLength": 2000
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "source"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "observations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "code": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "value": {
+                                      "type": "number"
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "maxLength": 50
+                                    },
+                                    "valueCode": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "valueText": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    },
+                                    "referenceRange": {
+                                      "type": "object",
+                                      "properties": {
+                                        "low": {
+                                          "type": "number"
+                                        },
+                                        "high": {
+                                          "type": "number"
+                                        },
+                                        "text": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    "interpretation": {
+                                      "type": "string",
+                                      "enum": [
+                                        "normal",
+                                        "abnormal",
+                                        "low",
+                                        "high",
+                                        "critical-low",
+                                        "critical-high"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 100
+                              },
+                              "imaging": {
+                                "type": "object",
+                                "properties": {
+                                  "modality": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "bodySite": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "studyUid": {
+                                    "type": "string",
+                                    "maxLength": 64
+                                  },
+                                  "reportStatus": {
+                                    "type": "string",
+                                    "enum": [
+                                      "preliminary",
+                                      "final",
+                                      "amended"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "modality"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "abnormal": {
+                                "type": "boolean"
+                              },
+                              "releaseAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                }
+                              },
+                              "signedOffAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              }
+                            },
+                            "required": [
+                              "recordId",
+                              "versionId",
+                              "category",
+                              "title",
+                              "labels",
+                              "signedOffAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "noKnownAllergies": {
+                          "type": "boolean"
+                        },
+                        "latestVitals": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "vitals": {
+                                  "type": "object",
+                                  "properties": {
+                                    "systolicMmHg": {
+                                      "type": "number",
+                                      "minimum": 40,
+                                      "maximum": 300
+                                    },
+                                    "diastolicMmHg": {
+                                      "type": "number",
+                                      "minimum": 20,
+                                      "maximum": 200
+                                    },
+                                    "heartRateBpm": {
+                                      "type": "number",
+                                      "minimum": 20,
+                                      "maximum": 300
+                                    },
+                                    "temperatureC": {
+                                      "type": "number",
+                                      "minimum": 25,
+                                      "maximum": 45
+                                    },
+                                    "respiratoryRate": {
+                                      "type": "number",
+                                      "minimum": 2,
+                                      "maximum": 80
+                                    },
+                                    "spo2Pct": {
+                                      "type": "number",
+                                      "minimum": 50,
+                                      "maximum": 100
+                                    },
+                                    "heightCm": {
+                                      "type": "number",
+                                      "minimum": 20,
+                                      "maximum": 260
+                                    },
+                                    "weightKg": {
+                                      "type": "number",
+                                      "minimum": 0.5,
+                                      "maximum": 500
+                                    },
+                                    "bmi": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "bmi"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "recordedAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                }
+                              },
+                              "required": [
+                                "vitals",
+                                "recordedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "recentResults": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "category": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "code": {
+                                "type": "object",
+                                "properties": {
+                                  "system": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  },
+                                  "display": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  }
+                                },
+                                "required": [
+                                  "system",
+                                  "code"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "clinicalStatus": {
+                                "type": "string",
+                                "enum": [
+                                  "active",
+                                  "resolved",
+                                  "inactive"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "effectiveAt": {
+                                "type": "string"
+                              },
+                              "onsetAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "allergy": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "allergy",
+                                      "intolerance"
+                                    ]
+                                  },
+                                  "category": {
+                                    "type": "string",
+                                    "enum": [
+                                      "medication",
+                                      "food",
+                                      "environment",
+                                      "biologic"
+                                    ]
+                                  },
+                                  "criticality": {
+                                    "type": "string",
+                                    "enum": [
+                                      "low",
+                                      "high",
+                                      "unable-to-assess"
+                                    ]
+                                  },
+                                  "reaction": {
+                                    "type": "string",
+                                    "maxLength": 1000
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mild",
+                                      "moderate",
+                                      "severe"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "category"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "medication": {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "active",
+                                      "stopped",
+                                      "not-taking"
+                                    ]
+                                  },
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "prescribed",
+                                      "patient-reported",
+                                      "external"
+                                    ]
+                                  },
+                                  "prescriber": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "dosage": {
+                                    "type": "object",
+                                    "properties": {
+                                      "dose": {
+                                        "type": "object",
+                                        "properties": {
+                                          "value": {
+                                            "type": "number"
+                                          },
+                                          "unit": {
+                                            "type": "string",
+                                            "maxLength": 50
+                                          }
+                                        },
+                                        "required": [
+                                          "value",
+                                          "unit"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "route": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "frequency": {
+                                        "type": "object",
+                                        "properties": {
+                                          "system": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "code": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          },
+                                          "display": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          }
+                                        },
+                                        "required": [
+                                          "system",
+                                          "code"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "asNeeded": {
+                                        "type": "boolean"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "startedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "stoppedAt": {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  "statusReason": {
+                                    "type": "string",
+                                    "maxLength": 2000
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "source"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "observations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "code": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "value": {
+                                      "type": "number"
+                                    },
+                                    "unit": {
+                                      "type": "string",
+                                      "maxLength": 50
+                                    },
+                                    "valueCode": {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        },
+                                        "display": {
+                                          "type": "string",
+                                          "maxLength": 500
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "code"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "valueText": {
+                                      "type": "string",
+                                      "maxLength": 500
+                                    },
+                                    "referenceRange": {
+                                      "type": "object",
+                                      "properties": {
+                                        "low": {
+                                          "type": "number"
+                                        },
+                                        "high": {
+                                          "type": "number"
+                                        },
+                                        "text": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    "interpretation": {
+                                      "type": "string",
+                                      "enum": [
+                                        "normal",
+                                        "abnormal",
+                                        "low",
+                                        "high",
+                                        "critical-low",
+                                        "critical-high"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 100
+                              },
+                              "imaging": {
+                                "type": "object",
+                                "properties": {
+                                  "modality": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "bodySite": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "studyUid": {
+                                    "type": "string",
+                                    "maxLength": 64
+                                  },
+                                  "reportStatus": {
+                                    "type": "string",
+                                    "enum": [
+                                      "preliminary",
+                                      "final",
+                                      "amended"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "modality"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "abnormal": {
+                                "type": "boolean"
+                              },
+                              "releaseAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "labels": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "mental-health",
+                                    "sexual-reproductive-health",
+                                    "hiv-sti",
+                                    "substance-use",
+                                    "genetic",
+                                    "violence-abuse"
+                                  ]
+                                }
+                              },
+                              "signedOffAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              }
+                            },
+                            "required": [
+                              "recordId",
+                              "versionId",
+                              "category",
+                              "title",
+                              "labels",
+                              "signedOffAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "retractions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "recordId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "versionId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "entered-in-error",
+                                  "retracted-wrong-patient"
+                                ]
+                              },
+                              "reason": {
+                                "type": "string"
+                              },
+                              "issuedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "recordId",
+                              "versionId",
+                              "status",
+                              "reason",
+                              "issuedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "subject",
+                        "problems",
+                        "medications",
+                        "allergies",
+                        "noKnownAllergies",
+                        "latestVitals",
+                        "recentResults",
+                        "retractions"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -9202,7 +11025,8 @@
                     "grants",
                     "manifest",
                     "requests",
-                    "resultHolds"
+                    "resultHolds",
+                    "summary"
                   ],
                   "additionalProperties": false
                 }
