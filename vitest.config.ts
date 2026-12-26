@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -8,5 +8,7 @@ export default defineConfig({
     hookTimeout: 30_000,
     // End-to-end node tests sign and verify many ML-DSA-87 objects; shared CI runners need more than 5 s.
     testTimeout: 30_000,
+    // `test:changed` follows imports. Core reads its migrations from disk, so a migration change runs everything.
+    forceRerunTriggers: [...configDefaults.forceRerunTriggers, "**/migrations/*.sql"],
   },
 });
