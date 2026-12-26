@@ -60,9 +60,8 @@ const COLUMNS = `
 
 type RawEncounter = Omit<
   EncounterRow,
-  "arrivedAt" | "roomedAt" | "startedAt" | "signedAt" | "cancelledAt" | "updatedAt" | "revision"
+  "arrivedAt" | "roomedAt" | "startedAt" | "signedAt" | "cancelledAt" | "updatedAt"
 > & {
-  revision: number | string;
   arrivedAt: unknown;
   roomedAt: unknown;
   startedAt: unknown;
@@ -73,7 +72,6 @@ type RawEncounter = Omit<
 
 const toEncounter = (r: RawEncounter): EncounterRow => ({
   ...r,
-  revision: Number(r.revision),
   arrivedAt: iso(r.arrivedAt),
   roomedAt: isoOrNull(r.roomedAt),
   startedAt: isoOrNull(r.startedAt),
@@ -144,14 +142,7 @@ export const updateEncounter = (e: EncounterRow): Effect.Effect<void, SqlError, 
     `),
   );
 
-export interface EncounterListRow {
-  readonly encounter: EncounterRow;
-  readonly patientName: string;
-  readonly misfiled: boolean;
-}
-
 export interface EncounterSummaryRow {
-  readonly organizationId: OrganizationId;
   readonly id: string;
   readonly subject: Subject;
   readonly appointmentId: string | null;
@@ -212,113 +203,57 @@ export const getEncounterForView = (
     return { encounter, patient: { subject: encounter.subject, displayName: patientName, birthDate }, misfiled };
   });
 
-const listWhere = (where: string, params: readonly unknown[], order: string) =>
+const listSummaries = (where: string, params: readonly unknown[], order: "ASC" | "DESC") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<RawEncounter & { patientName: string; misfiled: boolean }>(
-      `SELECT ${COLUMNS}, p.display_name AS "patientName", ${misfiledNote} AS misfiled
-         FROM encounters e
-         JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
-        WHERE ${where}
-        ORDER BY ${order}`,
-      params,
-    );
-    return rows.map(({ patientName, misfiled, ...r }) => ({ encounter: toEncounter(r), patientName, misfiled }));
-  });
-
-/** Open (unsigned, not cancelled) encounters, oldest first, without rooming/documentation JSONB payloads. */
-export const listOpenEncounterSummaries = (
-  organizationId: string,
-): Effect.Effect<EncounterSummaryRow[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      organizationId: OrganizationId;
-      id: string;
-      subject: Subject;
-      appointmentId: string | null;
-      clinicianId: ClinicianId | null;
-      visitType: string | null;
-      status: EncounterStatus;
-      arrivedAt: unknown;
-      signedAt: unknown;
-      cancelledAt: unknown;
-      patientName: string;
-    }>`
-      SELECT e.organization_id AS "organizationId", e.id, e.subject, e.appointment_id AS "appointmentId",
-             e.clinician_id AS "clinicianId", e.visit_type AS "visitType", e.status,
-             e.arrived_at AS "arrivedAt", e.signed_at AS "signedAt", e.cancelled_at AS "cancelledAt",
-             p.display_name AS "patientName"
-        FROM encounters e
-        JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
-       WHERE e.organization_id = ${organizationId} AND e.status IN ('arrived', 'roomed', 'in_progress')
-       ORDER BY e.arrived_at ASC, e.id ASC
-    `;
-    return rows.map((r) => ({
-      ...r,
-      arrivedAt: iso(r.arrivedAt),
-      signedAt: isoOrNull(r.signedAt),
-      cancelledAt: isoOrNull(r.cancelledAt),
-      misfiled: false,
-    }));
-  });
-
-/** Patient encounter summaries, newest first, without loading rooming/documentation JSONB payloads. */
-export const listPatientEncounterSummaries = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<EncounterSummaryRow[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<{
-      organizationId: OrganizationId;
-      id: string;
-      subject: Subject;
-      appointmentId: string | null;
-      clinicianId: ClinicianId | null;
-      visitType: string | null;
-      status: EncounterStatus;
-      arrivedAt: unknown;
-      signedAt: unknown;
-      cancelledAt: unknown;
-      patientName: string;
-      misfiled: boolean;
-    }>(
-      `SELECT e.organization_id AS "organizationId", e.id, e.subject, e.appointment_id AS "appointmentId",
+    const rows = yield* sql.unsafe<
+      Omit<EncounterSummaryRow, "arrivedAt" | "signedAt" | "cancelledAt"> & {
+        arrivedAt: unknown;
+        signedAt: unknown;
+        cancelledAt: unknown;
+      }
+    >(
+      `SELECT e.id, e.subject, e.appointment_id AS "appointmentId",
               e.clinician_id AS "clinicianId", e.visit_type AS "visitType", e.status,
               e.arrived_at AS "arrivedAt", e.signed_at AS "signedAt", e.cancelled_at AS "cancelledAt",
               p.display_name AS "patientName", ${misfiledNote} AS misfiled
          FROM encounters e
          JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
-        WHERE e.organization_id = $1 AND e.subject = $2
-        ORDER BY e.arrived_at DESC, e.id DESC`,
-      [organizationId, subject],
+        WHERE ${where}
+        ORDER BY e.arrived_at ${order}, e.id ${order}`,
+      params,
     );
-    return rows.map((r) => ({
-      ...r,
-      arrivedAt: iso(r.arrivedAt),
-      signedAt: isoOrNull(r.signedAt),
-      cancelledAt: isoOrNull(r.cancelledAt),
-    }));
+    return rows.map(
+      (r): EncounterSummaryRow => ({
+        ...r,
+        arrivedAt: iso(r.arrivedAt),
+        signedAt: isoOrNull(r.signedAt),
+        cancelledAt: isoOrNull(r.cancelledAt),
+      }),
+    );
   });
 
-/** Open (unsigned, not cancelled) encounters, oldest first. */
-export const listOpenEncounters = (
-  organizationId: string,
-): Effect.Effect<EncounterListRow[], SqlError, SqlClient.SqlClient> =>
-  listWhere(
-    `e.organization_id = $1 AND e.status IN ('arrived', 'roomed', 'in_progress')`,
-    [organizationId],
-    "e.arrived_at ASC, e.id ASC",
-  );
+/** Open (unsigned, not cancelled) encounters, oldest first, without rooming/documentation JSONB payloads. */
+export const listOpenEncounterSummaries = (organizationId: string) =>
+  listSummaries("e.organization_id = $1 AND e.status IN ('arrived', 'roomed', 'in_progress')", [organizationId], "ASC");
+
+/** Patient encounter summaries, newest first, without loading rooming/documentation JSONB payloads. */
+export const listPatientEncounterSummaries = (organizationId: string, subject: string) =>
+  listSummaries("e.organization_id = $1 AND e.subject = $2", [organizationId, subject], "DESC");
 
 export const listPatientEncounters = (
   organizationId: string,
   subject: string,
-): Effect.Effect<EncounterListRow[], SqlError, SqlClient.SqlClient> =>
-  listWhere("e.organization_id = $1 AND e.subject = $2", [organizationId, subject], "e.arrived_at DESC, e.id DESC");
-
-// ── Staff ───────────────────────────────────────────────────────────────
+): Effect.Effect<EncounterRow[], SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql.unsafe<RawEncounter>(
+      `SELECT ${COLUMNS} FROM encounters e
+        WHERE e.organization_id = $1 AND e.subject = $2 ORDER BY e.arrived_at DESC, e.id DESC`,
+      [organizationId, subject],
+    );
+    return rows.map(toEncounter);
+  });
 
 export interface StaffRow {
   readonly id: ClinicianId;
@@ -353,8 +288,6 @@ export const getStaff = (
     `;
     return new Map(rows.map((r) => [r.id, r]));
   });
-
-// ── Addenda ─────────────────────────────────────────────────────────────
 
 export interface AddendumRow {
   readonly organizationId: OrganizationId;
@@ -403,8 +336,6 @@ export const listAddenda = (
     return rows.map((r) => ({ ...r, createdAt: iso(r.createdAt) }));
   });
 
-// ── Record status assertions ────────────────────────────────────────────
-
 export interface StatusAssertionRow {
   readonly id: string;
   readonly assertion: Signed<StatusAssertion>;
@@ -429,7 +360,6 @@ export const insertStatusAssertion = (r: StatusAssertionRow): Effect.Effect<void
 export interface StoredStatusAssertion {
   readonly id: string;
   readonly assertion: Signed<StatusAssertion>;
-  readonly signedBytes: Uint8Array;
   readonly reason: string;
 }
 
@@ -445,7 +375,6 @@ const statusRows = (where: string, params: readonly unknown[]) =>
         (r): StoredStatusAssertion => ({
           id: r.id,
           assertion: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
-          signedBytes: r.signed_bytes,
           reason: r.reason,
         }),
       ),
@@ -460,68 +389,32 @@ export const listRecordStatusAssertions = (
 ): Effect.Effect<StoredStatusAssertion[], SqlError, SqlClient.SqlClient> =>
   statusRows("organization_id = $1 AND record_id = $2", [organizationId, recordId]);
 
-// ── Note templates ──────────────────────────────────────────────────────
-
-interface RawTemplate {
-  id: string;
-  name: string;
-  visitType: string | null;
-  sections: TemplateSection[];
-  phrases: Phrase[];
-  updatedAt: unknown;
-}
-
-const toTemplate = (r: RawTemplate): NoteTemplate => ({
-  id: r.id,
-  name: r.name,
-  visitType: r.visitType,
-  sections: r.sections,
-  phrases: r.phrases,
-  builtin: false,
-  updatedAt: iso(r.updatedAt),
-});
-
-const TEMPLATE_COLUMNS = `id, name, visit_type AS "visitType", sections, phrases, updated_at AS "updatedAt"`;
-
-export const listTemplates = (organizationId: string): Effect.Effect<NoteTemplate[], SqlError, SqlClient.SqlClient> =>
+const templateRows = (where: string, params: readonly unknown[]) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<RawTemplate>(
-      `SELECT ${TEMPLATE_COLUMNS} FROM note_templates WHERE organization_id = $1 ORDER BY name, id`,
-      [organizationId],
+    const rows = yield* sql.unsafe<Omit<NoteTemplate, "builtin" | "updatedAt"> & { updatedAt: unknown }>(
+      `SELECT id, name, visit_type AS "visitType", sections, phrases, updated_at AS "updatedAt"
+         FROM note_templates WHERE organization_id = $1 ${where}`,
+      params,
     );
-    return rows.map(toTemplate);
+    return rows.map((r): NoteTemplate => ({ ...r, builtin: false, updatedAt: iso(r.updatedAt) }));
   });
 
-export const getTemplate = (
-  organizationId: string,
-  id: string,
-): Effect.Effect<NoteTemplate | undefined, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<RawTemplate>(
-      `SELECT ${TEMPLATE_COLUMNS} FROM note_templates WHERE organization_id = $1 AND id = $2`,
-      [organizationId, id],
-    );
-    return rows[0] ? toTemplate(rows[0]) : undefined;
-  });
+export const listTemplates = (organizationId: string) => templateRows("ORDER BY name, id", [organizationId]);
+
+export const getTemplate = (organizationId: string, id: string) =>
+  Effect.map(templateRows("AND id = $2", [organizationId, id]), (rows) => rows[0]);
 
 /** The visit type's own template, else the one stored under `fallbackId`. */
-export const getTemplateForVisitType = (
-  organizationId: string,
-  visitType: string | null,
-  fallbackId: string,
-): Effect.Effect<NoteTemplate | undefined, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<RawTemplate>(
-      `SELECT ${TEMPLATE_COLUMNS} FROM note_templates
-        WHERE organization_id = $1 AND (visit_type = $2 OR id = $3)
-        ORDER BY (visit_type = $2) DESC NULLS LAST LIMIT 1`,
-      [organizationId, visitType, fallbackId],
-    );
-    return rows[0] ? toTemplate(rows[0]) : undefined;
-  });
+export const getTemplateForVisitType = (organizationId: string, visitType: string | null, fallbackId: string) =>
+  Effect.map(
+    templateRows("AND (visit_type = $2 OR id = $3) ORDER BY (visit_type = $2) DESC NULLS LAST LIMIT 1", [
+      organizationId,
+      visitType,
+      fallbackId,
+    ]),
+    (rows) => rows[0],
+  );
 
 /** Returns false when another template already claims the visit type. */
 export const upsertTemplate = (t: {

@@ -14,10 +14,14 @@ export class DmkInvalidatedError extends Error {
 
 export type BackupByteSource = Uint8Array | AsyncIterable<Uint8Array>;
 
+export interface PickedBackupFile {
+  readonly name: string;
+  readonly openSource: () => BackupByteSource;
+}
+
 export interface ExportedBackupFile {
   readonly uri: string;
   readonly fileName: string;
-  readonly createdAt: string;
   /** Present on web for Blob download; omitted on native where chunks stream directly to disk. */
   readonly bytes?: Uint8Array;
 }
@@ -28,14 +32,12 @@ export interface ExportedBackupFile {
  */
 export interface PendingRecovery {
   readonly recoveryCode: string;
-  readonly createdAt: string;
   readonly commit: () => Promise<void>;
   readonly discard: () => void;
 }
 
 export interface OpenedWalletSession {
   readonly wallet: PatientWallet;
-  readonly encrypted: boolean;
   /**
    * True when local DMK recovery envelope verification or repair failed during unlock.
    * Unlock remains non-blocking so the patient can still access records, while the UI warns that
@@ -76,7 +78,7 @@ export interface OpenedWalletSession {
 
 export interface WalletCustody {
   readonly encrypted: boolean;
-  readonly status: () => Promise<{ readonly hasWallet: boolean; readonly hasDmkEnvelope: boolean }>;
+  readonly status: () => Promise<{ readonly hasDmkEnvelope: boolean }>;
   /** Unlocks via hardware-backed DMK (creating a fresh 256-bit DMK on first launch). */
   readonly unlock: () => Promise<OpenedWalletSession>;
   /** Recovers the DMK from the local `glanis-dmk-envelope/v1` using recovery code `R`. */

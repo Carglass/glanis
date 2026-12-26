@@ -12,7 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { initFeedHead } from "./feed";
 import { type Query, query } from "./query";
-import { fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
+import { fromSignedBytes, isoOrNull, json } from "./rows";
 
 export interface Patient {
   readonly subject: Subject;
@@ -25,7 +25,6 @@ export interface Patient {
   readonly linked: boolean;
   readonly linkGeneration: number | null;
   readonly deviceRevokedAt: string | null;
-  readonly createdAt: string;
 }
 
 /** Lightweight link view without `link_statement` bytes/signatures (saves ~7 KB + JSON parse per call). */
@@ -42,8 +41,6 @@ export interface PatientLinkAuth {
 
 export interface PatientLink extends PatientLinkAuth {
   readonly linkStatement: Signed<LinkStatement>;
-  readonly linkStatementSignedBytes: Uint8Array;
-  readonly linkStatementSignatures: Signed<LinkStatement>["signatures"];
 }
 
 /** True when `tokenHash` matches the link's primary or recovery device credential hash. */
@@ -51,14 +48,6 @@ export const isValidDeviceTokenHash = (
   link: Pick<PatientLinkAuth, "deviceTokenHash" | "recoveryTokenHashes">,
   tokenHash: string,
 ): boolean => link.deviceTokenHash === tokenHash || link.recoveryTokenHashes.includes(tokenHash);
-
-export interface DeviceLookup {
-  readonly organizationId: OrganizationId;
-  readonly subject: Subject;
-  readonly patientKey: PublicKey;
-  readonly patientKeyId: KeyId;
-  readonly linkGeneration: number;
-}
 
 interface PatientDetails {
   readonly organizationId: string;
@@ -81,7 +70,6 @@ export const findPatientMatch = (
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const normName = displayName.trim().replace(/\s+/g, " ");
     const branches = [
       sql`(
         SELECT true AS "sameMrn", mrn FROM patients
@@ -91,7 +79,7 @@ export const findPatientMatch = (
       sql`(
         SELECT false AS "sameMrn", mrn FROM patients
          WHERE organization_id = ${organizationId} AND subject <> ${subject}
-           AND display_name_norm = lower(${normName}) AND birth_date = ${birthDate}::date
+           AND display_name_norm = lower(${displayName}) AND birth_date = ${birthDate}::date
          LIMIT 1
       )`,
     ];
@@ -141,58 +129,26 @@ export const insertPatient = (
     yield* initFeedHead(p.organizationId, p.subject);
   });
 
-interface PatientRow {
-  subject: Subject;
-  displayName: string;
-  birthDate: string;
-  mrn: string;
-  phone: string;
-  email: string;
-  revision: number;
-  linked: boolean;
-  linkGeneration: number | null;
-  deviceRevokedAt: Date | string | null;
-  createdAt: Date | string;
-}
+type PatientRow = Omit<Patient, "deviceRevokedAt"> & { deviceRevokedAt: Date | string | null };
 
-const toPatient = (r: PatientRow): Patient => ({
-  subject: r.subject,
-  displayName: r.displayName,
-  birthDate: r.birthDate,
-  mrn: r.mrn,
-  phone: r.phone,
-  email: r.email,
-  revision: r.revision,
-  linked: r.linked,
-  linkGeneration: r.linkGeneration === null ? null : Number(r.linkGeneration),
-  deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
-  createdAt: iso(r.createdAt),
-});
+const toPatient = (r: PatientRow): Patient => ({ ...r, deviceRevokedAt: isoOrNull(r.deviceRevokedAt) });
+
+const SELECT_PATIENTS = `
+  SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
+         (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration", l.device_revoked_at AS "deviceRevokedAt"
+    FROM patients p
+    LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
+   WHERE p.organization_id = $1`;
 
 export const listPatients = (organizationId: string): Query<Patient[]> =>
   query(
-    (sql) => sql<PatientRow>`
-      SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-             (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
-             l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
-        FROM patients p
-        LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
-       WHERE p.organization_id = ${organizationId}
-       ORDER BY p.display_name
-    `,
+    (sql) => sql.unsafe<PatientRow>(`${SELECT_PATIENTS} ORDER BY p.display_name`, [organizationId]),
     (rows) => rows.map(toPatient),
   );
 
 export const getPatient = (organizationId: string, subject: string): Query<Patient | undefined> =>
   query(
-    (sql) => sql<PatientRow>`
-      SELECT p.subject, p.mrn, p.phone, p.email, p.revision, p.display_name AS "displayName", p.birth_date::text AS "birthDate",
-             (l.subject IS NOT NULL) AS linked, l.link_generation AS "linkGeneration",
-             l.device_revoked_at AS "deviceRevokedAt", p.created_at AS "createdAt"
-        FROM patients p
-        LEFT JOIN patient_links l ON l.organization_id = p.organization_id AND l.subject = p.subject
-       WHERE p.organization_id = ${organizationId} AND p.subject = ${subject}
-    `,
+    (sql) => sql.unsafe<PatientRow>(`${SELECT_PATIENTS} AND p.subject = $2`, [organizationId, subject]),
     (rows) => (rows[0] ? toPatient(rows[0]) : undefined),
   );
 
@@ -252,8 +208,7 @@ export const lockLinkCode = (
         WHERE organization_id = $1 AND code_hash = $2${lock ? " FOR UPDATE" : ""}`,
       [organizationId, codeHash],
     );
-    const r = rows[0];
-    return r ? { ...r, link_generation: r.link_generation === null ? null : Number(r.link_generation) } : undefined;
+    return rows[0];
   });
 
 export const markLinkCodeUsed = (
@@ -301,24 +256,21 @@ const toLink = (r: {
   linkStatementSignedBytes: Uint8Array;
   linkStatementSignatures: Signed<LinkStatement>["signatures"];
   deviceTokenHash: string;
-  recoveryTokenHashes: readonly string[] | null;
+  recoveryTokenHashes: readonly string[];
   deviceRevokedAt: Date | string | null;
 }): PatientLink => ({
   organizationId: r.organizationId,
   subject: r.subject,
   patientKey: r.patientKey,
   patientKeyId: r.patientKeyId,
-  linkGeneration: Number(r.linkGeneration),
-  // Rebuilt from the stored signed bytes; the jsonb column is a query projection only.
+  linkGeneration: r.linkGeneration,
   linkStatement: fromSignedBytes<LinkStatement>(
     r.linkStatementSignedBytes,
     r.linkStatementSignatures,
     "link-statement",
   ),
-  linkStatementSignedBytes: toUint8Array(r.linkStatementSignedBytes),
-  linkStatementSignatures: r.linkStatementSignatures,
   deviceTokenHash: r.deviceTokenHash,
-  recoveryTokenHashes: r.recoveryTokenHashes ?? [],
+  recoveryTokenHashes: r.recoveryTokenHashes,
   deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
 });
 
@@ -341,7 +293,7 @@ export const getLinkAuth = (
       patientKeyId: KeyId;
       linkGeneration: number;
       deviceTokenHash: string;
-      recoveryTokenHashes: readonly string[] | null;
+      recoveryTokenHashes: readonly string[];
       deviceRevokedAt: Date | string | null;
     }>(
       `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
@@ -360,9 +312,9 @@ export const getLinkAuth = (
           subject: r.subject,
           patientKey: r.patientKey,
           patientKeyId: r.patientKeyId,
-          linkGeneration: Number(r.linkGeneration),
+          linkGeneration: r.linkGeneration,
           deviceTokenHash: r.deviceTokenHash,
-          recoveryTokenHashes: r.recoveryTokenHashes ?? [],
+          recoveryTokenHashes: r.recoveryTokenHashes,
           deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
         }
       : undefined;
@@ -396,7 +348,7 @@ export const getLink = (
       linkStatementSignedBytes: Uint8Array;
       linkStatementSignatures: Signed<LinkStatement>["signatures"];
       deviceTokenHash: string;
-      recoveryTokenHashes: readonly string[] | null;
+      recoveryTokenHashes: readonly string[];
       deviceRevokedAt: Date | string | null;
     }>(
       `SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey",
@@ -420,8 +372,8 @@ export const getLink = (
  */
 export const rotateLink = (r: {
   readonly current: PatientLink;
-  readonly linkedAt: string;
-  readonly retiredAt: string;
+  /** When the new key takes over and the old one retires. */
+  readonly at: string;
   readonly rotationSignedBytes: Uint8Array;
   readonly rotationSignatures: readonly unknown[];
   readonly patientKey: PublicKey;
@@ -438,7 +390,7 @@ export const rotateLink = (r: {
          link_statement_signed_bytes, link_statement_signatures, linked_at, retired_at,
          rotation_signed_bytes, rotation_signatures)
       SELECT organization_id, subject, link_generation, patient_key, patient_key_id,
-             link_statement_signed_bytes, link_statement_signatures, linked_at, ${r.retiredAt}::timestamptz,
+             link_statement_signed_bytes, link_statement_signatures, linked_at, ${r.at}::timestamptz,
              ${r.rotationSignedBytes}, ${json(r.rotationSignatures)}::jsonb
         FROM patient_links
        WHERE organization_id = ${c.organizationId} AND subject = ${c.subject}
@@ -454,7 +406,7 @@ export const rotateLink = (r: {
              device_token_hash = ${r.deviceTokenHash},
              recovery_token_hashes = '{}',
              device_revoked_at = NULL,
-             linked_at = ${r.linkedAt}::timestamptz
+             linked_at = ${r.at}::timestamptz
        WHERE organization_id = ${c.organizationId} AND subject = ${c.subject}
          AND link_generation = ${c.linkGeneration}
     `;
@@ -502,7 +454,6 @@ export const addRecoveryDeviceToken = (
 
 export interface PatientKeyHistoryEntry {
   readonly linkGeneration: number;
-  readonly patientKey: PublicKey;
   readonly patientKeyId: KeyId;
   readonly linkStatement: Signed<LinkStatement>;
 }
@@ -516,13 +467,11 @@ export const listPatientKeyHistory = (
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
       linkGeneration: number;
-      patientKey: PublicKey;
       patientKeyId: KeyId;
       linkStatementSignedBytes: Uint8Array;
       linkStatementSignatures: Signed<LinkStatement>["signatures"];
     }>`
       SELECT link_generation AS "linkGeneration",
-             patient_key AS "patientKey",
              patient_key_id AS "patientKeyId",
              link_statement_signed_bytes AS "linkStatementSignedBytes",
              link_statement_signatures AS "linkStatementSignatures"
@@ -531,8 +480,7 @@ export const listPatientKeyHistory = (
        ORDER BY link_generation
     `;
     return rows.map((r) => ({
-      linkGeneration: Number(r.linkGeneration),
-      patientKey: r.patientKey,
+      linkGeneration: r.linkGeneration,
       patientKeyId: r.patientKeyId,
       linkStatement: fromSignedBytes<LinkStatement>(
         r.linkStatementSignedBytes,
@@ -559,29 +507,18 @@ export const lockPatientKey = (patientKeyId: KeyId): Effect.Effect<void, SqlErro
 /** Pre-organization device credential lookup via SECURITY DEFINER. */
 export const linkByDeviceTokenHash = (
   tokenHash: string,
-): Effect.Effect<DeviceLookup | undefined, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<
+  Pick<PatientLinkAuth, "organizationId" | "subject" | "patientKey"> | undefined,
+  SqlError,
+  SqlClient.SqlClient
+> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      organization_id: OrganizationId;
-      subject: Subject;
-      patient_key: PublicKey;
-      patient_key_id: KeyId;
-      link_generation: number;
-    }>`
-      SELECT organization_id, subject, patient_key, patient_key_id, link_generation
+    const rows = yield* sql<{ organizationId: OrganizationId; subject: Subject; patientKey: PublicKey }>`
+      SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey"
         FROM glanis_lookup_device(${tokenHash})
     `;
-    const r = rows[0];
-    return r
-      ? {
-          organizationId: r.organization_id,
-          subject: r.subject,
-          patientKey: r.patient_key,
-          patientKeyId: r.patient_key_id,
-          linkGeneration: Number(r.link_generation),
-        }
-      : undefined;
+    return rows[0];
   });
 
 /** Cross-organization key-reuse check via SECURITY DEFINER. */

@@ -227,8 +227,6 @@ export function canRead(
   return grantCovers(grant, bundle, ctx, "held");
 }
 
-// ── Crypto-free evaluation over pre-verified facts ─────────
-
 /**
  * A delivery bundle whose signatures and content hash have already been verified
  * outside the organization transaction (or when accepted and stored immutably).
@@ -264,10 +262,7 @@ export interface VerifiedEvaluationContext {
   readonly verifiedKnownVersions: readonly { readonly header: { readonly body: RecordVersion["header"]["body"] } }[];
 }
 
-/**
- * Evaluates the grant rules over pre-verified facts with ZERO cryptography.
- * Used inside `orgTransaction` so ML-DSA-87 verification and content hashing never hold the org lock.
- */
+/** Evaluates the grant rules over pre-verified facts, so no cryptography runs while the org lock is held. */
 export function evaluateVerifiedGrant(
   grant: Signed<Grant>,
   bundle: VerifiedBundle,

@@ -1,12 +1,10 @@
-import { expandSmartText, type FeedEntry } from "@glanis/api-contract";
-import { ClinicianId, OrganizationId, type RecordId, Subject, type VersionId } from "@glanis/domain";
-import * as Effect from "effect/Effect";
+import { expandSmartText } from "@glanis/api-contract";
+import { type CategoryId, OrganizationId, type RecordId, type Subject, type VersionId } from "@glanis/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
 import { readFeed } from "../repos/feed";
-import { nowIso, orgRead, orgTransaction } from "../services/context";
-import { openEncounterAtCheckIn } from "../services/encounters/check-in";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { orgRead } from "../services/context";
+import { checkIn, openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
 const DAY = 86_400_000;
@@ -35,18 +33,13 @@ async function linkedPatient() {
   const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
   await wallet.link(t.url, (await physician().clinician.issueLinkCode({ params: { subject } })).code);
   await wallet.sync();
-  return { subject: subject as Subject, wallet };
+  return { subject, wallet };
 }
 
-const sign = async (subject: Subject, category: string, title: string) => {
-  const c = physician().clinician;
-  const d = await c.createDraft({
-    params: { subject },
-    payload: { clientDraftId: globalThis.crypto.randomUUID(), category, labels: [], content: { title } } as never,
-  });
-  const v = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+const sign = async (subject: Subject, category: CategoryId, title: string) => {
+  const v = await signRecord(physician().clinician, subject, { category, content: { title } });
   return {
-    recordId: v.header.body.recordId as RecordId,
+    recordId: v.header.body.recordId,
     versionId: v.header.body.versionId,
     at: v.header.body.signedOffAt,
   };
@@ -65,8 +58,8 @@ const titlesIn = (wallet: Awaited<ReturnType<typeof openMemoryWallet>>) =>
     .sort();
 
 const fedVersions = async (subject: string) =>
-  (await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)))).flatMap((f: FeedEntry) =>
-    f.kind === "record-version" ? [f.payload.header.body.versionId as string] : [],
+  (await t.node.runEffect(orgRead(ORG, readFeed(ORG, subject, 0)))).flatMap((f) =>
+    f.kind === "record-version" ? [f.payload.header.body.versionId] : [],
   );
 
 describe("result release policy", () => {
@@ -108,15 +101,7 @@ describe("result release policy", () => {
     await releasePolicy("clinician-review", 7);
     const { subject, wallet } = await linkedPatient();
     const result = await sign(subject, "results", "HbA1c");
-    const corrected = await physician().encounters.correctRecord({
-      params: { recordId: result.recordId },
-      payload: {
-        expectedVersionId: result.versionId,
-        content: { title: "HbA1c (repeat)" },
-        labels: [],
-        reason: "Typo",
-      },
-    });
+    const corrected = await correct(result.recordId, result.versionId, "HbA1c (repeat)");
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual([]);
 
@@ -136,15 +121,7 @@ describe("result release policy", () => {
     await expect(release(corrected.header.body.versionId)).rejects.toMatchObject({ status: 404 });
 
     // A correction to a result the patient already has is not held again.
-    await physician().encounters.correctRecord({
-      params: { recordId: result.recordId },
-      payload: {
-        expectedVersionId: corrected.header.body.versionId,
-        content: { title: "HbA1c (final)" },
-        labels: [],
-        reason: "Final",
-      },
-    });
+    await correct(result.recordId, corrected.header.body.versionId, "HbA1c (final)");
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual(["HbA1c (final)"]);
   });
@@ -168,24 +145,11 @@ describe("result release policy", () => {
         phrases: [],
       },
     });
-    const { encounterId } = await t.node.runEffect(
-      orgTransaction(
-        ORG,
-        Effect.flatMap(nowIso, (at) =>
-          openEncounterAtCheckIn({
-            organizationId: ORG,
-            subject: Subject.make(subject),
-            appointmentId: null,
-            clinicianId: ClinicianId.make("clin-brandt"),
-            visitType: "follow-up",
-            reasonForVisit: "Results",
-            source: "front-desk",
-            actor: { kind: "clinician", id: "clin-desk" },
-            at,
-          }),
-        ),
-      ),
-    );
+    const { encounterId } = await checkIn(t, subject, {
+      appointmentId: null,
+      visitType: "follow-up",
+      reason: "Results",
+    });
     const e = await nurse().encounters.get({ params: { encounterId } });
     const roomed = await nurse().encounters.completeRooming({
       params: { encounterId },

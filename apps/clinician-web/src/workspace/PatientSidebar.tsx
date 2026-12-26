@@ -20,13 +20,10 @@ export function PatientSidebar() {
   const params = useParams({ strict: false });
   const patients = usePatients();
   const [query, setQuery] = useState("");
-  const deferredQuery = useDeferredValue(query.trim().toLowerCase());
+  const deferredQuery = useDeferredValue(query);
   const [adding, setAdding] = useState(false);
   const list = patients.data?.patients ?? [];
-  const shown = useMemo(
-    () => (deferredQuery ? list.filter(patientMatcher(deferredQuery)) : list),
-    [list, deferredQuery],
-  );
+  const shown = useMemo(() => list.filter(patientMatcher(deferredQuery)), [list, deferredQuery]);
   const listed = shown.slice(0, PATIENTS_SHOWN);
   // The open patient keeps its marked row when the cut would drop it.
   const cutOpen = shown.slice(PATIENTS_SHOWN).find((p) => p.subject === params.subject);

@@ -28,7 +28,6 @@ const en = {
   "signin.error.invalid_token": "Your identity provider's answer could not be verified.",
   "signin.error.unknown_account": "Your account is not registered as a clinician on this node.",
   "signin.error.provider_unavailable": "Your identity provider is unavailable. Please try again shortly.",
-  "signin.error.generic": "Sign-in failed. Please try again.",
 
   "lock.heading": "Workspace locked",
   "lock.reason.idle": {
@@ -115,7 +114,6 @@ const en = {
   "table.col.labels": "Labels",
   "table.col.signedOff": "Signed off",
   "table.col.source": "From",
-  "table.col.received": "Received",
   "table.col.content": "Content",
   "table.empty": "No entries.",
 
@@ -186,7 +184,6 @@ const en = {
   "compose.retry": "Retry now",
   "compose.drafts": "Saved drafts",
   "compose.edit": "Edit",
-  "compose.editing": "Editing",
   "compose.signOffNeedsServer": "Sign-off needs the server: the draft must be saved first.",
 
   "offline.banner": {
@@ -234,24 +231,34 @@ const en = {
   "palette.lock": "Lock workspace",
   "palette.signOut": "Sign out",
 
-  "error.unauthenticated": "Your session ended.",
   "error.forbidden": "You are not allowed to do this.",
   "error.notFound": "Not found.",
   "error.offline": "The node cannot be reached.",
-  "error.unexpected": "Something went wrong.",
   "chart.loading": "Loading chart…",
   "chart.sections": "Chart sections",
   "chart.invalidSubject": "This is not a patient identifier.",
 } as const satisfies Record<string, string | PluralMessage>;
 
-interface PluralMessage {
+export interface PluralMessage {
   readonly one: string;
   readonly other: string;
 }
 export type MessageKey = keyof typeof en;
-export type Messages = { readonly [K in MessageKey]: string | PluralMessage };
 
-const catalogs: Record<string, Messages> = { en };
+/** Finds a message, picks its plural form by `{count}` and fills its `{name}` placeholders. */
+export function translator<K extends string>(messages: Readonly<Record<K, string | PluralMessage>>, locale: string) {
+  const plural = new Intl.PluralRules(locale);
+  return (key: K, params: Readonly<Record<string, string | number>> = {}): string => {
+    const message = messages[key];
+    const template =
+      typeof message === "string"
+        ? message
+        : plural.select(Number(params.count ?? 0)) === "one"
+          ? message.one
+          : message.other;
+    return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
+  };
+}
 
 export interface I18n {
   readonly locale: string;
@@ -265,28 +272,15 @@ export interface I18n {
   readonly purpose: (p: PurposeCode) => string;
 }
 
-/** Picks the first browser language that has a catalog; dates and numbers follow the browser's own locale. */
-export function makeI18n(languages: readonly string[] = navigator.languages): I18n {
-  const locale = languages[0] ?? "en";
-  const catalog =
-    languages.map((l) => catalogs[l] ?? catalogs[l.split("-")[0] ?? ""]).find((c) => c !== undefined) ?? en;
-  const plural = new Intl.PluralRules(locale);
+/** English text; dates, numbers and plurals follow the browser's own locale. */
+export function makeI18n(): I18n {
+  const locale = navigator.languages[0] ?? "en";
   const dateTimeFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
   const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
-  const t: I18n["t"] = (key, params = {}) => {
-    const message = catalog[key];
-    const template =
-      typeof message === "string"
-        ? message
-        : plural.select(Number(params.count ?? 0)) === "one"
-          ? message.one
-          : message.other;
-    return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
-  };
   return {
     locale,
-    t,
+    t: translator(en, locale),
     dateTime: (iso) => dateTimeFormat.format(new Date(iso)),
     time: (iso) => timeFormat.format(new Date(iso)),
     date: (iso) => {

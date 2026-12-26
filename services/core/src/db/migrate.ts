@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { SqlError, UnknownError } from "effect/sql/SqlError";
+import type { SqlError } from "effect/sql/SqlError";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("./migrations/", import.meta.url));
 
@@ -151,27 +151,13 @@ export const migrate: Effect.Effect<string[], SqlError, SqlClient.SqlClient> = E
   ).unprepared;
   const rows = yield* sql<{ name: string }>`SELECT name FROM schema_migrations`;
   const applied = new Set(rows.map((r) => r.name));
-  const files = yield* Effect.tryPromise({
-    try: async () => (await readdir(MIGRATIONS_DIR)).filter((f) => /^\d{4}_.+\.sql$/.test(f)).sort(),
-    catch: (cause) =>
-      new SqlError({
-        reason: new UnknownError({
-          cause,
-          message: `Failed to read migrations from ${MIGRATIONS_DIR}`,
-          operation: "migrate",
-        }),
-      }),
-  });
+  const files = yield* Effect.promise(async () =>
+    (await readdir(MIGRATIONS_DIR)).filter((f) => /^\d{4}_.+\.sql$/.test(f)).sort(),
+  );
   const ran: string[] = [];
   for (const file of files) {
     if (applied.has(file)) continue;
-    const text = yield* Effect.tryPromise({
-      try: () => readFile(`${MIGRATIONS_DIR}${file}`, "utf8"),
-      catch: (cause) =>
-        new SqlError({
-          reason: new UnknownError({ cause, message: `Failed to read migration ${file}`, operation: "migrate" }),
-        }),
-    });
+    const text = yield* Effect.promise(() => readFile(`${MIGRATIONS_DIR}${file}`, "utf8"));
     const statements = splitSqlStatements(text);
     yield* sql.withTransaction(
       Effect.gen(function* () {

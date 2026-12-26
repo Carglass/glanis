@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { formatLocalTime, parseLocalTime } from "../services/scheduling-slots";
+import type { StaffRow } from "./encounters";
 import { type Query, query } from "./query";
 import { iso, isoOrNull } from "./rows";
 
@@ -24,7 +25,7 @@ import { iso, isoOrNull } from "./rows";
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
-export const DEFAULT_SETTINGS: SchedulingSettings = {
+const DEFAULT_SETTINGS: SchedulingSettings = {
   timeZone: "UTC",
   selfCheckInRequiresCode: false,
   selfCheckInOpensMinutesBefore: 60,
@@ -32,8 +33,6 @@ export const DEFAULT_SETTINGS: SchedulingSettings = {
   patientCancelCutoffHours: 24,
   patientBookingHorizonDays: 60,
 };
-
-// ── Settings ────────────────────────────────────────────────────────────
 
 export const getSettings = (organizationId: string): Query<SchedulingSettings> =>
   query(
@@ -54,10 +53,10 @@ export const getSettings = (organizationId: string): Query<SchedulingSettings> =
       return {
         timeZone: row.timeZone,
         selfCheckInRequiresCode: row.requiresCode,
-        selfCheckInOpensMinutesBefore: Number(row.opens),
-        selfCheckInClosesMinutesAfter: Number(row.closes),
-        patientCancelCutoffHours: Number(row.cutoff),
-        patientBookingHorizonDays: Number(row.horizon),
+        selfCheckInOpensMinutesBefore: row.opens,
+        selfCheckInClosesMinutesAfter: row.closes,
+        patientCancelCutoffHours: row.cutoff,
+        patientBookingHorizonDays: row.horizon,
       };
     },
   );
@@ -80,15 +79,6 @@ export const putSettings = (organizationId: string, s: SchedulingSettings, at: s
         updated_at = EXCLUDED.updated_at`),
   );
 
-// ── Providers ───────────────────────────────────────────────────────────
-
-export interface StaffRow {
-  readonly id: ClinicianId;
-  readonly displayName: string;
-  readonly role: string;
-  readonly active: boolean;
-}
-
 export const listStaff = (organizationId: string): Query<StaffRow[]> =>
   query(
     (sql) =>
@@ -98,18 +88,6 @@ export const listStaff = (organizationId: string): Query<StaffRow[]> =>
     (rows) => rows.map((r) => ({ ...r, id: ClinicianId.make(r.id) })),
   );
 
-export const staffById = (organizationId: string, id: string): Q<StaffRow | undefined> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(
-      sql<{ id: string; displayName: string; role: string; active: boolean }>`
-        SELECT id, display_name AS "displayName", role, active
-          FROM clinicians WHERE organization_id = ${organizationId} AND id = ${id}`,
-      (rows) => (rows[0] ? { ...rows[0], id: ClinicianId.make(rows[0].id) } : undefined),
-    ),
-  );
-
-// ── Schedule templates ──────────────────────────────────────────────────
-
 const templateRow = (r: {
   id: string;
   clinicianId: string;
@@ -117,27 +95,18 @@ const templateRow = (r: {
   startMinute: number;
   endMinute: number;
   slotMinutes: number;
-  effectiveFrom: unknown;
-  effectiveTo: unknown;
+  effectiveFrom: string;
+  effectiveTo: string | null;
 }): ScheduleTemplate => ({
   id: r.id,
   clinicianId: ClinicianId.make(r.clinicianId),
-  weekday: Number(r.weekday),
-  startTime: formatLocalTime(Number(r.startMinute)),
-  endTime: formatLocalTime(Number(r.endMinute) % 1440),
-  slotMinutes: Number(r.slotMinutes),
-  effectiveFrom: dateOnly(r.effectiveFrom),
-  effectiveTo: r.effectiveTo === null || r.effectiveTo === undefined ? null : dateOnly(r.effectiveTo),
+  weekday: r.weekday,
+  startTime: formatLocalTime(r.startMinute),
+  endTime: formatLocalTime(r.endMinute % 1440),
+  slotMinutes: r.slotMinutes,
+  effectiveFrom: r.effectiveFrom,
+  effectiveTo: r.effectiveTo,
 });
-
-/** A `date` column as `YYYY-MM-DD`, whether the driver returns a string or a (UTC midnight) Date. */
-const dateOnly = (v: unknown): string => {
-  if (v instanceof Date) {
-    // node-postgres parses `date` as local midnight; read it back in local terms.
-    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
-  }
-  return String(v).slice(0, 10);
-};
 
 export const listTemplates = (organizationId: string, clinicianId?: string): Query<ScheduleTemplate[]> =>
   query(
@@ -181,20 +150,7 @@ export const deleteTemplate = (organizationId: string, id: string): Q<boolean> =
     ),
   );
 
-// ── Appointment types ───────────────────────────────────────────────────
-
-const typeRow = (r: {
-  id: string;
-  name: string;
-  durationMinutes: number;
-  patientBookable: boolean;
-  active: boolean;
-  noteTemplateId: string | null;
-}): AppointmentType => ({ ...r, durationMinutes: Number(r.durationMinutes) });
-
-const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: string) => sql<
-  Parameters<typeof typeRow>[0]
->`
+const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: string) => sql<AppointmentType>`
   SELECT id, name, duration_minutes AS "durationMinutes", patient_bookable AS "patientBookable", active,
          note_template_id AS "noteTemplateId"
     FROM appointment_types
@@ -204,22 +160,11 @@ const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: stri
 export const listAppointmentTypes = (organizationId: string): Query<AppointmentType[]> =>
   query(
     (sql) => selectTypes(sql, organizationId),
-    (r) => r.map(typeRow),
+    (r) => [...r],
   );
 
 export const appointmentTypeById = (organizationId: string, id: string): Q<AppointmentType | undefined> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(selectTypes(sql, organizationId, id), (r) => (r[0] ? typeRow(r[0]) : undefined)),
-  );
-
-export const appointmentTypeNameTaken = (organizationId: string, name: string, exceptId: string | null): Q<boolean> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(
-      sql`SELECT 1 FROM appointment_types WHERE organization_id = ${organizationId}
-           AND name_norm = lower(${name}) AND id <> ${exceptId ?? ""}`,
-      (rows) => rows.length > 0,
-    ),
-  );
+  Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.map(selectTypes(sql, organizationId, id), (r) => r[0]));
 
 export const insertAppointmentType = (
   organizationId: string,
@@ -246,8 +191,6 @@ export const updateAppointmentType = (organizationId: string, id: string, t: App
     ),
   );
 
-// ── Appointments ────────────────────────────────────────────────────────
-
 export interface AppointmentRow {
   readonly id: string;
   readonly subject: Subject;
@@ -270,13 +213,12 @@ export interface AppointmentRow {
   readonly revision: number;
 }
 
-type RawAppointment = Omit<AppointmentRow, "start" | "end" | "checkedInAt" | "revision" | "subject" | "clinicianId"> & {
+type RawAppointment = Omit<AppointmentRow, "start" | "end" | "checkedInAt" | "subject" | "clinicianId"> & {
   subject: string;
   clinicianId: string;
   start: unknown;
   end: unknown;
   checkedInAt: unknown;
-  revision: number;
 };
 
 const appointmentRow = (r: RawAppointment): AppointmentRow => ({
@@ -286,7 +228,6 @@ const appointmentRow = (r: RawAppointment): AppointmentRow => ({
   start: iso(r.start),
   end: iso(r.end),
   checkedInAt: isoOrNull(r.checkedInAt),
-  revision: Number(r.revision),
 });
 
 const selectAppointments = (
@@ -351,7 +292,7 @@ export const countUpcomingScheduled = (organizationId: string, subject: string, 
           FROM appointments
          WHERE organization_id = ${organizationId} AND subject = ${subject}
            AND status = 'scheduled' AND end_at >= ${since}::timestamptz`,
-      (rows) => Number(rows[0]?.n ?? 0),
+      (rows) => rows[0]?.n ?? 0,
     ),
   );
 
@@ -441,8 +382,6 @@ export const setAppointmentCheckedIn = (
        WHERE organization_id = ${organizationId} AND id = ${id}`),
   );
 
-// ── Status history ──────────────────────────────────────────────────────
-
 export interface StatusEventInput {
   readonly appointmentId: string;
   readonly action: AppointmentStatusEvent["action"];
@@ -517,8 +456,6 @@ export const statusHistory = (organizationId: string, appointmentId: string): Q<
         })),
     ),
   );
-
-// ── Check-in codes ──────────────────────────────────────────────────────
 
 export const checkInCodeFor = (organizationId: string, day: string): Q<string | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>

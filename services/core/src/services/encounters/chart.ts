@@ -7,7 +7,15 @@ import {
   Vitals,
   vitalsView,
 } from "@glanis/api-contract";
-import { type CategoryId, isAbnormal, isNkaContent, type ObservationComponent, type Subject } from "@glanis/domain";
+import {
+  type CategoryId,
+  isAbnormal,
+  isNkaContent,
+  type ObservationComponent,
+  type RecordId,
+  type Subject,
+  type VersionId,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -26,30 +34,33 @@ export interface RecordState {
   readonly versions: readonly UnsignedRecordVersion[];
   /** Current, non-retracted head of each record. */
   readonly active: Map<string, UnsignedRecordVersion>;
-  readonly retracted: Set<string>;
   readonly assertions: readonly StoredStatusAssertion[];
 }
+
+/** The records and versions these assertions withdraw. */
+export const withdrawnBy = (assertions: readonly StoredStatusAssertion[]) => {
+  const wrong = new Set<RecordId>();
+  const erroneous = new Set<VersionId>();
+  for (const {
+    assertion: { body },
+  } of assertions) {
+    if (body.status === "retracted-wrong-patient") wrong.add(body.recordId);
+    else erroneous.add(body.versionId);
+  }
+  return { wrong, erroneous };
+};
 
 export const stateOf = (
   versions: readonly UnsignedRecordVersion[],
   assertions: readonly StoredStatusAssertion[],
 ): RecordState => {
-  const wrongRecords = new Set<string>();
-  const erroneousVersions = new Set<string>();
-  for (const {
-    assertion: { body },
-  } of assertions) {
-    if (body.status === "retracted-wrong-patient") wrongRecords.add(body.recordId);
-    else erroneousVersions.add(body.versionId);
-  }
+  const { wrong, erroneous } = withdrawnBy(assertions);
   const active = new Map<string, UnsignedRecordVersion>();
-  const retracted = new Set<string>();
   for (const head of chainHeads(versions)) {
     const h = head.header.body;
-    if (wrongRecords.has(h.recordId) || erroneousVersions.has(h.versionId)) retracted.add(h.recordId);
-    else active.set(h.recordId, head);
+    if (!wrong.has(h.recordId) && !erroneous.has(h.versionId)) active.set(h.recordId, head);
   }
-  return { versions, active, retracted, assertions };
+  return { versions, active, assertions };
 };
 
 export const recordState = (org: string, subject: string) =>

@@ -4,7 +4,6 @@ import {
   type CryptoShape,
   type OrganizationId,
   type OrgKeyRotation,
-  type PublicKey,
   SIGNATURE_ALGORITHM,
   type Signature,
   type Signed,
@@ -33,8 +32,6 @@ export interface OrgSignerMemoryOptions {
    * Must be `true`; `OrgSignerMemory` refuses to start in production mode.
    */
   readonly allowInMemory: boolean;
-  /** Optional fixed seeds for deterministic tests, keyed by organization ID. */
-  readonly initialSeeds?: Readonly<Record<string, Uint8Array>>;
 }
 
 function isProductionEnv(): boolean {
@@ -65,30 +62,24 @@ export function makeOrgSignerMemory(
 
   // Suspended: the active key is chosen when the signing Effect runs, so a revocation before then is seen.
   const getActiveEntry = (orgId: OrganizationId): Effect.Effect<MemoryKeyEntry, OrgSignerError> =>
-    Effect.suspend(() => getActiveEntryNow(orgId));
-  const getActiveEntryNow = (orgId: OrganizationId): Effect.Effect<MemoryKeyEntry, OrgSignerError> => {
-    const entries = byOrg.get(orgId);
-    if (!entries || entries.length === 0) {
-      return Effect.fail(
-        new OrgSignerError({ reason: "unknown-organization", message: `No signing keys for organization ${orgId}` }),
-      );
-    }
-    const active = entries.find((e) => e.info.status === "active");
-    if (!active) {
-      return Effect.fail(
-        new OrgSignerError({ reason: "no-active-key", message: `Organization ${orgId} has no active signing key` }),
-      );
-    }
-    return Effect.succeed(active);
-  };
+    Effect.suspend(() => {
+      const entries = byOrg.get(orgId);
+      if (!entries || entries.length === 0) {
+        return Effect.fail(
+          new OrgSignerError({ reason: "unknown-organization", message: `No signing keys for organization ${orgId}` }),
+        );
+      }
+      const active = entries.find((e) => e.info.status === "active");
+      if (!active) {
+        return Effect.fail(
+          new OrgSignerError({ reason: "no-active-key", message: `Organization ${orgId} has no active signing key` }),
+        );
+      }
+      return Effect.succeed(active);
+    });
 
-  const makeEntry = (
-    organizationId: OrganizationId,
-    validFrom: string,
-    seedBytes?: Uint8Array,
-    status: OrgKeyInfo["status"] = "active",
-  ): MemoryKeyEntry => {
-    const pair = crypto.generateSigningKeyPair(seedBytes);
+  const makeEntry = (organizationId: OrganizationId, validFrom: string): MemoryKeyEntry => {
+    const pair = crypto.generateSigningKeyPair();
     const keyId = crypto.keyIdOf(pair.publicKey);
     return {
       seed: pair.seed,
@@ -97,7 +88,7 @@ export function makeOrgSignerMemory(
         organizationId,
         alg: SIGNATURE_ALGORITHM,
         publicKey: pair.publicKey,
-        status,
+        status: "active",
         validFrom,
         retiredAt: null,
         revokedAt: null,
@@ -114,21 +105,15 @@ export function makeOrgSignerMemory(
   });
 
   const signer: OrgSignerShape = {
-    tier: "memory",
-
     createKey: (organizationId, validFrom) =>
       Effect.sync(() => {
-        const existing = byOrg.get(organizationId);
-        if (existing?.some((e) => e.info.status === "active")) {
-          return existing.find((e) => e.info.status === "active")?.info as OrgKeyInfo;
-        }
-        const entry = makeEntry(organizationId, validFrom, options.initialSeeds?.[organizationId]);
-        byOrg.set(organizationId, [...(existing ?? []), entry]);
+        const existing = getEntries(organizationId);
+        const active = existing.find((e) => e.info.status === "active");
+        if (active) return active.info;
+        const entry = makeEntry(organizationId, validFrom);
+        byOrg.set(organizationId, [...existing, entry]);
         return entry.info;
       }),
-
-    signMessage: (organizationId, message) =>
-      Effect.map(getActiveEntry(organizationId), (active) => signWithEntry(active, message)),
 
     sign: <T extends Typed>(organizationId: OrganizationId, body: T) =>
       Effect.map(
@@ -155,7 +140,7 @@ export function makeOrgSignerMemory(
           type: "org-key-rotation",
           organizationId,
           newKeyId: successor.info.keyId,
-          newPublicKey: successor.info.publicKey as PublicKey,
+          newPublicKey: successor.info.publicKey,
           validFrom,
         };
         const msg = signingInput(body);
@@ -169,7 +154,6 @@ export function makeOrgSignerMemory(
         const stagedRotation: StagedOrgKeyRotation = {
           statement,
           newKey: successor.info,
-          oldKeyId: active.info.keyId,
           commit: () =>
             Effect.gen(function* () {
               const current = yield* getActiveEntry(organizationId);

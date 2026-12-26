@@ -6,9 +6,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
-import { listOrganizations } from "../repos/organizations";
+import { type Clinician, listOrganizations } from "../repos/organizations";
 import {
-  type ClinicianAccount,
   deleteEndedSessions,
   deleteExpiredLoginStates,
   insertSession,
@@ -19,7 +18,7 @@ import {
   touchSession,
 } from "../repos/sessions";
 import { hashSecret, randomToken } from "../tokens";
-import { type ClinicianPrincipal, nowMillis, orgTransaction, orgWrite } from "./context";
+import { type ClinicianPrincipal, DAY_MS, nowMillis, orgTransaction, orgWrite } from "./context";
 
 /** Session lifetimes. The web app's idle lock is shorter than the idle timeout. */
 export interface SessionPolicy {
@@ -48,15 +47,12 @@ export const CurrentClinicianSession = Context.Reference<SessionInfo | undefined
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** Runs `effect` in a short write transaction under the organization's RLS context. */
-const inOrg = orgWrite;
-
 /**
  * Opens a session for a clinician and returns its token, which only ever travels in the
  * `HttpOnly` cookie. The database keeps its SHA-384 hash.
  */
 export const createSession = (
-  account: ClinicianAccount,
+  account: Clinician,
   method: SessionMethod,
   policy: SessionPolicy,
 ): Effect.Effect<{ readonly token: string; readonly info: SessionInfo }, SqlError, SqlClient.SqlClient | Crypto> =>
@@ -140,7 +136,7 @@ export const authenticateSession = (
     }
     // Writes are throttled, but always well within the idle window, so activity keeps it open.
     if (Date.parse(row.lastSeenAt) + Math.min(TOUCH_INTERVAL_MS, policy.idleMs / 2) <= now) {
-      yield* inOrg(row.organizationId, touchSession(row.sessionId, iso(now)));
+      yield* orgWrite(row.organizationId, touchSession(row.sessionId, iso(now)));
     }
     return {
       principal: {
@@ -166,28 +162,24 @@ export const authenticateSession = (
 export const revokeSessionToken = (
   token: string,
   onlySessionId?: string,
-): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
-  token
-    ? Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, onlySessionId))
-    : Effect.succeed(false);
+): Effect.Effect<void, SqlError, SqlClient.SqlClient | Crypto> =>
+  Effect.flatMap(sessionTokenHash(token), (hash) => revokeSessionHash(hash, onlySessionId));
 
 /** Revokes the session with this token hash, as `revokeSessionToken` does. */
 export const revokeSessionHash = (
   tokenHash: string,
   onlySessionId?: string,
-): Effect.Effect<boolean, SqlError, SqlClient.SqlClient | Crypto> =>
+): Effect.Effect<void, SqlError, SqlClient.SqlClient | Crypto> =>
   Effect.gen(function* () {
     // No idle check here: a session that just went idle is still marked revoked, so an activity
     // write already under way for it cannot bring it back.
     const now = yield* nowMillis;
     const row = yield* sessionByTokenHash(tokenHash, iso(now));
-    if (!row) return false;
-    if (onlySessionId !== undefined && row.sessionId !== onlySessionId) return false;
-    return yield* orgTransaction(
+    if (!row || (onlySessionId !== undefined && row.sessionId !== onlySessionId)) return;
+    yield* orgTransaction(
       row.organizationId,
       Effect.gen(function* () {
-        const revoked = yield* revokeSession(row.sessionId, iso(now));
-        if (revoked)
+        if (yield* revokeSession(row.sessionId, iso(now)))
           yield* appendAudit(row.organizationId, {
             type: "clinician-session-revoked",
             at: iso(now),
@@ -195,7 +187,6 @@ export const revokeSessionHash = (
             subject: null,
             details: { method: row.method },
           });
-        return revoked;
       }),
     );
   });
@@ -207,8 +198,8 @@ export const sweepLoginStates: Effect.Effect<void, SqlError, SqlClient.SqlClient
 
 /** Deletes sessions that ended more than a day ago, one organization at a time under its RLS context. */
 export const sweepEndedSessions: Effect.Effect<void, SqlError, SqlClient.SqlClient> = Effect.gen(function* () {
-  const before = iso((yield* nowMillis) - 24 * 60 * 60 * 1000);
+  const before = iso((yield* nowMillis) - DAY_MS);
   for (const org of (yield* listOrganizations).filter((o) => o.hosted)) {
-    yield* inOrg(org.id, deleteEndedSessions(org.id, before));
+    yield* orgWrite(org.id, deleteEndedSessions(org.id, before));
   }
 });

@@ -23,6 +23,10 @@ export interface ConditionalGetEntry {
 }
 
 const MAX_CACHED_BODY_BYTES = 256 * 1024;
+const MAX_CACHED_RESPONSES = 64;
+
+/** The cache key of one response: the credential it was fetched with and its full URL. */
+export const conditionalCacheKey = (token: string | null | undefined, url: string) => `${token ?? ""}\u0000${url}`;
 
 /**
  * Bounded in-memory LRU cache for conditional `GET` responses (`ETag` / `If-None-Match` -> `304`).
@@ -31,7 +35,6 @@ const MAX_CACHED_BODY_BYTES = 256 * 1024;
  */
 export class ConditionalGetCache {
   private readonly entries = new Map<string, ConditionalGetEntry>();
-  constructor(private readonly maxEntries = 64) {}
 
   get(key: string): ConditionalGetEntry | undefined {
     const entry = this.entries.get(key);
@@ -43,8 +46,8 @@ export class ConditionalGetCache {
 
   set(key: string, entry: ConditionalGetEntry): void {
     if (entry.body.byteLength > MAX_CACHED_BODY_BYTES) return;
-    if (this.entries.has(key)) this.entries.delete(key);
-    else if (this.entries.size >= this.maxEntries) {
+    this.entries.delete(key);
+    if (this.entries.size >= MAX_CACHED_RESPONSES) {
       const oldest = this.entries.keys().next();
       if (!oldest.done) this.entries.delete(oldest.value);
     }
@@ -91,31 +94,10 @@ const ClientApi = GlanisApi.annotate(HttpApi.SuccessParseOptions, { onExcessProp
 );
 
 /**
- * Cached `(group, endpoints)` manifest of `ClientApi` so `makeClient` does not eagerly compile
- * Effect Schema codecs for all 79 endpoints up front (which blocks initial page load and wallet
- * boot). Each endpoint compiles once on its first call via `HttpApiClient.endpoint`.
+ * Only names, so `makeClient` compiles no codec up front (that blocks page load and wallet boot):
+ * each endpoint compiles on its first call.
  */
-let cachedManifest: ReadonlyArray<readonly [group: string, endpoints: readonly string[]]> | undefined;
-function getApiManifest(): ReadonlyArray<readonly [group: string, endpoints: readonly string[]]> {
-  if (cachedManifest !== undefined) return cachedManifest;
-  const byGroup = new Map<string, string[]>();
-  HttpApi.reflect(ClientApi, {
-    onGroup({ group }) {
-      if (!group.topLevel && !byGroup.has(group.identifier)) byGroup.set(group.identifier, []);
-    },
-    onEndpoint({ group, endpoint }) {
-      if (group.topLevel) return;
-      let list = byGroup.get(group.identifier);
-      if (!list) {
-        list = [];
-        byGroup.set(group.identifier, list);
-      }
-      list.push(endpoint.identifier);
-    },
-  });
-  cachedManifest = [...byGroup.entries()];
-  return cachedManifest;
-}
+const endpointIds = Object.values(ClientApi.groups).map((g) => [g.identifier, Object.keys(g.endpoints)] as const);
 
 /**
  * Every response body must be strict I-JSON before the contract decodes it: duplicate
@@ -164,28 +146,8 @@ const MIN_REQUEST_COMPRESS_BYTES = 1024;
 
 async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream !== "function") return null;
-  const stream = new CompressionStream("gzip");
-  const writer = stream.writable.getWriter();
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const writeDone = writer.write(copy).then(() => writer.close());
-  const chunks: Uint8Array[] = [];
-  const reader = stream.readable.getReader();
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.byteLength;
-  }
-  await writeDone;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 /**
@@ -195,11 +157,7 @@ async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
 const compressRequest = (
   request: HttpClientRequest.HttpClientRequest,
 ): Effect.Effect<HttpClientRequest.HttpClientRequest> => {
-  if (
-    request.body._tag !== "Uint8Array" ||
-    request.headers["content-encoding"] !== undefined ||
-    request.body.contentLength < MIN_REQUEST_COMPRESS_BYTES
-  ) {
+  if (request.body._tag !== "Uint8Array" || request.body.contentLength < MIN_REQUEST_COMPRESS_BYTES) {
     return Effect.succeed(request);
   }
   const body = request.body;
@@ -224,8 +182,6 @@ const requestFullUrl = (request: HttpClientRequest.HttpClientRequest): string =>
 /** Builds the generated client for one node and credential, compiling each endpoint lazily on first call. */
 export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> => {
   const cache = options.conditionalCache;
-  const cacheScope = options.token ?? "";
-  const cacheKeyFor = (url: string) => `${cacheScope}\u0000${url}`;
   const baseUrl = options.baseUrl.replace(/\/$/, "");
 
   const transformClient = (client: HttpClient.HttpClient) => {
@@ -244,21 +200,19 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
       c = HttpClient.makeWith<HttpClientError.HttpClientError, never, HttpClientError.HttpClientError, never>(
         (requestEffect) =>
           Effect.flatMap(requestEffect, (request) => {
-            if (request.method !== "GET" || request.headers["if-none-match"] !== undefined) {
+            if (request.method !== "GET") {
               return baseExecute(request).pipe(Effect.flatMap(strictJson));
             }
             const fullUrl = requestFullUrl(request);
-            const key = cacheKeyFor(fullUrl);
+            const key = conditionalCacheKey(options.token, fullUrl);
             const skip = options.skipConditionalGet?.(fullUrl) ?? false;
             const cached = skip ? undefined : cache.get(key);
             const outgoing = cached ? HttpClientRequest.setHeader(request, "if-none-match", cached.etag) : request;
             return Effect.flatMap(baseExecute(outgoing), (response) => {
               if (response.status === 304 && cached) {
-                const bodyCopy = new Uint8Array(cached.body.byteLength);
-                bodyCopy.set(cached.body);
                 const replay = HttpClientResponse.fromWeb(
                   request,
-                  new Response(bodyCopy, {
+                  new Response(cached.body as Uint8Array<ArrayBuffer>, {
                     status: 200,
                     headers: {
                       "content-type": cached.contentType,
@@ -299,7 +253,7 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
     const services = yield* Effect.context<never>();
     const httpClient = transformClient(rawHttpClient);
     const client: Record<string, Record<string, (request?: unknown) => Effect.Effect<unknown, unknown>>> = {};
-    for (const [groupId, endpoints] of getApiManifest()) {
+    for (const [groupId, endpoints] of endpointIds) {
       const groupObj: Record<string, (request?: unknown) => Effect.Effect<unknown, unknown>> = {};
       for (const endpointId of endpoints) {
         let compiled: ((request?: unknown) => Effect.Effect<unknown, unknown>) | undefined;
@@ -391,36 +345,12 @@ type Promised<T> = {
 /** The generated client with promise-returning methods that reject with `ApiError`. */
 export type Client = Promised<GlanisClient>;
 
-/** Request and response types of one endpoint, for code that holds results in state. */
+/** Request type of one endpoint, for code that holds a request in state. */
 export type Request<G extends keyof Client, E extends keyof Client[G]> = Client[G][E] extends (
   ...args: infer Args
 ) => Promise<unknown>
   ? Args[0]
   : never;
-export type Response<G extends keyof Client, E extends keyof Client[G]> = Client[G][E] extends (
-  ...args: never[]
-) => Promise<infer A>
-  ? A
-  : never;
-
-const REQUEST_KEYS = ["params", "query", "headers", "payload"] as const;
-
-/**
- * Forwards only the contract's request fields (reading each inherited/getter property once) and
- * never `responseMode` or `sseOptions`, whether the caller passed an object, instance, or callable.
- */
-function sanitizeRequest(request: unknown): Record<string, unknown> | undefined {
-  if (request == null || (typeof request !== "object" && typeof request !== "function")) return undefined;
-  const r = request as Record<string, unknown>;
-  const clean: Record<string, unknown> = {};
-  for (const key of REQUEST_KEYS) {
-    if (key in r) {
-      const value = r[key];
-      if (value !== undefined) clean[key] = value;
-    }
-  }
-  return clean;
-}
 
 /** A promise-based client for code outside Effect, such as the patient wallet and tests. */
 export function createClient(options: ClientOptions): Client {
@@ -432,7 +362,7 @@ export function createClient(options: ClientOptions): Client {
   for (const [group, endpoints] of Object.entries(client)) {
     const methods: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
     for (const [name, call] of Object.entries(endpoints)) {
-      methods[name] = (request?: unknown) => runCall(call(sanitizeRequest(request)));
+      methods[name] = (request?: unknown) => runCall(call(request));
     }
     wrapped[group] = methods;
   }

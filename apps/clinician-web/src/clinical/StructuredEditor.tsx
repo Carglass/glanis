@@ -17,6 +17,7 @@ import { type ReactNode, useState } from "react";
 import { CodePicker, codingOf } from "./CodePicker";
 import { DateInput } from "./DateInput";
 import { ambiguousDecimal, parseDecimal } from "./decimal";
+import { put, without } from "./optional";
 import { CodeTag, RecordDetails } from "./RecordDetails";
 
 export type Structured = Omit<RecordContent, "title" | "text">;
@@ -31,17 +32,6 @@ const DOMAINS: Partial<Record<CategoryId, TerminologyDomain>> = {
 /** Whether the composer offers structured fields for a category. */
 export const hasStructuredEditor = (category: CategoryId) =>
   category in DOMAINS || category === "results" || category === "imaging";
-
-/** Drops one optional key, so a cleared field leaves no `undefined` behind in the canonical content. */
-function without<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K> {
-  const { [key]: _, ...rest } = value;
-  return rest;
-}
-
-/** Sets or clears one optional key. */
-function put<T extends object, K extends keyof T>(value: T, key: K, next: T[K] | undefined | ""): T {
-  return next === undefined || next === "" ? (without(value, key) as T) : { ...value, [key]: next };
-}
 
 /** What a decimal looks like part-way through typing: `-`, `3.`, `0,5`. */
 const PARTIAL_DECIMAL = /^\s*-?\d*(?:[.,]\d*)?\s*$/;
@@ -113,7 +103,7 @@ export function StructuredEditor({
     <fieldset className="structured stack">
       <legend>Structured entry</legend>
       {domain && (
-        <div className="structured-code">
+        <div>
           {value.code ? (
             <p>
               <CodeTag code={value.code} /> {value.code.display}{" "}
@@ -132,7 +122,7 @@ export function StructuredEditor({
                   if (category === "allergies")
                     pickCode(pick.concept, {
                       allergy: {
-                        type: value.allergy?.type ?? "allergy",
+                        type: "allergy",
                         ...value.allergy,
                         category: pick.concept.allergenCategory ?? value.allergy?.category ?? "medication",
                       },
@@ -165,7 +155,7 @@ interface FieldsProps {
 function Labeled({ label, children }: { label: string; children: ReactNode }) {
   return (
     // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as `children`.
-    <label className="structured-field">
+    <label>
       <span>{label}</span>
       {children}
     </label>
@@ -413,7 +403,6 @@ function ProcedureFields({ value, onChange }: FieldsProps) {
   );
 }
 
-/** A result row being edited: the observation plus the raw text of its numbers. */
 function ResultFields({ value, onChange }: FieldsProps) {
   const rows = value.observations ?? [];
   const setRows = (next: LabObservation[]) =>
@@ -482,13 +471,11 @@ export function ObservationRow({
   // Like DecimalInput: keep the typed text (`5.0`, `4,`) while it still means the stored value.
   const [raw, setRaw] = useState("");
   const stored = value.value !== undefined ? String(value.value) : (value.valueText ?? "");
-  const rawMeansStored =
-    value.value !== undefined ? parseDecimal(raw) === value.value : raw === (value.valueText ?? "");
-  const shownValue = raw !== "" && rawMeansStored ? raw : stored;
+  const shownValue = value.value !== undefined && parseDecimal(raw) === value.value ? raw : stored;
   return (
     <fieldset className="structured-row observation-row">
       <legend className="observation-name">
-        {value.name} {value.code ? <CodeTag code={value.code} /> : <span className="badge warn">Uncoded</span>}
+        {value.name} <CodeTag code={value.code} />
       </legend>
       <Labeled label="Value">
         <input
@@ -526,9 +513,6 @@ export function ObservationRow({
 
 function ImagingFields({ value, onChange }: FieldsProps) {
   const study = value.imaging;
-  const fallback = MODALITIES[0] as Coding;
-  const set = (next: Partial<NonNullable<Structured["imaging"]>>) =>
-    onChange({ ...value, imaging: { modality: study?.modality ?? fallback, ...study, ...next } });
   return (
     <div className="structured-row">
       <Labeled label="Modality">
@@ -536,7 +520,7 @@ function ImagingFields({ value, onChange }: FieldsProps) {
           value={study?.modality.code ?? ""}
           onChange={(e) => {
             const modality = MODALITIES.find((m) => m.code === e.target.value);
-            if (modality) set({ modality });
+            if (modality) onChange({ ...value, imaging: { ...study, modality } });
             else onChange(without(value, "imaging"));
           }}
         >

@@ -2,6 +2,7 @@ import {
   ApiError,
   type Client,
   ConditionalGetCache,
+  conditionalCacheKey,
   createClient,
   type FeedEntry,
   type LinkResult,
@@ -50,6 +51,7 @@ import {
   statusKey,
   TAXONOMY_VERSION,
   type Typed,
+  trustedOrgKeys,
   utf8Encode,
   type VerifiedEvaluationContext,
   verifyLinkStatement,
@@ -73,13 +75,9 @@ import {
 } from "./rows";
 import { makePatientScheduling, type PatientScheduling } from "./scheduling";
 import {
-  AttachmentStore,
   type AttachmentStoreShape,
-  KeyVault,
-  type KeyVaultError,
   type KeyVaultShape,
   type VaultKeyInfo,
-  WalletRepo,
   type WalletRepoShape,
   WalletStorageError,
 } from "./services";
@@ -232,18 +230,6 @@ export class PatientWallet {
     return wallet;
   }
 
-  /** Opens the wallet on the services of the current Effect context. */
-  static readonly make = (
-    options: WalletOptions = {},
-  ): Effect.Effect<PatientWallet, WalletStorageError | KeyVaultError, WalletRepo | KeyVault | AttachmentStore> =>
-    Effect.gen(function* () {
-      const services = { repo: yield* WalletRepo, vault: yield* KeyVault, attachments: yield* AttachmentStore };
-      const rows = yield* services.repo.load;
-      const wallet = new PatientWallet(stateFromRows(rows), services, options);
-      wallet.restoreAdoptionGuards(yield* services.vault.keys);
-      return wallet;
-    });
-
   /**
    * Rebuilds the re-link recovery guard after unlock: a connection whose stored key is no longer
    * usable while another key of its organization is active means a re-link activated K'_O but never
@@ -277,8 +263,6 @@ export class PatientWallet {
   get isClosed(): boolean {
     return this.closed;
   }
-
-  // ── Reading ───────────────────────────────────────────────────────────
 
   get snapshot(): Readonly<WalletState> {
     return this.state;
@@ -408,8 +392,6 @@ export class PatientWallet {
     };
   }
 
-  // ── Linking ───────────────────────────────────────────────────────────
-
   /** Links to an organization with a one-time code, creating a fresh key K_O in the vault. */
   async link(nodeUrl: string, code: string): Promise<Connection> {
     this.assertOpen();
@@ -537,11 +519,7 @@ export class PatientWallet {
     const attemptKey = `${nodeUrl}\u0000${normalized}`;
     const inflight = this.inflightRelinks.get(attemptKey);
     if (inflight) return inflight;
-    const promise = this.relinkOnce(nodeUrl, normalized).finally(() => {
-      if (this.inflightRelinks.get(attemptKey) === promise) {
-        this.inflightRelinks.delete(attemptKey);
-      }
-    });
+    const promise = this.relinkOnce(nodeUrl, normalized).finally(() => this.inflightRelinks.delete(attemptKey));
     this.inflightRelinks.set(attemptKey, promise);
     return promise;
   }
@@ -571,12 +549,7 @@ export class PatientWallet {
       forward,
       priorRevoked,
     );
-    const candidateTrusted: PublicKey[] = [];
-    for (const k of chain) {
-      if (k.status === "revoked" || priorRevoked.has(k.keyId)) break;
-      candidateTrusted.push(k.publicKey);
-    }
-    if (!candidateTrusted.includes(expectedOrgKey)) {
+    if (!trustedOrgKeys(chain).includes(expectedOrgKey)) {
       throw new Error(`${existing.organizationName}'s current key does not chain to the key this wallet pinned`);
     }
     return chain;
@@ -621,7 +594,7 @@ export class PatientWallet {
       // A known organization must still be the one this wallet pinned, through its key chain.
       if (existing) {
         if (nodeUrl === existing.nodeUrl) {
-          await this.refreshOrgKeys(existing, true, nodeUrl);
+          await this.refreshOrgKeys(existing, true);
           if (!this.trustedKeys(org.id).includes(org.publicKey)) {
             throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
           }
@@ -728,7 +701,7 @@ export class PatientWallet {
     }
     const verifyOrgKeys = existing
       ? candidateOrgKeys
-        ? candidateOrgKeys.filter((k) => k.status !== "revoked").map((k) => k.publicKey)
+        ? trustedOrgKeys(candidateOrgKeys)
         : this.trustedKeys(org.id)
       : [org.publicKey];
     this.checkLinkResult(res, freshPublicKey, verifyOrgKeys);
@@ -843,27 +816,20 @@ export class PatientWallet {
             );
           }
 
-          // Stage and commit adoption onto a private draft inside `this.saving`: `this.state` and
-          // `this.dirty` are NEVER modified until `repo.commit(changes)` succeeds, so concurrent
-          // callers never see uncommitted replacement connections/grants and failed commits never
-          // drop concurrent dirty markers (e.g. another clinic staging its `pendingRelinks` proof).
           await this.commitStaged((draft, stageTouch) => {
             const beforeDiscovery = this.state.connections[org.id]?.discovery;
             const beforeDiscoveryJson = beforeDiscovery ? JSON.stringify(beforeDiscovery) : null;
             const draftInitialGrantIds = new Set(Object.keys(draft.grants));
-            const stagedRevoked = new Set<string>([
+            const stagedRevoked = new Set<KeyId>([
               ...(conn.revokedOrgKeys ?? []),
               ...(draft.connections[org.id]?.revokedOrgKeys ?? []),
             ]);
             const stagedConn: Connection = {
               ...conn,
               discovery: draft.connections[org.id]?.discovery ?? conn.discovery,
-              ...(stagedRevoked.size > 0
-                ? { revokedOrgKeys: [...stagedRevoked] as NonNullable<Connection["revokedOrgKeys"]> }
-                : {}),
+              ...(stagedRevoked.size > 0 ? { revokedOrgKeys: [...stagedRevoked] } : {}),
             };
             if (existing && candidateOrgKeys) {
-              // Persist only the dual-signed rotation chain, never unsigned revocation flags from a candidate.
               const candidateChain = candidateOrgKeys.map((k) =>
                 stagedRevoked.has(k.keyId) ? { ...k, status: "revoked" as const } : k,
               );
@@ -894,16 +860,14 @@ export class PatientWallet {
                 liveDiscovery !== undefined && JSON.stringify(liveDiscovery) !== beforeDiscoveryJson;
               // Preserve accepted revocations recorded on the live connection while commit was pending,
               // without ever adding unsigned revocation flags from a candidate directory.
-              const mergedAcceptedRevoked = new Set<string>([
+              const mergedAcceptedRevoked = new Set<KeyId>([
                 ...(stagedConn.revokedOrgKeys ?? []),
                 ...(liveConn?.revokedOrgKeys ?? []),
               ]);
               resultConn = {
                 ...stagedConn,
                 ...(discoveryChangedConcurrently ? { discovery: structuredClone(liveDiscovery) } : {}),
-                ...(mergedAcceptedRevoked.size > 0
-                  ? { revokedOrgKeys: [...mergedAcceptedRevoked] as NonNullable<Connection["revokedOrgKeys"]> }
-                  : {}),
+                ...(mergedAcceptedRevoked.size > 0 ? { revokedOrgKeys: [...mergedAcceptedRevoked] } : {}),
               };
               this.state.connections[org.id] = resultConn;
               const baseChain =
@@ -1082,16 +1046,8 @@ export class PatientWallet {
       );
       if (ok) verifiedPatientKeys.add(ls.body.patientKey);
     }
-    const signedByPatient = (signed: Signed<Typed>): boolean => {
-      for (const pk of verifiedPatientKeys) {
-        if (isSignedBy(this.crypto, signed, pk)) return true;
-      }
-      return false;
-    };
-    const touchGrantIn = (id: string) => {
-      touch("grants", id);
-      touch("revocations", id);
-    };
+    const signedByPatient = (signed: Signed<Typed>): boolean =>
+      [...verifiedPatientKeys].some((pk) => isSignedBy(this.crypto, signed, pk));
 
     const grantByRequest = new Map<string, string>();
     for (const rg of res.grants) {
@@ -1111,7 +1067,7 @@ export class PatientWallet {
         replacedBy: rg.replacedBy ?? local?.replacedBy ?? null,
         delivered: local?.delivered ?? [],
       };
-      touchGrantIn(g.body.id);
+      touchGrantIn(touch, g.body.id);
     }
     for (const rr of res.requests) {
       const r = rr.request;
@@ -1120,14 +1076,14 @@ export class PatientWallet {
       const local = target.requests[r.body.id];
       const mappedState = rr.status === "granted" ? "approved" : rr.status;
       // Preserve an unacknowledged local decline while the node still reports the request pending
-      // so `adoptNewKey` re-signs and submits it under K'_O.
+      // so `applyAdoptNewKey` re-signs and submits it under K'_O.
       const keepQueuedDecline = mappedState === "pending" && Boolean(local?.decline && !local.declineAppliedAt);
       target.requests[r.body.id] = {
         request: r,
         state: keepQueuedDecline ? "declined" : mappedState,
         decidedAt: keepQueuedDecline ? (local?.decidedAt ?? null) : (rr.decidedAt ?? local?.decidedAt ?? null),
         // Never keep a stale local grantId when the clinic already declined the request, so
-        // adoptNewKey's undoGrant cleanup cannot reopen a declined request.
+        // applyAdoptNewKey's undoGrant cleanup cannot reopen a declined request.
         grantId: mappedState === "declined" ? null : (grantByRequest.get(r.body.id) ?? local?.grantId ?? null),
         decline: keepQueuedDecline || mappedState === "declined" ? (local?.decline ?? null) : null,
         declineAppliedAt: keepQueuedDecline
@@ -1153,10 +1109,6 @@ export class PatientWallet {
     reconciledGrantIds: ReadonlySet<string>,
     touch: (table: WalletTable, key: string) => void,
   ): void {
-    const touchGrantIn = (id: string) => {
-      touch("grants", id);
-      touch("revocations", id);
-    };
     for (const g of Object.values(target.grants)) {
       if (g.grant.body.grantee.organizationId !== conn.organizationId) continue;
       if (!g.appliedAt && !g.revocation && !reconciledGrantIds.has(g.grant.body.id)) {
@@ -1167,7 +1119,7 @@ export class PatientWallet {
         const resigned = resignedRevocations.get(g.grant.body.id);
         if (resigned) {
           g.revocation = resigned;
-          touchGrantIn(g.grant.body.id);
+          touchGrantIn(touch, g.grant.body.id);
         }
       }
     }
@@ -1265,8 +1217,6 @@ export class PatientWallet {
     if (!ok) throw new Error("The organization's link statement does not verify");
   }
 
-  // ── Organization keys ───────────────────────────────────
-
   private trustedKeysIn(state: WalletState, organizationId: string): PublicKey[] {
     const revoked = new Set<string>(state.connections[organizationId]?.revokedOrgKeys ?? []);
     const chain = state.orgKeys[organizationId];
@@ -1341,15 +1291,15 @@ export class PatientWallet {
   }
 
   /** Re-reads the organization's key directory and follows its rotations from the pinned key. */
-  private async refreshOrgKeys(conn: Connection, force = false, nodeUrl = conn.nodeUrl): Promise<void> {
+  private async refreshOrgKeys(conn: Connection, force = false): Promise<void> {
     const last = this.orgKeysCheckedAt.get(conn.organizationId) ?? 0;
     if (!force && Date.now() - last < ORG_KEYS_REFRESH_MS) return;
-    const ifNoneMatch = !force && nodeUrl === conn.nodeUrl ? conn.orgKeysEtag : undefined;
-    const fetched = await this.fetchOrganizationKeysConditional(nodeUrl, conn.organizationId, ifNoneMatch);
+    const ifNoneMatch = force ? undefined : conn.orgKeysEtag;
+    const fetched = await this.fetchOrganizationKeysConditional(conn.nodeUrl, conn.organizationId, ifNoneMatch);
     this.orgKeysCheckedAt.set(conn.organizationId, Date.now());
     if (fetched.notModified) return;
-    const directory: OrganizationKeys = fetched.directory;
-    if (nodeUrl === conn.nodeUrl && fetched.etag && fetched.etag !== conn.orgKeysEtag) {
+    const { directory } = fetched;
+    if (fetched.etag && fetched.etag !== conn.orgKeysEtag) {
       conn.orgKeysEtag = fetched.etag;
       this.touch("connections", conn.organizationId);
     }
@@ -1415,8 +1365,6 @@ export class PatientWallet {
     }
     this.setOrgChain(conn.organizationId, chain);
   }
-
-  // ── Sync ──────────────────────────────────────────────────────────────
 
   /**
    * Pulls every feed, then does the follow-up work the patient app owns:
@@ -1567,10 +1515,9 @@ export class PatientWallet {
 
   /** True when the wallet has a signed grant for `organizationId` not yet acknowledged by the node. */
   private hasUnappliedGrant(organizationId: string): boolean {
-    for (const g of Object.values(this.state.grants)) {
-      if (g.grant.body.grantee.organizationId === organizationId && !g.appliedAt) return true;
-    }
-    return false;
+    return Object.values(this.state.grants).some(
+      (g) => g.grant.body.grantee.organizationId === organizationId && !g.appliedAt,
+    );
   }
 
   /** The newest checkpoint held, and when this device received it (by its own clock). */
@@ -1597,7 +1544,7 @@ export class PatientWallet {
   }
 
   private feedCacheKey(conn: Connection, cursor: number): string {
-    return `${conn.deviceToken}\u0000${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`;
+    return conditionalCacheKey(conn.deviceToken, `${conn.nodeUrl.replace(/\/$/, "")}/v1/feed?after=${cursor}`);
   }
 
   /** Pre-seeds the conditional-GET cache for an idle feed poll from the last verified checkpoint. */
@@ -1845,8 +1792,6 @@ export class PatientWallet {
     }
   }
 
-  // ── Discovery ─────────────────────────────────────────────────────────
-
   async setDiscoveryPreferences(organizationId: string, prefs: { include: CategoryId[]; exclude: CategoryId[] }) {
     this.assertOpen();
     this.connection(organizationId).discovery = prefs;
@@ -1897,8 +1842,6 @@ export class PatientWallet {
       await this.flush();
     }
   }
-
-  // ── Consent ───────────────────────────────────────────────────────────
 
   private async withRequestLock<T>(requestId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.requestLocks.get(requestId) ?? Promise.resolve();
@@ -2083,8 +2026,7 @@ export class PatientWallet {
   private undoGrantIn(target: WalletState, g: StoredGrant, touch: (table: WalletTable, key: string) => void): void {
     const id = g.grant.body.id;
     delete target.grants[id];
-    touch("grants", id);
-    touch("revocations", id);
+    touchGrantIn(touch, id);
     const request = g.grant.body.sourceRequestId ? target.requests[g.grant.body.sourceRequestId] : undefined;
     if (request?.grantId === id && request.state === "approved") {
       Object.assign(request, { state: "pending", decidedAt: null, grantId: null });
@@ -2093,8 +2035,7 @@ export class PatientWallet {
     const replaced = g.grant.body.replaces ? target.grants[g.grant.body.replaces] : undefined;
     if (replaced?.replacedBy === id) {
       replaced.replacedBy = null;
-      touch("grants", replaced.grant.body.id);
-      touch("revocations", replaced.grant.body.id);
+      touchGrantIn(touch, replaced.grant.body.id);
     }
   }
 
@@ -2215,8 +2156,6 @@ export class PatientWallet {
     await this.flush();
     return { sealed: [...res.sealed], deleted: [...res.deleted] };
   }
-
-  // ── Delivery ──────────────────────────────────────────────────────────
 
   /**
    * The evaluation context as the app sees it. Every fact in it was verified when the
@@ -2398,8 +2337,6 @@ export class PatientWallet {
     return result;
   }
 
-  // ── Attachments ───────────────────────────────────────────────────────
-
   /** Stores a file encrypted under its own key; the key is kept in the wallet row. */
   async addAttachment(bytes: Uint8Array, mediaType: string): Promise<StoredAttachment> {
     this.assertOpen();
@@ -2424,15 +2361,6 @@ export class PatientWallet {
     return run(this.services.attachments.get(id, base64urlDecode(row.key)));
   }
 
-  async removeAttachment(id: string): Promise<void> {
-    this.assertOpen();
-    if (!this.state.attachments[id]) return;
-    delete this.state.attachments[id];
-    this.touch("attachments", id);
-    await this.flush();
-    await run(this.services.attachments.remove(id));
-  }
-
   /** Records wallet-level facts (recovery code changes, backups) shown in the settings screen. */
   async updateMeta(changes: Partial<WalletMeta>): Promise<void> {
     this.assertOpen();
@@ -2449,8 +2377,6 @@ export class PatientWallet {
   } {
     return { services: this.services, state: this.state, lockSignal: this.aborter.signal };
   }
-
-  // ── Internals ─────────────────────────────────────────────────────────
 
   private assertOpen(): void {
     if (this.closed) throw new WalletLockedError();
@@ -2545,9 +2471,7 @@ export class PatientWallet {
       token: conn.deviceToken,
       fetch: this.fetchWithTimeout,
       conditionalCache: this.conditionalCache,
-      skipConditionalGet: (url) => {
-        return url.includes("/v1/feed") && this.needsFreshCheckpoint(orgId);
-      },
+      skipConditionalGet: (url) => url.includes("/v1/feed") && this.needsFreshCheckpoint(orgId),
     });
     this.deviceClients.set(key, created);
     return created;
@@ -2582,8 +2506,7 @@ export class PatientWallet {
   }
 
   private touchGrant(id: string): void {
-    this.touch("grants", id);
-    this.touch("revocations", id);
+    touchGrantIn((table, key) => this.touch(table, key), id);
   }
 
   private saving: Promise<void> = Promise.resolve();
@@ -2657,6 +2580,11 @@ const decodeOrganizationKeys = Schema.decodeUnknownSync(OrganizationKeys);
 
 /** The organization a freshly generated link key belongs to until the link names one. */
 const UNBOUND = OrganizationId.make("glanis:unbound");
+
+const touchGrantIn = (touch: (table: WalletTable, key: string) => void, id: string) => {
+  touch("grants", id);
+  touch("revocations", id);
+};
 
 const normalizeCode = (code: string) => code.trim().toUpperCase();
 

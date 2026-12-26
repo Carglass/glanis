@@ -59,13 +59,7 @@ export function catalogProvider(entries: readonly CatalogEntry[]): TerminologyPr
             a.e.display.localeCompare(b.e.display),
         )
         .slice(0, TERMINOLOGY_RESULTS_MAX)
-        .map(({ e }) => ({
-          system: e.system,
-          code: e.code,
-          display: e.display,
-          ...(e.allergenCategory ? { allergenCategory: e.allergenCategory } : {}),
-          ...(e.unit ? { unit: e.unit } : {}),
-        }));
+        .map(({ e: { synonyms: _synonyms, domains: _domains, ...concept } }) => concept);
     },
   };
 }

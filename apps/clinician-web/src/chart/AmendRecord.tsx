@@ -1,5 +1,5 @@
 import type { ChartRecord } from "@glanis/api-contract";
-import type { ClinicianLabel, RecordContent } from "@glanis/domain";
+import type { CategoryId, ClinicianLabel, RecordContent } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, classify } from "../api/runtime";
@@ -10,11 +10,14 @@ import { LabelPicker } from "./NotesSection";
 
 type Action = "correct" | "entered-in-error" | "retracted-wrong-patient";
 
+/** Other categories can only be retracted: their content is corrected by a new entry. */
+export const isCorrectable = (category: CategoryId) => ["conditions", "medications", "allergies"].includes(category);
+
 export function AmendRecord({ record, close }: { record: ChartRecord; close: () => void }) {
   const qc = useQueryClient();
   const h = record.header.body;
   const refresh = useRefreshChart(h.subject);
-  const correctable = ["conditions", "medications", "allergies"].includes(h.category);
+  const correctable = isCorrectable(h.category);
   const [action, setAction] = useState<Action>(correctable ? "correct" : "entered-in-error");
   const [title, setTitle] = useState(record.content.title);
   const [text, setText] = useState(record.content.text ?? "");
@@ -25,8 +28,7 @@ export function AmendRecord({ record, close }: { record: ChartRecord; close: () 
   const [labels, setLabels] = useState<ClinicianLabel[]>([...h.labels]);
   const addedLabels = labels.filter((l) => !h.labels.includes(l));
   const [stopReason, setStopReason] = useState(record.content.stopReason ?? "");
-  const stopped =
-    h.category === "medications" && (structured.clinicalStatus ?? record.content.clinicalStatus) === "inactive";
+  const stopped = h.category === "medications" && structured.clinicalStatus === "inactive";
   const [reason, setReason] = useState("");
   const save = useMutation({
     mutationFn: async () => {
@@ -60,8 +62,6 @@ export function AmendRecord({ record, close }: { record: ChartRecord; close: () 
       // A misfiled chart entry may have supplied smart text to other visits.
       if (action === "retracted-wrong-patient") qc.removeQueries({ queryKey: ["encounter"] });
       else if (record.content.encounterId) qc.removeQueries({ queryKey: ["encounter", record.content.encounterId] });
-      void qc.invalidateQueries({ queryKey: ["encounters", "patient", h.subject] });
-      void qc.invalidateQueries({ queryKey: ["clinical-summary", h.subject] });
       await refresh();
     },
   });
@@ -130,7 +130,7 @@ export function AmendRecord({ record, close }: { record: ChartRecord; close: () 
             <LabelSuggestions
               codings={[structured.code]}
               value={labels}
-              onApply={(l) => setLabels([...new Set([...labels, l])].sort())}
+              onApply={(l) => setLabels([...labels, l].sort())}
             />
             {addedLabels.length > 0 && (
               <p className="notice" role="status">

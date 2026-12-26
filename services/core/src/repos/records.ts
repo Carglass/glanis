@@ -38,24 +38,9 @@ export interface UnsignedRecordVersion {
   readonly content: RecordContent;
 }
 
-export interface StoredRecordVersion {
-  readonly version: RecordVersion;
-  readonly headerSignedBytes: Uint8Array;
-  readonly headerSignatures: RecordVersion["header"]["signatures"];
-  readonly contentCanonicalBytes: Uint8Array;
-}
+type DraftRow = Omit<Draft, "createdAt" | "updatedAt"> & { createdAt: Date | string; updatedAt: Date | string };
 
-const toDraft = (r: {
-  id: RecordId;
-  organizationId: OrganizationId;
-  subject: Subject;
-  authorId: ClinicianId;
-  category: CategoryId;
-  labels: readonly ClinicianLabel[];
-  content: RecordContent;
-  createdAt: Date | string;
-  updatedAt: Date | string;
-}): Draft => ({
+const toDraft = (r: DraftRow): Draft => ({
   ...r,
   createdAt: iso(r.createdAt),
   updatedAt: iso(r.updatedAt),
@@ -88,30 +73,19 @@ export const wasSignedOff = (d: Draft) =>
     ),
   );
 
+/** One draft, locked `FOR UPDATE`. */
 export const getDraft = (
   organizationId: string,
   id: string,
-  opts: { readonly lock?: boolean } = {},
 ): Effect.Effect<Draft | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<{
-      id: RecordId;
-      organizationId: OrganizationId;
-      subject: Subject;
-      authorId: ClinicianId;
-      category: CategoryId;
-      labels: readonly ClinicianLabel[];
-      content: RecordContent;
-      createdAt: Date | string;
-      updatedAt: Date | string;
-    }>(
-      `SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
-              created_at AS "createdAt", updated_at AS "updatedAt"
-         FROM drafts
-        WHERE organization_id = $1 AND id = $2${opts.lock ? " FOR UPDATE" : ""}`,
-      [organizationId, id],
-    );
+    const rows = yield* sql<DraftRow>`
+      SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
+             created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM drafts
+       WHERE organization_id = ${organizationId} AND id = ${id}
+       FOR UPDATE`;
     return rows[0] ? toDraft(rows[0]) : undefined;
   });
 
@@ -134,17 +108,7 @@ export const deleteDraft = (organizationId: string, id: string): Effect.Effect<v
 
 export const listDrafts = (organizationId: string, subject: string): Query<Draft[]> =>
   query(
-    (sql) => sql<{
-      id: RecordId;
-      organizationId: OrganizationId;
-      subject: Subject;
-      authorId: ClinicianId;
-      category: CategoryId;
-      labels: readonly ClinicianLabel[];
-      content: RecordContent;
-      createdAt: Date | string;
-      updatedAt: Date | string;
-    }>`
+    (sql) => sql<DraftRow>`
       SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
              created_at AS "createdAt", updated_at AS "updatedAt"
         FROM drafts
@@ -173,25 +137,16 @@ export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, S
 
 /** Inserts a batch of record versions in a single multi-row `INSERT`. */
 export const insertVersionsBatch = (
-  versions: readonly {
-    readonly version: RecordVersion;
-    readonly headerSignedBytes?: Uint8Array;
-    readonly contentCanonicalBytes?: Uint8Array;
-  }[],
+  versions: readonly RecordVersion[],
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
-    if (versions.length === 0) return;
-    if (versions.length === 1) {
-      yield* insertVersion((versions[0] as (typeof versions)[number]).version);
-      return;
-    }
     const sql = yield* SqlClient.SqlClient;
-    const values = versions.map(({ version, headerSignedBytes, contentCanonicalBytes }) => {
+    const values = versions.map((version) => {
       const h = version.header.body;
       return sql`(
         ${h.organizationId}, ${h.versionId}, ${h.recordId}, ${h.subject}, ${h.category},
-        ${headerSignedBytes ?? signingInput(h)}, ${json(version.header.signatures)}::jsonb,
-        ${contentCanonicalBytes ?? canonicalBytes(version.content)}, ${h.signedOffAt}::timestamptz
+        ${signingInput(h)}, ${json(version.header.signatures)}::jsonb,
+        ${canonicalBytes(version.content)}, ${h.signedOffAt}::timestamptz
       )`;
     });
     for (const batch of chunks(values)) {
@@ -241,38 +196,6 @@ export const listVersionHeaders = (
         },
       })),
   );
-
-/** Returns record versions with their exact stored signed & canonical bytes. */
-export const listStoredVersions = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<StoredRecordVersion[], SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      header_signed_bytes: Uint8Array;
-      header_signatures: RecordVersion["header"]["signatures"];
-      content_canonical_bytes: Uint8Array;
-    }>`
-      SELECT header_signed_bytes, header_signatures, content_canonical_bytes
-        FROM record_versions
-       WHERE organization_id = ${organizationId} AND subject = ${subject}
-       ORDER BY signed_off_at DESC
-    `;
-    return rows.map((r) => {
-      const headerSignedBytes = toUint8Array(r.header_signed_bytes);
-      const contentCanonicalBytes = toUint8Array(r.content_canonical_bytes);
-      return {
-        version: {
-          header: fromSignedBytes<RecordVersionHeader>(headerSignedBytes, r.header_signatures, "record-version"),
-          content: fromCanonicalBytes<RecordContent>(contentCanonicalBytes),
-        },
-        headerSignedBytes,
-        headerSignatures: r.header_signatures,
-        contentCanonicalBytes,
-      };
-    });
-  });
 
 /** Every stored version of one record, reconstructed from exact stored bytes. */
 export const listRecordVersions = (

@@ -1,20 +1,23 @@
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import { expect, test } from "@playwright/test";
-import { openClinicianContext, signInClinician, signOutClinician, startStack } from "../src/stack";
+import {
+  createVisitType,
+  openClinicianContext,
+  signInClinician,
+  signOutClinician,
+  signRecord,
+  startStack,
+  walkIn,
+} from "../src/stack";
 
 interface PatientCreated {
   readonly subject: string;
 }
 
-interface DraftCreated {
-  readonly id: string;
-  readonly revision: string;
-}
-
 test("clinician workspace: tabs, URL state, palette, virtualization, offline draft, lock, cross-tab & sign-out", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-workspace" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
 
   try {
@@ -35,22 +38,9 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     const batchSize = 10;
     for (let start = 0; start < bulkCount; start += batchSize) {
       await Promise.all(
-        Array.from({ length: batchSize }, async (_, offset) => {
-          const i = start + offset;
-          const draft = await stack.api<DraftCreated>("dev-okafor", `/patients/${bob.data.subject}/drafts`, {
-            body: {
-              clientDraftId: `bulk-${i}-${crypto.randomUUID()}`,
-              category: "vitals",
-              labels: [],
-              content: { title: `BP reading ${i}` },
-            },
-          });
-          expect(draft.ok).toBe(true);
-          const signed = await stack.api("dev-okafor", `/drafts/${draft.data.id}/sign-off`, {
-            body: { expectedRevision: draft.data.revision },
-          });
-          expect(signed.status).toBe(200);
-        }),
+        Array.from({ length: batchSize }, (_, offset) =>
+          signRecord(stack, "dev-okafor", bob.data.subject, "vitals", `BP reading ${start + offset}`),
+        ),
       );
     }
 
@@ -81,11 +71,8 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     await expect(page.locator(".identity-banner")).toContainText("Bob Bulk");
     await page.getByRole("tab", { name: /^Notes/ }).click();
 
-    const tabTexts = await page.evaluate(() =>
-      [...document.querySelectorAll(".tabstrip li")].map((li) => li.textContent ?? ""),
-    );
-    expect(tabTexts.some((t) => t.includes("Alice Tabs"))).toBe(true);
-    expect(tabTexts.some((t) => t.includes("Bob Bulk"))).toBe(true);
+    await expect(page.locator(".tabstrip")).toContainText("Alice Tabs");
+    await expect(page.locator(".tabstrip")).toContainText("Bob Bulk");
 
     // Switch back to Alice via Ctrl+K palette and verify her per-tab settings are remembered
     await page.keyboard.press("Control+k");
@@ -190,11 +177,9 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
 });
 
 test("clinician workspace: opened received-record 5-min TTL and idle lock", async ({ browser }) => {
-  const stack = await startStack({ nodeId: "e2e-workspace-timers" });
+  const stack = await startStack();
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
-    locale: "en-US",
-    timezoneId: "UTC",
   });
 
   try {
@@ -209,17 +194,7 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
       body: { displayName: "Second Patient", birthDate: "1990-01-01" },
     });
 
-    const draft = await stack.api<DraftCreated>("dev-okafor", `/patients/${harborMaya.data.subject}/drafts`, {
-      body: {
-        clientDraftId: crypto.randomUUID(),
-        category: "allergies",
-        labels: [],
-        content: { title: "Latex — urticaria" },
-      },
-    });
-    await stack.api("dev-okafor", `/drafts/${draft.data.id}/sign-off`, {
-      body: { expectedRevision: draft.data.revision },
-    });
+    await signRecord(stack, "dev-okafor", harborMaya.data.subject, "allergies", "Latex — urticaria");
 
     const harborLink = await stack.api<{ code: string }>(
       "dev-okafor",
@@ -295,7 +270,7 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
 test("clinician workspace: notes and encounter changes leave the patient list alone, Refresh reloads it", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-patient-list" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
 
   try {
@@ -304,19 +279,7 @@ test("clinician workspace: notes and encounter changes leave the patient list al
     const patient = await stack.api<PatientCreated>("dev-desk", "/patients", {
       body: { displayName: "Lena List", birthDate: "1990-01-05" },
     });
-    const visitType = await stack.api<{ id: string }>("dev-admin", "/scheduling/appointment-types", {
-      body: { name: "Checkup", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
-    });
-    const walkIn = await stack.api<{ encounterId: string }>("dev-desk", "/scheduling/walk-ins", {
-      body: {
-        submissionId: crypto.randomUUID(),
-        subject: patient.data.subject,
-        appointmentTypeId: visitType.data.id,
-        clinicianId: "clin-brandt",
-        reasonForVisit: "Checkup",
-      },
-    });
-    expect(walkIn.ok).toBe(true);
+    await walkIn(stack, patient.data.subject, await createVisitType(stack, "Checkup"), "Checkup");
 
     let listReads = 0;
     page.on("request", (r) => {

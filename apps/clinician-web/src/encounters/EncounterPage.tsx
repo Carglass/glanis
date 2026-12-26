@@ -1,4 +1,5 @@
-import type { Subject } from "@glanis/domain";
+import type { Encounter, SignedEncounter } from "@glanis/api-contract";
+import { MAX_NOTE_SECTIONS, signOffBlockers } from "@glanis/api-contract";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
@@ -20,7 +21,6 @@ import {
   useTemplates,
 } from "./client";
 import { DocumentationPanel, UnsavedCopy } from "./DocumentationPanel";
-import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
   applyTemplate,
@@ -28,11 +28,9 @@ import {
   BLOCKING_GAPS,
   CANCEL_REASONS,
   type CancelReason,
-  defaultTemplate,
   documentationEditable,
   type EncounterCapabilities,
-  MAX_SECTIONS,
-  missingForSign,
+  isOpen,
   pendingOutputs,
   roomingEditable,
   roomingGaps,
@@ -44,7 +42,6 @@ import { type EncounterDocs, snapshotOf } from "./registry";
 import { SignedView } from "./SignedView";
 import { Lifecycle, useEncounterEnv } from "./shared";
 import { smartTemplate } from "./smart-text";
-import type { DocumentationInput, Encounter, RoomingInput, SignedEncounter } from "./wire";
 
 type Tab = "rooming" | "documentation" | "review";
 
@@ -53,17 +50,9 @@ type Tab = "rooming" | "documentation" | "review";
  * Unsaved work lives in the session's encounter registry, so leaving this page (or a lock) never
  * loses it; the page only shows and edits it.
  */
-export function EncounterPage({
-  encounterId,
-  onBack,
-  caps: override,
-}: {
-  encounterId: string;
-  onBack?: () => void;
-  caps?: EncounterCapabilities;
-}) {
+export function EncounterPage({ encounterId, onBack }: { encounterId: string; onBack?: () => void }) {
   const { et } = useEncounterText();
-  const { docs, caps } = useEncounterEnv(override);
+  const { docs, caps } = useEncounterEnv();
   const qc = useQueryClient();
   const query = useEncounter(encounterId, caps.viewEncounter);
   const encounter = query.data;
@@ -206,12 +195,12 @@ function Loaded({
   caps: EncounterCapabilities;
   onBack: (() => void) | undefined;
 }) {
-  const { et, time, dateTime } = useEncounterText();
+  const { et, dateTime, timeOrDate } = useEncounterText();
   const qc = useQueryClient();
   const id = encounter.id;
-  const subject = encounter.subject as Subject;
+  const { subject } = encounter;
   const { workspace } = useSignedIn();
-  const open = encounter.status !== "signed" && encounter.status !== "cancelled";
+  const open = isOpen(encounter.status);
   // Re-render when parts are dropped (signed, cancelled, or a retained copy discarded).
   useSyncExternalStore(docs.subscribe, docs.snapshot);
   const rooming = docs.get(id, "rooming");
@@ -225,9 +214,9 @@ function Loaded({
   }, [rooming, documentation, encounter]);
   const roomingState = useSyncExternalStore(rooming.subscribe, rooming.getState);
   const docState = useSyncExternalStore(documentation.subscribe, documentation.getState);
-  const summary = useClinicalSummary(subject, caps.viewEncounter);
+  const summary = useClinicalSummary(subject);
   const units = useUnits();
-  const templates = useTemplates(caps.viewEncounter);
+  const templates = useTemplates();
   const [tab, setTab] = useState<Tab>(() =>
     encounter.status === "in_progress" && caps.document ? "documentation" : "rooming",
   );
@@ -244,8 +233,6 @@ function Loaded({
     docs.keepIncompleteVitals(id, pending);
   }, [docs, id, rawVitals, units]);
   const unparsed = unparsedVitals(rawVitals, units).length > 0;
-
-  useUnloadGuard(docs.hasUnsaved(id) || unparsed);
 
   const refreshAround = () =>
     Promise.all([
@@ -310,7 +297,6 @@ function Loaded({
       )
         return;
       const revision = await settledRevision();
-      if (unparsedVitals(docs.incompleteVitals(id), units).length) throw new Error(et("vital.unparsed"));
       accept(await completeRooming(id, revision));
       void refreshAround();
     },
@@ -323,11 +309,9 @@ function Loaded({
       const current = documentation.getState().doc;
       if (!current) throw new Error(et("action.needsSave"));
       const expectedRevision = await settledRevision();
-      const template = current.templateId
-        ? templates.data?.find((t) => t.id === current.templateId)
-        : defaultTemplate(templates.data ?? [], encounter.visitType);
+      const template = templates.data?.find((t) => t.id === current.templateId);
       if (template && !templateFits(current, template))
-        throw new Error(et("doc.templateTooMany", { max: MAX_SECTIONS }));
+        throw new Error(et("doc.templateTooMany", { max: MAX_NOTE_SECTIONS }));
       const roomingDoc = rooming.getState().doc;
       // Completing rooming may have seeded some sections already: laying out the template keeps
       // their text and adds whatever sections are missing, with default text expanded.
@@ -401,8 +385,8 @@ function Loaded({
   // Signing freezes editing from the first flush until the node answers: an edit made meanwhile
   // would be dropped when the signed encounter closes the parts. A refused sign unfreezes, edits kept.
   const frozen = useIsMutating({ mutationKey: signKey }) > 0;
-  const roomingDoc: RoomingInput | null = roomingState.doc;
-  const docDoc: DocumentationInput | null = docState.doc;
+  const roomingDoc = roomingState.doc;
+  const docDoc = docState.doc;
   const template = docDoc ? templates.data?.find((t) => t.id === docDoc.templateId) : undefined;
   const chart = summary.data;
   const current = new Map(
@@ -411,7 +395,7 @@ function Loaded({
   const missing =
     roomingDoc && docDoc
       ? [
-          ...missingForSign(roomingDoc, docDoc, template),
+          ...signOffBlockers(roomingDoc, docDoc, template ?? null),
           ...([
             ...roomingDoc.medicationReconciliation,
             ...roomingDoc.allergyReview.items,
@@ -446,12 +430,7 @@ function Loaded({
         <p className="muted">
           {encounter.visitType ? et("enc.visit", { visit: encounter.visitType }) : et("enc.noVisitType")}
           {" · "}
-          {et("enc.arrived", {
-            time:
-              new Date(encounter.arrivedAt).toDateString() === new Date().toDateString()
-                ? time(encounter.arrivedAt)
-                : dateTime(encounter.arrivedAt),
-          })}
+          {et("enc.arrived", { time: timeOrDate(encounter.arrivedAt) })}
           {encounter.clinician && ` · ${et("enc.with", { name: encounter.clinician.displayName })}`}
           {" · "}
           <Link to="/patients/$subject" params={{ subject }} search={workspace.tabView(subject)}>
@@ -572,7 +551,7 @@ function Loaded({
       <div role="tabpanel" id={`enc-panel-${tab}`} aria-labelledby={`enc-tab-${tab}`}>
         {tab === "rooming" && (
           <RoomingPanel
-            saver={rooming as DocAutosaver<RoomingInput>}
+            saver={rooming}
             summary={summary.data}
             editable={roomingEditable(encounter.status, caps) && !busy}
             rawVitals={rawVitals}
@@ -668,14 +647,4 @@ function describe(error: unknown, et: ReturnType<typeof useEncounterText>["et"])
   if (failure.kind === "conflict") return et("error.conflict");
   if (failure.kind === "forbidden") return et("error.forbidden");
   return failure.message;
-}
-
-/** Warns before the tab closes or reloads while edits are not on the node yet. */
-function useUnloadGuard(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [active]);
 }

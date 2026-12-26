@@ -1,7 +1,6 @@
 import type { Patient } from "@glanis/api-contract";
 
 const PHONE_QUERY_RE = /^[+() .0-9-]+$/;
-const HAS_DIGIT_RE = /\d/;
 const NON_DIGIT_RE = /\D/g;
 const SPACES_RE = /\s+/;
 
@@ -25,10 +24,10 @@ export function patientMatcher(query: string): (p: Patient) => boolean {
 }
 
 function fieldMatcher(q: string): (p: Patient) => boolean {
-  const digits = PHONE_QUERY_RE.test(q) && HAS_DIGIT_RE.test(q) ? q.replace(NON_DIGIT_RE, "") : "";
+  const digits = PHONE_QUERY_RE.test(q) ? q.replace(NON_DIGIT_RE, "") : "";
   return (p) =>
     p.displayName.toLowerCase().includes(q) ||
-    p.birthDate.toLowerCase().includes(q) ||
+    p.birthDate.includes(q) ||
     p.email.toLowerCase().includes(q) ||
     p.phone.toLowerCase().includes(q) ||
     p.mrn.toLowerCase().includes(q) ||

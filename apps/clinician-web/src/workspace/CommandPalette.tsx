@@ -24,7 +24,7 @@ const rank: typeof defaultFilter = (value, search, keywords) =>
  * draft or an access request, lock or sign out. Built on cmdk, which renders a Radix Dialog
  * (focus trap, Escape, `aria-modal`) around a filtered listbox.
  */
-export function CommandPalette(props: { open: boolean; onOpenChange: (open: boolean) => void; onSignOut: () => void }) {
+export function CommandPalette(props: { onOpenChange: (open: boolean) => void; onSignOut: () => void }) {
   const { t } = useI18n();
   const { workspace, lock, session } = useSignedIn();
   useSyncExternalStore(workspace.subscribe, workspace.snapshot);
@@ -61,7 +61,7 @@ export function CommandPalette(props: { open: boolean; onOpenChange: (open: bool
 
   return (
     <Command.Dialog
-      open={props.open}
+      open
       onOpenChange={props.onOpenChange}
       label={t("shell.commands")}
       filter={rank}
