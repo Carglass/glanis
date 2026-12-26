@@ -5,27 +5,22 @@ import { createServer as createHttpsServer } from "node:https";
 import { dirname, join } from "node:path";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-import { base64urlDecode, NodeId } from "@glanis/domain";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { OidcOptions } from "./auth/oidc";
 import { OrgSignerMemoryLive } from "./crypto/org-signer-memory";
-import { type KekSource, OrgSignerSealedFileLive } from "./crypto/org-signer-sealed-file";
+import { type KekSource, OrgSignerSealedFileLive, readSecretFile } from "./crypto/org-signer-sealed-file";
 import { driverOf, isPostgresUrl } from "./db/database";
 import { createAppRoutes } from "./http/app";
 import type { AppOptions } from "./http/options";
 import { makeCoreLayer } from "./node";
-import { sweepExpiredGrants } from "./services/consent";
-import { sweepAuthState } from "./services/sessions";
+import { runSweeps } from "./services/sweeper";
 
 const port = Number(process.env.PORT ?? 4000);
 // Development mode is strictly opt-in.
 const dev = process.env.GLANIS_DEV === "1";
-const sweepMs = Number(process.env.GLANIS_EXPIRY_SWEEP_MS ?? 30_000);
 const nodeId = process.env.GLANIS_NODE_ID ?? "node-local";
 const databaseUrl = process.env.DATABASE_URL ?? (dev ? "pglite://.data/node" : undefined);
 
@@ -39,12 +34,6 @@ if (!dev && !process.env.MIGRATION_DATABASE_URL && process.env.GLANIS_SKIP_MIGRA
     "Set MIGRATION_DATABASE_URL (owner role), or GLANIS_SKIP_MIGRATIONS=1 when migrations run as a release step",
   );
   process.exit(1);
-}
-
-/** Reads a 32-byte secret file, stored raw or as base64url text. */
-function readSecretFile(path: string): Uint8Array {
-  const raw = readFileSync(path);
-  return raw.length === 32 ? new Uint8Array(raw) : base64urlDecode(raw.toString("utf8").trim());
 }
 
 function buildOrgSignerLayer() {
@@ -184,22 +173,17 @@ const minutes = (name: string) => {
 
 /** Each configured web origin in its canonical form (`https://clinic.example:443` -> `https://clinic.example`), as browsers send it. */
 const webOrigins = list(process.env.GLANIS_WEB_ORIGINS).map((entry) => {
-  let url: URL | undefined;
-  try {
-    url = new URL(entry);
-  } catch {
-    url = undefined;
-  }
-  const isOrigin =
-    url !== undefined &&
-    (url.protocol === "https:" || url.protocol === "http:") &&
-    !url.username &&
-    !url.password &&
-    url.pathname === "/" &&
-    !url.search &&
-    !url.hash &&
-    !entry.endsWith("/");
-  if (!isOrigin || url === undefined) {
+  const url = URL.parse(entry);
+  if (
+    !url ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash ||
+    entry.endsWith("/")
+  ) {
     console.error(`GLANIS_WEB_ORIGINS lists exact origins (scheme://host[:port]), never * or a path: ${entry}`);
     process.exit(1);
   }
@@ -225,7 +209,7 @@ const appOptions: AppOptions = {
 };
 
 const coreLayer = makeCoreLayer({
-  nodeId: NodeId.make(nodeId),
+  nodeId: nodeId,
   databaseUrl,
   migrationDatabaseUrl: process.env.MIGRATION_DATABASE_URL,
   skipMigrations: process.env.GLANIS_SKIP_MIGRATIONS === "1",
@@ -240,14 +224,7 @@ const routesLayer = createAppRoutes(appOptions);
 const SweeperLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* Effect.forkScoped(
-      sweepExpiredGrants.pipe(
-        Effect.tap((expired) => (expired.length ? Effect.log(`expired grants: ${expired.join(", ")}`) : Effect.void)),
-        Effect.andThen(sweepAuthState),
-        Effect.catchCause((cause) => Effect.logError("expiry sweep failed", cause)),
-        Effect.repeat(Schedule.spaced(Duration.millis(sweepMs))),
-      ),
-    );
+    yield* Effect.forkScoped(runSweeps(30_000));
     yield* Effect.log(`Glanis node ${nodeId} listening on ${server.scheme}://localhost:${port} (${driverOf(sql)})`);
   }),
 );

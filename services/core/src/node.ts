@@ -15,7 +15,7 @@ import { type DatabaseDriver, driverOf, makeSqlLayer } from "./db/database";
 import { migrate } from "./db/migrate";
 import { type CoreServices, createAppRoutes } from "./http/app";
 import type { AppOptions } from "./http/options";
-import { activeOrganizationKeyId, assertPostQuantumKeys, listOrganizations } from "./repos/organizations";
+import { activeOrganizationKeyId, listOrganizations } from "./repos/organizations";
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";
 import { NodeIdentity, nowIso, orgRead } from "./services/context";
@@ -54,9 +54,7 @@ export interface NodeConfig {
 }
 
 export interface GlanisNode {
-  readonly nodeId: NodeId;
   readonly driver: DatabaseDriver;
-  readonly runtime: ManagedRuntime.ManagedRuntime<CoreServices, SqlError | OrgSignerError>;
   /** Direct handle to the core `Crypto` service for tests/verification. */
   readonly crypto: CryptoShape;
   /** Direct handle to the `OrgSigner` service (never exposes private keys). */
@@ -73,8 +71,8 @@ export interface GlanisNode {
 
 /**
  * Builds the core Effect service layer (`CoreServices`),
- * applies migrations (optionally via a dedicated owner connection), verifies
- * post-quantum keys, and optionally seeds development data.
+ * applies migrations (optionally via a dedicated owner connection), and
+ * optionally seeds development data.
  */
 export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, SqlError | OrgSignerError> {
   const cryptoLayer = config.cryptoLayer ?? CryptoNodeLive;
@@ -97,7 +95,6 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
         }
       }
       if (config.requireIsolatedRuntimeRole) yield* assertIsolatedRuntimeRole;
-      yield* assertPostQuantumKeys;
       if (config.seed) yield* seedDevelopmentData;
       // Custody follows the database's committed active key for every hosted organization. A rotation
       // stopped between its custody change and its database commit is rolled back here; a custody layer
@@ -202,7 +199,6 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
     return runtime.runPromise(provided);
   };
 
-  let initialized = false;
   try {
     const { driver, crypto, orgSigner } = await runEffect(
       Effect.gen(function* () {
@@ -212,7 +208,6 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
         return { driver: driverOf(sql), crypto, orgSigner };
       }),
     );
-    initialized = true;
 
     const routes = createAppRoutes({ dev: config.seed ?? false, corsOrigin: "*", ...config.app });
     const baseContext = await runtime.context();
@@ -225,9 +220,7 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
     );
 
     return {
-      nodeId: NodeId.make(config.nodeId),
       driver,
-      runtime,
       crypto,
       orgSigner,
       runEffect,
@@ -239,7 +232,7 @@ export async function createNode(config: NodeConfig): Promise<GlanisNode> {
       },
     };
   } catch (error) {
-    if (!initialized) await runtime.dispose().catch(() => undefined);
+    await runtime.dispose().catch(() => undefined);
     throw error;
   }
 }

@@ -20,13 +20,8 @@ import { DomainErrors } from "./errors";
 const Text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
 const Int = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 
-/** A wall-clock time of day in the clinic's time zone, `HH:MM` (24-hour). */
-const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-export const LocalTime = Schema.String.check(
-  Schema.makeFilter((value: string) => timePattern.test(value), {
-    toJsonSchema: () => ({ pattern: timePattern.source }),
-  }),
-);
+/** A wall-clock time of day in the clinic's time zone, `HH:MM` (24-hour). `/u` keeps it in the OpenAPI document. */
+export const LocalTime = Schema.String.check(Schema.isPattern(/^(?:[01]\d|2[0-3]):[0-5]\d$/u));
 /** An IANA time zone name, e.g. `Europe/Paris`. The node checks that it is known. */
 export const TimeZoneName = Text(64);
 /** ISO weekday: 1 = Monday … 7 = Sunday. */
@@ -116,7 +111,6 @@ export const StatusActor = Schema.Struct({
   clinicianId: Schema.NullOr(ClinicianId),
   displayName: Schema.String,
 });
-export type StatusActor = typeof StatusActor.Type;
 
 /** One append-only entry of an appointment's status history. */
 export const AppointmentStatusEvent = Schema.Struct({
@@ -179,13 +173,15 @@ export type SlotsResult = typeof SlotsResult.Type;
 const ReasonForVisit = Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))));
 const Revision = { expectedRevision: Schema.Int };
 
-export const BookAppointmentInput = Schema.Struct({
-  subject: Subject,
+export const PatientBookInput = Schema.Struct({
   clinicianId: ClinicianId,
   appointmentTypeId: Identifier,
   start: IsoDateTime,
   reasonForVisit: ReasonForVisit,
 });
+export type PatientBookInput = typeof PatientBookInput.Type;
+
+export const BookAppointmentInput = Schema.Struct({ subject: Subject, ...PatientBookInput.fields });
 export type BookAppointmentInput = typeof BookAppointmentInput.Type;
 
 export const RescheduleInput = Schema.Struct({
@@ -222,6 +218,12 @@ export const CheckInCode = Schema.Struct({ date: IsoDate, code: Schema.String, r
 export type CheckInCode = typeof CheckInCode.Type;
 
 const RangeQuery = { from: IsoDateTime, to: IsoDateTime };
+const SlotsQuery = {
+  ...RangeQuery,
+  appointmentTypeId: Identifier,
+  movingId: Schema.optionalKey(Identifier),
+  clinicianId: Schema.optionalKey(ClinicianId),
+};
 const appointmentParam = { appointmentId: Identifier };
 const idParam = { id: Identifier };
 
@@ -299,12 +301,7 @@ export class SchedulingApi extends HttpApiGroup.make("scheduling")
   )
   .add(
     HttpApiEndpoint.get("slots", "/scheduling/slots", {
-      query: {
-        ...RangeQuery,
-        appointmentTypeId: Identifier,
-        movingId: Schema.optionalKey(Identifier),
-        clinicianId: Schema.optionalKey(ClinicianId),
-      },
+      query: SlotsQuery,
       success: SlotsResult,
       error: DomainErrors,
     }),
@@ -373,7 +370,6 @@ export const PatientAppointmentType = Schema.Struct({
   name: Schema.String,
   durationMinutes: Schema.Int,
 });
-export type PatientAppointmentType = typeof PatientAppointmentType.Type;
 
 /** The linked patient's own appointment, with what the app may offer for it. */
 export const PatientAppointment = Schema.Struct({
@@ -396,21 +392,6 @@ export const PatientAppointment = Schema.Struct({
   checkInCodeRequired: Schema.Boolean,
 });
 export type PatientAppointment = typeof PatientAppointment.Type;
-
-export const PatientBookInput = Schema.Struct({
-  clinicianId: ClinicianId,
-  appointmentTypeId: Identifier,
-  start: IsoDateTime,
-  reasonForVisit: ReasonForVisit,
-});
-export type PatientBookInput = typeof PatientBookInput.Type;
-
-export const PatientRescheduleInput = Schema.Struct({
-  expectedRevision: Schema.Int,
-  start: IsoDateTime,
-  clinicianId: Schema.optionalKey(ClinicianId),
-});
-export type PatientRescheduleInput = typeof PatientRescheduleInput.Type;
 
 export const PatientCancelInput = Schema.Struct({
   expectedRevision: Schema.Int,
@@ -452,12 +433,7 @@ export class PatientSchedulingApi extends HttpApiGroup.make("patientScheduling")
   )
   .add(
     HttpApiEndpoint.get("slots", "/patient-scheduling/slots", {
-      query: {
-        ...RangeQuery,
-        appointmentTypeId: Identifier,
-        movingId: Schema.optionalKey(Identifier),
-        clinicianId: Schema.optionalKey(ClinicianId),
-      },
+      query: SlotsQuery,
       success: SlotsResult,
       error: DomainErrors,
     }),
@@ -478,7 +454,7 @@ export class PatientSchedulingApi extends HttpApiGroup.make("patientScheduling")
   .add(
     HttpApiEndpoint.post("reschedule", "/patient-scheduling/appointments/:appointmentId/reschedule", {
       params: appointmentParam,
-      payload: PatientRescheduleInput,
+      payload: RescheduleInput,
       success: PatientAppointment,
       error: DomainErrors,
     }),
