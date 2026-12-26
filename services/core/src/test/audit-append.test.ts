@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { coreCrypto } from "../crypto/node";
-import { appendAudit, auditHead, listAudit } from "../repos/audit";
+import { appendAudit, listAudit } from "../repos/audit";
 import { CurrentAuditHead, orgRead, orgTransaction, orgWrite } from "../services/context";
 import { startTestNode, type TestNode } from "./testing";
 
@@ -41,7 +41,11 @@ const stored = () =>
            WHERE organization_id = ${org} ORDER BY subject, seq`;
         const feedHeads = yield* sql<{ subject: string; seq: number }>`
           SELECT subject, seq::int AS seq FROM feed_heads WHERE organization_id = ${org} ORDER BY subject`;
-        return { events: yield* listAudit(org), head: yield* auditHead(org), feed, feedHeads };
+        const [head = { seq: 0, head: "" }] = yield* sql<{
+          seq: number;
+          head: string;
+        }>`SELECT seq::int AS seq, head FROM audit_heads WHERE organization_id = ${org}`;
+        return { events: yield* listAudit(org), head: head, feed, feedHeads };
       }),
     ),
   );

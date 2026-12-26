@@ -3,6 +3,7 @@ import type { ResultRelease, TerminologyRegion, UnitSystem } from "@glanis/domai
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { iso } from "./rows";
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -24,8 +25,8 @@ export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings>
       terminologyRegion: row.region,
       unitSystem: row.units,
       resultRelease: row.release,
-      resultHoldDays: Number(row.holdDays),
-      updatedAt: new Date(row.updatedAt).toISOString(),
+      resultHoldDays: row.holdDays,
+      updatedAt: iso(row.updatedAt),
     };
   });
 

@@ -50,7 +50,6 @@ const patient = (i: number, over: Partial<Patient> = {}): Patient => ({
   linked: false,
   linkGeneration: null,
   deviceRevokedAt: null,
-  createdAt: "2026-01-01T00:00:00.000Z",
   ...over,
 });
 const many = (n: number) => Array.from({ length: n }, (_, i) => patient(i + 1));

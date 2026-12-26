@@ -109,12 +109,11 @@ export const rotateOrganizationKey = (
         Effect.fail(e.reason === "no-active-key" ? notFound("Active organization key") : e),
       ),
     );
-    const targetOldKeyId = expectedActiveKeyId ?? active.keyId;
-    if (active.keyId !== targetOldKeyId) {
-      return yield* conflict(`Active key is ${active.keyId}, expected ${targetOldKeyId}`);
+    if (expectedActiveKeyId !== undefined && active.keyId !== expectedActiveKeyId) {
+      return yield* conflict(`Active key is ${active.keyId}, expected ${expectedActiveKeyId}`);
     }
     const at = yield* nowIso;
-    const staged = yield* signer.rotate(organizationId, targetOldKeyId, at);
+    const staged = yield* signer.rotate(organizationId, active.keyId, at);
     let committed = false;
 
     // Sanity check dual-signed statement before committing to DB.
@@ -123,12 +122,12 @@ export const rotateOrganizationKey = (
       return yield* Effect.die(new Error("OrgSigner produced an invalid dual-signed rotation statement"));
     }
 
-    const result = yield* orgTransaction(
+    return yield* orgTransaction(
       organizationId,
       Effect.gen(function* () {
         const locked = yield* lockOrganizationActiveKey(organizationId);
         if (!locked) return yield* notFound("Active organization key");
-        if (locked.keyId !== targetOldKeyId) {
+        if (locked.keyId !== active.keyId) {
           return yield* conflict(`Active key changed concurrently to ${locked.keyId}`);
         }
         yield* retireOrganizationKey(organizationId, locked.keyId, at);
@@ -154,7 +153,6 @@ export const rotateOrganizationKey = (
       // the next signing under the organization lock (or the next start-up) follows the committed key.
       Effect.onError(() => (committed ? Effect.void : staged.abort().pipe(Effect.catch(() => Effect.void)))),
     );
-    return result;
   });
 
 /**
@@ -174,7 +172,7 @@ export const revokeOrganizationKey = (
   Effect.gen(function* () {
     const signer = yield* OrgSigner;
     const at = yield* nowIso;
-    const revoked = yield* orgTransaction(
+    return yield* orgTransaction(
       organizationId,
       Effect.gen(function* () {
         const row = yield* lockOrganizationKey(organizationId, keyId);
@@ -198,7 +196,6 @@ export const revokeOrganizationKey = (
         return { keyId, revokedAt: at };
       }),
     );
-    return revoked;
   });
 
 export interface StoredVerificationReport {

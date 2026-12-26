@@ -1,10 +1,10 @@
 import type { DocumentationView } from "@glanis/api-contract";
-import type { ClinicianLabel, RecordId, VersionId } from "@glanis/domain";
+import type { ClinicianLabel, RecordId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import { type EncounterRow, listStatusAssertions } from "../../repos/encounters";
 import { batch } from "../../repos/query";
 import { listVersionHeaders, type UnsignedRecordVersion } from "../../repos/records";
-import { isActiveStatus, type RecordState } from "./chart";
+import { isActiveStatus, type RecordState, withdrawnBy } from "./chart";
 
 /** What a source check reads. `versions` may hold only the cited ones, so nothing else can be concluded from it. */
 export interface SourceState {
@@ -19,14 +19,7 @@ export const withoutWrongPatientUpdates = (doc: DocumentationView, wrong: Readon
 });
 
 export const inspectSources = (row: EncounterRow, state: SourceState) => {
-  const wrong = new Set<RecordId>();
-  const erroneous = new Set<VersionId>();
-  for (const {
-    assertion: { body },
-  } of state.assertions) {
-    if (body.status === "retracted-wrong-patient") wrong.add(body.recordId);
-    else erroneous.add(body.versionId);
-  }
+  const { wrong, erroneous } = withdrawnBy(state.assertions);
   const required = citedVersions(row);
   const labels = new Set<ClinicianLabel>();
   for (const version of state.versions) {

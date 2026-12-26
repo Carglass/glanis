@@ -10,7 +10,7 @@ import { makeOidcClient } from "../auth/oidc";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
-import { revokeSession, setClinicianOidcIdentity } from "../repos/sessions";
+import { revokeSession } from "../repos/sessions";
 import { createDraft } from "../services/clinical";
 import { orgRead, orgTransaction, orgWrite, setOrgContext } from "../services/context";
 import { authenticateSession, CurrentClinicianSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
@@ -598,7 +598,7 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
         sql.withTransaction(
           Effect.andThen(
             setOrgContext("org-northside"),
-            setClinicianOidcIdentity("clin-brandt", idp.issuer, "idp-brandt"),
+            sql`UPDATE clinicians SET oidc_issuer = ${idp.issuer}, oidc_subject = 'idp-brandt' WHERE id = 'clin-brandt'`,
           ),
         ),
       ),

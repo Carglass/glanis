@@ -130,11 +130,9 @@ describe("encounters", () => {
       appointmentTypeId: "visit",
       reasonForVisit: null,
     };
-    await expect(t.node.runEffect(walkIn(desk, walkInput as never, null as never))).rejects.toThrow(
-      /Staff authorization changed/,
-    );
+    await expect(t.node.runEffect(walkIn(desk, walkInput as never))).rejects.toThrow(/Staff authorization changed/);
     await expect(
-      t.node.runEffect(checkInAppointment(desk, "missing", { expectedRevision: 1 } as never, null as never)),
+      t.node.runEffect(checkInAppointment(desk, "missing", { expectedRevision: 1 } as never)),
     ).rejects.toThrow(/Staff authorization changed/);
     for (const write of [
       reschedule(desk, "missing", {
@@ -181,9 +179,8 @@ describe("encounters", () => {
   it("runs check-in → rooming → documentation → atomic sign-off → addendum", async () => {
     const { subject, records } = await patientWithHistory();
     const opened = await checkIn(subject, { reason: "Cough" });
-    expect(opened.created).toBe(true);
     // A retried check-in for the same appointment returns the same encounter.
-    expect(await checkIn(subject, { reason: "Cough" })).toEqual({ encounterId: opened.encounterId, created: false });
+    expect(await checkIn(subject, { reason: "Cough" })).toEqual(opened);
     const encounterId = opened.encounterId;
 
     // Tracker: admins and clinicians see open encounters without clinical content.

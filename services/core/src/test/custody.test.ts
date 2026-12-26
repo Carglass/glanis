@@ -544,7 +544,7 @@ describe("re-link after device loss", () => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const res = await t.fetch(input, init);
       if (omitRotations && url.includes(`/organizations/${northsideId}/keys`)) {
-        const dir = (await res.json()) as { organizationId: string; keys: unknown[]; rotations: unknown[] };
+        const dir = (await res.json()) as { keys: unknown[]; rotations: unknown[] };
         return new Response(JSON.stringify({ ...dir, rotations: [] }), {
           status: 200,
           headers: { "content-type": "application/json" },

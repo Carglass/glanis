@@ -12,7 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { dueForExpiryForPatient, getGrant, insertGrant } from "../repos/consent";
+import { dueForExpiry, getGrant, insertGrant } from "../repos/consent";
 import { type ClinicianPrincipal, orgRead, orgTransaction } from "../services/context";
 import { checkInCode } from "../services/scheduling";
 import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
@@ -600,9 +600,7 @@ describe("database read and write performance invariants", () => {
         }),
       ),
     );
-    const due = await t.node.runEffect(
-      orgRead(orgId, dueForExpiryForPatient(orgId, p.subject, "2026-12-13T12:00:00.000Z")),
-    );
+    const due = await t.node.runEffect(orgRead(orgId, dueForExpiry(orgId, "2026-12-13T12:00:00.000Z", p.subject)));
     expect(due).toEqual([GrantId.make("grant-sub-ms")]);
     const stored = await t.node.runEffect(orgRead(orgId, getGrant(orgId, "grant-sub-ms")));
     expect(stored?.grant.body.expiresAt).toBe(subMsExpiry);

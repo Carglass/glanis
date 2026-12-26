@@ -3,7 +3,7 @@ import { checkInAvailability, slotsByDay } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
-import { freeSlots, zonedParts, zonedToInstant } from "../services/scheduling-slots";
+import { freeSlots, localDate, zonedToInstant } from "../services/scheduling-slots";
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 const ORG = "org-northside";
@@ -46,11 +46,7 @@ describe("scheduling slots (pure)", () => {
     ).toEqual([]);
     // 25 October 2026: 02:30 happens twice; the first occurrence (CEST) wins.
     expect(zonedToInstant("2026-10-25", 150, PARIS)).toBe(Date.parse("2026-10-25T00:30:00Z"));
-    expect(zonedParts(Date.parse("2026-06-01T22:30:00Z"), PARIS)).toEqual({
-      date: "2026-06-02",
-      minute: 30,
-      weekday: 2,
-    });
+    expect(localDate(Date.parse("2026-06-01T22:30:00Z"), PARIS)).toBe("2026-06-02");
   });
 
   it("leaves out busy times, past times and visits that overflow the block", () => {

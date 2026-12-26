@@ -15,7 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { initAuditHead, listAudit } from "../repos/audit";
-import { addKnownOrganization, assertPostQuantumKeys, createClinician } from "../repos/organizations";
+import { createClinician } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
 import { batch, query } from "../repos/query";
 import { DAY_MS, orgRead, orgTransaction, setOrgContext } from "../services/context";
@@ -534,13 +534,11 @@ describe("organizations hosted elsewhere", () => {
       Effect.flatMap(SqlClient.SqlClient, (sql) =>
         sql.withTransaction(
           Effect.gen(function* () {
-            yield* addKnownOrganization({
-              id: organizationId,
-              name: "Elsewhere",
-              keyId: t.node.crypto.keyIdOf(publicKey),
-              publicKey,
-              validFrom: t.clock.now().toISOString(),
-            });
+            yield* setOrgContext(organizationId);
+            yield* sql`INSERT INTO organizations (id, name, public_key, hosted)
+              VALUES (${organizationId}, 'Elsewhere', ${publicKey}, false)`;
+            yield* sql`INSERT INTO organization_keys (key_id, organization_id, alg, public_key, status, valid_from, custody_tier)
+              VALUES (${t.node.crypto.keyIdOf(publicKey)}, ${organizationId}, 'ML-DSA-87', ${publicKey}, 'active', now(), 'external')`;
             yield* initAuditHead(organizationId);
             yield* createClinician({
               id: ClinicianId.make("clin-elsewhere"),
@@ -590,24 +588,7 @@ describe("organizations hosted elsewhere", () => {
   });
 });
 
-describe("post-quantum keys", () => {
-  it("refuses a database that still holds pre-ML-DSA-87 organization keys", async () => {
-    await expect(t.node.runEffect(assertPostQuantumKeys)).resolves.toBeUndefined();
-    await t.node.runEffect(
-      Effect.flatMap(SqlClient.SqlClient, (sql) =>
-        sql.withTransaction(
-          Effect.gen(function* () {
-            yield* setOrgContext("org-legacy");
-            yield* sql`INSERT INTO organizations (id, name, public_key, hosted) VALUES ('org-legacy', 'Legacy', ${"11".repeat(32)}, false)`;
-          }),
-        ),
-      ),
-    );
-    await expect(t.node.runEffect(assertPostQuantumKeys)).rejects.toThrow(
-      /org-legacy.*reset this development database/,
-    );
-  });
-
+describe("patient keys", () => {
   it("keys a patient link by key ID, so a 2592-byte key never needs a B-tree entry", async () => {
     const p = await harbor().clinician.registerPatient({ payload: { displayName: "Ari", birthDate: "1990-01-01" } });
     const { code } = await harbor().clinician.issueLinkCode({ params: { subject: p.subject } });

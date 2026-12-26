@@ -8,6 +8,7 @@ import type {
   RelinkTicket,
 } from "@glanis/api-contract";
 import {
+  type AuditActor,
   Crypto,
   type DeviceRevocation,
   isSignedBy,
@@ -54,6 +55,7 @@ import {
 } from "../repos/patients";
 import { hashSecret, randomLinkCode, randomToken } from "../tokens";
 import {
+  actorOf,
   type ClinicianPrincipal,
   NodeIdentity,
   nowIso,
@@ -68,8 +70,6 @@ import { requireCurrentActor } from "./staff-authority";
 const LINK_CODE_TTL_MS = 15 * 60 * 1000;
 /** How far ahead of the node's clock a patient-signed `issuedAt` may be. */
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
-
-const clinicianActor = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 
 /** A one-time link code, shown to the patient in person. */
 export const issueLinkCode = (
@@ -104,7 +104,7 @@ export const issueLinkCode = (
       yield* appendAudit(clinician.organizationId, {
         type: "link-code-issued",
         at,
-        actor: clinicianActor(clinician),
+        actor: actorOf(clinician),
         subject: patient.subject,
         details: { expiresAt },
       });
@@ -191,8 +191,6 @@ export const linkDevice = (input: {
     );
   });
 
-// ── Device loss: re-link, key rotation and remote kill ────
-
 /**
  * A re-link code, issued after in-person proofing for a patient who is already linked.
  * Bound to the subject's current link generation, single-use and stored hashed.
@@ -229,7 +227,7 @@ export const issueRelinkCode = (
       yield* appendAudit(clinician.organizationId, {
         type: "relink-code-issued",
         at,
-        actor: clinicianActor(clinician),
+        actor: actorOf(clinician),
         subject: patient.subject,
         details: { expiresAt, linkGeneration: link.linkGeneration },
       });
@@ -446,8 +444,7 @@ export const relinkDevice = (input: {
         const deviceToken = randomToken(crypto);
         yield* rotateLink({
           current,
-          linkedAt: at,
-          retiredAt: at,
+          at,
           rotationSignedBytes: signingInput(r),
           rotationSignatures: input.rotation.signatures,
           patientKey: newKey,
@@ -477,7 +474,7 @@ export const relinkDevice = (input: {
 const revokeLinkDevice = (
   organizationId: OrganizationId,
   subject: string,
-  actor: { kind: "clinician" | "patient"; id: string },
+  actor: AuditActor,
   check: (link: PatientLinkAuth) => Effect.Effect<void, Invalid | Conflict | Forbidden | SqlError, SqlClient.SqlClient>,
 ): Effect.Effect<
   { revokedAt: string; linkGeneration: number },
@@ -515,7 +512,7 @@ export const revokeDeviceForPatient = (
   NotFound | Invalid | Conflict | Forbidden | SqlError,
   SqlClient.SqlClient | Crypto
 > =>
-  revokeLinkDevice(clinician.organizationId, subject, clinicianActor(clinician), (link) =>
+  revokeLinkDevice(clinician.organizationId, subject, actorOf(clinician), (link) =>
     Effect.gen(function* () {
       yield* requireCurrentActor(clinician);
       if (link.linkGeneration !== expectedGeneration)
@@ -568,17 +565,9 @@ export const organizationKeys = (
     const id = OrganizationId.make(organizationId);
     const { keys, rotations } = yield* orgReadSnapshot(
       id,
-      Effect.gen(function* () {
-        const orgKeys = yield* listOrganizationKeysForOrgs([id]);
-        const orgRotations = yield* listOrganizationKeyRotations(id);
-        return {
-          keys: orgKeys,
-          rotations: orgRotations,
-        };
-      }),
+      Effect.all({ keys: listOrganizationKeysForOrgs([id]), rotations: listOrganizationKeyRotations(id) }),
     );
     return {
-      organizationId: id,
       keys: keys.map((k) => ({
         keyId: k.keyId,
         publicKey: k.publicKey,
@@ -587,6 +576,6 @@ export const organizationKeys = (
         retiredAt: k.retiredAt,
         revokedAt: k.revokedAt,
       })),
-      rotations: rotations.map((x) => x.statement),
+      rotations,
     };
   });

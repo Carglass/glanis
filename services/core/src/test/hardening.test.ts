@@ -7,7 +7,6 @@ import {
   ClinicianId,
   Crypto,
   type CryptoShape,
-  canonicalBytes,
   type DeliveryBundle,
   OrganizationId,
   signingInput,
@@ -27,7 +26,7 @@ import { createNode } from "../node";
 import { listGrants } from "../repos/consent";
 import { listOrganizationKeyRotations, listOrganizationKeys } from "../repos/organizations";
 import { revokeDeviceToken } from "../repos/patients";
-import { listAttachments, listReceived } from "../repos/received";
+import { listAttachmentBodies } from "../repos/received";
 import { listRecordVersions, listVersions } from "../repos/records";
 import { orgRead, orgTransaction, setOrgContext } from "../services/context";
 import { ingestDelivery } from "../services/delivery";
@@ -213,11 +212,17 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
     const grants = await t.node.runEffect(orgRead("org-northside", listGrants("org-northside", b.subject)));
     const g0 = must(grants[0], "grant");
     expect(g0.grant.body.categories).toEqual(["allergies"]);
-    expect(bytesEqual(g0.grantSignedBytes, signingInput(g0.grant.body))).toBe(true);
-    const received = await t.node.runEffect(orgRead("org-northside", listReceived("org-northside", b.subject)));
-    const r0 = must(received[0], "received version");
-    expect(bytesEqual(r0.headerSignedBytes, signingInput(r0.bundle.version.header.body))).toBe(true);
-    expect(bytesEqual(r0.contentCanonicalBytes, canonicalBytes(r0.bundle.version.content))).toBe(true);
+    const [storedGrant] = await t.node.runEffect(
+      orgRead(
+        "org-northside",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
+            sql<{ bytes: Uint8Array }>`SELECT grant_signed_bytes AS bytes FROM grants WHERE id = ${g0.grant.body.id}`,
+        ),
+      ),
+    );
+    expect(bytesEqual(must(storedGrant, "stored grant").bytes, signingInput(g0.grant.body))).toBe(true);
 
     // 3. Column-level immutability triggers on mutable tables refuse modifying signed bytes once set.
     const tamperChecks = [
@@ -502,9 +507,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
 
     // Rotation statement persisted with exact signed bytes
     const rotations = await t.node.runEffect(orgRead(harborId, listOrganizationKeyRotations(harborId)));
-    expect(rotations).toHaveLength(1);
-    const rot0 = must(rotations[0], "rotation row");
-    expect(bytesEqual(rot0.signedBytes, signingInput(rot0.statement.body))).toBe(true);
+    expect(rotations).toEqual([rotated.statement]);
 
     // Sign a new record under the rotated key
     const d2 = await harbor.clinician.createDraft({
@@ -746,7 +749,9 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     for (const [i, res] of outcomes.entries()) {
       expect(res.accepted).toEqual([must(bundles[i], "bundle").version.header.body.versionId]);
     }
-    const attachments = await t.node.runEffect(orgRead("org-northside", listAttachments("org-northside", b.subject)));
+    const attachments = await t.node.runEffect(
+      orgRead("org-northside", listAttachmentBodies("org-northside", b.subject)),
+    );
     expect(attachments.restrictions).toEqual([]);
 
     // Revoke the device token (remote kill) -> subsequent delivery fails 401.

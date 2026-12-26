@@ -67,7 +67,7 @@ const nodeFetch =
   async (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const { keys, rotations, checkpoint } = state();
-    const body = url.includes("/keys") ? { organizationId: orgId, keys, rotations } : { entries: [], checkpoint };
+    const body = url.includes("/keys") ? { keys, rotations } : { entries: [], checkpoint };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
 

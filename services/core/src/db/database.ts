@@ -56,6 +56,7 @@ function postgresLayer(connectionString: string): Layer.Layer<SqlClient.SqlClien
     maxConnections: Number.isSafeInteger(poolMax) && poolMax >= 1 ? poolMax : 20,
     idleTimeout: "60 seconds",
     preparedStatementCacheSize: 512,
+    ...(process.env.DATABASE_MULTIPLEX === "1" ? { multiplex: true } : {}),
     ...(sslrootcert ? { ssl: { ca: readFileSync(sslrootcert), rejectUnauthorized: true } } : {}),
   });
 }

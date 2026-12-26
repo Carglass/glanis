@@ -128,14 +128,12 @@ export const Patient = Schema.Struct({
   linkGeneration: Schema.NullOr(LinkGeneration),
   /** Set while the linked device's credential is revoked (a remote kill), until a re-link. */
   deviceRevokedAt: Schema.NullOr(IsoDateTime),
-  createdAt: IsoDateTime,
 });
 export type Patient = typeof Patient.Type;
 
 export const Draft = Schema.Struct({
   revision: Digest,
   id: Identifier,
-  subject: Subject,
   category: CategoryId,
   labels: Schema.Array(ClinicianLabel),
   content: RecordContent,
@@ -279,7 +277,6 @@ export const OrganizationKey = Schema.Struct({
 
 /** An organization's keys and the dual-signed rotation statements that chain them. */
 export const OrganizationKeys = Schema.Struct({
-  organizationId: OrganizationId,
   keys: Schema.Array(OrganizationKey),
   rotations: Schema.Array(SignedOrgKeyRotation),
 });

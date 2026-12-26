@@ -6,9 +6,11 @@ import {
   contentHash,
   contentIssues,
   type Digest,
+  type GrantId,
   hashCanonical,
   labelsAtSignOff,
   newId,
+  type OrganizationId,
   RecordId,
   type RecordVersion,
   type RecordVersionHeader,
@@ -29,7 +31,7 @@ import { batch } from "../repos/query";
 import {
   disclosureStats,
   getReceivedForOpen,
-  insertDisclosure,
+  insertDisclosuresBatch,
   listReceivedHeaders,
   markAccessed,
 } from "../repos/received";
@@ -45,14 +47,14 @@ import {
   wasSignedOff,
 } from "../repos/records";
 import { listResultHolds } from "../repos/result-holds";
-import { type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
+import { accessRequestView } from "./consent";
+import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
 import { heldUntil, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
 import { requireCurrentActor } from "./staff-authority";
 
-const actorOf = (c: ClinicianPrincipal) => ({ kind: "clinician" as const, id: c.clinicianId });
 // Bind the full reviewed note to its patient and draft, even for edits in the same millisecond.
 const revision = (crypto: CryptoShape, d: Draft) =>
   hashCanonical(crypto, {
@@ -69,7 +71,6 @@ const staleDraft = () => conflict("This note changed. Review the latest saved dr
 const draftView = (crypto: CryptoShape, d: Draft) => ({
   revision: revision(crypto, d),
   id: d.id,
-  subject: d.subject,
   category: d.category,
   labels: d.labels,
   content: d.content,
@@ -116,7 +117,7 @@ export const createDraft = (
         updatedAt: at,
       };
       if (!(yield* insertDraft(draft))) {
-        const existing = yield* getDraft(c.organizationId, draft.id, { lock: true });
+        const existing = yield* getDraft(c.organizationId, draft.id);
         // The draft is missing when a sign-off committed while this read waited for its row.
         if (!existing || revision(crypto, existing) !== revision(crypto, draft)) return yield* staleDraft();
         return draftView(crypto, existing);
@@ -142,7 +143,7 @@ export const editDraft = (
     c.organizationId,
     Effect.gen(function* () {
       yield* requireCurrentActor(c);
-      const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
+      const draft = yield* getDraft(c.organizationId, draftId);
       if (!draft) return yield* notFound("Draft");
       const crypto = yield* Crypto;
       const updated = { ...draft, ...input, updatedAt: yield* nowIso };
@@ -174,7 +175,7 @@ export const signOff = (
       yield* requireCurrentActor(c);
       const crypto = yield* Crypto;
       const { nodeId } = yield* NodeIdentity;
-      const draft = yield* getDraft(c.organizationId, draftId, { lock: true });
+      const draft = yield* getDraft(c.organizationId, draftId);
       if (!draft) return yield* notFound("Draft");
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const issues = contentIssues(draft.category, draft.content);
@@ -303,16 +304,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
             lastDeliveryAt: stats.get(g.grant.body.id)?.last ?? null,
           })),
         manifest: manifest ? { categories: manifest.body.categories, issuedAt: manifest.body.issuedAt } : null,
-        requests: requests.map((r) => ({
-          id: r.request.body.id,
-          categories: r.request.body.categories,
-          sensitivityScopes: r.request.body.sensitivityScopes,
-          purpose: r.request.body.purpose,
-          requestedDurationDays: r.request.body.requestedDurationDays,
-          status: r.status,
-          createdAt: r.request.body.createdAt,
-          requester: r.request.body.requester.displayName,
-        })),
+        requests: requests.map((r) => accessRequestView(r.request.body, r.status)),
         // A hold past its release time stays until the patient's next sync releases it.
         resultHolds: holds.map((h) => ({
           recordId: RecordId.make(h.recordId),
@@ -337,8 +329,8 @@ export const openReceived = (
 ): Effect.Effect<
   {
     version: RecordVersion;
-    sourceOrganization: { id: import("@glanis/domain").OrganizationId; name: string };
-    grantId: import("@glanis/domain").GrantId;
+    sourceOrganization: { id: OrganizationId; name: string };
+    grantId: GrantId;
   },
   NotFound | Forbidden | SqlError,
   SqlClient.SqlClient | Crypto
@@ -349,7 +341,7 @@ export const openReceived = (
       Effect.gen(function* () {
         yield* requireCurrentActor(c);
         const at = yield* nowIso;
-        const r = yield* getReceivedForOpen(c.organizationId, versionId, { lock: true });
+        const r = yield* getReceivedForOpen(c.organizationId, versionId);
         // Sealed versions are hidden from every clinical view.
         if (r?.state !== "active") return { kind: "missing" as const };
         // Every held version's headers & accepted attachments count; attachments are loaded once.
@@ -372,7 +364,11 @@ export const openReceived = (
           return { kind: "denied" as const };
         }
         yield* markAccessed(c.organizationId, versionId, at);
-        yield* insertDisclosure(c.organizationId, grant.grant.body.id, r.version.header.body, at);
+        yield* insertDisclosuresBatch(
+          c.organizationId,
+          [{ grantId: grant.grant.body.id, header: r.version.header.body }],
+          at,
+        );
         yield* appendAudit(c.organizationId, {
           type: "record-accessed",
           at,

@@ -4,7 +4,7 @@
  * server's own time zone never matters.
  */
 
-const MINUTE_MS = 60_000;
+export const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -37,33 +37,23 @@ export const isTimeZone = (timeZone: string): boolean => {
   }
 };
 
-export interface ZonedParts {
-  /** `YYYY-MM-DD` */
-  readonly date: string;
-  /** Minutes since local midnight. */
-  readonly minute: number;
-  /** ISO weekday, 1 = Monday. */
-  readonly weekday: number;
-}
-
-const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+const pad = (n: number) => String(n).padStart(2, "0");
 
 /** ISO weekday of a `YYYY-MM-DD` calendar date. */
-export const weekdayOf = (date: string): number => {
+const weekdayOf = (date: string): number => {
   const d = new Date(`${date}T00:00:00Z`).getUTCDay();
   return d === 0 ? 7 : d;
 };
 
 /** Adds days to a `YYYY-MM-DD` calendar date. */
-export const addDays = (date: string, days: number): string =>
+const addDays = (date: string, days: number): string =>
   new Date(new Date(`${date}T00:00:00Z`).getTime() + days * DAY_MS).toISOString().slice(0, 10);
 
-/** The wall-clock date and time of instant `ms` in `timeZone`. */
-export const zonedParts = (ms: number, timeZone: string): ZonedParts => {
+/** The `YYYY-MM-DD` calendar date of instant `ms` in `timeZone`. */
+export const localDate = (ms: number, timeZone: string): string => {
   const parts: Record<string, string> = {};
   for (const p of formatter(timeZone).formatToParts(new Date(ms))) parts[p.type] = p.value;
-  const date = `${parts.year}-${parts.month}-${parts.day}`;
-  return { date, minute: Number(parts.hour) * 60 + Number(parts.minute), weekday: weekdayOf(date) };
+  return `${parts.year}-${parts.month}-${parts.day}`;
 };
 
 /** The zone's offset from UTC at instant `ms`, in milliseconds. */
@@ -101,7 +91,7 @@ const wallOf = (ms: number, timeZone: string) => ms + offsetAt(ms, timeZone);
  * The instant a block boundary at `date` + `minute` (up to 1440, the next midnight) falls on. A
  * boundary inside a skipped wall-clock gap resolves to the gap's start, the first instant after it.
  */
-export const zonedBoundary = (date: string, minute: number, timeZone: string): number => {
+const zonedBoundary = (date: string, minute: number, timeZone: string): number => {
   const day = minute >= 1440 ? addDays(date, 1) : date;
   const m = minute >= 1440 ? minute - 1440 : minute;
   const exact = zonedToInstant(day, m, timeZone);
@@ -137,13 +127,7 @@ export interface TemplateBlock {
   readonly effectiveTo: string | null;
 }
 
-export interface Busy {
-  readonly clinicianId: string;
-  readonly startMs: number;
-  readonly endMs: number;
-}
-
-export interface FreeSlot {
+export interface ProviderInterval {
   readonly clinicianId: string;
   readonly startMs: number;
   readonly endMs: number;
@@ -159,19 +143,19 @@ export const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: num
  */
 export const freeSlots = (input: {
   readonly templates: readonly TemplateBlock[];
-  readonly busy: readonly Busy[];
+  readonly busy: readonly ProviderInterval[];
   readonly timeZone: string;
   readonly fromMs: number;
   readonly toMs: number;
   readonly notBeforeMs: number;
   readonly durationMinutes: number;
-}): FreeSlot[] => {
+}): ProviderInterval[] => {
   const { templates, busy, timeZone, toMs, notBeforeMs, durationMinutes } = input;
   // Nothing before `notBeforeMs` is offered: clamp first, so calendar arithmetic never runs on far-past dates.
   const fromMs = Math.max(input.fromMs, notBeforeMs);
   if (toMs <= fromMs || templates.length === 0) return [];
   const durationMs = durationMinutes * MINUTE_MS;
-  const busyByProvider = new Map<string, Busy[]>();
+  const busyByProvider = new Map<string, ProviderInterval[]>();
   for (const b of busy) {
     const list = busyByProvider.get(b.clinicianId);
     if (list) list.push(b);
@@ -185,10 +169,10 @@ export const freeSlots = (input: {
     }
     return false;
   };
-  const firstDay = addDays(zonedParts(fromMs, timeZone).date, -1);
-  const lastDay = addDays(zonedParts(toMs, timeZone).date, 1);
+  const firstDay = addDays(localDate(fromMs, timeZone), -1);
+  const lastDay = addDays(localDate(toMs, timeZone), 1);
   const seen = new Set<string>();
-  const out: FreeSlot[] = [];
+  const out: ProviderInterval[] = [];
   for (let day = firstDay; day <= lastDay; day = addDays(day, 1)) {
     const weekday = weekdayOf(day);
     for (const t of templates) {

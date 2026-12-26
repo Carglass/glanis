@@ -8,11 +8,7 @@ import type {
   CheckInInput,
   CheckInResult,
   CheckInSource,
-  Conflict,
-  Forbidden,
-  Invalid,
   NoShowInput,
-  NotFound,
   PatientAppointment,
   PatientBookInput,
   PatientCancelInput,
@@ -26,18 +22,18 @@ import type {
   SlotsEmptyReason,
   WalkInInput,
 } from "@glanis/api-contract";
-import { BUILTIN_SOAP_TEMPLATE_ID } from "@glanis/api-contract";
-import type { AuditActor, ClinicianId, Crypto, OrganizationId } from "@glanis/domain";
+import type { AuditActor, ClinicianId, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
-import { getTemplate } from "../repos/encounters";
+import { getStaff, type StaffRow } from "../repos/encounters";
 import * as repo from "../repos/scheduling";
 import { assertCurrentDeviceLink } from "./consent";
 import {
   type ClinicianPrincipal,
+  DAY_MS,
   type DevicePrincipal,
   nowMillis,
   orgQuery,
@@ -46,42 +42,23 @@ import {
   orgWrite,
   providerScheduleTransaction,
 } from "./context";
-import type { CheckInEncounterInput } from "./encounters/check-in";
-import { freeSlots, isTimeZone, overlaps, parseLocalTime, zonedParts } from "./scheduling-slots";
+import { type CheckInEncounterInput, openEncounterAtCheckIn } from "./encounters/check-in";
+import { templateById } from "./encounters/templates";
+import { freeSlots, isTimeZone, localDate, MINUTE_MS, overlaps, parseLocalTime } from "./scheduling-slots";
 import { requireCurrentActor } from "./staff-authority";
-
-// ── Roles ───────────────────────────────────────────────────────────────
 
 const CALENDAR_READERS = ["receptionist", "physician", "nurse"] as const;
 const CONFIG_READERS = ["receptionist", "physician", "nurse", "admin"] as const;
-const DESK = ["receptionist", "physician"] as const;
+const DESK: readonly string[] = ["receptionist", "physician"];
 const ADMIN = ["admin"] as const;
 /** Roles that may read the clinical reason for visit. */
-const CLINICAL = ["physician", "nurse"] as const;
+const CLINICAL: readonly string[] = ["physician", "nurse"];
 /** Roles that can be booked as a provider. */
 const PROVIDER_ROLE = "physician";
 
 const requireRole = (p: ClinicianPrincipal, roles: readonly string[], action: string) =>
   roles.includes(p.role) ? Effect.void : Effect.fail(forbidden(`Your role cannot ${action}.`));
 
-// ── Encounter hook ──────────────────────────────────────────────────────
-
-/**
- * Opens the visit's encounter (status `arrived`). Called inside the check-in's organization
- * transaction, so a failure rolls the check-in back.
- */
-export type OpenEncounter = (
-  input: CheckInEncounterInput,
-) => Effect.Effect<
-  { readonly encounterId: string },
-  NotFound | Conflict | Invalid | Forbidden | SqlError,
-  SqlClient.SqlClient | Crypto
->;
-
-// ── Helpers ─────────────────────────────────────────────────────────────
-
-const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 /** Longest range a calendar or slot query may span. */
 const MAX_RANGE_DAYS = 31;
 /** Most future appointments a patient may hold from the app at once. */
@@ -107,13 +84,10 @@ const staffActor = (p: ClinicianPrincipal) => ({
 
 const toAppointment = (row: repo.AppointmentRow, role: string): Appointment => {
   const { noteTemplateId: _, ...rest } = row;
-  return { ...rest, reasonForVisit: (CLINICAL as readonly string[]).includes(role) ? row.reasonForVisit : null };
+  return { ...rest, reasonForVisit: CLINICAL.includes(role) ? row.reasonForVisit : null };
 };
 
-const cleanReason = (reason: string | null | undefined): string | null => {
-  const r = reason?.trim();
-  return r ? r : null;
-};
+const cleanReason = (reason: string | null | undefined): string | null => reason?.trim() || null;
 
 const lockProviderSchedule = (organizationId: string, clinicianId: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -131,12 +105,15 @@ const lockPatientSchedule = (organizationId: string, subject: string) =>
 
 const requireProvider = (organizationId: string, clinicianId: string) =>
   Effect.gen(function* () {
-    const provider = yield* repo.staffById(organizationId, clinicianId);
+    const provider = (yield* getStaff(organizationId, [clinicianId])).get(clinicianId);
     if (!provider?.active || provider.role !== PROVIDER_ROLE) {
       return yield* invalid("Choose an active physician as the provider.");
     }
     return provider;
   });
+
+const providersOf = (staff: readonly StaffRow[]) =>
+  staff.filter((s) => s.active && s.role === PROVIDER_ROLE).map((s) => ({ id: s.id, displayName: s.displayName }));
 
 const requireType = (organizationId: string, id: string, forPatient = false) =>
   Effect.gen(function* () {
@@ -193,7 +170,7 @@ const computeSlots = (
     toMs: number;
     clinicianId?: string | undefined;
     forPatient: boolean;
-    exceptAppointmentId?: string;
+    exceptAppointmentId?: string | undefined;
     explain?: boolean;
   },
 ) =>
@@ -203,13 +180,10 @@ const computeSlots = (
     const now = yield* nowMillis;
     const providers = new Map<string, string>();
     if (input.clinicianId !== undefined) {
-      const s = yield* repo.staffById(organizationId, input.clinicianId);
+      const s = (yield* getStaff(organizationId, [input.clinicianId])).get(input.clinicianId);
       if (s?.active && s.role === PROVIDER_ROLE) providers.set(s.id, s.displayName);
     } else {
-      const staff = yield* repo.listStaff(organizationId);
-      for (const s of staff) {
-        if (s.active && s.role === PROVIDER_ROLE) providers.set(s.id, s.displayName);
-      }
+      for (const s of providersOf(yield* repo.listStaff(organizationId))) providers.set(s.id, s.displayName);
     }
     const horizonMs = input.forPatient ? now + settings.patientBookingHorizonDays * DAY_MS : Number.POSITIVE_INFINITY;
     const toMs = Math.min(input.toMs, horizonMs);
@@ -290,7 +264,7 @@ const computeSlots = (
 /** Whether `start` is one of the offered slots for the provider (patient booking). */
 const requireOfferedSlot = (
   organizationId: string,
-  input: { appointmentTypeId: string; clinicianId: string; startMs: number; exceptAppointmentId?: string },
+  input: { appointmentTypeId: string; clinicianId: string; startMs: number; exceptAppointmentId?: string | undefined },
 ) =>
   Effect.gen(function* () {
     const { slots, type, settings, providers } = yield* computeSlots(organizationId, {
@@ -299,15 +273,13 @@ const requireOfferedSlot = (
       toMs: input.startMs + 1,
       clinicianId: input.clinicianId,
       forPatient: true,
-      ...(input.exceptAppointmentId === undefined ? {} : { exceptAppointmentId: input.exceptAppointmentId }),
+      exceptAppointmentId: input.exceptAppointmentId,
     });
     if (!slots.some((s) => Date.parse(s.start) === input.startMs)) {
       return yield* conflict("That time is not available. Pick another slot.");
     }
     return { type, settings, clinicianName: providers.get(input.clinicianId) ?? "" };
   });
-
-// ── Settings & configuration (admin) ────────────────────────────────────
 
 export const settings = (p: ClinicianPrincipal) =>
   Effect.andThen(
@@ -334,9 +306,7 @@ export const providers = (p: ClinicianPrincipal) =>
   Effect.andThen(
     requireRole(p, CONFIG_READERS, "view providers"),
     Effect.map(orgQuery(p.organizationId, repo.listStaff(p.organizationId)), (staff) => ({
-      providers: staff
-        .filter((s) => s.active && s.role === PROVIDER_ROLE)
-        .map((s) => ({ id: s.id, displayName: s.displayName })),
+      providers: providersOf(staff),
     })),
   );
 
@@ -346,7 +316,7 @@ export const listScheduleTemplates = (p: ClinicianPrincipal) =>
     Effect.map(orgQuery(p.organizationId, repo.listTemplates(p.organizationId)), (templates) => ({ templates })),
   );
 
-const validateTemplate = (organizationId: string, t: ScheduleTemplateInput) =>
+const validateTemplate = (organizationId: string, t: ScheduleTemplateInput, exceptId?: string) =>
   Effect.gen(function* () {
     const start = parseLocalTime(t.startTime);
     const end = parseLocalTime(t.endTime) || 1440;
@@ -356,8 +326,9 @@ const validateTemplate = (organizationId: string, t: ScheduleTemplateInput) =>
       return yield* invalid("The block must end on or after its first day.");
     }
     yield* requireProvider(organizationId, t.clinicianId);
-    const others = yield* repo.listTemplates(organizationId, t.clinicianId);
-    return others;
+    if (clashes(t, yield* repo.listTemplates(organizationId, t.clinicianId), exceptId)) {
+      return yield* conflict("This block overlaps another block of the provider.");
+    }
   });
 
 /** Two blocks of one provider on one weekday must not overlap in both time of day and dates. */
@@ -365,7 +336,6 @@ const clashes = (t: ScheduleTemplateInput, others: readonly ScheduleTemplate[], 
   others.some(
     (o) =>
       o.id !== exceptId &&
-      o.clinicianId === t.clinicianId &&
       o.weekday === t.weekday &&
       overlaps(
         parseLocalTime(t.startTime),
@@ -387,8 +357,7 @@ export const createScheduleTemplate = (p: ClinicianPrincipal, input: ScheduleTem
       input.clinicianId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
-        const others = yield* validateTemplate(p.organizationId, input);
-        if (clashes(input, others)) return yield* conflict("This block overlaps another block of the provider.");
+        yield* validateTemplate(p.organizationId, input);
         yield* repo.insertTemplate(p.organizationId, id, input, at);
         return { id, ...input };
       }),
@@ -403,8 +372,7 @@ export const updateScheduleTemplate = (p: ClinicianPrincipal, id: string, input:
       input.clinicianId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
-        const others = yield* validateTemplate(p.organizationId, input);
-        if (clashes(input, others, id)) return yield* conflict("This block overlaps another block of the provider.");
+        yield* validateTemplate(p.organizationId, input, id);
         if (!(yield* repo.updateTemplate(p.organizationId, id, input))) return yield* notFound("Schedule block");
         return { id, ...input };
       }),
@@ -437,11 +405,21 @@ const normalizeType = (t: AppointmentTypeInput): AppointmentTypeInput => ({
   name: t.name.trim().replace(/\s+/g, " "),
 });
 
-const isAppointmentTypeNameConflict = (e: SqlError): boolean => {
-  if (e.reason._tag === "UniqueViolation" && e.reason.constraint === "appointment_types_name") return true;
-  const cause = e.reason.cause as { code?: string; constraint?: string } | null | undefined;
-  return cause?.code === "23505" && cause?.constraint === "appointment_types_name";
-};
+/** Reports the unique index on an organization's appointment type names as a conflict. */
+const nameConflict =
+  (name: string) =>
+  <A, R>(effect: Effect.Effect<A, SqlError, R>) =>
+    Effect.mapError(effect, (e) =>
+      e.reason._tag === "UniqueViolation" && e.reason.constraint === "appointment_types_name"
+        ? conflict(`An appointment type named “${name}” exists.`)
+        : e,
+    );
+
+const requireNoteTemplate = (organizationId: string, id: string | null) =>
+  Effect.gen(function* () {
+    if (id && !(yield* templateById(organizationId, id)))
+      return yield* invalid("Select an available clinic note template.");
+  });
 
 export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentTypeInput) =>
   Effect.gen(function* () {
@@ -454,22 +432,8 @@ export const createAppointmentType = (p: ClinicianPrincipal, input: AppointmentT
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
-        if (
-          t.noteTemplateId &&
-          t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
-          !(yield* getTemplate(p.organizationId, t.noteTemplateId))
-        )
-          return yield* invalid("Select an available clinic note template.");
-        if (yield* repo.appointmentTypeNameTaken(p.organizationId, t.name, null)) {
-          return yield* conflict(`An appointment type named “${t.name}” exists.`);
-        }
-        yield* repo
-          .insertAppointmentType(p.organizationId, id, t, at)
-          .pipe(
-            Effect.catchIf(isAppointmentTypeNameConflict, () =>
-              conflict(`An appointment type named “${t.name}” exists.`),
-            ),
-          );
+        yield* requireNoteTemplate(p.organizationId, t.noteTemplateId);
+        yield* repo.insertAppointmentType(p.organizationId, id, t, at).pipe(nameConflict(t.name));
         return { id, ...t };
       }),
     );
@@ -484,29 +448,13 @@ export const updateAppointmentType = (p: ClinicianPrincipal, id: string, input: 
       p.organizationId,
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
-        if (
-          t.noteTemplateId &&
-          t.noteTemplateId !== BUILTIN_SOAP_TEMPLATE_ID &&
-          !(yield* getTemplate(p.organizationId, t.noteTemplateId))
-        )
-          return yield* invalid("Select an available clinic note template.");
-        if (yield* repo.appointmentTypeNameTaken(p.organizationId, t.name, id)) {
-          return yield* conflict(`An appointment type named “${t.name}” exists.`);
-        }
-        const updated = yield* repo
-          .updateAppointmentType(p.organizationId, id, t)
-          .pipe(
-            Effect.catchIf(isAppointmentTypeNameConflict, () =>
-              conflict(`An appointment type named “${t.name}” exists.`),
-            ),
-          );
+        yield* requireNoteTemplate(p.organizationId, t.noteTemplateId);
+        const updated = yield* repo.updateAppointmentType(p.organizationId, id, t).pipe(nameConflict(t.name));
         if (!updated) return yield* notFound("Appointment type");
         return { id, ...t };
       }),
     );
   });
-
-// ── Front desk ──────────────────────────────────────────────────────────
 
 export const listAppointments = (
   p: ClinicianPrincipal,
@@ -538,9 +486,7 @@ export const slots = (
     const { slots, empty, nextAvailable } = yield* orgRead(
       p.organizationId,
       computeSlots(p.organizationId, {
-        ...(query.movingId && DESK.includes(p.role as (typeof DESK)[number])
-          ? { exceptAppointmentId: query.movingId }
-          : {}),
+        exceptAppointmentId: DESK.includes(p.role) ? query.movingId : undefined,
         appointmentTypeId: query.appointmentTypeId,
         fromMs,
         toMs,
@@ -706,15 +652,14 @@ const closeAppointment = (
   at: string,
 ) =>
   Effect.gen(function* () {
-    const cancelReason = status === "cancelled" ? reason : null;
     yield* repo.setAppointmentClosed(organizationId, a.id, {
       status,
-      cancelReason,
+      cancelReason: reason,
       at,
     });
     yield* repo.appendStatusEvent(organizationId, {
       appointmentId: a.id,
-      action: status === "cancelled" ? "cancelled" : "no_show",
+      action: status,
       fromStatus: a.status,
       toStatus: status,
       actor,
@@ -728,7 +673,7 @@ const closeAppointment = (
     return {
       ...a,
       status,
-      cancelReason,
+      cancelReason: reason,
       revision: a.revision + 1,
     } satisfies repo.AppointmentRow;
   });
@@ -782,18 +727,16 @@ const checkInAppointment = (
     at: string;
     newAppointment?: NonNullable<CheckInEncounterInput["newAppointment"]>;
   },
-  openEncounter: OpenEncounter,
 ) =>
   Effect.gen(function* () {
-    const reasonForVisit = input.reasonForVisit;
-    const { encounterId } = yield* openEncounter({
+    const { encounterId } = yield* openEncounterAtCheckIn({
       organizationId,
       subject: a.subject,
       appointmentId: a.id,
       clinicianId: a.clinicianId,
       visitType: a.appointmentTypeName,
       noteTemplateId: a.noteTemplateId,
-      reasonForVisit,
+      reasonForVisit: input.reasonForVisit,
       source: input.source,
       actor: input.auditActor,
       at: input.at,
@@ -830,7 +773,7 @@ const checkInAppointment = (
     return { row, encounterId };
   });
 
-export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput, openEncounter: OpenEncounter) =>
+export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput) =>
   Effect.gen(function* () {
     yield* requireRole(p, DESK, "check patients in");
     const now = yield* nowMillis;
@@ -843,27 +786,22 @@ export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput, 
         yield* requireRevision(a, input.expectedRevision);
         yield* requireScheduled(a, "checked in");
         const { timeZone } = yield* repo.getSettings(p.organizationId);
-        if (zonedParts(Date.parse(a.start), timeZone).date !== zonedParts(now, timeZone).date) {
+        if (localDate(Date.parse(a.start), timeZone) !== localDate(now, timeZone)) {
           return yield* conflict("Only today's appointments can be checked in.");
         }
-        return yield* checkInAppointment(
-          p.organizationId,
-          a,
-          {
-            reasonForVisit: cleanReason(input.reasonForVisit) ?? a.reasonForVisit,
-            source: "front-desk",
-            actor: staffActor(p),
-            auditActor: { kind: "clinician", id: p.clinicianId },
-            at,
-          },
-          openEncounter,
-        );
+        return yield* checkInAppointment(p.organizationId, a, {
+          reasonForVisit: cleanReason(input.reasonForVisit) ?? a.reasonForVisit,
+          source: "front-desk",
+          actor: staffActor(p),
+          auditActor: { kind: "clinician", id: p.clinicianId },
+          at,
+        });
       }),
     );
     return { appointment: toAppointment(row, p.role), encounterId } satisfies CheckInResult;
   });
 
-export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter: OpenEncounter) =>
+export const walkIn = (p: ClinicianPrincipal, input: WalkInInput) =>
   Effect.gen(function* () {
     yield* requireRole(p, DESK, "check in walk-ins");
     const now = yield* nowMillis;
@@ -942,19 +880,14 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput, openEncounter:
           cancelReason: null,
           revision: 1,
         };
-        return yield* checkInAppointment(
-          p.organizationId,
-          a,
-          {
-            reasonForVisit,
-            source: "front-desk",
-            actor: staffActor(p),
-            auditActor: { kind: "clinician", id: p.clinicianId },
-            at,
-            newAppointment: { patient, clinician: provider },
-          },
-          openEncounter,
-        );
+        return yield* checkInAppointment(p.organizationId, a, {
+          reasonForVisit,
+          source: "front-desk",
+          actor: staffActor(p),
+          auditActor: { kind: "clinician", id: p.clinicianId },
+          at,
+          newAppointment: { patient, clinician: provider },
+        });
       }),
     );
     return { appointment: toAppointment(row, p.role), encounterId } satisfies CheckInResult;
@@ -983,15 +916,13 @@ export const checkInCode = (p: ClinicianPrincipal) =>
       Effect.gen(function* () {
         yield* requireCurrentActor(p);
         const s = yield* repo.getSettings(p.organizationId);
-        const date = zonedParts(now, s.timeZone).date;
+        const date = localDate(now, s.timeZone);
         const existing = yield* repo.checkInCodeFor(p.organizationId, date);
         const code = existing ?? (yield* repo.ensureCheckInCode(p.organizationId, date, newCheckInCode()));
         return { date, code, required: s.selfCheckInRequiresCode } satisfies CheckInCode;
       }),
     );
   });
-
-// ── Patient App ─────────────────────────────────────────────────────────
 
 const toPatientAppointment = (a: repo.AppointmentRow, s: SchedulingSettings, now: number): PatientAppointment => {
   const startMs = Date.parse(a.start);
@@ -1038,9 +969,7 @@ export const patientOverview = (d: DevicePrincipal) =>
         appointmentTypes: types
           .filter((t) => t.active && t.patientBookable)
           .map((t) => ({ id: t.id, name: t.name, durationMinutes: t.durationMinutes })),
-        providers: staff
-          .filter((x) => x.active && x.role === PROVIDER_ROLE)
-          .map((x) => ({ id: x.id, displayName: x.displayName })),
+        providers: providersOf(staff),
         timeZone: s.timeZone,
         bookingHorizonDays: s.patientBookingHorizonDays,
         contact: { phone: patient.phone, email: patient.email, revision: patient.revision },
@@ -1068,7 +997,7 @@ export const patientSlots = (
           if (!own || own.subject !== d.subject || own.status !== "scheduled") return yield* notFound("Appointment");
         }
         return yield* computeSlots(d.organizationId, {
-          ...(query.movingId ? { exceptAppointmentId: query.movingId } : {}),
+          exceptAppointmentId: query.movingId,
           appointmentTypeId: query.appointmentTypeId,
           fromMs,
           toMs,
@@ -1251,12 +1180,7 @@ const sameCode = (given: string, expected: string) => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
-export const patientCheckIn = (
-  d: DevicePrincipal,
-  id: string,
-  input: PatientCheckInInput,
-  openEncounter: OpenEncounter,
-) =>
+export const patientCheckIn = (d: DevicePrincipal, id: string, input: PatientCheckInInput) =>
   Effect.gen(function* () {
     const now = yield* nowMillis;
     const at = isoAt(now);
@@ -1277,7 +1201,7 @@ export const patientCheckIn = (
           return yield* conflict("It is too late to check in from the app. Please see the front desk.");
         }
         if (s.selfCheckInRequiresCode) {
-          const expected = yield* repo.checkInCodeFor(d.organizationId, zonedParts(now, s.timeZone).date);
+          const expected = yield* repo.checkInCodeFor(d.organizationId, localDate(now, s.timeZone));
           if (!input.checkInCode || expected === undefined || !sameCode(input.checkInCode, expected)) {
             return yield* forbidden("Enter the check-in code shown at the front desk.");
           }
@@ -1300,18 +1224,13 @@ export const patientCheckIn = (
             });
           }
         }
-        const { row } = yield* checkInAppointment(
-          d.organizationId,
-          a,
-          {
-            reasonForVisit: input.reasonForVisit === undefined ? a.reasonForVisit : cleanReason(input.reasonForVisit),
-            source: "patient-app",
-            actor: patientActor(patient.displayName),
-            auditActor: { kind: "patient", id: d.subject },
-            at,
-          },
-          openEncounter,
-        );
+        const { row } = yield* checkInAppointment(d.organizationId, a, {
+          reasonForVisit: input.reasonForVisit === undefined ? a.reasonForVisit : cleanReason(input.reasonForVisit),
+          source: "patient-app",
+          actor: patientActor(patient.displayName),
+          auditActor: { kind: "patient", id: d.subject },
+          at,
+        });
         return toPatientAppointment(row, s, now);
       }),
     );

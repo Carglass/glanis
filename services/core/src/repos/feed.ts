@@ -39,20 +39,6 @@ export const initFeedHead = (
     ),
   );
 
-/** Current feed head sequence for one patient (single primary-key lookup). */
-export const feedHeadSeq = (
-  organizationId: string,
-  subject: string,
-): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ seq: number | bigint }>`
-      SELECT seq FROM feed_heads
-       WHERE organization_id = ${organizationId} AND subject = ${subject}
-    `;
-    return Number(rows[0]?.seq ?? 0);
-  });
-
 export interface FeedPollState {
   readonly deviceTokenHash: string;
   readonly recoveryTokenHashes: readonly string[];
@@ -79,7 +65,7 @@ export const getFeedPollState = (
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{
       deviceTokenHash: string;
-      recoveryTokenHashes: readonly string[] | null;
+      recoveryTokenHashes: readonly string[];
       deviceRevokedAt: Date | string | null;
       feedSeq: number | bigint | null;
       checkpointCurrent: boolean;
@@ -111,11 +97,11 @@ export const getFeedPollState = (
     if (!r) return;
     return {
       deviceTokenHash: r.deviceTokenHash,
-      recoveryTokenHashes: r.recoveryTokenHashes ?? [],
+      recoveryTokenHashes: r.recoveryTokenHashes,
       deviceRevokedAt: isoOrNull(r.deviceRevokedAt),
       feedSeq: Number(r.feedSeq ?? 0),
-      checkpointCurrent: Boolean(r.checkpointCurrent),
-      resultDue: Boolean(r.resultDue),
+      checkpointCurrent: r.checkpointCurrent,
+      resultDue: r.resultDue,
     };
   });
 
