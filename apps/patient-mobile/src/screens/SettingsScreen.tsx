@@ -4,7 +4,8 @@ import { useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { pickBackupFile, shareExportedBackup } from "../backupFileIo";
 import { categoryName } from "../categoryName";
-import { Badge, Button, Card, Chip, formatDateTime, Muted, s } from "../ui";
+import { errorText } from "../errorText";
+import { Badge, Button, Card, Chip, colors, formatDateTime, Muted, s } from "../ui";
 import { useUnits } from "../units";
 import { useWallet } from "../WalletContext";
 import type { ExportedBackupFile, PendingRecovery } from "../walletCustody";
@@ -21,10 +22,8 @@ function connectionBadge(status: "active" | "relink-required" | "device-revoked"
 export function SettingsScreen() {
   const {
     wallet,
-    hasRecoveryCode,
     recoveryEnvelopeNeedsRepair,
     syncing,
-    error: walletError,
     prepareRecovery,
     confirmRecovery,
     repairRecoveryEnvelope,
@@ -63,7 +62,7 @@ export function SettingsScreen() {
     try {
       await shareExportedBackup(exported);
     } catch (e) {
-      setShareError(e instanceof Error ? e.message : String(e));
+      setShareError(errorText(e));
     }
   };
 
@@ -117,11 +116,11 @@ export function SettingsScreen() {
       <Card>
         <View style={s.between}>
           <Text style={s.title}>Recovery code</Text>
-          <Badge tone={hasRecoveryCode && !recoveryEnvelopeNeedsRepair ? "ok" : "warn"}>
-            {!hasRecoveryCode ? "Not set up" : recoveryEnvelopeNeedsRepair ? "Needs repair" : "Configured"}
+          <Badge tone={recoveryEnvelopeNeedsRepair ? "warn" : "ok"}>
+            {recoveryEnvelopeNeedsRepair ? "Needs repair" : "Configured"}
           </Badge>
         </View>
-        {hasRecoveryCode && recoveryBackupRequired(wallet.meta) && (
+        {recoveryBackupRequired(wallet.meta) && (
           <View style={s.notice}>
             <Text style={s.noticeText}>
               No backup is protected by your current recovery code yet. Export a fresh encrypted backup below.
@@ -182,7 +181,6 @@ export function SettingsScreen() {
                     setPendingRotation(null);
                     setShareError(null);
                     setBackupNotice(null);
-                    // Rotation activates R', updates envelope, and makes a fresh backup.
                     const exported = await exportBackup();
                     if (exported) {
                       setFreshBackup(exported);
@@ -217,8 +215,7 @@ export function SettingsScreen() {
         )}
         {!pendingRotation && (
           <Button
-            kind={hasRecoveryCode ? "secondary" : "primary"}
-            label={hasRecoveryCode ? "Rotate recovery code & make fresh backup" : "Set up recovery code"}
+            label="Rotate recovery code & make fresh backup"
             disabled={syncing}
             onPress={() =>
               void prepareRecovery().then((p) => {
@@ -249,25 +246,23 @@ export function SettingsScreen() {
             <Text style={s.noticeText}>{backupNotice}</Text>
           </View>
         )}
-        {(shareError || walletError) && (
-          <View style={[s.notice, { backgroundColor: "#fbe5e3" }]}>
-            <Text style={[s.noticeText, { color: "#b3261e" }]}>{shareError ?? walletError}</Text>
+        {shareError && (
+          <View style={[s.notice, { backgroundColor: colors.dangerSoft }]}>
+            <Text style={[s.noticeText, { color: colors.danger }]}>{shareError}</Text>
           </View>
         )}
         <Button
           kind="primary"
           label="Export encrypted backup"
-          disabled={syncing || !hasRecoveryCode}
+          disabled={syncing}
           onPress={() =>
             void exportBackup().then(async (exported) => {
               if (!exported) return;
-              // File is completely written and encrypted BEFORE opening the share sheet.
               setBackupNotice(`Encrypted backup prepared for sharing (${exported.fileName}).`);
               await shareFile(exported);
             })
           }
         />
-        {!hasRecoveryCode && <Muted>Set up a recovery code first to enable encrypted backups.</Muted>}
         <Button
           label={restoreOpen || restoreFile ? "Hide restore" : "Restore from backup file"}
           onPress={() => {
@@ -293,7 +288,7 @@ export function SettingsScreen() {
                   (f) => {
                     if (f) setRestoreFile(f);
                   },
-                  (e: unknown) => setShareError(e instanceof Error ? e.message : String(e)),
+                  (e: unknown) => setShareError(errorText(e)),
                 );
               }}
             />
@@ -316,7 +311,6 @@ export function SettingsScreen() {
                 void restoreFromBackup(restoreFile.openSource(), restoreCode).then((ok) => {
                   if (ok) {
                     setRestoreOpen(false);
-                    setRestoreFile(null);
                     setRestoreCode("");
                     setBackupNotice("Wallet restored. Re-link each clinic below with a clinician re-link code.");
                   }
@@ -406,6 +400,7 @@ export function SettingsScreen() {
       {wallet.connections().map((c) => {
         const preview = wallet.discoveryPreview(c.organizationId);
         const badge = connectionBadge(c.status);
+        const synced = wallet.lastSyncedAt(c.organizationId);
         return (
           <Card key={c.organizationId}>
             <View style={s.between}>
@@ -413,10 +408,7 @@ export function SettingsScreen() {
               <Badge tone={badge.tone}>{badge.label}</Badge>
             </View>
             <Muted>
-              Link generation {c.linkGeneration} · Last synced {(() => {
-                const synced = wallet.lastSyncedAt(c.organizationId);
-                return synced ? formatDateTime(synced) : "never";
-              })()}
+              Link generation {c.linkGeneration} · Last synced {synced ? formatDateTime(synced) : "never"}
             </Muted>
             {c.status !== "active" && (
               <View style={s.notice}>

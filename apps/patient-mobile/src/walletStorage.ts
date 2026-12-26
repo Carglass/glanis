@@ -54,7 +54,7 @@ const DMK_KEY_PREFIX = "glanis.wallet.dmk.gen.";
 const DB_NAME = "wallet.db";
 const ENVELOPE_RE = /^envelope-(\d+)\.glns$/;
 const ENVELOPE_CANDIDATE_RE = /^envelope-(\d+)\.glns(\.tmp)?$/;
-const ENVELOPE_MAC_RE = /^envelope-(\d+)\.glns\.mac$/;
+const ENVELOPE_FILE_RE = /^envelope-\d+\.glns(\.mac)?(\.tmp)?$/;
 const ENVELOPE_MAC_INFO = utf8Encode("glanis/dmk-envelope-mac/v1");
 
 /**
@@ -177,11 +177,7 @@ async function moveChecked(tmp: File, dest: File, expectedBytes: Uint8Array): Pr
     if (dest.exists) {
       try {
         if (bytesEqual(await dest.bytes(), expectedBytes)) {
-          if (tmp.exists) {
-            try {
-              tmp.delete();
-            } catch {}
-          }
+          deleteQuietly(tmp);
           return;
         }
       } catch {
@@ -221,11 +217,6 @@ function listEnvelopeCandidates(
   }
   // Highest seq first; committed file before .tmp for the same seq.
   return found.sort((a, b) => (b.seq !== a.seq ? b.seq - a.seq : Number(a.isTmp) - Number(b.isTmp)));
-}
-
-function latestEnvelopeFile(generationId: string): File | null {
-  const list = listEnvelopes(generationDir(generationId));
-  return list.at(-1)?.file ?? null;
 }
 
 function envelopeMacFile(dir: Directory, seq: number): File {
@@ -298,12 +289,7 @@ async function isVerifiedDmkEnvelopeFor(
 
 function deleteEnvelopeAndMac(dir: Directory, seq: number): void {
   for (const name of [`envelope-${seq}.glns`, `envelope-${seq}.glns.mac`, `envelope-${seq}.glns.mac.tmp`]) {
-    const f = new File(dir, name);
-    if (f.exists) {
-      try {
-        f.delete();
-      } catch {}
-    }
+    deleteQuietly(new File(dir, name));
   }
 }
 
@@ -335,17 +321,7 @@ async function reconcileRecoveryEnvelope(
     if (isCancelled()) return false;
     try {
       for (const entry of genDir.list()) {
-        if (
-          entry instanceof File &&
-          (ENVELOPE_RE.test(entry.name) ||
-            ENVELOPE_MAC_RE.test(entry.name) ||
-            entry.name.endsWith(".glns.tmp") ||
-            entry.name.endsWith(".glns.mac.tmp"))
-        ) {
-          try {
-            entry.delete();
-          } catch {}
-        }
+        if (entry instanceof File && ENVELOPE_FILE_RE.test(entry.name)) deleteQuietly(entry);
       }
     } catch {}
     return true;
@@ -397,22 +373,14 @@ async function reconcileRecoveryEnvelope(
       const macBytes = computeEnvelopeMac(dmk, rec.createdAt, rec.salt, envBytes);
       await tmp.write(envBytes);
       if (isCancelled()) {
-        if (tmp.exists) {
-          try {
-            tmp.delete();
-          } catch {}
-        }
+        deleteQuietly(tmp);
         return false;
       }
       await moveChecked(tmp, next, envBytes);
       if (isCancelled()) return false;
       await writeEnvelopeMacBytes(genDir, nextSeq, macBytes);
     } catch {
-      if (tmp.exists) {
-        try {
-          tmp.delete();
-        } catch {}
-      }
+      deleteQuietly(tmp);
       // Leave existing candidates intact; without a verified `.mac`, next unlock or manual retry will repair.
       return false;
     }
@@ -421,11 +389,7 @@ async function reconcileRecoveryEnvelope(
       deleteEnvelopeAndMac(genDir, old.seq);
     }
     for (const cand of allCandidates) {
-      if (cand.isTmp) {
-        try {
-          cand.file.delete();
-        } catch {}
-      }
+      if (cand.isTmp) deleteQuietly(cand.file);
     }
     return true;
   } finally {
@@ -434,7 +398,7 @@ async function reconcileRecoveryEnvelope(
   }
 }
 
-function removeDirectoryQuietly(dir: Directory): void {
+export function deleteQuietly(dir: File | Directory): void {
   if (!dir.exists) return;
   try {
     dir.delete();
@@ -450,7 +414,7 @@ function pruneInactiveGenerations(activeGenerationId: string): void {
     if (!(entry instanceof Directory) || !entry.name.startsWith("gen-") || entry.name === keep) continue;
     const id = entry.name.slice(4);
     if (inFlightGenerations.has(id)) continue;
-    removeDirectoryQuietly(entry);
+    deleteQuietly(entry);
   }
 }
 
@@ -471,7 +435,6 @@ function wrapExpoSqlite(db: SQLite.SQLiteDatabase): SqlDriver {
 }
 
 function fileBlobStore(dir: Directory): BlobStore {
-  dir.create({ idempotent: true, intermediates: true });
   return {
     write: async (name, bytes) => {
       dir.create({ idempotent: true, intermediates: true });
@@ -556,7 +519,7 @@ async function readOrCreateActiveGeneration(): Promise<{ generationId: string; d
   } catch (e) {
     freshDmk.fill(0);
     if (!(e instanceof UncertainPublication)) {
-      removeDirectoryQuietly(generationDir(generationId));
+      deleteQuietly(generationDir(generationId));
       await deleteDmkQuietly(generationId);
     }
     throw e;
@@ -590,7 +553,6 @@ async function restoreIntoNewGeneration(
 
   const target: StagedWalletTarget = {
     begin: async (): Promise<StagedWalletArea> => {
-      removeDirectoryQuietly(nextDir);
       nextDir.create({ idempotent: true, intermediates: true });
       const stageRaw = await SQLite.openDatabaseAsync(DB_NAME, undefined, nextDir.uri);
       let stageSql: SqliteWalletDatabase;
@@ -654,7 +616,7 @@ async function restoreIntoNewGeneration(
           try {
             if (previous) {
               await previous.lock().catch(() => undefined);
-              removeDirectoryQuietly(generationDir(previous.generationId));
+              deleteQuietly(generationDir(previous.generationId));
               await deleteDmkQuietly(previous.generationId);
             }
             pruneInactiveGenerations(nextGenId);
@@ -671,7 +633,7 @@ async function restoreIntoNewGeneration(
           if (preserveGeneration) return;
           const current = await readActivePointer().catch(() => ({ pointer: null, hadReadError: true }));
           if (current.hadReadError || current.pointer?.generationId === nextGenId) return;
-          removeDirectoryQuietly(nextDir);
+          deleteQuietly(nextDir);
           if (dmkStored) await deleteDmkQuietly(nextGenId);
         },
       };
@@ -770,7 +732,6 @@ async function openSessionWithDmk(
 
   return {
     wallet,
-    encrypted: true,
     recoveryEnvelopeNeedsRepair,
     recoveryActivated,
     hasRecoveryCode: async () => {
@@ -821,7 +782,6 @@ async function openSessionWithDmk(
       };
       return {
         recoveryCode: prepared.recoveryCode,
-        createdAt: prepared.createdAt,
         discard,
         commit: () =>
           runSerialized(async () => {
@@ -866,11 +826,7 @@ async function openSessionWithDmk(
                   );
                 },
                 discardEnvelope: async () => {
-                  if (tmpEnv.exists) {
-                    try {
-                      tmpEnv.delete();
-                    } catch {}
-                  }
+                  deleteQuietly(tmpEnv);
                   if (touchedNextEnv) {
                     deleteEnvelopeAndMac(genDir, nextSeq);
                   }
@@ -901,7 +857,6 @@ async function openSessionWithDmk(
       const fileName = `glanis-backup-${stamp}.glnsbk`;
       const tmp = new File(exportsDir, `${fileName}.tmp`);
       const target = new File(exportsDir, fileName);
-      if (tmp.exists) tmp.delete();
       tmp.create({ overwrite: true });
       const handle = tmp.open(FileMode.Truncate);
       try {
@@ -921,16 +876,12 @@ async function openSessionWithDmk(
           .catch(() => undefined);
         // A lock during the metadata write (whose failure is swallowed) still interrupts the export.
         if (locked) throw new Error("The wallet locked during backup export");
-        return { uri: target.uri, fileName, createdAt: summary.createdAt };
+        return { uri: target.uri, fileName };
       } catch (e) {
         try {
           handle.close();
         } catch {}
-        if (tmp.exists) {
-          try {
-            tmp.delete();
-          } catch {}
-        }
+        deleteQuietly(tmp);
         throw e;
       }
     },
@@ -951,12 +902,9 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
     encrypted: true,
     status: async () => {
       const { pointer: active } = await readActivePointer();
-      if (!active) return { hasWallet: false, hasDmkEnvelope: false };
+      if (!active) return { hasDmkEnvelope: false };
       return {
-        hasWallet: generationDbFile(active.generationId).exists,
-        hasDmkEnvelope:
-          latestEnvelopeFile(active.generationId) !== null ||
-          listEnvelopeCandidates(generationDir(active.generationId)).length > 0,
+        hasDmkEnvelope: listEnvelopeCandidates(generationDir(active.generationId)).length > 0,
       };
     },
     unlock: () =>

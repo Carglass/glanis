@@ -76,27 +76,13 @@ interface PersistedDevWallet {
 }
 
 function readStoredDevWallet(): PersistedDevWallet | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedDevWallet>;
-    if (typeof parsed.dmk !== "string") return null;
-    return {
-      dmk: parsed.dmk,
-      envelope: typeof parsed.envelope === "string" ? parsed.envelope : null,
-      tables: parsed.tables ?? {},
-      vaultKeys: parsed.vaultKeys ?? [],
-      vaultRecovery: parsed.vaultRecovery ?? null,
-      blobs: parsed.blobs ?? {},
-    };
-  } catch {
-    return null;
-  }
+  const raw = localStorage.getItem(STORAGE_KEY);
+  // `writeStoredDevWallet` is the only writer of this versioned key.
+  return raw ? (JSON.parse(raw) as PersistedDevWallet) : null;
 }
 
 function writeStoredDevWallet(doc: PersistedDevWallet): void {
-  if (!globalThis.localStorage) return;
-  globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
 }
 
 function loadOrCreateDevDmk(): Uint8Array {
@@ -196,10 +182,9 @@ function hydrateBackend(dmk: Uint8Array, fromStored: PersistedDevWallet | null) 
     }
   }
 
-  const persist = (envelopeOverride?: string | null) => {
-    const nextEnvelope = envelopeOverride !== undefined ? envelopeOverride : currentEnvelope;
-    writeStoredDevWallet(serializeBackend(backend, dmk, nextEnvelope));
-    currentEnvelope = nextEnvelope;
+  const persist = (envelope = currentEnvelope) => {
+    writeStoredDevWallet(serializeBackend(backend, dmk, envelope));
+    currentEnvelope = envelope;
   };
 
   const origCommit = backend.repo.commit;
@@ -216,6 +201,34 @@ function hydrateBackend(dmk: Uint8Array, fromStored: PersistedDevWallet | null) 
   };
 
   return { backend, repo, persist };
+}
+
+async function restoreDevWallet(
+  source: BackupByteSource,
+  recoveryCode: string,
+  argon2: Argon2idShape,
+  lockCurrent?: () => Promise<void>,
+): Promise<OpenedWalletSession> {
+  const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
+  const { backend } = hydrateBackend(freshDmk, null);
+  try {
+    await restoreBackup(source, recoveryCode, backend.stagingTarget, { crypto, argon2 });
+    const rec = await Effect.runPromise(backend.vault.recovery);
+    const envelope = rec ? base64urlEncode(sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt)) : null;
+    rec?.psk.fill(0);
+    // Validate the replacement session BEFORE committing the atomic snapshot+DMK+envelope write.
+    const nextDoc = serializeBackend(backend, freshDmk, envelope);
+    const testOpen = await PatientWallet.open(
+      { repo: backend.repo, vault: backend.vault, attachments: backend.attachments },
+      { crypto },
+    );
+    await testOpen.close();
+    writeStoredDevWallet(nextDoc);
+    await lockCurrent?.();
+    return await openDevSession(freshDmk, argon2);
+  } finally {
+    freshDmk.fill(0);
+  }
 }
 
 async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promise<OpenedWalletSession> {
@@ -238,7 +251,6 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
 
   return {
     wallet,
-    encrypted: false,
     recoveryEnvelopeNeedsRepair: false,
     recoveryActivated: await noteCommittedRecoveryCode(wallet, { crypto }).catch(() => false),
     hasRecoveryCode: async () => {
@@ -270,7 +282,6 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
       };
       return {
         recoveryCode: prepared.recoveryCode,
-        createdAt: prepared.createdAt,
         discard,
         commit: async () => {
           if (settled || locked) throw new Error("The wallet locked before recovery setup was confirmed");
@@ -292,30 +303,9 @@ async function openDevSession(rawDmk: Uint8Array, argon2: Argon2idShape): Promis
       const { bytes, summary } = await exportBackupToBytes(wallet, { crypto });
       const stamp = summary.createdAt.replace(/[:.]/g, "-");
       const fileName = `glanis-backup-${stamp}.glnsbk`;
-      return { uri: `blob:${fileName}`, fileName, bytes, createdAt: summary.createdAt };
+      return { uri: `blob:${fileName}`, fileName, bytes };
     },
-    restoreFromBackup: async (source: BackupByteSource, recoveryCode: string) => {
-      const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
-      const { backend: nextBackend } = hydrateBackend(freshDmk, null);
-      try {
-        await restoreBackup(source, recoveryCode, nextBackend.stagingTarget, { crypto, argon2 });
-        const rec = await Effect.runPromise(nextBackend.vault.recovery);
-        const encodedEnvelope = rec ? base64urlEncode(sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt)) : null;
-        rec?.psk.fill(0);
-        // Validate replacement session BEFORE committing the atomic snapshot+DMK+envelope write.
-        const nextDoc = serializeBackend(nextBackend, freshDmk, encodedEnvelope);
-        const testOpen = await PatientWallet.open(
-          { repo: nextBackend.repo, vault: nextBackend.vault, attachments: nextBackend.attachments },
-          { crypto },
-        );
-        await testOpen.close();
-        writeStoredDevWallet(nextDoc);
-        await lock();
-        return await openDevSession(freshDmk, argon2);
-      } finally {
-        freshDmk.fill(0);
-      }
-    },
+    restoreFromBackup: (source, recoveryCode) => restoreDevWallet(source, recoveryCode, argon2, lock),
     lock,
   };
 }
@@ -328,13 +318,7 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
   const argon2 = options.argon2 ?? argon2idWeb;
   return {
     encrypted: false,
-    status: async () => {
-      const stored = readStoredDevWallet();
-      return {
-        hasWallet: stored !== null,
-        hasDmkEnvelope: Boolean(stored?.envelope),
-      };
-    },
+    status: async () => ({ hasDmkEnvelope: Boolean(readStoredDevWallet()?.envelope) }),
     unlock: async () => {
       const dmk = loadOrCreateDevDmk();
       try {
@@ -359,25 +343,6 @@ export function createWalletCustody(options: { readonly argon2?: Argon2idShape }
         dmk.fill(0);
       }
     },
-    restoreWhileLocked: async (source, recoveryCode) => {
-      const freshDmk = crypto.randomBytes(DEVICE_MASTER_KEY_LENGTH);
-      const { backend: nextBackend } = hydrateBackend(freshDmk, null);
-      try {
-        await restoreBackup(source, recoveryCode, nextBackend.stagingTarget, { crypto, argon2 });
-        const rec = await Effect.runPromise(nextBackend.vault.recovery);
-        const encodedEnvelope = rec ? base64urlEncode(sealDmkEnvelope(crypto, freshDmk, rec, rec.createdAt)) : null;
-        rec?.psk.fill(0);
-        const nextDoc = serializeBackend(nextBackend, freshDmk, encodedEnvelope);
-        const testOpen = await PatientWallet.open(
-          { repo: nextBackend.repo, vault: nextBackend.vault, attachments: nextBackend.attachments },
-          { crypto },
-        );
-        await testOpen.close();
-        writeStoredDevWallet(nextDoc);
-        return await openDevSession(freshDmk, argon2);
-      } finally {
-        freshDmk.fill(0);
-      }
-    },
+    restoreWhileLocked: (source, recoveryCode) => restoreDevWallet(source, recoveryCode, argon2),
   };
 }
