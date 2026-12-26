@@ -352,25 +352,6 @@ export type Request<G extends keyof Client, E extends keyof Client[G]> = Client[
   ? Args[0]
   : never;
 
-const REQUEST_KEYS = ["params", "query", "headers", "payload"] as const;
-
-/**
- * Forwards only the contract's request fields (reading each inherited/getter property once) and
- * never `responseMode` or `sseOptions`, whether the caller passed an object, instance, or callable.
- */
-function sanitizeRequest(request: unknown): Record<string, unknown> | undefined {
-  if (request == null || (typeof request !== "object" && typeof request !== "function")) return undefined;
-  const r = request as Record<string, unknown>;
-  const clean: Record<string, unknown> = {};
-  for (const key of REQUEST_KEYS) {
-    if (key in r) {
-      const value = r[key];
-      if (value !== undefined) clean[key] = value;
-    }
-  }
-  return clean;
-}
-
 /** A promise-based client for code outside Effect, such as the patient wallet and tests. */
 export function createClient(options: ClientOptions): Client {
   const client = Effect.runSync(makeClient(options)) as unknown as Record<
@@ -381,7 +362,7 @@ export function createClient(options: ClientOptions): Client {
   for (const [group, endpoints] of Object.entries(client)) {
     const methods: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
     for (const [name, call] of Object.entries(endpoints)) {
-      methods[name] = (request?: unknown) => runCall(call(sanitizeRequest(request)));
+      methods[name] = (request?: unknown) => runCall(call(request));
     }
     wrapped[group] = methods;
   }

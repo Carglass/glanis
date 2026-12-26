@@ -1,5 +1,7 @@
 import { ApiError } from "@glanis/api-contract";
 import {
+  type CategoryId,
+  type ClinicianLabel,
   findChainBreak,
   matchesCheckpoint,
   type PublicKey,
@@ -11,7 +13,7 @@ import type { PatientWallet } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
 /**
  * The Foundation demonstration, end to end over HTTP:
@@ -44,19 +46,11 @@ describe("Foundation demonstration", () => {
     const { code } = await harbor().clinician.issueLinkCode({ params: { subject: p.subject } });
     await wallet.link(t.url, code);
 
-    const capture = async (category: string, title: string, labels: string[] = []) => {
-      const d = await harbor().clinician.createDraft({
-        params: { subject: p.subject },
-        payload: {
-          clientDraftId: globalThis.crypto.randomUUID(),
-          category: category as never,
-          labels: labels as never,
-          content: { title },
-        },
-      });
-      const v = await harbor().clinician.signOffDraft({
-        params: { draftId: d.id },
-        payload: { expectedRevision: d.revision },
+    const capture = async (category: CategoryId, title: string, labels: ClinicianLabel[] = []) => {
+      const v = await signRecord(harbor().clinician, p.subject, {
+        category,
+        labels,
+        content: { title },
       });
       ids.versions[category] = v.header.body.versionId;
       return v;
@@ -187,7 +181,9 @@ describe("Foundation demonstration", () => {
     const orgId = conn?.organizationId as string;
     const log = await t.node.runEffect(orgRead(orgId, listAudit(orgId)));
     expect(findChainBreak(t.node.crypto, log)).toBe(-1);
-    for (const cp of wallet.checkpoints(conn?.organizationId as string))
+    const checkpoints = wallet.checkpoints(orgId);
+    expect(checkpoints.length).toBeGreaterThan(0);
+    for (const cp of checkpoints)
       expect(matchesCheckpoint(t.node.crypto, log, cp, conn?.organizationKey as PublicKey)).toBe(true);
     // Per-organization logs: none of Harbor's events are in Northside's chain.
     expect(log.every((e) => e.organizationId === conn?.organizationId)).toBe(true);

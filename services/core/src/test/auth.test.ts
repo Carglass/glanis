@@ -12,7 +12,7 @@ import { listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
 import { revokeSession } from "../repos/sessions";
 import { createDraft } from "../services/clinical";
-import { orgRead, orgTransaction, orgWrite, setOrgContext } from "../services/context";
+import { orgRead, orgTransaction, orgWrite } from "../services/context";
 import { authenticateSession, CurrentClinicianSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
 import { requireCurrentActor } from "../services/staff-authority";
 import { startTestNode, type TestNode } from "./testing";
@@ -33,6 +33,21 @@ const call = (
   return t.fetch(`${t.url}${path}`, { ...init, headers, redirect: "manual" });
 };
 
+/** The error of asking a provider reached with `options` for a sign-in address. */
+const discoveryFailure = (
+  options: Pick<Parameters<typeof makeOidcClient>[0], "issuer" | "fetch" | "allowInsecureHttp">,
+) =>
+  Effect.runPromise(
+    Effect.flip(
+      makeOidcClient({
+        clientId: "glanis-web",
+        clientSecret: "secret",
+        redirectUri: `${WEB}/v1/auth/oidc/callback`,
+        ...options,
+      }).authorizationUrl({ state: "s", nonce: "n", codeVerifier: "v".repeat(43) }),
+    ),
+  );
+
 /** The `Set-Cookie` header for `name`, parsed into its value and lowercased attributes. */
 function setCookie(res: Response, name: string) {
   const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
@@ -45,7 +60,7 @@ function setCookie(res: Response, name: string) {
       return i === -1 ? [a.toLowerCase(), ""] : [a.slice(0, i).toLowerCase(), a.slice(i + 1)];
     }),
   );
-  return { raw, value, attributes };
+  return { value, attributes };
 }
 
 const tableRows = (t: TestNode, orgId: string, query: string) =>
@@ -362,19 +377,15 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect((await devLogin("clin-unknown")).status).toBe(404);
     // An account provisioned without a development token is never reachable by development sign-in.
     await t.node.runEffect(
-      Effect.flatMap(SqlClient.SqlClient, (sql) =>
-        sql.withTransaction(
-          Effect.andThen(
-            setOrgContext("org-harbor"),
-            createClinician({
-              id: ClinicianId.make("clin-real"),
-              organizationId: OrganizationId.make("org-harbor"),
-              displayName: "Real Account",
-              role: "physician",
-              tokenHash: "f".repeat(96),
-            }),
-          ),
-        ),
+      orgWrite(
+        "org-harbor",
+        createClinician({
+          id: ClinicianId.make("clin-real"),
+          organizationId: OrganizationId.make("org-harbor"),
+          displayName: "Real Account",
+          role: "physician",
+          tokenHash: "f".repeat(96),
+        }),
       ),
     );
     expect((await devLogin("clin-real")).status).toBe(404);
@@ -396,6 +407,10 @@ describe("clinician BFF sessions (development sign-in)", () => {
         devLogin: false,
         oidc: false,
       });
+      expect((await prod.fetch(`${prod.url}/v1/dev/clinicians`)).status).toBe(404);
+      const cors = await prod.fetch(`${prod.url}/v1/health`, { headers: { origin: "https://evil.example" } });
+      expect(cors.status).toBe(200);
+      expect(cors.headers.get("access-control-allow-origin")).toBeNull();
     } finally {
       await prod.close();
     }
@@ -412,7 +427,7 @@ describe("clinician BFF sessions (development sign-in)", () => {
     expect(cleared?.attributes.get("max-age")).toBe("0");
     expect((await call(t, "/v1/auth/session", { cookie })).status).toBe(401);
     const revoked = await tableRows(t, "org-northside", "SELECT revoked_at FROM clinician_sessions");
-    expect(revoked[0]?.revoked_at).not.toBeNull();
+    expect(revoked[0]?.revoked_at).toBeTruthy();
 
     // Idle: 10 minutes without a request ends the session; activity keeps it alive.
     const idleLogin = await devLogin("clin-brandt");
@@ -431,7 +446,7 @@ describe("clinician BFF sessions (development sign-in)", () => {
       "org-northside",
       `SELECT revoked_at FROM clinician_sessions WHERE id = '${idleId}'`,
     );
-    expect(idleRow[0]?.revoked_at).not.toBeNull();
+    expect(idleRow[0]?.revoked_at).toBeTruthy();
 
     // Absolute: an active session still ends 12 hours after sign-in.
     const busy = `glanis_session=${setCookie(await devLogin("clin-brandt"), "glanis_session")?.value}`;
@@ -577,8 +592,7 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
   const REDIRECT = `${WEB}/v1/auth/oidc/callback`;
 
   beforeEach(async () => {
-    const clock = { now: () => t.clock.now() };
-    idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, now: () => clock.now() });
+    idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, now: () => t.clock.now() });
     t = await startTestNode(undefined, {
       app: {
         webOrigins: [WEB],
@@ -594,12 +608,12 @@ describe("clinician BFF sessions (OIDC authorization code + PKCE)", () => {
       },
     });
     await t.node.runEffect(
-      Effect.flatMap(SqlClient.SqlClient, (sql) =>
-        sql.withTransaction(
-          Effect.andThen(
-            setOrgContext("org-northside"),
+      orgWrite(
+        "org-northside",
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) =>
             sql`UPDATE clinicians SET oidc_issuer = ${idp.issuer}, oidc_subject = 'idp-brandt' WHERE id = 'clin-brandt'`,
-          ),
         ),
       ),
     );
@@ -798,18 +812,7 @@ describe("OIDC provider requests", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
-      const client = makeOidcClient({
-        issuer,
-        clientId: "glanis-web",
-        clientSecret: "secret",
-        redirectUri: `${WEB}/v1/auth/oidc/callback`,
-        allowInsecureHttp: true,
-      });
-      const result = await Effect.runPromise(
-        Effect.result(client.authorizationUrl({ state: "s", nonce: "n", codeVerifier: "v".repeat(43) })),
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure).toMatchObject({ reason: "discovery" });
+      expect(await discoveryFailure({ issuer, allowInsecureHttp: true })).toMatchObject({ reason: "discovery" });
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -830,20 +833,11 @@ describe("OIDC provider requests", () => {
         canceled = true;
       },
     });
-    const client = makeOidcClient({
+    const failure = await discoveryFailure({
       issuer: "https://idp.example",
-      clientId: "glanis-web",
-      clientSecret: "secret",
-      redirectUri: `${WEB}/v1/auth/oidc/callback`,
       fetch: async () => new Response(stream, { status: 200, headers: { "content-type": "application/json" } }),
     });
-    const result = await Effect.runPromise(
-      Effect.result(client.authorizationUrl({ state: "s", nonce: "n", codeVerifier: "v".repeat(43) })),
-    );
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") {
-      expect(result.failure).toMatchObject({ reason: "discovery", message: "Provider response is too large" });
-    }
+    expect(failure).toMatchObject({ reason: "discovery", message: "Provider response is too large" });
     expect(canceled).toBe(true);
     // 4 chunks = 256 KiB, 5th chunk crosses the limit and cancels before the remaining chunks are read.
     expect(chunksPulled).toBeLessThanOrEqual(6);

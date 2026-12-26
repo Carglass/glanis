@@ -1,11 +1,11 @@
 import type { FeedEntry } from "@glanis/api-contract";
-import { OrganizationId, type RecordId, type Subject } from "@glanis/domain";
+import { OrganizationId, type RecordId } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFeed } from "../repos/feed";
 import { orgRead } from "../services/context";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
 const HARBOR = OrganizationId.make("org-harbor");
 
@@ -27,14 +27,10 @@ async function harborPatient(titles: readonly string[]) {
   const p = await c.registerPatient({ payload: { displayName: "Sam Ortiz", birthDate: "1975-02-01" } });
   const records: Record<string, { recordId: RecordId; versionId: string }> = {};
   for (const title of titles) {
-    const d = await c.createDraft({
-      params: { subject: p.subject },
-      payload: { clientDraftId: globalThis.crypto.randomUUID(), category: "allergies", labels: [], content: { title } },
-    });
-    const v = await c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
+    const v = await signRecord(c, p.subject, { category: "allergies", content: { title } });
     records[title] = { recordId: v.header.body.recordId, versionId: v.header.body.versionId };
   }
-  return { subject: p.subject as Subject, records };
+  return { subject: p.subject, records };
 }
 
 const retractWrongPatient = (recordId: RecordId) =>
@@ -56,11 +52,10 @@ describe("wrong-patient retractions in the device feed", () => {
 
     const full = await feedOf(subject);
     expect(recordIdsIn(full)).toEqual([records.Peanut?.recordId]);
-    expect(
-      full
-        .filter((f) => f.kind === "status-assertion")
-        .map((f) => f.kind === "status-assertion" && f.payload.body.recordId),
-    ).toEqual([latex, shellfish]);
+    expect(full.filter((f) => f.kind === "status-assertion").map((f) => f.payload.body.recordId)).toEqual([
+      latex,
+      shellfish,
+    ]);
 
     // Suppression happens before the page limit: one-entry pages walk the same sequence with no gaps or stalls.
     const walked: FeedEntry[] = [];
@@ -99,14 +94,8 @@ describe("wrong-patient retractions in the device feed", () => {
 describe("wallet sync and delivery races", () => {
   it("finishes publishing a clinic's manifest before issuing its replacement", async () => {
     const { subject } = await harborPatient(["Latex"]);
-    let release!: () => void;
-    let started!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const sending = new Promise<void>((resolve) => {
-      started = resolve;
-    });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    const { promise: sending, resolve: started } = Promise.withResolvers<void>();
     let puts = 0;
     const fetch: typeof globalThis.fetch = async (input, init) => {
       if (new URL(new Request(input, init).url).pathname.endsWith("/manifest") && ++puts === 1) {
@@ -136,10 +125,7 @@ describe("wallet sync and delivery races", () => {
     const { subject, records } = await harborPatient(["Latex"]);
     let hold: Promise<void> | null = null;
     let release!: () => void;
-    let held!: () => void;
-    const heldNow = new Promise<void>((r) => {
-      held = r;
-    });
+    const { promise: heldNow, resolve: held } = Promise.withResolvers<void>();
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const res = await t.fetch(input, init);
       if (hold && new URL(new Request(input, init).url).pathname.endsWith("/feed")) {
@@ -250,10 +236,7 @@ describe("wallet sync and delivery races", () => {
     };
     // Hold sync's recipient pull so it cannot deliver on approval's behalf.
     let recipientToken: string | undefined;
-    let releaseSync!: () => void;
-    const syncGate = new Promise<void>((resolve) => {
-      releaseSync = resolve;
-    });
+    const { promise: syncGate, resolve: releaseSync } = Promise.withResolvers<void>();
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       if (

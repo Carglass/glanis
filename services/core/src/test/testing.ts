@@ -1,5 +1,6 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { createClient } from "@glanis/api-contract";
+import { type Client, createClient, type DraftInput } from "@glanis/api-contract";
+import { ClinicianId, OrganizationId, type Subject } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet, type WalletOptions } from "@glanis/patient-core";
 import type * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -7,11 +8,9 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
 import { createNode, type GlanisNode, type NodeConfig } from "../node";
+import { nowIso, orgTransaction } from "../services/context";
+import { openEncounterAtCheckIn } from "../services/encounters/check-in";
 
-/**
- * Controllable Effect `Clock` for tests: implements Effect's built-in `Clock.Clock`
- * interface so services use `Clock.currentTimeMillis` everywhere without a custom clock service.
- */
 export class ManualEffectClock implements Clock.Clock {
   private t: number;
   constructor(start: string | Date) {
@@ -54,9 +53,35 @@ export async function runAdminPostgresSql(baseUrl: string, statements: readonly 
   );
 }
 
+/** Runs DDL as the schema owner: the admin connection on PostgreSQL, the node itself on PGlite. */
+export async function runAsSchemaOwner(t: TestNode, statements: readonly string[]): Promise<void> {
+  const base = process.env.TEST_DATABASE_URL;
+  if (t.schema && base) return runAdminPostgresSql(base, statements);
+  await t.node.runEffect(
+    Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+    ),
+  );
+}
+
+/** Every message in an error's chain of causes. */
+export function errorDetail(err: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let i = 0; i < 6 && cur; i++) {
+    if (typeof cur === "object") {
+      if ("message" in cur && typeof cur.message === "string") parts.push(cur.message);
+      if ("reason" in cur && cur.reason) cur = cur.reason;
+      else if ("cause" in cur && cur.cause) cur = cur.cause;
+      else break;
+    } else break;
+  }
+  return parts.join(" | ");
+}
+
 /** Migration-owner and runtime roles every PostgreSQL test node uses. */
-export const TEST_OWNER_ROLE = "glanis_test_owner";
-export const TEST_APP_ROLE = "glanis_test_app";
+const TEST_OWNER_ROLE = "glanis_test_owner";
+const TEST_APP_ROLE = "glanis_test_app";
 const TEST_ROLE_PASSWORD = "glanis_test";
 
 /**
@@ -165,10 +190,54 @@ export async function startTestNode(start = "2026-06-01T09:00:00.000Z", override
 
 export type TestNode = Awaited<ReturnType<typeof startTestNode>>;
 
+/** Opens a Northside visit for `subject` with Dr. Brandt, as the front desk's check-in does. */
+export const checkIn = (
+  t: TestNode,
+  subject: Subject,
+  opts: { appointmentId?: string | null; visitType?: string | null; reason?: string | null } = {},
+) =>
+  t.node.runEffect(
+    orgTransaction(
+      "org-northside",
+      Effect.flatMap(nowIso, (at) =>
+        openEncounterAtCheckIn({
+          organizationId: OrganizationId.make("org-northside"),
+          subject,
+          appointmentId: opts.appointmentId === undefined ? `appt-${subject}` : opts.appointmentId,
+          clinicianId: ClinicianId.make("clin-brandt"),
+          visitType: opts.visitType ?? null,
+          reasonForVisit: opts.reason ?? null,
+          source: "front-desk",
+          actor: { kind: "clinician", id: "clin-desk" },
+          at,
+        }),
+      ),
+    ),
+  );
+
+/** Drafts a record for `subject` and signs it off. */
+export async function signRecord(
+  clinician: Client["clinician"],
+  subject: Subject,
+  record: Omit<DraftInput, "labels"> & Partial<Pick<DraftInput, "labels">>,
+) {
+  const draft = await clinician.createDraft({
+    params: { subject },
+    payload: { clientDraftId: crypto.randomUUID(), labels: [], ...record },
+  });
+  return clinician.signOffDraft({ params: { draftId: draft.id }, payload: { expectedRevision: draft.revision } });
+}
+
 /** A wallet on fresh in-memory services, for tests. */
 export async function openMemoryWallet(options: WalletOptions = {}): Promise<PatientWallet> {
   return PatientWallet.open(makeMemoryWalletBackend({ crypto: options.crypto }), options);
 }
+
+export const conn = (wallet: PatientWallet, orgId: string) => {
+  const c = wallet.connections().find((x) => x.organizationId === orgId);
+  if (!c) throw new Error(`No connection to ${orgId}`);
+  return c;
+};
 
 /**
  * The seed of a wallet's active key for an organization. Tests use it to forge objects the wallet

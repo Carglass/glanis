@@ -1,7 +1,7 @@
 import type { ChartRecord } from "@glanis/api-contract";
 import { ClinicianId, verifyRecordVersion } from "@glanis/domain";
 import { expect, it } from "vitest";
-import { openMemoryWallet, startTestNode } from "./testing";
+import { openMemoryWallet, signRecord, startTestNode } from "./testing";
 
 it("takes a linked walk-in from the desk to the nurse, signer, and patient wallet", async () => {
   const t = await startTestNode();
@@ -16,18 +16,9 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     });
     const { code } = await desk.clinician.issueLinkCode({ params: { subject } });
     await wallet.link(t.url, code);
-    const independent = await doctor.clinician.createDraft({
-      params: { subject },
-      payload: {
-        clientDraftId: crypto.randomUUID(),
-        category: "conditions",
-        labels: [],
-        content: { title: "Independent history" },
-      },
-    });
-    const prior = await doctor.clinician.signOffDraft({
-      params: { draftId: independent.id },
-      payload: { expectedRevision: independent.revision },
+    const prior = await signRecord(doctor.clinician, subject, {
+      category: "conditions",
+      content: { title: "Independent history" },
     });
     await wallet.sync();
     const held = () =>
@@ -39,15 +30,17 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     const visitType = await admin.scheduling.createAppointmentType({
       payload: { name: "Same day", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
     });
-    const { encounterId, appointment } = await desk.scheduling.walkIn({
-      payload: {
-        submissionId: crypto.randomUUID(),
-        subject,
-        appointmentTypeId: visitType.id,
-        clinicianId: ClinicianId.make("clin-brandt"),
-        reasonForVisit: "Follow up",
-      },
-    });
+    const walkIn = (reasonForVisit: string) =>
+      desk.scheduling.walkIn({
+        payload: {
+          submissionId: crypto.randomUUID(),
+          subject,
+          appointmentTypeId: visitType.id,
+          clinicianId: ClinicianId.make("clin-brandt"),
+          reasonForVisit,
+        },
+      });
+    const { encounterId, appointment } = await walkIn("Follow up");
     expect(appointment.status).toBe("checked_in");
     const params = { encounterId };
     await expect(desk.encounters.get({ params })).rejects.toMatchObject({ status: 403 });
@@ -117,15 +110,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     if (!problem) throw new Error("Missing problem");
     const { recordId, versionId } = problem.header.body;
     // A later note copied the problem, but its independent care plan must survive.
-    const later = await desk.scheduling.walkIn({
-      payload: {
-        submissionId: crypto.randomUUID(),
-        subject,
-        appointmentTypeId: visitType.id,
-        clinicianId: ClinicianId.make("clin-brandt"),
-        reasonForVisit: "Later visit",
-      },
-    });
+    const later = await walkIn("Later visit");
     const laterParams = { encounterId: later.encounterId };
     const ready = await nurse.completeRooming({ params: laterParams, payload: { expectedRevision: 1 } });
     const laterDraft = await doctor.encounters.saveDocumentation({
@@ -160,15 +145,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
     if (!laterNote) throw new Error("Missing later note");
     expect(laterNote.header.body.labels).toContain("mental-health");
     t.clock.advance(60_000);
-    const third = await desk.scheduling.walkIn({
-      payload: {
-        submissionId: crypto.randomUUID(),
-        subject,
-        appointmentTypeId: visitType.id,
-        clinicianId: ClinicianId.make("clin-brandt"),
-        reasonForVisit: "Another visit",
-      },
-    });
+    const third = await walkIn("Another visit");
     const thirdParams = { encounterId: third.encounterId };
     const thirdReady = await nurse.completeRooming({ params: thirdParams, payload: { expectedRevision: 1 } });
     const thirdDraft = await doctor.encounters.saveDocumentation({

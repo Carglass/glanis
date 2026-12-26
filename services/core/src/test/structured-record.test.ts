@@ -1,10 +1,10 @@
-import { CODE_SYSTEMS, OrganizationId } from "@glanis/domain";
+import { ClinicianId, CODE_SYSTEMS, OrganizationId, type Subject } from "@glanis/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
 import { STARTER_CATALOG } from "../terminology/catalog";
 import { catalogProvider, rank } from "../terminology/search";
-import { startTestNode, type TestNode } from "./testing";
+import { signRecord, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
 
@@ -20,19 +20,26 @@ const admin = () => t.clinician("dev-admin");
 const desk = () => t.clinician("dev-desk");
 
 /** A registered patient with a walk-in visit, roomed with `rooming` and ready for documentation. */
-async function roomedVisit(rooming: Record<string, unknown> = {}) {
-  const { subject } = await desk().clinician.registerPatient({
-    payload: { displayName: "Ines Coded", birthDate: "1975-03-14" },
-  });
+async function roomedVisit(rooming: Record<string, unknown> = {}, existing?: Subject) {
+  const subject =
+    existing ??
+    (await desk().clinician.registerPatient({ payload: { displayName: "Ines Coded", birthDate: "1975-03-14" } }))
+      .subject;
   const type = await admin().scheduling.createAppointmentType({
-    payload: { name: "Visit", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
+    payload: {
+      name: `Visit ${crypto.randomUUID()}`,
+      active: true,
+      durationMinutes: 20,
+      patientBookable: false,
+      noteTemplateId: null,
+    },
   });
   const { encounterId } = await desk().scheduling.walkIn({
     payload: {
       submissionId: crypto.randomUUID(),
       subject,
       appointmentTypeId: type.id,
-      clinicianId: "clin-brandt" as never,
+      clinicianId: ClinicianId.make("clin-brandt"),
       reasonForVisit: "Review",
     },
   });
@@ -55,14 +62,9 @@ async function roomedVisit(rooming: Record<string, unknown> = {}) {
   return { subject, params, roomed };
 }
 
-const signDraft = async (subject: string, payload: { category: string; labels?: string[]; content: object }) => {
-  const c = physician().clinician;
-  const d = await c.createDraft({
-    params: { subject: subject as never },
-    payload: { clientDraftId: globalThis.crypto.randomUUID(), labels: [], ...payload } as never,
-  });
-  return c.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
-};
+/** Signs a draft whose content may be one the schema refuses. */
+const signDraft = (subject: Subject, record: { category: string; labels?: string[]; content: object }) =>
+  signRecord(physician().clinician, subject, record as never);
 
 describe("terminology search", () => {
   it("searches the code systems of the clinic's region and ranks exact codes first", async () => {
@@ -159,60 +161,37 @@ describe("structured sign-off", () => {
       content: { title: "Migraine", code: { system: CODE_SYSTEMS.icd10cm, code: "G43.909" }, clinicalStatus: "active" },
     });
     // A later visit, so reconciliation can name the records signed above.
-    const { params, roomed } = await (async () => {
-      const type = await admin().scheduling.createAppointmentType({
-        payload: { name: "Follow-up", active: true, durationMinutes: 20, patientBookable: false, noteTemplateId: null },
-      });
-      const { encounterId } = await desk().scheduling.walkIn({
-        payload: {
-          submissionId: crypto.randomUUID(),
-          subject,
-          appointmentTypeId: type.id,
-          clinicianId: "clin-brandt" as never,
-          reasonForVisit: "Mood",
-        },
-      });
-      const p = { encounterId };
-      const arrived = await nurse().encounters.get({ params: p });
-      const saved = await nurse().encounters.saveRooming({
-        params: p,
-        payload: {
-          expectedRevision: arrived.revision,
-          rooming: {
-            chiefComplaint: "Mood",
-            vitals: { temperatureC: 37 },
-            medicationReconciliation: [
-              {
-                recordId: med.header.body.recordId,
-                versionId: med.header.body.versionId,
-                title: "Sertraline",
-                status: "not-taking-as-prescribed",
-                note: "Skips doses",
-              },
-            ],
-            allergyReview: {
-              state: "reviewed",
-              items: [],
-              added: [
-                {
-                  title: "Peanut",
-                  code: { system: CODE_SYSTEMS.snomed, code: "256349002" },
-                  type: "allergy",
-                  category: "food",
-                  criticality: "high",
-                  reaction: "Anaphylaxis",
-                  severity: "severe",
-                },
-              ],
-            },
+    const { params, roomed } = await roomedVisit(
+      {
+        chiefComplaint: "Mood",
+        vitals: { temperatureC: 37 },
+        medicationReconciliation: [
+          {
+            recordId: med.header.body.recordId,
+            versionId: med.header.body.versionId,
+            title: "Sertraline",
+            status: "not-taking-as-prescribed",
+            note: "Skips doses",
           },
+        ],
+        allergyReview: {
+          state: "reviewed",
+          items: [],
+          added: [
+            {
+              title: "Peanut",
+              code: { system: CODE_SYSTEMS.snomed, code: "256349002" },
+              type: "allergy",
+              category: "food",
+              criticality: "high",
+              reaction: "Anaphylaxis",
+              severity: "severe",
+            },
+          ],
         },
-      });
-      return {
-        params: p,
-        roomed: await nurse().encounters.completeRooming({ params: p, payload: { expectedRevision: saved.revision } }),
-      };
-    })();
+      },
+      subject,
+    );
     const draft = await physician().encounters.saveDocumentation({
       params,
       payload: {

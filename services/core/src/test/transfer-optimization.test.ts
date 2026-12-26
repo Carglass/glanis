@@ -6,7 +6,7 @@ import { listAudit } from "../repos/audit";
 import { revokeDeviceToken } from "../repos/patients";
 import { orgRead, orgTransaction } from "../services/context";
 import { rotateOrganizationKey } from "../services/org-keys";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;
 beforeEach(async () => {
@@ -17,6 +17,9 @@ afterEach(() => t.close());
 const harbor = () => t.clinician("dev-okafor");
 const northside = () => t.clinician("dev-brandt");
 const northsideAdmin = () => t.clinician("dev-admin");
+
+const get = (path: string, token: string | null, headers: Record<string, string> = {}) =>
+  t.fetch(`${t.url}/v1/${path}`, { headers: { authorization: `Bearer ${token}`, ...headers } });
 
 async function linkedPatient() {
   const p = await harbor().clinician.registerPatient({
@@ -45,9 +48,9 @@ describe("patient <-> server data transfer optimizations", () => {
         const req = new Request(input, init);
         if (req.method === "POST" && new URL(req.url).pathname.endsWith("/deliveries")) {
           const raw = new Uint8Array(await req.clone().arrayBuffer());
-          const enc = req.headers.get("content-encoding");
-          const plain = enc === "gzip" ? gunzipSync(raw) : raw;
-          capturedPayloads.push(JSON.parse(new TextDecoder().decode(plain)));
+          // Over the wallet's 1 KiB threshold, so it travels compressed; Core accepting it proves it decompresses.
+          expect(req.headers.get("content-encoding")).toBe("gzip");
+          capturedPayloads.push(JSON.parse(new TextDecoder().decode(gunzipSync(raw))));
         }
         return t.fetch(req);
       },
@@ -56,16 +59,10 @@ describe("patient <-> server data transfer optimizations", () => {
     await wallet.link(t.url, codeA);
 
     for (let i = 0; i < 4; i++) {
-      const d = await harbor().clinician.createDraft({
-        params: { subject: pA.subject },
-        payload: {
-          clientDraftId: globalThis.crypto.randomUUID(),
-          category: "allergies",
-          labels: [],
-          content: { title: `Allergy #${i + 1}` },
-        },
+      await signRecord(harbor().clinician, pA.subject, {
+        category: "allergies",
+        content: { title: `Allergy #${i + 1}` },
       });
-      await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     }
     await wallet.sync();
 
@@ -102,15 +99,11 @@ describe("patient <-> server data transfer optimizations", () => {
       }),
     });
     expect(bad.status).toBe(422);
-    await wallet.close();
   });
 
   it("compresses cookie-less responses (zstd, br, gzip) and never compresses cookie requests", async () => {
-    const { conn, wallet } = await linkedPatient();
-    // Uncompressed baseline
-    const plainRes = await t.fetch(`${t.url}/v1/feed?after=0`, {
-      headers: { authorization: `Bearer ${conn.deviceToken}` },
-    });
+    const { conn } = await linkedPatient();
+    const plainRes = await get("feed?after=0", conn.deviceToken);
     expect(plainRes.status).toBe(200);
     expect(plainRes.headers.get("content-encoding")).toBeNull();
     const plainBytes = new Uint8Array(await plainRes.arrayBuffer());
@@ -120,12 +113,7 @@ describe("patient <-> server data transfer optimizations", () => {
       ["br", brotliDecompressSync],
       ["gzip", gunzipSync],
     ] as const) {
-      const res = await t.fetch(`${t.url}/v1/feed?after=0`, {
-        headers: {
-          authorization: `Bearer ${conn.deviceToken}`,
-          "accept-encoding": enc,
-        },
-      });
+      const res = await get("feed?after=0", conn.deviceToken, { "accept-encoding": enc });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-encoding")).toBe(enc);
       expect(res.headers.get("vary")?.toLowerCase()).toContain("accept-encoding");
@@ -135,68 +123,39 @@ describe("patient <-> server data transfer optimizations", () => {
     }
 
     // q=0 excludes an encoding
-    const noEnc = await t.fetch(`${t.url}/v1/feed?after=0`, {
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "accept-encoding": "gzip;q=0, br;q=0, zstd;q=0",
-      },
-    });
+    const noEnc = await get("feed?after=0", conn.deviceToken, { "accept-encoding": "gzip;q=0, br;q=0, zstd;q=0" });
     expect(noEnc.headers.get("content-encoding")).toBeNull();
 
     // Cookie-bearing requests are never compressed (BREACH defense).
-    const withCookie = await t.fetch(`${t.url}/v1/feed?after=0`, {
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        cookie: "glanis_session=dummy",
-        "accept-encoding": "br, gzip",
-      },
+    const withCookie = await get("feed?after=0", conn.deviceToken, {
+      cookie: "glanis_session=dummy",
+      "accept-encoding": "br, gzip",
     });
     expect(withCookie.status).toBe(200);
     expect(withCookie.headers.get("content-encoding")).toBeNull();
-    await wallet.close();
   });
 
   it("decompresses gzip request bodies and rejects decompression bombs, corrupt gzip, and unknown encodings", async () => {
-    const { conn, wallet } = await linkedPatient();
+    const { conn } = await linkedPatient();
 
-    // Unsupported encoding -> 415
-    const badEnc = await t.fetch(`${t.url}/v1/manifest`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "content-type": "application/json",
-        "content-encoding": "lzma",
-      },
-      body: "{}",
-    });
-    expect(badEnc.status).toBe(415);
-
-    // Corrupt gzip -> 400
-    const corrupt = await t.fetch(`${t.url}/v1/manifest`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "content-type": "application/json",
-        "content-encoding": "gzip",
-      },
-      body: new Uint8Array([0x1f, 0x8b, 0x00, 0xff, 0xde, 0xad]),
-    });
-    expect(corrupt.status).toBe(400);
-
-    // Decompression bomb: ~400 B gzip expands to 512 KiB (> 256 KiB DEFAULT_BODY_LIMIT) -> 413
+    // ~400 B of gzip that expands to 512 KiB, over the 256 KiB DEFAULT_BODY_LIMIT.
     const bomb = gzipSync(Buffer.alloc(512 * 1024, 0x20));
-    expect(bomb.byteLength).toBeLessThan(2048);
-    const bombRes = await t.fetch(`${t.url}/v1/manifest`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "content-type": "application/json",
-        "content-encoding": "gzip",
-      },
-      body: bomb,
-    });
-    expect(bombRes.status).toBe(413);
-    await wallet.close();
+    for (const [name, encoding, body, status] of [
+      ["unknown encoding", "lzma", "{}", 415],
+      ["corrupt gzip", "gzip", new Uint8Array([0x1f, 0x8b, 0x00, 0xff, 0xde, 0xad]), 400],
+      ["decompression bomb", "gzip", bomb, 413],
+    ] as const) {
+      const res = await t.fetch(`${t.url}/v1/manifest`, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${conn.deviceToken}`,
+          "content-type": "application/json",
+          "content-encoding": encoding,
+        },
+        body,
+      });
+      expect(res.status, name).toBe(status);
+    }
   });
 
   it("answers 304 on idle /v1/feed without mutating the audit log, breaks 304 on news, and enforces revocation", async () => {
@@ -205,43 +164,25 @@ describe("patient <-> server data transfer optimizations", () => {
     const cursor = wallet.snapshot.cursors["org-harbor"]?.cursor ?? 0;
 
     // First idle pull returns 200 with ETag.
-    const first = await t.fetch(`${t.url}/v1/feed?after=${cursor}`, {
-      headers: { authorization: `Bearer ${conn.deviceToken}` },
-    });
+    const first = await get(`feed?after=${cursor}`, conn.deviceToken);
     expect(first.status).toBe(200);
     const etag = first.headers.get("etag");
     expect(etag).toBeTruthy();
     const auditBefore = await t.node.runEffect(orgRead("org-harbor", listAudit("org-harbor")));
 
     // Conditional idle pull returns 304 with zero body bytes and zero new audit rows.
-    const idle = await t.fetch(`${t.url}/v1/feed?after=${cursor}`, {
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "if-none-match": etag as string,
-      },
-    });
+    const idle = await get(`feed?after=${cursor}`, conn.deviceToken, { "if-none-match": etag as string });
     expect(idle.status).toBe(304);
     expect((await idle.arrayBuffer()).byteLength).toBe(0);
     const auditAfter = await t.node.runEffect(orgRead("org-harbor", listAudit("org-harbor")));
     expect(auditAfter.length).toBe(auditBefore.length);
 
     // A new signed record immediately breaks 304 and returns 200 with the record.
-    const d = await harbor().clinician.createDraft({
-      params: { subject: p.subject },
-      payload: {
-        clientDraftId: globalThis.crypto.randomUUID(),
-        category: "allergies",
-        labels: [],
-        content: { title: "Sulfa allergy" },
-      },
+    await signRecord(harbor().clinician, p.subject, {
+      category: "allergies",
+      content: { title: "Sulfa allergy" },
     });
-    await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
-    const withNews = await t.fetch(`${t.url}/v1/feed?after=${cursor}`, {
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "if-none-match": etag as string,
-      },
-    });
+    const withNews = await get(`feed?after=${cursor}`, conn.deviceToken, { "if-none-match": etag as string });
     expect(withNews.status).toBe(200);
     const body = (await withNews.json()) as { entries: unknown[] };
     expect(body.entries.length).toBeGreaterThan(0);
@@ -252,14 +193,8 @@ describe("patient <-> server data transfer optimizations", () => {
     await t.node.runEffect(
       orgTransaction("org-harbor", revokeDeviceToken("org-harbor", p.subject, t.clock.now().toISOString())),
     );
-    const revoked = await t.fetch(`${t.url}/v1/feed?after=${cursor + 100}`, {
-      headers: {
-        authorization: `Bearer ${conn.deviceToken}`,
-        "if-none-match": etag2,
-      },
-    });
+    const revoked = await get(`feed?after=${cursor + 100}`, conn.deviceToken, { "if-none-match": etag2 });
     expect(revoked.status).toBe(401);
-    await wallet.close();
   });
 
   it("revalidates /organizations/:id/keys and patient scheduling via ETag / 304 and invalidates on change", async () => {
@@ -275,7 +210,7 @@ describe("patient <-> server data transfer optimizations", () => {
       now: () => t.clock.now(),
       fetch: async (input, init) => {
         const res = await t.fetch(input, init);
-        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const { url } = new Request(input, init);
         if (url.includes("/keys")) keyStatuses.push(res.status);
         return res;
       },
@@ -299,20 +234,15 @@ describe("patient <-> server data transfer optimizations", () => {
     const { code } = await northside().clinician.issueLinkCode({ params: { subject: pB.subject } });
     const cB = await w2.link(t.url, code);
 
-    const ov1 = await t.fetch(`${t.url}/v1/patient-scheduling/overview`, {
-      headers: { authorization: `Bearer ${cB.deviceToken}`, origin: "http://localhost:8081" },
-    });
+    const ov1 = await get("patient-scheduling/overview", cB.deviceToken, { origin: "http://localhost:8081" });
     expect(ov1.status).toBe(200);
     expect(ov1.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("etag");
     const ovEtag = ov1.headers.get("etag") as string;
     expect(ovEtag).toBeTruthy();
 
-    const ov2 = await t.fetch(`${t.url}/v1/patient-scheduling/overview`, {
-      headers: {
-        authorization: `Bearer ${cB.deviceToken}`,
-        origin: "http://localhost:8081",
-        "if-none-match": ovEtag,
-      },
+    const ov2 = await get("patient-scheduling/overview", cB.deviceToken, {
+      origin: "http://localhost:8081",
+      "if-none-match": ovEtag,
     });
     expect(ov2.status).toBe(304);
     expect(ov2.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("etag");
@@ -326,9 +256,7 @@ describe("patient <-> server data transfer optimizations", () => {
         noteTemplateId: null,
       },
     });
-    const ov3 = await t.fetch(`${t.url}/v1/patient-scheduling/overview`, {
-      headers: { authorization: `Bearer ${cB.deviceToken}`, "if-none-match": ovEtag },
-    });
+    const ov3 = await get("patient-scheduling/overview", cB.deviceToken, { "if-none-match": ovEtag });
     expect(ov3.status).toBe(200);
 
     // Audited clinician chart reads never return 304.
@@ -337,7 +265,6 @@ describe("patient <-> server data transfer optimizations", () => {
     });
     expect(chartRes.status).toBe(200);
     expect(chartRes.headers.get("etag")).toBeNull();
-    await w2.close();
   });
 
   it("serializes deliveries to the same recipient so overlapping grants do not double-upload", async () => {
@@ -373,18 +300,11 @@ describe("patient <-> server data transfer optimizations", () => {
     deliveryPosts = 0;
 
     // Sign off one new allergy at Harbor and sync: only one /v1/deliveries upload should occur.
-    const d = await harbor().clinician.createDraft({
-      params: { subject: pA.subject },
-      payload: {
-        clientDraftId: globalThis.crypto.randomUUID(),
-        category: "allergies",
-        labels: [],
-        content: { title: "Aspirin sensitivity" },
-      },
+    await signRecord(harbor().clinician, pA.subject, {
+      category: "allergies",
+      content: { title: "Aspirin sensitivity" },
     });
-    await harbor().clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     await wallet.sync();
     expect(deliveryPosts).toBe(1);
-    await wallet.close();
   });
 });

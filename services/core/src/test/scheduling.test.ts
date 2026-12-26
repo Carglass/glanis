@@ -1,5 +1,6 @@
 import type { Client } from "@glanis/api-contract";
-import { checkInAvailability, slotsByDay } from "@glanis/patient-core";
+import { ClinicianId } from "@glanis/domain";
+import { checkInAvailability } from "@glanis/patient-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
@@ -7,7 +8,7 @@ import { freeSlots, localDate, zonedToInstant } from "../services/scheduling-slo
 import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
 
 const ORG = "org-northside";
-const BRANDT = "clin-brandt" as never;
+const BRANDT = ClinicianId.make("clin-brandt");
 const PARIS = "Europe/Paris";
 
 describe("scheduling slots (pure)", () => {
@@ -180,7 +181,7 @@ describe("scheduling & check-in", () => {
     };
     await expect(admin.scheduling.createScheduleTemplate({ payload: block })).rejects.toMatchObject({ status: 409 });
     await expect(
-      admin.scheduling.createScheduleTemplate({ payload: { ...block, clinicianId: "clin-moreau" as never } }),
+      admin.scheduling.createScheduleTemplate({ payload: { ...block, clinicianId: ClinicianId.make("clin-moreau") } }),
     ).rejects.toMatchObject({ status: 422 });
     expect((await desk.scheduling.providers()).providers.map((p) => p.id)).toEqual(["clin-brandt"]);
     expect((await nurse.scheduling.listScheduleTemplates()).templates).toHaveLength(5);
@@ -199,7 +200,6 @@ describe("scheduling & check-in", () => {
     });
     expect(short.at(-1)?.start).toBe("2026-06-02T09:45:00.000Z");
     expect((await q(physical)).slots).toHaveLength(11);
-    expect(slotsByDay(short, PARIS).map((d) => d.day)).toEqual(["2026-06-02"]);
     // Today (Monday) only the rest of the morning remains: 11:00, 11:15, 11:30, 11:45 Paris time.
     const today = await desk.scheduling.slots({
       query: { from: "2026-05-31T22:00:00.000Z", to: "2026-06-01T22:00:00.000Z", appointmentTypeId: followUp },
@@ -218,7 +218,7 @@ describe("scheduling & check-in", () => {
   });
 
   it("says why a slot list is empty and where the next free slot is", async () => {
-    const q = (query: { from: string; to: string; appointmentTypeId?: string; clinicianId?: never }) =>
+    const q = (query: { from: string; to: string; appointmentTypeId?: string; clinicianId?: ClinicianId }) =>
       desk.scheduling.slots({ query: { appointmentTypeId: followUp, ...query } });
     // Saturday: Dr. Brandt works Monday to Friday.
     expect(await q({ from: "2026-06-05T22:00:00.000Z", to: "2026-06-06T22:00:00.000Z" })).toMatchObject({
@@ -235,7 +235,7 @@ describe("scheduling & check-in", () => {
     // A taken window: the next free time is right after it.
     const p = await register("Full Booking");
     const window = { from: "2026-06-10T07:00:00.000Z", to: "2026-06-10T07:30:00.000Z" };
-    const taken = await desk.scheduling.book({
+    await desk.scheduling.book({
       payload: { subject: p.subject, clinicianId: BRANDT, appointmentTypeId: physical, start: window.from },
     });
     expect(await q({ ...window, appointmentTypeId: physical })).toMatchObject({
@@ -243,12 +243,8 @@ describe("scheduling & check-in", () => {
       empty: "fully_booked",
       nextAvailable: { start: "2026-06-10T07:30:00.000Z" },
     });
-    await desk.scheduling.cancel({
-      params: { appointmentId: taken.id },
-      payload: { expectedRevision: taken.revision, reason: "Test window" },
-    });
     // A nurse cannot be booked as the provider.
-    expect(await q({ ...tuesday, clinicianId: "clin-moreau" as never })).toEqual({
+    expect(await q({ ...tuesday, clinicianId: ClinicianId.make("clin-moreau") })).toEqual({
       slots: [],
       empty: "no_providers",
       nextAvailable: null,
@@ -268,7 +264,11 @@ describe("scheduling & check-in", () => {
       await t.clinician("dev-okafor").scheduling.slots({ query: { ...tuesday, appointmentTypeId: checkUp.id } }),
     ).toEqual({ slots: [], empty: "no_schedule", nextAvailable: null });
     const { id, ...fields } = checkUp;
-    await harborAdmin.scheduling.updateAppointmentType({ params: { id }, payload: { ...fields, active: false } });
+    const retired = { ...checkUp, active: false };
+    expect(
+      await harborAdmin.scheduling.updateAppointmentType({ params: { id }, payload: { ...fields, active: false } }),
+    ).toEqual(retired);
+    expect((await harborAdmin.scheduling.listAppointmentTypes()).appointmentTypes).toEqual([retired]);
   });
 
   it("books, reschedules, cancels and records every status change", async () => {

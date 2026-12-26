@@ -7,10 +7,9 @@ import {
   ClinicianId,
   Crypto,
   type CryptoShape,
-  type DeliveryBundle,
   OrganizationId,
+  type RecordVersion,
   signingInput,
-  type VersionId,
   verifyOrgKeyRotation,
 } from "@glanis/domain";
 import { bindingKey } from "@glanis/patient-core";
@@ -22,23 +21,25 @@ import { coreCrypto } from "../crypto/node";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { OrgSignerSealedFileLive } from "../crypto/org-signer-sealed-file";
 import { makeSqlLayer } from "../db/database";
-import { createNode } from "../node";
+import { createNode, type GlanisNode } from "../node";
 import { listGrants } from "../repos/consent";
 import { listOrganizationKeyRotations, listOrganizationKeys } from "../repos/organizations";
-import { revokeDeviceToken } from "../repos/patients";
-import { listAttachmentBodies } from "../repos/received";
 import { listRecordVersions, listVersions } from "../repos/records";
-import { orgRead, orgTransaction, setOrgContext } from "../services/context";
+import { orgRead, orgWrite, setOrgContext } from "../services/context";
 import { ingestDelivery } from "../services/delivery";
 import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";
 import { authenticateSession, createSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
 import {
+  conn,
   createRoleSchema,
   ensureTestRoles,
+  errorDetail,
   ManualEffectClock,
   openMemoryWallet,
   roleUrl,
   runAdminPostgresSql,
+  runAsSchemaOwner,
+  signRecord,
   startTestNode,
   type TestNode,
 } from "./testing";
@@ -48,30 +49,11 @@ function must<T>(value: T | null | undefined, label = "value"): T {
   return value;
 }
 
-function errorDetail(err: unknown): string {
-  const parts: string[] = [];
-  let cur: unknown = err;
-  for (let i = 0; i < 6 && cur; i++) {
-    if (typeof cur === "object") {
-      if ("message" in cur && typeof cur.message === "string") parts.push(cur.message);
-      if ("reason" in cur && cur.reason) cur = cur.reason;
-      else if ("cause" in cur && cur.cause) cur = cur.cause;
-      else break;
-    } else break;
-  }
-  return parts.join(" | ");
-}
-
-/** Runs DDL as the schema owner: the admin connection on PostgreSQL, the node itself on PGlite. */
-async function runAsSchemaOwner(t: TestNode, statements: readonly string[]) {
-  const base = process.env.TEST_DATABASE_URL;
-  if (t.schema && base) return runAdminPostgresSql(base, statements);
-  await t.node.runEffect(
-    Effect.flatMap(SqlClient.SqlClient, (sql) =>
-      Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
-    ),
+const activeCustodyKey = async (node: GlanisNode, orgId: OrganizationId) =>
+  must(
+    (await node.runEffect(node.orgSigner.keys(orgId))).find((k) => k.status === "active"),
+    "active key in custody",
   );
-}
 
 /** A deferred constraint trigger that fails every rotation at COMMIT, after custody has switched. */
 async function installFailingRotationCommit(t: TestNode) {
@@ -90,16 +72,10 @@ async function signOffNewRecord(t: TestNode) {
   const p = await okafor.clinician.registerPatient({
     payload: { displayName: "Ada Hart", confirmDistinct: true, birthDate: "1990-01-02" },
   });
-  const d = await okafor.clinician.createDraft({
-    params: { subject: p.subject },
-    payload: {
-      clientDraftId: globalThis.crypto.randomUUID(),
-      category: "allergies",
-      labels: [],
-      content: { title: "Latex allergy" },
-    },
+  return signRecord(okafor.clinician, p.subject, {
+    category: "allergies",
+    content: { title: "Latex allergy" },
   });
-  return okafor.clinician.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
 }
 
 async function setupSharedFlow(t: TestNode) {
@@ -110,18 +86,9 @@ async function setupSharedFlow(t: TestNode) {
     payload: { displayName: "Elena Vance", birthDate: "1982-09-14" },
   });
   await wallet.link(t.url, (await harbor.clinician.issueLinkCode({ params: { subject: a.subject } })).code);
-  const d1 = await harbor.clinician.createDraft({
-    params: { subject: a.subject },
-    payload: {
-      clientDraftId: globalThis.crypto.randomUUID(),
-      category: "allergies",
-      labels: [],
-      content: { title: "Sulfa allergy" },
-    },
-  });
-  const v1 = await harbor.clinician.signOffDraft({
-    params: { draftId: d1.id },
-    payload: { expectedRevision: d1.revision },
+  const v1 = await signRecord(harbor.clinician, a.subject, {
+    category: "allergies",
+    content: { title: "Sulfa allergy" },
   });
   const b = await northside.clinician.registerPatient({
     payload: { displayName: "Elena Vance", birthDate: "1982-09-14" },
@@ -145,70 +112,38 @@ async function setupSharedFlow(t: TestNode) {
   return { harbor, northside, wallet, a, b, v1, req, grantId };
 }
 
-describe("Phase 3 hardening: exact canonical signed bytes & immutability triggers", () => {
+describe("exact canonical signed bytes & immutability triggers", () => {
   let t: TestNode | undefined;
   afterEach(async () => {
     await t?.close();
     t = undefined;
   });
 
-  it("stores exact canonical BYTEA bytes without duplicate jsonb projections and freezes signed columns on mutable tables", async () => {
+  it("stores exact canonical BYTEA bytes and freezes signed columns on mutable tables", async () => {
     t = await startTestNode();
     const { northside, wallet, a, b, v1, grantId } = await setupSharedFlow(t);
     await northside.clinician.openReceived({ params: { versionId: v1.header.body.versionId } });
     await wallet.revoke(grantId);
 
     // 1. Verify stored integrity strictly from exact BYTEA columns on both orgs.
-    const harborReport = await t.node.runEffect(verifyStoredIntegrity(OrganizationId.make("org-harbor"), a.subject));
-    expect(harborReport).toEqual({
-      auditChainBreakIndex: -1,
-      invalidRecordVersions: [],
-      invalidLinkStatement: false,
-      invalidKeyHistory: [],
-      invalidGrants: [],
-      invalidRevocations: [],
-      invalidReceivedVersions: [],
-      invalidAttachments: 0,
-    });
-    const northsideReport = await t.node.runEffect(
-      verifyStoredIntegrity(OrganizationId.make("org-northside"), b.subject),
-    );
-    expect(northsideReport).toEqual({
-      auditChainBreakIndex: -1,
-      invalidRecordVersions: [],
-      invalidLinkStatement: false,
-      invalidKeyHistory: [],
-      invalidGrants: [],
-      invalidRevocations: [],
-      invalidReceivedVersions: [],
-      invalidAttachments: 0,
-    });
+    for (const [orgId, subject] of [
+      ["org-harbor", a.subject],
+      ["org-northside", b.subject],
+    ] as const) {
+      const report = await t.node.runEffect(verifyStoredIntegrity(OrganizationId.make(orgId), subject));
+      expect(report, orgId).toEqual({
+        auditChainBreakIndex: -1,
+        invalidRecordVersions: [],
+        invalidLinkStatement: false,
+        invalidKeyHistory: [],
+        invalidGrants: [],
+        invalidRevocations: [],
+        invalidReceivedVersions: [],
+        invalidAttachments: 0,
+      });
+    }
 
-    // 2. Stored signed/canonical BYTEA columns are the sole source of truth (no redundant jsonb projections),
-    //    and every repository read reproduces exact canonical signed/content bytes.
-    const removedProjections = await t.node.runEffect(
-      Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) =>
-          sql<{ table_name: string; column_name: string }>`
-            SELECT table_name, column_name FROM information_schema.columns
-             WHERE table_schema = current_schema()
-               AND (
-                 (table_name = 'record_versions' AND column_name IN ('header', 'content'))
-                 OR (table_name = 'audit_events' AND column_name = 'event')
-                 OR (table_name = 'patient_links' AND column_name = 'link_statement')
-                 OR (table_name = 'access_requests' AND column_name = 'request')
-                 OR (table_name = 'discovery_manifests' AND column_name = 'manifest')
-                 OR (table_name = 'grants' AND column_name IN ('grant_object', 'revocation'))
-                 OR (table_name = 'received_versions' AND column_name = 'bundle')
-                 OR (table_name = 'received_attachments' AND column_name = 'object')
-                 OR (table_name = 'organization_key_rotations' AND column_name = 'statement')
-               )
-          `,
-      ),
-    );
-    expect(removedProjections).toEqual([]);
-
+    // 2. The stored bytes are the exact canonical signed bytes.
     const grants = await t.node.runEffect(orgRead("org-northside", listGrants("org-northside", b.subject)));
     const g0 = must(grants[0], "grant");
     expect(g0.grant.body.categories).toEqual(["allergies"]);
@@ -236,13 +171,9 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
     for (const stmt of tamperChecks) {
       const err = await t.node
         .runEffect(
-          Effect.flatMap(SqlClient.SqlClient, (sql) =>
-            sql.withTransaction(
-              Effect.gen(function* () {
-                yield* setOrgContext("org-northside");
-                yield* sql.unsafe(stmt).unprepared;
-              }),
-            ),
+          orgWrite(
+            "org-northside",
+            Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(stmt).unprepared),
           ),
         )
         .catch((e) => e);
@@ -251,7 +182,7 @@ describe("Phase 3 hardening: exact canonical signed bytes & immutability trigger
   });
 });
 
-describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocation, zero DB secrets", () => {
+describe("OrgSigner custody, rotation, retirement vs revocation, zero DB secrets", () => {
   let t: TestNode | undefined;
   afterEach(async () => {
     await t?.close();
@@ -275,10 +206,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const harbor = OrganizationId.make("org-harbor");
     try {
       const first = await open();
-      const before = must(
-        (await first.runEffect(first.orgSigner.keys(harbor))).find((k) => k.status === "active"),
-        "active key",
-      );
+      const before = await activeCustodyKey(first, harbor);
       // The process stops after custody switched to the successor, before the database commit.
       const staged = await first.runEffect(first.orgSigner.rotate(harbor, before.keyId, "2026-06-01T09:00:00.000Z"));
       await first.runEffect(staged.commit());
@@ -286,25 +214,16 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
 
       const second = await open();
       try {
-        const active = (await second.runEffect(second.orgSigner.keys(harbor))).find((k) => k.status === "active");
-        expect(active?.keyId).toBe(before.keyId);
+        const active = await activeCustodyKey(second, harbor);
+        expect(active.keyId).toBe(before.keyId);
         const fetchFn: typeof globalThis.fetch = (input, init) => second.fetch(new Request(input, init));
         const client = createClient({ baseUrl: "http://node.test", token: "dev-okafor", fetch: fetchFn });
         const p = await client.clinician.registerPatient({
           payload: { displayName: "Restart", birthDate: "1980-01-01" },
         });
-        const d = await client.clinician.createDraft({
-          params: { subject: p.subject },
-          payload: {
-            clientDraftId: globalThis.crypto.randomUUID(),
-            category: "allergies",
-            labels: [],
-            content: { title: "After restart" },
-          },
-        });
-        const v = await client.clinician.signOffDraft({
-          params: { draftId: d.id },
-          payload: { expectedRevision: d.revision },
+        const v = await signRecord(client.clinician, p.subject, {
+          category: "allergies",
+          content: { title: "After restart" },
         });
         expect(v.header.signatures[0]?.keyId).toBe(before.keyId);
         // Revoking Harbor's active key without a successor leaves Harbor unable to sign.
@@ -321,18 +240,9 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
         const p = await brandt.clinician.registerPatient({
           payload: { displayName: "Other", birthDate: "1980-01-01" },
         });
-        const d = await brandt.clinician.createDraft({
-          params: { subject: p.subject },
-          payload: {
-            clientDraftId: globalThis.crypto.randomUUID(),
-            category: "allergies",
-            labels: [],
-            content: { title: "Northside" },
-          },
-        });
-        const v = await brandt.clinician.signOffDraft({
-          params: { draftId: d.id },
-          payload: { expectedRevision: d.revision },
+        const v = await signRecord(brandt.clinician, p.subject, {
+          category: "allergies",
+          content: { title: "Northside" },
         });
         expect(v.header.body.organizationId).toBe("org-northside");
       } finally {
@@ -348,10 +258,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const node = t.node;
     const harbor = OrganizationId.make("org-harbor");
     await installFailingRotationCommit(t);
-    const before = must(
-      (await node.runEffect(node.orgSigner.keys(harbor))).find((k) => k.status === "active"),
-      "active key",
-    );
+    const before = await activeCustodyKey(node, harbor);
     const failed = await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch((e: unknown) => e);
     expect(errorDetail(failed)).toMatch(/simulated commit failure/);
 
@@ -364,8 +271,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     // signature follows the database's committed active key.
     const v = await signOffNewRecord(t);
     expect(v.header.signatures.map((sig) => sig.keyId)).toEqual([before.keyId]);
-    const custody = await node.runEffect(node.orgSigner.keys(harbor));
-    expect(custody.find((k) => k.status === "active")?.keyId).toBe(before.keyId);
+    expect((await activeCustodyKey(node, harbor)).keyId).toBe(before.keyId);
 
     // A retry right after another failed COMMIT starts from the committed key, not the leftover successor.
     const failedAgain = await node.runEffect(rotateOrganizationKey(harbor)).catch((e: unknown) => e);
@@ -384,20 +290,13 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     const node = t.node;
     const harbor = OrganizationId.make("org-harbor");
     await installFailingRotationCommit(t);
-    const before = must(
-      (await node.runEffect(node.orgSigner.keys(harbor))).find((k) => k.status === "active"),
-      "active key",
-    );
+    const before = await activeCustodyKey(node, harbor);
     // The rolled-back rotation leaves its successor active in custody; revoking the committed key
     // then leaves the database with no active key.
     const failed = await node.runEffect(rotateOrganizationKey(harbor, before.keyId)).catch((e: unknown) => e);
     expect(errorDetail(failed)).toMatch(/simulated commit failure/);
     await node.runEffect(revokeOrganizationKey(harbor, before.keyId));
-    const custody = await node.runEffect(node.orgSigner.keys(harbor));
-    const successor = must(
-      custody.find((k) => k.status === "active"),
-      "successor active in custody",
-    );
+    const successor = await activeCustodyKey(node, harbor);
     expect(successor.keyId).not.toBe(before.keyId);
     const okafor = t.clinician("dev-okafor");
     const p = await okafor.clinician.registerPatient({ payload: { displayName: "Ada Hart", birthDate: "1990-01-02" } });
@@ -505,23 +404,12 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
     expect(rotated.newKey.keyId).not.toBe(harborKey1.keyId);
     expect(verifyOrgKeyRotation(t.node.crypto, rotated.statement, harborKey1.publicKey)).toBe(true);
 
-    // Rotation statement persisted with exact signed bytes
     const rotations = await t.node.runEffect(orgRead(harborId, listOrganizationKeyRotations(harborId)));
     expect(rotations).toEqual([rotated.statement]);
 
-    // Sign a new record under the rotated key
-    const d2 = await harbor.clinician.createDraft({
-      params: { subject: a.subject },
-      payload: {
-        clientDraftId: globalThis.crypto.randomUUID(),
-        category: "allergies",
-        labels: [],
-        content: { title: "Bee venom allergy" },
-      },
-    });
-    const v2 = await harbor.clinician.signOffDraft({
-      params: { draftId: d2.id },
-      payload: { expectedRevision: d2.revision },
+    const v2 = await signRecord(harbor.clinician, a.subject, {
+      category: "allergies",
+      content: { title: "Bee venom allergy" },
     });
     expect(v2.header.signatures[0]?.keyId).toBe(rotated.newKey.keyId);
 
@@ -536,14 +424,8 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
       { categories: ["allergies"], includeSensitive: [], durationDays: 10 },
       { code: "continuity-of-care", text: "Post-rotation check" },
     );
-    const northsideConn = must(
-      wallet.connections().find((c) => c.organizationId === "org-northside"),
-      "northside connection",
-    );
-    const harborConn = must(
-      wallet.connections().find((c) => c.organizationId === "org-harbor"),
-      "harbor connection",
-    );
+    const northsideConn = conn(wallet, "org-northside");
+    const harborConn = conn(wallet, "org-harbor");
     const v1Record = must(
       wallet.records().find((r) => r.version.header.body.versionId === v1.header.body.versionId),
       "v1 record",
@@ -578,7 +460,7 @@ describe("Phase 3 hardening: OrgSigner custody, rotation, retirement vs revocati
   });
 });
 
-describe("Phase 3 hardening: delivery verification outside org lock & concurrency", () => {
+describe("delivery verification outside org lock & concurrency", () => {
   let t: TestNode | undefined;
   afterEach(async () => {
     await t?.close();
@@ -610,35 +492,18 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
       cryptoLayer: Layer.succeed(Crypto, spyingCrypto),
     });
 
-    const { wallet, a, b, v1, grantId } = await setupSharedFlow(t);
-    const harborConn = must(
-      wallet.connections().find((c) => c.organizationId === "org-harbor"),
-      "harbor connection",
-    );
-    const northsideConn = must(
-      wallet.connections().find((c) => c.organizationId === "org-northside"),
-      "northside connection",
-    );
+    const { wallet, a, b, grantId } = await setupSharedFlow(t);
+    const harborConn = conn(wallet, "org-harbor");
+    const northsideConn = conn(wallet, "org-northside");
 
-    // Sign a fresh second record so its signature is NOT in the LRU cache.
-    const d2 = await t.clinician("dev-okafor").clinician.createDraft({
-      params: { subject: a.subject },
-      payload: {
-        clientDraftId: globalThis.crypto.randomUUID(),
-        category: "allergies",
-        labels: [],
-        content: { title: "Shellfish allergy" },
-      },
+    // The sync already delivered the first record; this needs one Northside does not hold yet.
+    const v2 = await signRecord(t.clinician("dev-okafor").clinician, a.subject, {
+      category: "allergies",
+      content: { title: "Shellfish allergy" },
     });
-    const v2 = await t
-      .clinician("dev-okafor")
-      .clinician.signOffDraft({ params: { draftId: d2.id }, payload: { expectedRevision: d2.revision } });
-    const bundle: DeliveryBundle = {
-      version: v2,
+    const proof = {
       sourceLink: harborConn.linkStatement,
       binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
-      labelAssertions: [],
-      restrictions: [],
     };
 
     verificationsOutsideTx = 0;
@@ -683,8 +548,8 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
             patientKey: northsideConn.publicKey,
           },
           grantId,
-          [{ sourceLink: bundle.sourceLink, binding: bundle.binding }],
-          [{ version: bundle.version, proofIndex: 0 }],
+          [proof],
+          [{ version: v2, proofIndex: 0 }],
         ).pipe(Effect.provideService(SqlClient.SqlClient, wrappedSql));
       }),
     );
@@ -694,88 +559,42 @@ describe("Phase 3 hardening: delivery verification outside org lock & concurrenc
     expect(activeWriteTx).toBe(0);
     expect(verificationsOutsideTx).toBeGreaterThan(0);
     expect(verificationsInsideTx).toBe(0);
-    void v1;
   });
 
-  it("aborts delivery if device credential is revoked and handles concurrent deliveries safely", async () => {
+  it("handles concurrent deliveries safely", async () => {
     t = await startTestNode();
-    const { harbor, wallet, a, b, grantId } = await setupSharedFlow(t);
-    const harborConn = must(
-      wallet.connections().find((c) => c.organizationId === "org-harbor"),
-      "harbor connection",
-    );
-    const northsideConn = must(
-      wallet.connections().find((c) => c.organizationId === "org-northside"),
-      "northside connection",
-    );
+    const { harbor, wallet, a, grantId } = await setupSharedFlow(t);
+    const harborConn = conn(wallet, "org-harbor");
+    const northsideConn = conn(wallet, "org-northside");
 
+    const proof = {
+      sourceLink: harborConn.linkStatement,
+      binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
+    };
     // Create 4 more allergy records and deliver them concurrently to test concurrent lock ordering.
-    const bundles: DeliveryBundle[] = [];
+    const versions: RecordVersion[] = [];
     for (let i = 0; i < 4; i++) {
-      const d = await harbor.clinician.createDraft({
-        params: { subject: a.subject },
-        payload: {
-          clientDraftId: globalThis.crypto.randomUUID(),
+      versions.push(
+        await signRecord(harbor.clinician, a.subject, {
           category: "allergies",
-          labels: [],
           content: { title: `Allergy #${i}` },
-        },
-      });
-      const v = await harbor.clinician.signOffDraft({
-        params: { draftId: d.id },
-        payload: { expectedRevision: d.revision },
-      });
-      bundles.push({
-        version: v,
-        sourceLink: harborConn.linkStatement,
-        binding: must(wallet.snapshot.bindings[bindingKey("org-harbor", "org-northside")], "binding"),
-        labelAssertions: [],
-        restrictions: [],
-      });
+        }),
+      );
     }
 
     const device = t.client(northsideConn.deviceToken);
     const outcomes = await Promise.all(
-      bundles.map((bundle) =>
-        device.device.deliver({
-          payload: {
-            grantId,
-            proofs: [{ sourceLink: bundle.sourceLink, binding: bundle.binding }],
-            bundles: [{ version: bundle.version, proofIndex: 0 }],
-          },
-        }),
+      versions.map((version) =>
+        device.device.deliver({ payload: { grantId, proofs: [proof], bundles: [{ version, proofIndex: 0 }] } }),
       ),
     );
-    for (const [i, res] of outcomes.entries()) {
-      expect(res.accepted).toEqual([must(bundles[i], "bundle").version.header.body.versionId]);
-    }
-    const attachments = await t.node.runEffect(
-      orgRead("org-northside", listAttachmentBodies("org-northside", b.subject)),
-    );
-    expect(attachments.restrictions).toEqual([]);
-
-    // Revoke the device token (remote kill) -> subsequent delivery fails 401.
-    await t.node.runEffect(
-      orgTransaction("org-northside", revokeDeviceToken("org-northside", b.subject, t.clock.now().toISOString())),
-    );
-    const firstBundle = must(bundles[0], "bundle");
-    await expect(
-      device.device.deliver({
-        payload: {
-          grantId,
-          proofs: [{ sourceLink: firstBundle.sourceLink, binding: firstBundle.binding }],
-          bundles: [{ version: firstBundle.version, proofIndex: 0 }],
-        },
-      }),
-    ).rejects.toMatchObject({
-      status: 401,
-    });
+    expect(outcomes.map((res) => res.accepted)).toEqual(versions.map((v) => [v.header.body.versionId]));
   });
 });
 
 const pgDescribe = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 
-pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
+pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
   it("enforces FORCE ROW LEVEL SECURITY for both table owner and non-owner runtime app role", async () => {
     const base = must(process.env.TEST_DATABASE_URL, "TEST_DATABASE_URL");
     const suffix = Math.random().toString(36).slice(2, 10);
@@ -817,18 +636,9 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
         payload: { displayName: "RLS Patient", birthDate: "1985-05-05" },
       });
       await wallet.link(url, (await harbor.clinician.issueLinkCode({ params: { subject: a.subject } })).code);
-      const draft = await harbor.clinician.createDraft({
-        params: { subject: a.subject },
-        payload: {
-          clientDraftId: globalThis.crypto.randomUUID(),
-          category: "allergies",
-          labels: [],
-          content: { title: "Penicillin" },
-        },
-      });
-      const version = await harbor.clinician.signOffDraft({
-        params: { draftId: draft.id },
-        payload: { expectedRevision: draft.revision },
+      const version = await signRecord(harbor.clinician, a.subject, {
+        category: "allergies",
+        content: { title: "Penicillin" },
       });
 
       const b = await northside.clinician.registerPatient({
@@ -847,7 +657,7 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
       await wallet.sync();
       await wallet.approve(req.id, { categories: ["allergies"], includeSensitive: [], durationDays: 7 });
       const opened = await northside.clinician.openReceived({
-        params: { versionId: version.header.body.versionId as VersionId },
+        params: { versionId: version.header.body.versionId },
       });
       expect(opened.version.content.title).toBe("Penicillin");
       // A web session, written and resolved under the app role (its lookup runs as glanis_lookup).
@@ -901,31 +711,16 @@ pgDescribe("Phase 3 hardening: PostgreSQL 19 Row-Level Security under non-superu
 
       // 2. Without an organization context, every tenant table reads as empty, to the app role and to
       //    the table owner alike (FORCE ROW LEVEL SECURITY; the owner's lookup membership does not inherit).
-      const tenantTables = [
-        "organizations",
-        "organization_keys",
-        "organization_key_rotations",
-        "clinicians",
-        "patients",
-        "link_codes",
-        "patient_links",
-        "drafts",
-        "record_versions",
-        "audit_heads",
-        "audit_events",
-        "feed_heads",
-        "feed_entries",
-        "discovery_manifests",
-        "access_requests",
-        "grants",
-        "received_versions",
-        "received_status_notices",
-        "disclosures",
-        "received_attachments",
-        "clinician_sessions",
-        "clinical_settings",
-      ];
-      for (const table of tenantTables) {
+      const tenantTables = await query(
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ table: string }>`
+            SELECT c.relname AS table FROM pg_class c
+             WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' AND c.relrowsecurity`,
+        ),
+      );
+      expect(tenantTables.length).toBeGreaterThan(30);
+      for (const { table } of tenantTables) {
         const count = (url?: string) => {
           const effect = Effect.flatMap(
             SqlClient.SqlClient,

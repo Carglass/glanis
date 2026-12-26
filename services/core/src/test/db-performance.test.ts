@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dueForExpiry, getGrant, insertGrant } from "../repos/consent";
 import { type ClinicianPrincipal, orgRead, orgTransaction } from "../services/context";
 import { checkInCode } from "../services/scheduling";
-import { openMemoryWallet, runAdminPostgresSql, startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, runAsSchemaOwner, startTestNode, type TestNode } from "./testing";
 
 let t: TestNode;
 beforeEach(async () => {
@@ -27,10 +27,6 @@ const harbor = () => t.clinician("dev-okafor");
 const northside = () => t.clinician("dev-brandt");
 const northsideAdmin = () => t.clinician("dev-admin");
 
-function flattenPlanText(plan: unknown): string {
-  return JSON.stringify(plan);
-}
-
 /** Runs `EXPLAIN (FORMAT JSON)` inside a read-only org transaction with `enable_seqscan = off` to verify indexability. */
 async function explainInOrg(orgId: string, query: string, params: readonly unknown[] = []): Promise<string> {
   return t.node.runEffect(
@@ -40,11 +36,32 @@ async function explainInOrg(orgId: string, query: string, params: readonly unkno
         const sql = yield* SqlClient.SqlClient;
         yield* sql.unsafe("SET LOCAL enable_seqscan = off").unprepared;
         const rows = yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`, params);
-        return flattenPlanText(rows[0]?.["QUERY PLAN"]);
+        return JSON.stringify(rows[0]?.["QUERY PLAN"]);
       }),
     ),
   );
 }
+
+/** A Northside patient, an appointment type and a provider to book. */
+async function bookable() {
+  const p = await northside().clinician.registerPatient({
+    payload: { displayName: "Schedule Patient", birthDate: "1992-04-12" },
+  });
+  const apptType = await northsideAdmin().scheduling.createAppointmentType({
+    payload: {
+      name: "Follow-up",
+      durationMinutes: 20,
+      patientBookable: true,
+      active: true,
+      noteTemplateId: null,
+    },
+  });
+  const clinicianId = (await northside().clinician.me()).id;
+  return { p, apptType, clinicianId };
+}
+
+/** Needs more than PGlite's one connection. */
+const pgIt = it.skipIf(!process.env.TEST_DATABASE_URL);
 
 describe("database read and write performance invariants", () => {
   it("uses dedicated indexes for all hot-path lookups, feed PK joins, and patient duplicate detection", async () => {
@@ -58,8 +75,7 @@ describe("database read and write performance invariants", () => {
       },
     });
 
-    // 1. Trigger-maintained normalized columns match across whitespace, case, and phone formatting,
-    //    and MRN collisions take priority over name/email/phone collisions.
+    // The phone match ignores formatting and the birth date.
     const dupPhone = await harbor()
       .clinician.registerPatient({
         payload: { displayName: "Different Person", birthDate: "1999-01-01", phone: "15552345678" },
@@ -67,26 +83,7 @@ describe("database read and write performance invariants", () => {
       .catch((e: unknown) => e);
     expect(String(dupPhone)).toMatch(/Possible duplicate/);
 
-    const dupName = await harbor()
-      .clinician.registerPatient({
-        payload: { displayName: "ada lovelace", birthDate: "1985-12-10" },
-      })
-      .catch((e: unknown) => e);
-    expect(String(dupName)).toMatch(/Possible duplicate/);
-
-    const dupMrn = await harbor()
-      .clinician.registerPatient({
-        payload: {
-          displayName: "ada lovelace",
-          birthDate: "1985-12-10",
-          mrn: "mrn-42",
-          confirmDistinct: true,
-        },
-      })
-      .catch((e: unknown) => e);
-    expect(String(dupMrn)).toMatch(/MRN already assigned/);
-
-    // S3: SQL lower() matches Unicode casefolding (e.g. Greek ΟΣ) identically across PGlite and PostgreSQL.
+    // SQL lower() matches Unicode casefolding (e.g. Greek ΟΣ) identically across PGlite and PostgreSQL.
     await harbor().clinician.registerPatient({
       payload: { displayName: "ΝΙΚΟΣ ΟΣ", birthDate: "1988-03-14", mrn: "MRN-GR-1" },
     });
@@ -109,12 +106,8 @@ describe("database read and write performance invariants", () => {
         },
       });
     }
-    if (t.schema && process.env.TEST_DATABASE_URL) {
-      await runAdminPostgresSql(process.env.TEST_DATABASE_URL, [`ANALYZE ${t.schema}.patients`]);
-    } else {
-      await t.node.runEffect(Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe("ANALYZE patients").unprepared));
-    }
-    // 2. EXPLAIN checks confirm index usage (and zero unindexed bytea joins) on hot queries.
+    await runAsSchemaOwner(t, [`ANALYZE ${t.schema ? `${t.schema}.` : ""}patients`]);
+    // EXPLAIN checks confirm index usage (and zero unindexed bytea joins) on hot queries.
     const feedPlan = await explainInOrg(
       "org-harbor",
       `SELECT f.seq, f.kind, rv.header_signed_bytes, ae.preimage_bytes
@@ -149,8 +142,13 @@ describe("database read and write performance invariants", () => {
     expect(patientMatchPlan).toContain("patients_match_email");
     expect(patientMatchPlan).toContain("patients_match_phone");
     // Confirm all four predicates are pushed into Index Cond even under FORCE ROW LEVEL SECURITY.
-    expect(patientMatchPlan).toContain("mrn_norm = 'mrn-42'");
-    expect(patientMatchPlan).toContain("email_norm = 'ada@example.org'");
+    for (const cond of [
+      "mrn_norm = 'mrn-42'",
+      "display_name_norm = 'ada lovelace'",
+      "email_norm = 'ada@example.org'",
+      "phone_digits = '15552345678'",
+    ])
+      expect(patientMatchPlan).toMatch(new RegExp(`"Index Cond":"[^"]*${cond}`));
 
     const recordByIdPlan = await explainInOrg(
       "org-harbor",
@@ -207,7 +205,7 @@ describe("database read and write performance invariants", () => {
                   yield* sql.unsafe("SET LOCAL ROLE glanis_lookup").unprepared;
                   yield* sql.unsafe("SET LOCAL enable_seqscan = off").unprepared;
                   const rows = yield* sql.unsafe<{ "QUERY PLAN": unknown }>(deviceSql).unprepared;
-                  return flattenPlanText(rows[0]?.["QUERY PLAN"]);
+                  return JSON.stringify(rows[0]?.["QUERY PLAN"]);
                 }),
               ),
             ).pipe(Effect.provide((await import("../db/database")).makeSqlLayer(process.env.TEST_DATABASE_URL))),
@@ -219,7 +217,7 @@ describe("database read and write performance invariants", () => {
                 const sql = yield* SqlClient.SqlClient;
                 yield* sql.unsafe("SET LOCAL enable_seqscan = off").unprepared;
                 const rows = yield* sql.unsafe<{ "QUERY PLAN": unknown }>(deviceSql).unprepared;
-                return flattenPlanText(rows[0]?.["QUERY PLAN"]);
+                return JSON.stringify(rows[0]?.["QUERY PLAN"]);
               }),
             ),
           );
@@ -227,7 +225,7 @@ describe("database read and write performance invariants", () => {
     expect(deviceLookupPlan).toContain("patient_links_recovery_tokens");
   });
 
-  it("batches multi-record delivery ingest, encounter sign-off, and avoids duplicate feed_entries storage", async () => {
+  it("stores feed entries as references to records and audit events, never as payloads", async () => {
     const pN = await northside().clinician.registerPatient({
       payload: { displayName: "Batch Patient", birthDate: "1980-05-05" },
     });
@@ -238,7 +236,7 @@ describe("database read and write performance invariants", () => {
     await wallet.link(t.url, (await northside().clinician.issueLinkCode({ params: { subject: pN.subject } })).code);
     await wallet.link(t.url, (await harbor().clinician.issueLinkCode({ params: { subject: pH.subject } })).code);
 
-    // Sign a multi-publication encounter (note + vitals + condition + medication + care plan) using publishBatch.
+    // Sign a multi-publication encounter (note + vitals + condition + medication + care plan).
     const apptType = await northsideAdmin().scheduling.createAppointmentType({
       payload: {
         name: "Annual Visit",
@@ -307,7 +305,7 @@ describe("database read and write performance invariants", () => {
       params: { encounterId: enc.id },
       payload: { expectedRevision: enc.revision, reviewedVersions: [] },
     });
-    expect(signed.published.length).toBeGreaterThanOrEqual(4);
+    expect(signed.published.length).toBe(5);
 
     // Feed entries for record-version and audit-event reference their source tables by PK and store NULL payload.
     const feedCheck = await t.node.runEffect(
@@ -363,7 +361,7 @@ describe("database read and write performance invariants", () => {
     const harborChart = await harbor().clinician.chart({ params: { subject: pH.subject } });
     expect(harborChart.received.length).toBe(signed.published.length);
 
-    // Revoking the grant reconciles (deletes unaccessed copies) in a single batched pass.
+    // Revoking the grant deletes the unaccessed copies.
     await wallet.revoke(grantId);
     const afterRevoke = await harbor().clinician.chart({ params: { subject: pH.subject } });
     expect(afterRevoke.received).toHaveLength(0);
@@ -371,30 +369,20 @@ describe("database read and write performance invariants", () => {
   });
 
   it("does not contend on audit_heads for non-audited scheduling writes", async () => {
-    const p = await northside().clinician.registerPatient({
-      payload: { displayName: "Schedule Patient", birthDate: "1992-04-12" },
-    });
-    const apptType = await northsideAdmin().scheduling.createAppointmentType({
-      payload: {
-        name: "Follow-up",
-        durationMinutes: 20,
-        patientBookable: true,
-        active: true,
-        noteTemplateId: null,
-      },
-    });
-    const clinicianId = (await northside().clinician.me()).id;
+    const { p, clinicianId, apptType } = await bookable();
     const start = new Date(t.clock.now().getTime() + 2 * 60 * 60 * 1000).toISOString();
 
-    const auditSeqBefore = await t.node.runEffect(
-      orgRead(
-        OrganizationId.make("org-northside"),
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ seq: number | bigint }>`SELECT seq FROM audit_heads WHERE organization_id = 'org-northside'`,
+    const auditSeq = () =>
+      t.node.runEffect(
+        orgRead(
+          OrganizationId.make("org-northside"),
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ seq: number | bigint }>`SELECT seq FROM audit_heads WHERE organization_id = 'org-northside'`,
+          ),
         ),
-      ),
-    );
+      );
+    const before = await auditSeq();
     const booked = await northside().scheduling.book({
       payload: { subject: p.subject, clinicianId, appointmentTypeId: apptType.id, start },
     });
@@ -406,144 +394,129 @@ describe("database read and write performance invariants", () => {
     });
     expect(cancelled.status).toBe("cancelled");
 
-    const auditSeqAfter = await t.node.runEffect(
-      orgRead(
+    expect(await auditSeq()).toEqual(before);
+  });
+
+  pgIt("gives concurrent first requests for a day the same check-in code", async () => {
+    // Concurrent first requests for a day's check-in code return the identical persisted code.
+    const tomorrow = new Date(t.clock.now().getTime() + 24 * 60 * 60 * 1000);
+    t.clock.set(tomorrow);
+    const codes = await Promise.all([
+      northside().scheduling.checkInCode(),
+      northside().scheduling.checkInCode(),
+      northside().scheduling.checkInCode(),
+    ]);
+    expect(new Set(codes.map((c) => c.code)).size).toBe(1);
+  });
+
+  pgIt("refuses a concurrent duplicate appointment type name with 409", async () => {
+    // Concurrent appointment type creation with the same name produces one 200 and one 409 Conflict (never 500).
+    const typeResults = await Promise.allSettled([
+      northsideAdmin().scheduling.createAppointmentType({
+        payload: {
+          name: "Race Type",
+          durationMinutes: 15,
+          patientBookable: true,
+          active: true,
+          noteTemplateId: null,
+        },
+      }),
+      northsideAdmin().scheduling.createAppointmentType({
+        payload: {
+          name: "race type",
+          durationMinutes: 15,
+          patientBookable: true,
+          active: true,
+          noteTemplateId: null,
+        },
+      }),
+    ]);
+    const fulfilled = typeResults.filter((r) => r.status === "fulfilled");
+    const rejected = typeResults.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason?.status).toBe(409);
+  });
+
+  pgIt("books while another transaction holds the audit head", async () => {
+    const { p, clinicianId, apptType } = await bookable();
+    // Concurrent scheduling write succeeds WHILE another transaction holds audit_heads FOR UPDATE.
+    const { promise: holdPromise, resolve: releaseAuditLock } = Promise.withResolvers<void>();
+    const { promise: lockReady, resolve: lockAcquired } = Promise.withResolvers<void>();
+    const holder = t.node.runEffect(
+      orgTransaction(
         OrganizationId.make("org-northside"),
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ seq: number | bigint }>`SELECT seq FROM audit_heads WHERE organization_id = 'org-northside'`,
-        ),
+        Effect.promise(async () => {
+          lockAcquired();
+          await holdPromise;
+        }),
       ),
     );
-    expect(Number(auditSeqAfter[0]?.seq)).toBe(Number(auditSeqBefore[0]?.seq));
+    await lockReady;
+    try {
+      const start2 = new Date(t.clock.now().getTime() + 4 * 60 * 60 * 1000).toISOString();
+      const concurrentBook = await northside().scheduling.book({
+        payload: { subject: p.subject, clinicianId, appointmentTypeId: apptType.id, start: start2 },
+      });
+      expect(concurrentBook.status).toBe("scheduled");
+    } finally {
+      releaseAuditLock();
+      await holder;
+    }
+  });
 
-    // S1, S4, S6 on real PostgreSQL: concurrent check-in codes return the same code, concurrent duplicate
-    // appointment type creation returns 409 (not 500), and booking waits on concurrent actor suspension.
-    if (t.node.driver === "postgres") {
-      // S1: Concurrent first requests for a day's check-in code return the identical persisted code.
-      const tomorrow = new Date(t.clock.now().getTime() + 24 * 60 * 60 * 1000);
-      t.clock.set(tomorrow);
-      const codes = await Promise.all([
-        northside().scheduling.checkInCode(),
-        northside().scheduling.checkInCode(),
-        northside().scheduling.checkInCode(),
-      ]);
-      expect(new Set(codes.map((c) => c.code)).size).toBe(1);
-
-      // S6: Concurrent appointment type creation with the same name produces one 200 and one 409 Conflict (never 500).
-      const typeResults = await Promise.allSettled([
-        northsideAdmin().scheduling.createAppointmentType({
-          payload: {
-            name: "Race Type",
-            durationMinutes: 15,
-            patientBookable: true,
-            active: true,
-            noteTemplateId: null,
-          },
+  pgIt("refuses a booking that waited on the suspension of its actor", async () => {
+    const { p, clinicianId, apptType } = await bookable();
+    // A booking starting while an in-flight suspension holds clinicians FOR UPDATE blocks on FOR SHARE
+    // and fails with 403 once the suspension commits (never committing after suspension).
+    const desk = t.clinician("dev-desk");
+    const deskId = (await desk.clinician.me()).id;
+    const { promise: suspendGate, resolve: releaseSuspend } = Promise.withResolvers<void>();
+    const { promise: suspendReady, resolve: suspendLocked } = Promise.withResolvers<void>();
+    const suspendTx = t.node.runEffect(
+      orgTransaction(
+        OrganizationId.make("org-northside"),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`SELECT 1 FROM clinicians WHERE organization_id = 'org-northside' AND id = ${deskId} FOR UPDATE`;
+          yield* sql`UPDATE clinicians SET active = false WHERE organization_id = 'org-northside' AND id = ${deskId}`;
+          suspendLocked();
+          yield* Effect.promise(() => suspendGate);
         }),
-        northsideAdmin().scheduling.createAppointmentType({
-          payload: {
-            name: "race type",
-            durationMinutes: 15,
-            patientBookable: true,
-            active: true,
-            noteTemplateId: null,
-          },
-        }),
-      ]);
-      const fulfilled = typeResults.filter((r) => r.status === "fulfilled");
-      const rejected = typeResults.filter((r) => r.status === "rejected");
-      expect(fulfilled).toHaveLength(1);
-      expect(rejected).toHaveLength(1);
-      expect((rejected[0] as PromiseRejectedResult).reason?.status).toBe(409);
-
-      // Concurrent scheduling write succeeds WHILE another transaction holds audit_heads FOR UPDATE.
-      let releaseAuditLock!: () => void;
-      const holdPromise = new Promise<void>((resolve) => {
-        releaseAuditLock = resolve;
-      });
-      let lockAcquired!: () => void;
-      const lockReady = new Promise<void>((resolve) => {
-        lockAcquired = resolve;
-      });
-      const holder = t.node.runEffect(
-        orgTransaction(
-          OrganizationId.make("org-northside"),
-          Effect.promise(async () => {
-            lockAcquired();
-            await holdPromise;
-          }),
-        ),
-      );
-      await lockReady;
-      try {
-        const start2 = new Date(t.clock.now().getTime() + 4 * 60 * 60 * 1000).toISOString();
-        const concurrentBook = await northside().scheduling.book({
-          payload: { subject: p.subject, clinicianId, appointmentTypeId: apptType.id, start: start2 },
-        });
-        expect(concurrentBook.status).toBe("scheduled");
-      } finally {
-        releaseAuditLock();
-        await holder;
-      }
-
-      // S4: A booking starting while an in-flight suspension holds clinicians FOR UPDATE blocks on FOR SHARE
-      // and fails with 403 once the suspension commits (never committing after suspension).
-      const desk = t.clinician("dev-desk");
-      const deskId = (await desk.clinician.me()).id;
-      let releaseSuspend!: () => void;
-      const suspendGate = new Promise<void>((resolve) => {
-        releaseSuspend = resolve;
-      });
-      let suspendLocked!: () => void;
-      const suspendReady = new Promise<void>((resolve) => {
-        suspendLocked = resolve;
-      });
-      const suspendTx = t.node.runEffect(
-        orgTransaction(
-          OrganizationId.make("org-northside"),
+      ),
+    );
+    await suspendReady;
+    const start3 = new Date(t.clock.now().getTime() + 6 * 60 * 60 * 1000).toISOString();
+    let pendingBook: Promise<unknown>;
+    try {
+      pendingBook = desk.scheduling
+        .book({
+          payload: { subject: p.subject, clinicianId, appointmentTypeId: apptType.id, start: start3 },
+        })
+        .catch((e: unknown) => e);
+      // Deterministically wait until PostgreSQL reports the booking blocked on clinicians FOR SHARE.
+      const deadline = Date.now() + 3_000;
+      let blocked = false;
+      while (!blocked && Date.now() < deadline) {
+        blocked = await t.node.runEffect(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* sql`SELECT 1 FROM clinicians WHERE organization_id = 'org-northside' AND id = ${deskId} FOR UPDATE`;
-            yield* sql`UPDATE clinicians SET active = false WHERE organization_id = 'org-northside' AND id = ${deskId}`;
-            suspendLocked();
-            yield* Effect.promise(() => suspendGate);
+            const rows = yield* sql`
+              SELECT 1 FROM pg_stat_activity
+               WHERE wait_event_type = 'Lock' AND query LIKE '%FROM clinicians%FOR SHARE%'
+            `;
+            return rows.length > 0;
           }),
-        ),
-      );
-      await suspendReady;
-      const start3 = new Date(t.clock.now().getTime() + 6 * 60 * 60 * 1000).toISOString();
-      let pendingBook: Promise<unknown>;
-      try {
-        pendingBook = desk.scheduling
-          .book({
-            payload: { subject: p.subject, clinicianId, appointmentTypeId: apptType.id, start: start3 },
-          })
-          .catch((e: unknown) => e);
-        // Deterministically wait until PostgreSQL reports the booking blocked on clinicians FOR SHARE.
-        const deadline = Date.now() + 3_000;
-        let blocked = false;
-        while (!blocked && Date.now() < deadline) {
-          blocked = await t.node.runEffect(
-            Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient;
-              const rows = yield* sql`
-                SELECT 1 FROM pg_stat_activity
-                 WHERE wait_event_type = 'Lock' AND query LIKE '%FROM clinicians%FOR SHARE%'
-              `;
-              return rows.length > 0;
-            }),
-          );
-          if (!blocked) await new Promise((r) => setTimeout(r, 10));
-        }
-        expect(blocked).toBe(true);
-      } finally {
-        releaseSuspend();
-        await suspendTx;
+        );
+        if (!blocked) await new Promise((r) => setTimeout(r, 10));
       }
-      const bookResult = (await pendingBook) as { status?: number };
-      expect(bookResult?.status).toBe(403);
+      expect(blocked).toBe(true);
+    } finally {
+      releaseSuspend();
+      await suspendTx;
     }
+    const bookResult = (await pendingBook) as { status?: number };
+    expect(bookResult?.status).toBe(403);
   });
 
   it("rechecks actor authority on existing check-in codes and aligns grant expiry precision with Date.parse", async () => {

@@ -70,10 +70,10 @@ export async function keySqlCipherDatabase(driver: SqlDriver, sqlcipherKey: Uint
 export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   const rows = await driver.getAll<{ user_version: number }>("PRAGMA user_version");
   const version = rows[0]?.user_version ?? 0;
-  if (version > SCHEMA_VERSION) {
+  if (version !== 0 && version !== SCHEMA_VERSION) {
     throw new WalletStorageError({
       reason: "corrupt",
-      message: `Wallet database schema version ${version} is newer than supported version ${SCHEMA_VERSION}`,
+      message: `Wallet database schema version ${version} is not the supported version ${SCHEMA_VERSION}`,
     });
   }
   await driver.exec("PRAGMA journal_mode = WAL");
@@ -81,7 +81,7 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
   await driver.exec("PRAGMA temp_store = MEMORY");
   await driver.exec("PRAGMA busy_timeout = 5000");
   await driver.exec("PRAGMA foreign_keys = ON");
-  if (version >= SCHEMA_VERSION) return;
+  if (version === SCHEMA_VERSION) return;
 
   await driver.exec("BEGIN IMMEDIATE");
   try {
@@ -150,7 +150,8 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
         source_organization_id TEXT NOT NULL,
         header_body_json       TEXT NOT NULL,
         header_sigs            BLOB NOT NULL,
-        content_json           TEXT NOT NULL
+        content_json           TEXT NOT NULL,
+        entered_in_error       INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS wallet_requests (
@@ -206,7 +207,6 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
         created_at TEXT NOT NULL
       );
 
-      ALTER TABLE wallet_records ADD COLUMN entered_in_error INTEGER NOT NULL DEFAULT 0;
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
     await driver.exec("COMMIT");
@@ -222,7 +222,7 @@ export async function migrateWalletSchema(driver: SqlDriver): Promise<void> {
  * Packs a list of ML-DSA-87 `Signature` objects into raw binary bytes so SQLite stores signatures
  * as `BLOB`s without base64url expansion.
  */
-export function packSignatures(signatures: readonly Signature[]): Uint8Array {
+function packSignatures(signatures: readonly Signature[]): Uint8Array {
   const encoded: { alg: Uint8Array; keyId: Uint8Array; sig: Uint8Array }[] = [];
   let total = 2;
   for (const s of signatures) {
@@ -252,7 +252,7 @@ export function packSignatures(signatures: readonly Signature[]): Uint8Array {
   return out;
 }
 
-export function unpackSignatures(blob: Uint8Array): Signature[] {
+function unpackSignatures(blob: Uint8Array): Signature[] {
   const bytes = asBytes(blob);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint16(0);
