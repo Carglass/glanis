@@ -6,6 +6,7 @@ import {
   readIssuedCode,
   signInClinician,
   signOutClinician,
+  signRecord,
   startStack,
   syncPatientWallet,
 } from "../src/stack";
@@ -38,7 +39,7 @@ interface ChartResponse {
 test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent grant, revocation & audit", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-foundation" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
   let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
@@ -63,7 +64,6 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     }));
     expect(leaked).toEqual({ cookie: "", local: 0, session: 0, idb: 0, caches: 0 });
 
-    // Register Maya Lindqvist at Harbor Family Clinic
     await cPage.getByRole("button", { name: "+ Register" }).click();
     await cPage.getByRole("textbox", { name: "Full name" }).fill("Maya Lindqvist");
     await cPage.getByLabel("Date of birth").fill("1988-04-12");
@@ -82,7 +82,6 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     const harborPatients = await stack.api<PatientsResponse>("dev-okafor", "/patients");
     expect(harborPatients.status).toBe(200);
     const harborMaya = harborPatients.data.patients.find((p) => p.displayName === "Maya Lindqvist");
-    expect(harborMaya).toBeDefined();
     expect(harborMaya?.linked).toBe(false);
     const harborSubject = harborMaya?.subject ?? "";
 
@@ -136,7 +135,7 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
       await expect(cPage.getByText(/Saved /)).toBeVisible();
       if (opts.checkDraftApi) {
         const draftChart = await stack.api<ChartResponse>("dev-okafor", `/patients/${harborSubject}/chart`);
-        expect(draftChart.data.drafts.length).toBeGreaterThanOrEqual(1);
+        expect(draftChart.data.drafts).toHaveLength(1);
       }
       await cPage.getByRole("button", { name: "Sign off" }).click();
       await expect(cPage.getByText("drafts save automatically")).toBeVisible();
@@ -304,26 +303,13 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     });
     expect(retractRes.status).toBe(200);
 
-    const newDraft = await stack.api<{ id: string; revision: string }>(
+    const { versionId: newVersionId } = await signRecord(
+      stack,
       "dev-okafor",
-      `/patients/${harborSubject}/drafts`,
-      {
-        body: {
-          clientDraftId: crypto.randomUUID(),
-          category: "allergies",
-          labels: [],
-          content: { title: "New independent allergy" },
-        },
-      },
+      harborSubject,
+      "allergies",
+      "New independent allergy",
     );
-    expect(newDraft.ok).toBe(true);
-    const newSigned = await stack.api<{ header: { body: { versionId: string } } }>(
-      "dev-okafor",
-      `/drafts/${newDraft.data.id}/sign-off`,
-      { body: { expectedRevision: newDraft.data.revision } },
-    );
-    expect(newSigned.status).toBe(200);
-    const newVersionId = newSigned.data.header.body.versionId;
 
     await syncPatientWallet(pPage);
     await syncPatientWallet(pPage);
@@ -347,7 +333,6 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     await pPage.getByRole("tab", { name: /^Sharing/ }).click();
     await expect(pPage.getByText("1 record delivered")).toBeVisible();
 
-    await cPage.getByRole("button", { name: "Refresh" }).click();
     const afterChart = await stack.api<ChartResponse>("dev-brandt", `/patients/${northsideSubject}/chart`);
     expect(afterChart.data.received.map((r) => r.versionId)).toEqual([newVersionId]);
   } finally {

@@ -10,7 +10,7 @@ import type { DraftAutosaver, DraftState } from "../drafts/autosaver";
 import { summaryKey } from "../encounters/client";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
-import { chartKey, patientsKey } from "../workspace/queries";
+import { chartKey } from "../workspace/queries";
 
 export function LabelPicker(props: {
   value: readonly ClinicianLabel[];
@@ -52,7 +52,6 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
   const qc = useQueryClient();
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: chartKey(subject) });
-    void qc.invalidateQueries({ queryKey: patientsKey });
   };
   const signOffKey = ["sign-off", subject];
   const signOff = useMutation({
@@ -75,7 +74,6 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
     onSettled: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: chartKey(subject) }),
-        qc.invalidateQueries({ queryKey: patientsKey }),
         qc.invalidateQueries({ queryKey: summaryKey(subject) }),
       ]),
   });
@@ -192,7 +190,7 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
             <LabelSuggestions
               codings={[f.structured?.code, ...(f.structured?.observations ?? []).map((o) => o.code)]}
               value={f.labels}
-              onApply={(l) => draft.update({ labels: [...new Set([...f.labels, l])].sort() })}
+              onApply={(l) => draft.update({ labels: [...f.labels, l].sort() })}
             />
           </fieldset>
           <div className="compose-foot">

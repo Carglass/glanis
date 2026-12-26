@@ -7,7 +7,7 @@ set -euo pipefail
 # proof artifacts in .verify-artifacts/.
 #
 # Usage:
-#   .agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>
+#   .agents/skills/verify-glanis/scripts/cleanup.sh <run-id>
 
 if [[ $# -ne 1 || "$1" == "-h" || "$1" == "--help" ]]; then
   sed -n '3,10p' "$0" >&2
@@ -96,10 +96,8 @@ else
   # Stop launcher first so a mid-startup run stops spawning new services before verifying children.
   stop_verified_pid "launcher" "${LAUNCHER_PID:-}" "${LAUNCHER_START:-}"
   # Re-read instance.env after launcher exits in case it recorded another child before stopping.
-  if [[ -f "$RESOLVED_INSTANCE_ENV" && ! -L "$RESOLVED_INSTANCE_ENV" ]]; then
-    # shellcheck disable=SC1090
-    source "$RESOLVED_INSTANCE_ENV"
-  fi
+  # shellcheck disable=SC1090
+  source "$RESOLVED_INSTANCE_ENV"
   stop_verified_pid "patient-mobile" "${PATIENT_PID:-}" "${PATIENT_START:-}"
   stop_verified_pid "clinician-web" "${CLINICIAN_PID:-}" "${CLINICIAN_START:-}"
   stop_verified_pid "core" "${CORE_PID:-}" "${CORE_START:-}"
@@ -113,7 +111,7 @@ else
 fi
 
 # Derive deletion target strictly from the validated non-symlink run directory; never follow symlinks.
-if [[ ! -L "$RESOLVED_RUN_DIR" && -d "$EXPECTED_DATA_DIR" && ! -L "$EXPECTED_DATA_DIR" ]]; then
+if [[ -d "$EXPECTED_DATA_DIR" && ! -L "$EXPECTED_DATA_DIR" ]]; then
   rm -rf "$EXPECTED_DATA_DIR"
   echo "Removed disposable data directory: $EXPECTED_DATA_DIR"
 fi

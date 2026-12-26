@@ -1,11 +1,17 @@
-import type { Digest, NodeId } from "@glanis/domain";
+import type { ClinicianPrincipal } from "@glanis/api-contract";
+import type { AuditActor, Digest, NodeId } from "@glanis/domain";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { driverOf } from "../db/database";
+import { batch, type Query, query } from "../repos/query";
 
 export type { ClinicianPrincipal, DevicePrincipal } from "@glanis/api-contract";
+
+export const actorOf = (c: ClinicianPrincipal): AuditActor => ({ kind: "clinician", id: c.clinicianId });
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -56,16 +62,31 @@ export const orgRead = <A, E, R>(
   organizationId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql
-      .withTransaction(
-        Effect.gen(function* () {
-          yield* setOrgContext(organizationId);
-          return yield* effect;
-        }),
-      )
-      .pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN READ ONLY")),
-  );
+  orgWrite(organizationId, effect).pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN READ ONLY"));
+
+/**
+ * `orgRead` for a single query, in one round trip instead of four.
+ *
+ * PostgreSQL runs a batch sent outside a transaction as one implicit transaction, so both transaction-local
+ * settings end with it, whether it succeeds, fails or is interrupted. Inside an open transaction they would
+ * outlive the query and change what the caller may see and write, so that is a defect. PGlite runs a batch as
+ * separate transactions, so it gets an explicit one.
+ */
+export const orgQuery = <A>(organizationId: string, q: Query<A>): Effect.Effect<A, SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    if (Option.isSome(yield* Effect.serviceOption(sql.transactionService)))
+      return yield* Effect.die(new Error("orgQuery must not run inside a transaction"));
+    // `SET TRANSACTION READ ONLY` would log a warning here: the server sees no transaction block.
+    const settings = query(
+      (sql) =>
+        sql`SELECT set_config('glanis.organization_id', ${organizationId}, true), set_config('transaction_read_only', 'on', true)`,
+      () => undefined,
+    );
+    const run = batch([settings, q]);
+    const [, result] = yield* driverOf(sql) === "postgres" ? run : sql.withTransaction(run);
+    return result;
+  });
 
 /**
  * Runs `effect` inside a `REPEATABLE READ READ ONLY` transaction with the organization's RLS
@@ -76,22 +97,15 @@ export const orgReadSnapshot = <A, E, R>(
   organizationId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    sql
-      .withTransaction(
-        Effect.gen(function* () {
-          yield* setOrgContext(organizationId);
-          return yield* effect;
-        }),
-      )
-      .pipe(Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")),
+  orgWrite(organizationId, effect).pipe(
+    Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"),
   );
 
 /**
  * Runs `effect` inside a read-write transaction with the organization's RLS context set,
  * without acquiring the organization-wide `audit_heads` lock. Use for writes that do not
- * append to the organization's hash-chained audit log (e.g. session touches, scheduling config,
- * check-in codes, appointment cancellations).
+ * append to the organization's hash-chained audit log (e.g. draft saves, session touches, scheduling
+ * config, check-in codes, appointment cancellations).
  */
 export const orgWrite = <A, E, R>(
   organizationId: string,

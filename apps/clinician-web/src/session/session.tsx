@@ -20,7 +20,7 @@ import { openSessionChannel, pendingLogout, type SessionEvent } from "./coordina
 
 export type LockReason = "idle" | "manual" | "expired";
 
-export const SIGNIN_ERRORS = [
+const SIGNIN_ERRORS = [
   "missing_state",
   "invalid_state",
   "provider_error",
@@ -44,7 +44,6 @@ export type SessionState =
 export interface SessionApi {
   readonly state: SessionState;
   readonly workspace: WorkspaceStore;
-  readonly refresh: () => Promise<void>;
   readonly devSignIn: (clinicianId: ClinicianId) => Promise<void>;
   /**
    * Navigates to the node's OIDC start (a full page load: the provider authenticates the user
@@ -124,9 +123,7 @@ function takeSignInError(): SignInError | null {
  * overlaps with initial rendering. Consumed at most once by `SessionProvider.refresh()`.
  */
 let eagerSessionProbe: Promise<ClinicianSession> | null =
-  typeof window !== "undefined" &&
-  !pendingLogout.pending &&
-  !new URLSearchParams(window.location.search).has("signin_error")
+  !pendingLogout.pending && !new URLSearchParams(window.location.search).has("signin_error")
     ? probe((api) => api.clinician.session())
     : null;
 // Suppress unhandled rejection if unmounted before the initial probe is consumed.
@@ -169,7 +166,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const previous = stateRef.current;
       bindSession(session.sessionId);
       // Every entry, OIDC callbacks included: the other tabs check whether their session survived.
-      channel.current.post({ type: "signed-in" });
+      channel.current.post("signed-in");
       workspace.bind(session.clinician.id);
       // Already signed in as this clinician (a repeated probe): keep the cache the views observe.
       const queries =
@@ -229,7 +226,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (opts.revoke) {
         // Owed until the node confirms it: a reload, or another tab, revokes it before resuming.
         pendingLogout.mark(current.status === "signed-in" ? current.session.sessionId : null);
-        channel.current.post({ type: "ended" });
+        channel.current.post("ended");
       }
       const previous = ending.current;
       ending.current = (async () => {
@@ -336,7 +333,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const opened = openSessionChannel((event) => {
       const current = stateRef.current;
       if (current.status !== "signed-in") return;
-      if (event.type === "ended") return lock("expired");
+      if (event === "ended") return lock("expired");
       // Another tab entered a session: a bound probe answers 401 (and locks this tab at once) when
       // the cookie no longer holds this tab's session. A stale entry elsewhere changes nothing here.
       void call((api) => api.clinician.session()).catch(() => undefined);
@@ -349,8 +346,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [lock]);
 
   const api = useMemo<SessionApi>(
-    () => ({ state, workspace, refresh, devSignIn, oidcSignIn, resumeOidc, lock, signOut }),
-    [state, workspace, refresh, devSignIn, oidcSignIn, resumeOidc, lock, signOut],
+    () => ({ state, workspace, devSignIn, oidcSignIn, resumeOidc, lock, signOut }),
+    [state, workspace, devSignIn, oidcSignIn, resumeOidc, lock, signOut],
   );
   return <SessionContext.Provider value={api}>{children}</SessionContext.Provider>;
 }
