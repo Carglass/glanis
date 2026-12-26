@@ -30,9 +30,20 @@ jobs:
           fi
       - name: Build clinician web
         run: pnpm --filter @glanis/clinician-web build
+      # Metro keys each transform by file content and transformer, so an older cache is only ever a partial hit.
+      # Dependencies are nearly all of the work: one cache per lockfile is enough.
+      - name: Restore Metro transforms
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/metro/metro-cache
+          key: metro-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/patient-mobile/app.json') }}
       - name: Bundle patient app (Android, iOS)
         working-directory: apps/patient-mobile
+        env:
+          # Metro writes its cache under the system temporary directory.
+          TMPDIR: ${{ runner.temp }}/metro
         run: |
+          mkdir -p "$TMPDIR"
           pnpm exec expo export --platform android --output-dir /tmp/export-android
           pnpm exec expo export --platform ios --output-dir /tmp/export-ios
       # Effect barrels pull the whole library into Metro's bundle.
