@@ -1,9 +1,12 @@
 name: CI
 
+# No job reads Markdown: Biome excludes it, and no build or test loads it.
 on:
   pull_request:
+    paths-ignore: ["**/*.md"]
   push:
     branches: [main]
+    paths-ignore: ["**/*.md"]
 
 concurrency:
   group: ci-${{ github.ref }}
