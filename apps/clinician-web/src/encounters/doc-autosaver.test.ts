@@ -224,7 +224,6 @@ describe("DocAutosaver", () => {
     await vi.advanceTimersByTimeAsync(0);
     saver.update(() => ({ text: "xy" }));
     await settle(snap(2, "x"));
-    await vi.advanceTimersByTimeAsync(0);
     await settle(snap(3, "xy"));
     expect(await first).toBeNull();
 

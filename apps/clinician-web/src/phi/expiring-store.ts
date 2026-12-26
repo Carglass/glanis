@@ -61,19 +61,18 @@ export class ExpiringStore<K, V> {
     this.changed();
   }
 
-  /** Wipes every expired entry. Returns how many were wiped. */
-  purgeExpired(): number {
+  /** Wipes every expired entry. */
+  purgeExpired(): void {
     const now = this.now();
-    let removed = 0;
+    let removed = false;
     for (const [key, entry] of [...this.entries]) {
       if (entry.expiresAt <= now) {
         this.entries.delete(key);
-        removed++;
+        removed = true;
       }
     }
-    if (removed > 0) this.changed();
+    if (removed) this.changed();
     else this.schedule();
-    return removed;
   }
 
   get size(): number {
@@ -107,7 +106,7 @@ export class ExpiringStore<K, V> {
 
 /** Purges expired entries whenever the page becomes visible or focused again. Returns an unsubscribe. */
 export function watchExpiry(
-  store: { purgeExpired(): number },
+  store: { purgeExpired(): void },
   target: Pick<Window, "addEventListener" | "removeEventListener"> & {
     document?: Pick<Document, "addEventListener" | "removeEventListener">;
   },

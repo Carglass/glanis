@@ -68,7 +68,6 @@ export interface DocAutosaverOptions<T> {
   readonly classify: (error: unknown) => FailureKind;
   readonly describe: (error: unknown) => string;
   readonly debounceMs?: number;
-  readonly now?: () => number;
 }
 
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
@@ -108,11 +107,9 @@ export class DocAutosaver<T> {
   private signEpoch = 0;
   private readonly listeners = new Set<() => void>();
   private readonly debounceMs: number;
-  private readonly now: () => number;
 
   constructor(private readonly options: DocAutosaverOptions<T>) {
     this.debounceMs = options.debounceMs ?? 1_000;
-    this.now = options.now ?? Date.now;
   }
 
   getState = (): DocState<T> => this.state;
@@ -151,7 +148,7 @@ export class DocAutosaver<T> {
       doc: snapshot.doc,
       revision: snapshot.revision,
       status: snapshot.closed ? "closed" : "saved",
-      savedAt: this.now(),
+      savedAt: Date.now(),
       error: null,
       retryAt: null,
       theirs: null,
@@ -347,7 +344,7 @@ export class DocAutosaver<T> {
     this.set({
       revision: saved.revision,
       status: clean ? "saved" : "dirty",
-      savedAt: this.now(),
+      savedAt: Date.now(),
       error: null,
       retryAt: null,
       theirs: null,
@@ -419,7 +416,7 @@ export class DocAutosaver<T> {
   private backoff(error: string): void {
     const delay = RETRY_DELAYS_MS[Math.min(this.attempts, RETRY_DELAYS_MS.length - 1)] ?? 30_000;
     this.attempts++;
-    this.set({ status: "offline", error, retryAt: this.now() + delay });
+    this.set({ status: "offline", error, retryAt: Date.now() + delay });
     this.clearRetry();
     if (!this.paused) {
       this.retry = setTimeout(() => {

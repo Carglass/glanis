@@ -44,9 +44,7 @@ export const pendingLogout = {
 };
 
 /** No clinician, patient or session identifiers are needed to signal a change. */
-export interface SessionEvent {
-  readonly type: "signed-in" | "ended";
-}
+export type SessionEvent = "signed-in" | "ended";
 const CHANNEL = "glanis.session";
 
 export function openSessionChannel(onEvent: (event: SessionEvent) => void): {
@@ -54,7 +52,7 @@ export function openSessionChannel(onEvent: (event: SessionEvent) => void): {
   readonly close: () => void;
 } {
   const receive = (type: unknown) => {
-    if (type === "ended" || type === "signed-in") onEvent({ type });
+    if (type === "ended" || type === "signed-in") onEvent(type);
   };
   let channel: BroadcastChannel | undefined;
   try {
@@ -68,10 +66,10 @@ export function openSessionChannel(onEvent: (event: SessionEvent) => void): {
   };
   window.addEventListener("storage", onStorage);
   return {
-    post: ({ type }) => {
-      if (channel) return channel.postMessage(type);
+    post: (event) => {
+      if (channel) return channel.postMessage(event);
       try {
-        localStorage.setItem(CHANNEL, type);
+        localStorage.setItem(CHANNEL, event);
         localStorage.removeItem(CHANNEL);
       } catch {
         // Both transports disabled. The next bound request still checks the cookie.

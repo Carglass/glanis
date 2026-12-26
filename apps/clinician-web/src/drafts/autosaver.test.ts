@@ -9,15 +9,12 @@ class Refused extends Error {}
 function setup() {
   const calls: { target: unknown; fields: DraftFields }[] = [];
   const pending: { resolve: (v: { id: string; revision: Digest }) => void; reject: (e: unknown) => void }[] = [];
-  const save = vi.fn(
-    (target: unknown, fields: DraftFields) =>
-      new Promise<{ id: string; revision: Digest }>((resolve, reject) => {
+  const autosaver = new DraftAutosaver({
+    save: (target, fields) =>
+      new Promise((resolve, reject) => {
         calls.push({ target, fields });
         pending.push({ resolve, reject });
       }),
-  );
-  const autosaver = new DraftAutosaver({
-    save,
     isTransient: (e) => e instanceof Offline,
     describe: (e) => (e as Error).message,
     debounceMs: 500,
@@ -29,7 +26,7 @@ function setup() {
     else next.resolve(outcome);
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { autosaver, save, calls, pending, settle };
+  return { autosaver, calls, pending, settle };
 }
 
 describe("DraftAutosaver", () => {
@@ -62,7 +59,6 @@ describe("DraftAutosaver", () => {
     await settle({ id: "d1", revision });
     // The first save covered "One" only: the newer edit goes out next, to the same draft.
     expect(autosaver.getState().status).not.toBe("saved");
-    await vi.advanceTimersByTimeAsync(0);
     expect(calls).toHaveLength(2);
     expect(calls[1]).toMatchObject({ target: { id: "d1", revision }, fields: { title: "Two" } });
     await settle({ id: "d1", revision });

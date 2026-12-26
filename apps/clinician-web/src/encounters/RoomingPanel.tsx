@@ -120,7 +120,7 @@ const EMPTY_ALLERGY: AllergyDraft = {
   severity: "",
 };
 
-export function allergyFrom(d: AllergyDraft): NewAllergy {
+function allergyFrom(d: AllergyDraft): NewAllergy {
   const reaction = d.reaction.trim();
   return {
     title: d.title,

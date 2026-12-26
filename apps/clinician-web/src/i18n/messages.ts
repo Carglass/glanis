@@ -28,7 +28,6 @@ const en = {
   "signin.error.invalid_token": "Your identity provider's answer could not be verified.",
   "signin.error.unknown_account": "Your account is not registered as a clinician on this node.",
   "signin.error.provider_unavailable": "Your identity provider is unavailable. Please try again shortly.",
-  "signin.error.generic": "Sign-in failed. Please try again.",
 
   "lock.heading": "Workspace locked",
   "lock.reason.idle": {
@@ -114,7 +113,6 @@ const en = {
   "table.col.labels": "Labels",
   "table.col.signedOff": "Signed off",
   "table.col.source": "From",
-  "table.col.received": "Received",
   "table.col.content": "Content",
   "table.empty": "No entries.",
 
@@ -186,7 +184,6 @@ const en = {
   "compose.retry": "Retry now",
   "compose.drafts": "Saved drafts",
   "compose.edit": "Edit",
-  "compose.editing": "Editing",
   "compose.signOffNeedsServer": "Sign-off needs the server: the draft must be saved first.",
 
   "offline.banner": {
@@ -234,11 +231,9 @@ const en = {
   "palette.lock": "Lock workspace",
   "palette.signOut": "Sign out",
 
-  "error.unauthenticated": "Your session ended.",
   "error.forbidden": "You are not allowed to do this.",
   "error.notFound": "Not found.",
   "error.offline": "The node cannot be reached.",
-  "error.unexpected": "Something went wrong.",
   "chart.loading": "Loading chart…",
   "chart.sections": "Chart sections",
   "chart.invalidSubject": "This is not a patient identifier.",
@@ -249,7 +244,7 @@ interface PluralMessage {
   readonly other: string;
 }
 export type MessageKey = keyof typeof en;
-export type Messages = { readonly [K in MessageKey]: string | PluralMessage };
+type Messages = { readonly [K in MessageKey]: string | PluralMessage };
 
 const catalogs: Record<string, Messages> = { en };
 
@@ -266,7 +261,8 @@ export interface I18n {
 }
 
 /** Picks the first browser language that has a catalog; dates and numbers follow the browser's own locale. */
-export function makeI18n(languages: readonly string[] = navigator.languages): I18n {
+export function makeI18n(): I18n {
+  const { languages } = navigator;
   const locale = languages[0] ?? "en";
   const catalog =
     languages.map((l) => catalogs[l] ?? catalogs[l.split("-")[0] ?? ""]).find((c) => c !== undefined) ?? en;

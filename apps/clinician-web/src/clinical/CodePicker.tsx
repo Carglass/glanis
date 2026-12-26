@@ -20,13 +20,11 @@ export function CodePicker({
   label,
   onPick,
   allowUncoded,
-  disabled,
 }: {
   domain: TerminologyDomain;
   label: string;
   onPick: (pick: CodePick) => void;
   allowUncoded: boolean;
-  disabled?: boolean;
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -66,7 +64,6 @@ export function CodePicker({
           autoComplete="off"
           value={text}
           maxLength={100}
-          disabled={disabled}
           onChange={(e) => {
             setText(e.target.value);
             setActive(0);
