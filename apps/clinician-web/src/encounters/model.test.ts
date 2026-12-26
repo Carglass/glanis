@@ -395,5 +395,8 @@ describe("medication starts", () => {
     expect(startFrom({ ...draft, dose: "0" })).toBeNull();
     expect(startFrom({ ...draft, dose: "abc" })).toBeNull();
     expect(startFrom({ ...draft, dose: "2,5" })?.dose).toEqual({ value: 2.5, unit: "mg" });
+    expect(startFrom({ ...draft, dose: "0,125" })?.dose).toEqual({ value: 0.125, unit: "mg" });
+    // One thousand or one: the clinician must say which.
+    expect(startFrom({ ...draft, dose: "1,000" })).toBeNull();
   });
 });

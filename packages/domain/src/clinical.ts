@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import type { Interpretation, LabObservation, MedicationStatus, Quantity, RecordContent } from "./records";
 import type { CategoryId } from "./taxonomy";
 import { CODE_SYSTEMS, type Coding } from "./terminology";
-import { roundForDisplay, unitSymbol } from "./units";
+import { unitSymbol } from "./units";
 
 /** Categories whose entries are selected from a terminology. An entry there without `code` is uncoded. */
 export const CODED_CATEGORIES: readonly CategoryId[] = ["conditions", "allergies", "medications", "procedures"];
@@ -73,9 +73,10 @@ export function contentIssues(category: CategoryId, content: RecordContent): str
 
 const codingText = (c: Coding | undefined) => c?.display ?? c?.code;
 
+/** The value exactly as recorded: a rounded dose or result is a different dose or result. */
 export const formatQuantity = (q: Quantity): string => {
   const symbol = unitSymbol(q.unit);
-  return symbol ? `${roundForDisplay(q.value, 3)} ${symbol}` : roundForDisplay(q.value, 3);
+  return symbol ? `${q.value} ${symbol}` : String(q.value);
 };
 
 /** e.g. `500 mg · Oral · Twice daily · as needed`. */
@@ -106,9 +107,7 @@ export function describeAllergy(content: Pick<RecordContent, "allergy">): string
 export function describeObservation(o: LabObservation): string {
   const value =
     o.value !== undefined
-      ? o.unit && unitSymbol(o.unit)
-        ? `${roundForDisplay(o.value, 3)} ${unitSymbol(o.unit)}`
-        : roundForDisplay(o.value, 3)
+      ? formatQuantity({ value: o.value, unit: o.unit ?? "" })
       : (codingText(o.valueCode) ?? o.valueText ?? "");
   const r = o.referenceRange;
   const range = r

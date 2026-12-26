@@ -9,6 +9,7 @@ import {
   type UnitSystem,
   unitSymbol,
 } from "@glanis/domain";
+import { parseDecimal } from "../clinical/decimal";
 import type {
   ActiveRecord,
   AllergyReview,
@@ -256,10 +257,10 @@ export interface StartDraft {
 
 const pickCoding = (list: readonly Coding[], code: string) => list.find((c) => c.code === code);
 
-/** The start a draft describes, or null while its dose is not a positive number. */
+/** The start a draft describes, or null while its dose is not one positive number. */
 export function startFrom(d: StartDraft): MedicationStart | null {
-  const dose = d.dose.trim() === "" ? undefined : Number(d.dose.replace(",", "."));
-  if (dose !== undefined && !(Number.isFinite(dose) && dose > 0)) return null;
+  const dose = parseDecimal(d.dose);
+  if (d.dose.trim() !== "" && !(dose !== undefined && dose > 0)) return null;
   const route = pickCoding(ROUTES, d.route);
   const frequency = pickCoding(FREQUENCIES, d.frequency);
   const instructions = d.instructions.trim();
