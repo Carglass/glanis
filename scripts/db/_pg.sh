@@ -8,7 +8,6 @@
 # and host files named by PGPASSFILE, PGSERVICEFILE, PGSSLROOTCERT, PGSSLCERT, PGSSLKEY or PGSSLCRL
 # are mounted read-only at /run/glanis-pg/<VAR>. Default ~/.pgpass and URL-embedded file paths are
 # not mounted.
-set -euo pipefail
 
 pg_tool() {
   local tool="$1"

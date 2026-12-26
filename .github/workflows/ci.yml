@@ -52,7 +52,7 @@ jobs:
   test-postgres:
     name: Test (PostgreSQL)
     runs-on: ubuntu-latest
-    services:
+    services: &postgres
       postgres:
         image: postgres:19
         env:
@@ -135,18 +135,7 @@ jobs:
   backup-restore:
     name: PostgreSQL backup & restore
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:19
-        env:
-          POSTGRES_PASSWORD: glanis
-          POSTGRES_DB: glanis
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    services: *postgres
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5

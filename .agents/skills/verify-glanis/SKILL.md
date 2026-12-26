@@ -148,8 +148,8 @@ All runnable scripts live in `.agents/skills/verify-glanis/scripts/` and are exe
 
 - **Launch:** `.agents/skills/verify-glanis/scripts/launch.sh [--no-patient] [--detach] <run-id>` — starts Core + Clinician Web (+ Patient Web unless `--no-patient`) on checkout-isolated ports and supervises them until stopped.
 - **Wait ready:** `.agents/skills/verify-glanis/scripts/wait-ready.sh <run-id> [timeout-seconds]` — waits for `ready`, then runs `doctor.sh`.
-- **Doctor:** `.agents/skills/verify-glanis/scripts/doctor.sh <run-id|path/to/instance.env>` — read-only check that the stack belongs to this checkout and build (see Doctor).
-- **Cleanup:** `.agents/skills/verify-glanis/scripts/cleanup.sh <run-id|path/to/instance.env>` — stops this run's processes and removes its data, keeping proof artifacts and logs.
+- **Doctor:** `.agents/skills/verify-glanis/scripts/doctor.sh <run-id>` — read-only check that the stack belongs to this checkout and build (see Doctor).
+- **Cleanup:** `.agents/skills/verify-glanis/scripts/cleanup.sh <run-id>` — stops this run's processes and removes its data, keeping proof artifacts and logs.
 
 ## Gotchas
 

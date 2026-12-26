@@ -1,12 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../..");
-const CLINICIAN_DIST = resolve(REPO_ROOT, "e2e/.dist-clinician-web");
-const PATIENT_WEB_DIST = resolve(REPO_ROOT, "e2e/.dist-patient-web");
+export const CLINICIAN_DIST = resolve(REPO_ROOT, "e2e/.dist-clinician-web");
+export const PATIENT_WEB_DIST = resolve(REPO_ROOT, "e2e/.dist-patient-web");
 
 function run(command: string, args: readonly string[], cwd: string): void {
   execFileSync(command, args, {
@@ -23,10 +22,6 @@ function run(command: string, args: readonly string[], cwd: string): void {
 }
 
 export default async function globalSetup(): Promise<void> {
-  if (process.env.GLANIS_E2E_SKIP_BUILD === "1" && existsSync(CLINICIAN_DIST) && existsSync(PATIENT_WEB_DIST)) {
-    return;
-  }
-
   // Build both web apps into isolated E2E output directories once for all parallel Playwright workers (~2s total).
   run(
     "pnpm",

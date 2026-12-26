@@ -9,8 +9,8 @@ const BUDGET_BYTES = 6 * 1024 * 1024;
 
 const bundles = (dir) =>
   readdirSync(dir, { recursive: true })
-    .map((f) => join(dir, String(f)))
-    .filter((f) => /\.(hbc|js)$/.test(f) && statSync(f).isFile());
+    .filter((f) => /\.(hbc|js)$/.test(f))
+    .map((f) => join(dir, f));
 
 const dirs = process.argv.slice(2);
 if (dirs.length === 0) throw new Error("usage: check-bundle-size.mjs <export-dir>...");

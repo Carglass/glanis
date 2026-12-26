@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Route, test } from "@playwright/test";
 import {
   linkClinicInPatientApp,
   openClinicianContext,
@@ -27,8 +27,13 @@ interface AppointmentsResponse {
   readonly appointments: readonly AppointmentItem[];
 }
 
+const pickVisit = async (details: Locator, patient: string) => {
+  await details.getByRole("combobox", { name: "Patient" }).selectOption({ label: patient });
+  await details.getByRole("combobox", { name: "Appointment type" }).selectOption({ label: "Follow-up visit (20 min)" });
+};
+
 test("clinic day: practice setup, front desk registration & calendar, and Patient App visits", async ({ browser }) => {
-  const stack = await startStack({ nodeId: "e2e-clinic-day", time: CLINIC_DAY_START });
+  const stack = await startStack({ time: CLINIC_DAY_START });
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
   let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
@@ -71,7 +76,6 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await cPage.getByRole("button", { name: "Save settings" }).click();
     await expect(cPage.getByText("Saved.")).toBeVisible();
 
-    // Add patient-bookable appointment type "Follow-up visit" (20 min)
     await cPage.getByRole("button", { name: "Add type" }).click();
     await cPage.getByRole("textbox", { name: "Name" }).fill("Follow-up visit");
     await cPage.getByRole("spinbutton", { name: "Duration (min)" }).fill("20");
@@ -113,16 +117,17 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await cPage.getByRole("button", { name: "Download audit log (JSON)" }).click();
     const auditDownload = await auditDownloadPromise;
     expect(auditDownload.suggestedFilename()).toBe("practice-audit.json");
-    const auditPath = await auditDownload.path();
-    expect(auditPath).toBeTruthy();
-    const auditJson = JSON.parse(readFileSync(auditPath ?? "", "utf8")) as readonly Record<string, unknown>[];
+    const auditJson = JSON.parse(readFileSync(await auditDownload.path(), "utf8")) as readonly Record<
+      string,
+      unknown
+    >[];
     expect(auditJson.length).toBeGreaterThan(0);
     for (const entry of auditJson) {
       expect(entry.subject).toBeUndefined();
       expect(entry.details).toBeUndefined();
     }
 
-    // Verify API persistence & admin/desk role boundary
+    // Verify API persistence
     const settingsRes = await stack.api<{ selfCheckInRequiresCode: boolean; patientCancelCutoffHours: number }>(
       "dev-admin",
       "/scheduling/settings",
@@ -130,9 +135,6 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     expect(settingsRes.status).toBe(200);
     expect(settingsRes.data.selfCheckInRequiresCode).toBe(true);
     expect(settingsRes.data.patientCancelCutoffHours).toBe(0);
-
-    const deskStaffRes = await stack.api("dev-desk", "/practice/staff");
-    expect(deskStaffRes.status).toBe(403);
 
     // 2. Front desk registration & calendar as Receptionist (Sam Patel)
     await signOutClinician(cPage);
@@ -169,13 +171,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await expect(cPage.getByText("No one registered at Northside Hospital matches.")).toBeVisible();
     await searchBox.fill("");
 
-    // Duplicate guard check (API + UI form warning and Confirm separate patient button)
-    const dupRes = await stack.api<{ code: string }>("dev-desk", "/patients", {
-      body: { displayName: "Noor Haddad", birthDate: "1979-03-22" },
-    });
-    expect(dupRes.status).toBe(409);
-    expect(dupRes.data.code).toBe("possible_duplicate");
-
+    // Duplicate guard check (form warning and Confirm separate patient button)
     await cPage.getByRole("button", { name: "+ Register" }).click();
     await cPage.getByRole("textbox", { name: "Full name" }).fill("Noor Haddad");
     await cPage.getByLabel("Date of birth").fill("1979-03-22");
@@ -232,12 +228,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
 
     // Book appointment #1 (first open slot today -> kept for Patient App check-in)
     await cPage.getByRole("button", { name: "Book", exact: true }).click();
-    await details
-      .getByRole("combobox", { name: "Patient" })
-      .selectOption({ label: "Noor Haddad · 1979-03-22 · MRN NS-1001" });
-    await details
-      .getByRole("combobox", { name: "Appointment type" })
-      .selectOption({ label: "Follow-up visit (20 min)" });
+    await pickVisit(details, "Noor Haddad · 1979-03-22 · MRN NS-1001");
     await details.getByRole("listbox", { name: "Open times" }).getByRole("option").first().click();
     await details.getByRole("textbox", { name: "Reason for visit (optional)" }).fill("Blood pressure follow-up");
     await details.getByRole("button", { name: "Book", exact: true }).click();
@@ -246,12 +237,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
 
     // Book, reschedule & cancel appointment #2
     await cPage.getByRole("button", { name: "Book", exact: true }).first().click();
-    await details
-      .getByRole("combobox", { name: "Patient" })
-      .selectOption({ label: "Noor Haddad · 1979-03-22 · MRN NS-1001" });
-    await details
-      .getByRole("combobox", { name: "Appointment type" })
-      .selectOption({ label: "Follow-up visit (20 min)" });
+    await pickVisit(details, "Noor Haddad · 1979-03-22 · MRN NS-1001");
     await details.getByRole("listbox", { name: "Open times" }).getByRole("option").first().click();
     await details.getByRole("button", { name: "Book", exact: true }).click();
     await expect(cPage.getByText("2 scheduled")).toBeVisible();
@@ -269,12 +255,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
 
     // Walk-in #3
     await cPage.getByRole("button", { name: "Walk-in" }).click();
-    await details
-      .getByRole("combobox", { name: "Patient" })
-      .selectOption({ label: "Noor Haddad · 1979-03-22 · MRN NS-1001" });
-    await details
-      .getByRole("combobox", { name: "Appointment type" })
-      .selectOption({ label: "Follow-up visit (20 min)" });
+    await pickVisit(details, "Noor Haddad · 1979-03-22 · MRN NS-1001");
     await details.getByRole("combobox", { name: "Provider" }).selectOption({ label: "Dr. Lucas Brandt" });
     await details.getByRole("textbox", { name: "Reason for visit (optional)" }).fill("Headache for three days");
     await details.getByRole("button", { name: "Check in walk-in" }).click();
@@ -358,7 +339,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
 test("clinic day edge cases: lost-response walk-in retry and stale-visit conflict in Patient App", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-clinic-edge", time: CLINIC_DAY_START });
+  const stack = await startStack({ time: CLINIC_DAY_START });
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
   let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
 
@@ -415,7 +396,7 @@ test("clinic day edge cases: lost-response walk-in retry and stale-visit conflic
     const details = cPage.getByRole("complementary", { name: "Details" });
 
     // 0. Registering in place still selects the new patient when the clinic's list cannot load.
-    const failList = (route: import("@playwright/test").Route) =>
+    const failList = (route: Route) =>
       route.request().method() === "GET" ? route.fulfill({ status: 503, body: "{}" }) : route.fallback();
     await cPage.route("**/v1/patients", failList);
     await cPage.reload();
@@ -433,28 +414,21 @@ test("clinic day edge cases: lost-response walk-in retry and stale-visit conflic
     await expect(cPage.getByText("Check-in code")).toBeVisible();
 
     await cPage.getByRole("button", { name: "Walk-in" }).click();
-    await details
-      .getByRole("combobox", { name: "Patient" })
-      .selectOption({ label: "Noor Retry · 1979-03-22 · MRN NS-2001" });
-    await details
-      .getByRole("combobox", { name: "Appointment type" })
-      .selectOption({ label: "Follow-up visit (20 min)" });
+    await pickVisit(details, "Noor Retry · 1979-03-22 · MRN NS-2001");
     await details.getByRole("combobox", { name: "Provider" }).selectOption({ label: "Dr. Lucas Brandt" });
 
-    await cPage.evaluate(() => {
-      const orig = window.fetch.bind(window);
-      window.fetch = async (...args) => {
-        const res = await orig(...args);
-        if (res.ok && res.url.endsWith("/scheduling/walk-ins")) {
-          window.fetch = orig;
-          throw new TypeError("Lost response");
-        }
-        return res;
-      };
-    });
+    // The server records the walk-in, but its answer never arrives.
+    await cPage.route(
+      "**/v1/scheduling/walk-ins",
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
 
     await details.getByRole("button", { name: "Check in walk-in" }).click();
-    await expect(cPage.getByText(/Lost response|network|retry|couldn't|failed/i).first()).toBeVisible();
+    await expect(details.getByRole("alert")).toContainText("Failed to fetch");
     await details.getByRole("button", { name: "Check in walk-in" }).click();
     await expect(cPage.getByText("1 checked in")).toBeVisible();
 

@@ -7,7 +7,9 @@ import {
   openClinicianContext,
   openPatientContext,
   readIssuedCode,
+  readRecoveryCode,
   signInClinician,
+  signRecord,
   startStack,
   syncPatientWallet,
 } from "../src/stack";
@@ -24,7 +26,7 @@ interface PatientsResponse {
 test("patient wallet custody: lock/unlock, re-link, encrypted backup export, recovery rotation & restore", async ({
   browser,
 }) => {
-  const stack = await startStack({ nodeId: "e2e-custody" });
+  const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
   let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
   let restoredPatient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
@@ -41,21 +43,7 @@ test("patient wallet custody: lock/unlock, re-link, encrypted backup export, rec
       body: { displayName: "Maya Custody", birthDate: "1988-04-12" },
     });
     expect(created.ok).toBe(true);
-    const draft = await stack.api<{ id: string; revision: string }>(
-      "dev-brandt",
-      `/patients/${created.data.subject}/drafts`,
-      {
-        body: {
-          clientDraftId: crypto.randomUUID(),
-          category: "allergies",
-          labels: [],
-          content: { title: "Sulfa drugs — rash" },
-        },
-      },
-    );
-    await stack.api("dev-brandt", `/drafts/${draft.data.id}/sign-off`, {
-      body: { expectedRevision: draft.data.revision },
-    });
+    await signRecord(stack, "dev-brandt", created.data.subject, "allergies", "Sulfa drugs — rash");
 
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
     await cPage.getByRole("link", { name: /^Maya Custody/ }).click();
@@ -110,14 +98,7 @@ test("patient wallet custody: lock/unlock, re-link, encrypted backup export, rec
     // 4. Rotate recovery code & download fresh backup
     await pPage.getByRole("button", { name: "Rotate recovery code & make fresh backup" }).click();
     await expect(pPage.getByRole("button", { name: "I saved it — activate & make fresh backup" })).toBeVisible();
-    const rotatedCode = await pPage.evaluate(() => {
-      const marker = "Write this new recovery code down now";
-      const text = document.body.textContent ?? "";
-      const slice = text.includes(marker) ? text.slice(text.indexOf(marker)) : text;
-      const match = slice.match(/[A-Z0-9]{4}(?:-[A-Z0-9]{4}){4,}/);
-      return match ? match[0] : "";
-    });
-    expect(rotatedCode).toBeTruthy();
+    const rotatedCode = await readRecoveryCode(pPage);
     expect(rotatedCode).not.toBe(patient.recoveryCode);
 
     await pPage.getByRole("button", { name: "I saved it — activate & make fresh backup" }).click();

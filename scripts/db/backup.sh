@@ -30,16 +30,13 @@ pg_tool pg_dump --format=custom --compress=9 --no-password \
   --dbname="$url" >"$tmp"
 
 schema="$(pg_tool pg_restore --schema-only --file=- <"$tmp")"
-if grep -Eiq "$KEY_MATERIAL_PATTERN" <<<"$schema"; then
-  grep -Ein "$KEY_MATERIAL_PATTERN" <<<"$schema" >&2
+if grep -Ein "$KEY_MATERIAL_PATTERN" <<<"$schema" >&2; then
   die "the database schema has a key-material column; this backup must not be kept"
 fi
-grep -q 'CREATE TABLE public.schema_migrations\|CREATE TABLE [a-z_0-9]*\.schema_migrations' <<<"$schema" ||
+grep -q 'CREATE TABLE [a-z_0-9]*\.schema_migrations' <<<"$schema" ||
   die "the archive holds no Glanis schema (schema_migrations missing)"
 
 # `ln` never replaces an existing file: a backup written meanwhile under the same name is kept.
 ln -- "$tmp" "$out" || die "$out appeared while backing up; refusing to overwrite it"
-rm -f -- "$tmp"
-trap - EXIT
 tables="$(pg_tool pg_restore --list <"$out" | grep -c "TABLE DATA" || true)"
 echo "backup: wrote $out ($(wc -c <"$out") bytes, $tables tables with data); no key-material columns"
