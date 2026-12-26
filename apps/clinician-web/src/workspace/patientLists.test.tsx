@@ -4,7 +4,6 @@ import type { Subject } from "@glanis/domain";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../i18n/context";
 import { CommandPalette } from "./CommandPalette";
 import { PatientSidebar } from "./PatientSidebar";
 
@@ -51,7 +50,6 @@ const patient = (i: number, over: Partial<Patient> = {}): Patient => ({
   linked: false,
   linkGeneration: null,
   deviceRevokedAt: null,
-  createdAt: "2026-01-01T00:00:00.000Z",
   ...over,
 });
 const many = (n: number) => Array.from({ length: n }, (_, i) => patient(i + 1));
@@ -78,7 +76,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  show = (ui) => act(async () => root.render(<I18nProvider>{ui}</I18nProvider>));
+  show = (ui) => act(async () => root.render(ui));
   unmount = async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     await act(async () => root.unmount());
@@ -148,7 +146,7 @@ describe("sidebar", () => {
 });
 
 describe("palette", () => {
-  const palette = <CommandPalette open onOpenChange={() => undefined} onSignOut={() => undefined} />;
+  const palette = <CommandPalette onOpenChange={() => undefined} onSignOut={() => undefined} />;
   const options = () => texts("[cmdk-item]");
   const selected = () => texts('[cmdk-item][aria-selected="true"]');
   const enter = () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

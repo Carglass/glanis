@@ -1,8 +1,8 @@
-import type { Appointment } from "@glanis/api-contract";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ClinicianId } from "@glanis/domain";
+import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "../api/runtime";
 
-export const schedulingKey = ["scheduling"] as const;
+const schedulingKey = ["scheduling"] as const;
 const key = (...parts: unknown[]) => [...schedulingKey, ...parts] as const;
 
 const settingsQuery = queryOptions({
@@ -44,49 +44,26 @@ export const useDeskAppointmentTypes = () =>
 export const useDeskScheduleTemplates = () =>
   useQuery({ ...templatesQuery, staleTime: (q) => (q.state.data?.length ? SETUP_AGE : SHORT_AGE) });
 
-export function useAppointments(range: { from: string; to: string } | null, clinicianId?: string) {
+export function useAppointments(range: { from: string; to: string } | null, clinicianId?: ClinicianId | "") {
   return useQuery({
     queryKey: key("appointments", range?.from, range?.to, clinicianId ?? null),
-    enabled: range !== null,
-    queryFn: (): Promise<readonly Appointment[]> => {
-      // `enabled` stops automatic fetches without a range; a manual refetch still lands here.
-      if (!range) return Promise.reject(new Error("No appointment range"));
-      return call((api) =>
-        api.scheduling.listAppointments({
-          query: {
-            from: range.from,
-            to: range.to,
-            ...(clinicianId ? { clinicianId: clinicianId as never } : {}),
-          },
-        }),
-      ).then((r) => r.appointments);
-    },
+    queryFn: range
+      ? () =>
+          call((api) =>
+            api.scheduling.listAppointments({ query: { ...range, ...(clinicianId ? { clinicianId } : {}) } }),
+          ).then((r) => r.appointments)
+      : skipToken,
     // The front desk watches the day change: self-check-ins and bookings from the Patient App.
     refetchInterval: 30_000,
   });
 }
 
 export function useSlots(
-  query: { from: string; to: string; appointmentTypeId: string; movingId?: string; clinicianId?: string } | null,
+  query: { from: string; to: string; appointmentTypeId: string; movingId?: string; clinicianId?: ClinicianId } | null,
 ) {
   return useQuery({
     queryKey: key("slots", query),
-    enabled: query !== null && query.appointmentTypeId !== "",
-    queryFn: () => {
-      // `enabled` stops automatic fetches without a query; a manual refetch still lands here.
-      if (!query) return Promise.reject(new Error("No slot query"));
-      return call((api) =>
-        api.scheduling.slots({
-          query: {
-            from: query.from,
-            to: query.to,
-            appointmentTypeId: query.appointmentTypeId,
-            ...(query.movingId ? { movingId: query.movingId } : {}),
-            ...(query.clinicianId ? { clinicianId: query.clinicianId as never } : {}),
-          },
-        }),
-      );
-    },
+    queryFn: query ? () => call((api) => api.scheduling.slots({ query })) : skipToken,
   });
 }
 

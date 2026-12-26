@@ -77,7 +77,7 @@ export const saveRooming = (
         // Display names come from the referenced signed versions, never from the caller.
         const { rooming, state } = yield* canonicalRooming(row, input.rooming);
         // A retried save of what is already stored is acknowledged.
-        if (sameJson(row.rooming, rooming)) return yield* encounterView(row, state ? { state } : {});
+        if (sameJson(row.rooming, rooming)) return yield* encounterView(row, { state });
         if (row.revision !== input.expectedRevision) return yield* stale();
         const next: EncounterRow = {
           ...row,
@@ -86,7 +86,7 @@ export const saveRooming = (
           updatedAt: yield* nowIso,
         };
         yield* updateEncounter(next);
-        return yield* encounterView(next, state ? { state } : {});
+        return yield* encounterView(next, { state });
       }),
     );
   });
@@ -123,7 +123,7 @@ export const completeRooming = (
           for (const label of labels) sourceLabels.add(label);
           for (const v of versions) sourceVersionIds.add(v);
         };
-        const [first, ...rest] = row.documentation.sections.map((section) => {
+        const sections = row.documentation.sections.map((section) => {
           const text = template?.sections.find((s) => s.key === section.key)?.defaultText;
           return !section.text && text
             ? {
@@ -132,14 +132,10 @@ export const completeRooming = (
               }
             : section;
         });
-        if ([first, ...rest].some((s) => s && s.text.length > 20_000))
+        if (sections.some((s) => s.text.length > 20_000))
           return yield* invalid("Expanded template exceeds 20,000 characters in one section. Shorten the template.");
-        const sections =
-          first && first.text.trim() === ""
-            ? [{ ...first, text: row.rooming.chiefComplaint }, ...rest]
-            : first
-              ? [first, ...rest]
-              : [];
+        const [first] = sections;
+        if (first && first.text.trim() === "") sections[0] = { ...first, text: row.rooming.chiefComplaint };
         const next: EncounterRow = {
           ...row,
           status: "roomed",
@@ -224,7 +220,7 @@ export const saveDocumentation = (
         )
           return yield* conflict("Select a clinic note template.");
         if (row.status === "in_progress" && sameJson(row.documentation, documentation))
-          return yield* encounterView(row, checkedState ? { state: checkedState } : {});
+          return yield* encounterView(row, { state: checkedState });
         if (row.revision !== input.expectedRevision) return yield* stale();
         const at = yield* nowIso;
         const next: EncounterRow = {
@@ -237,7 +233,7 @@ export const saveDocumentation = (
           updatedAt: at,
         };
         yield* updateEncounter(next);
-        return yield* encounterView(next, checkedState ? { state: checkedState } : {});
+        return yield* encounterView(next, { state: checkedState });
       }),
     );
   });

@@ -8,7 +8,6 @@ export interface BlobStore {
   /** `null` when there is no such file. */
   read(name: string): Promise<Uint8Array | null>;
   remove(name: string): Promise<void>;
-  list(): Promise<string[]>;
 }
 
 export function memoryBlobStore(): BlobStore & { readonly files: Map<string, Uint8Array> } {
@@ -22,7 +21,6 @@ export function memoryBlobStore(): BlobStore & { readonly files: Map<string, Uin
     remove: async (name) => {
       files.delete(name);
     },
-    list: async () => [...files.keys()],
   };
 }
 

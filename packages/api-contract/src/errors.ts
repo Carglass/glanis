@@ -64,15 +64,17 @@ export class Invalid extends Schema.TaggedError<Invalid>()("Invalid", fields("in
 /** Every error a handler may answer with, besides the authentication and request-shape errors. */
 export const DomainErrors = [Forbidden, NotFound, Conflict, Invalid] as const;
 
-export type ContractError =
-  | BadRequest
-  | Unauthorized
-  | Forbidden
-  | NotFound
-  | Conflict
-  | PayloadTooLarge
-  | UnsupportedMediaType
-  | Invalid;
+const contractErrors = [
+  BadRequest,
+  Unauthorized,
+  Forbidden,
+  NotFound,
+  Conflict,
+  PayloadTooLarge,
+  UnsupportedMediaType,
+  Invalid,
+] as const;
+export type ContractError = InstanceType<(typeof contractErrors)[number]>;
 
 const STATUS: Readonly<Record<ContractError["_tag"], number>> = {
   BadRequest: 400,
@@ -88,12 +90,4 @@ const STATUS: Readonly<Record<ContractError["_tag"], number>> = {
 /** The HTTP status a contract error is sent with. */
 export const statusOf = (error: ContractError): number => STATUS[error._tag];
 
-export const isContractError = (u: unknown): u is ContractError =>
-  u instanceof BadRequest ||
-  u instanceof Unauthorized ||
-  u instanceof Forbidden ||
-  u instanceof NotFound ||
-  u instanceof Conflict ||
-  u instanceof PayloadTooLarge ||
-  u instanceof UnsupportedMediaType ||
-  u instanceof Invalid;
+export const isContractError = (u: unknown): u is ContractError => contractErrors.some((E) => u instanceof E);

@@ -6,7 +6,6 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DraftAutosaver } from "../drafts/autosaver";
-import { I18nProvider } from "../i18n/context";
 import type { ChartSearch } from "../search";
 import { PatientChart } from "./PatientChart";
 
@@ -141,9 +140,7 @@ async function open(search: ChartSearch = {}) {
   const show = () =>
     root.render(
       <QueryClientProvider client={client}>
-        <I18nProvider>
-          <PatientChart subject={maya} />
-        </I18nProvider>
+        <PatientChart subject={maya} />
       </QueryClientProvider>,
     );
   node.navigated = show;

@@ -1,8 +1,9 @@
-import { type StaffAccount, staffRoles } from "@glanis/api-contract";
+import { STAFF_ROLES, type StaffAccount, type StaffRole } from "@glanis/api-contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { call, classify } from "../api/runtime";
+import { call } from "../api/runtime";
 import { ClinicalSettingsCard } from "../clinical/ClinicalSettingsCard";
+import { ErrorLine } from "../scheduling/form";
 import { useSignedIn } from "../session/session";
 import { Templates } from "./Templates";
 
@@ -38,7 +39,7 @@ export function Practice() {
         <p className="muted">
           Changing a role or suspending access signs the staff member out. Another administrator can change your access.
         </p>
-        {staff.error && <p role="alert">{classify(staff.error).message}</p>}
+        <ErrorLine error={staff.error} />
         {staff.data?.map((account) => (
           <StaffRow
             key={JSON.stringify(account)}
@@ -59,7 +60,7 @@ export function Practice() {
         <button type="button" onClick={() => download.mutate()} disabled={download.isPending}>
           Download audit log (JSON)
         </button>
-        {download.error && <p role="alert">{classify(download.error).message}</p>}
+        <ErrorLine error={download.error} />
       </section>
     </div>
   );
@@ -83,7 +84,7 @@ function StaffRow({
           params: { id: account.id },
           payload: {
             active,
-            role: role as (typeof staffRoles)[number],
+            role: role as StaffRole,
             previousActive: account.active,
             previousRole: account.role,
           },
@@ -95,7 +96,7 @@ function StaffRow({
     <fieldset className="bare staff-row" disabled={self || save.isPending}>
       <strong>{account.displayName}</strong>
       <select aria-label={`Role for ${account.displayName}`} value={role} onChange={(e) => setRole(e.target.value)}>
-        {staffRoles.map((r) => (
+        {STAFF_ROLES.map((r) => (
           <option key={r}>{r}</option>
         ))}
       </select>
@@ -105,7 +106,7 @@ function StaffRow({
       <button type="button" onClick={() => save.mutate()} disabled={role === account.role && active === account.active}>
         Save
       </button>
-      {save.error && <p role="alert">{classify(save.error).message}</p>}
+      <ErrorLine error={save.error} />
     </fieldset>
   );
 }

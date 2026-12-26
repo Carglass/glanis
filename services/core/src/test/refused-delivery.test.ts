@@ -2,7 +2,7 @@ import { gunzipSync } from "node:zlib";
 import type { Subject } from "@glanis/domain";
 import { PatientWallet } from "@glanis/patient-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openMemoryWallet, startTestNode, type TestNode } from "./testing";
+import { openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
 /**
  * A clinic registers a second chart instead of re-linking the first, so it refuses the records the
@@ -46,14 +46,7 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
 const newWallet = () => openMemoryWallet({ now: () => t.clock.now(), fetch });
 
 async function sign(subject: Subject, title: string): Promise<string> {
-  const draft = await harbor().createDraft({
-    params: { subject },
-    payload: { clientDraftId: globalThis.crypto.randomUUID(), category: "allergies", labels: [], content: { title } },
-  });
-  const signed = await harbor().signOffDraft({
-    params: { draftId: draft.id },
-    payload: { expectedRevision: draft.revision },
-  });
+  const signed = await signRecord(harbor(), subject, { category: "allergies", content: { title } });
   return signed.header.body.versionId;
 }
 

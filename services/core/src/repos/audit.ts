@@ -10,7 +10,6 @@ import {
   GENESIS_HASH,
   type OrganizationId,
   PATIENT_VISIBLE_EVENTS,
-  type StoredAuditRow,
   type Subject,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -169,31 +168,8 @@ export const appendAuditBatch = (
     return events;
   });
 
-export const auditHead = (
-  organizationId: string,
-): Effect.Effect<{ seq: number; head: Digest }, SqlError, SqlClient.SqlClient> =>
-  Effect.gen(function* () {
-    const cached = yield* CurrentAuditHead;
-    if (cached && cached.organizationId === organizationId) {
-      return { seq: cached.seq, head: cached.head };
-    }
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ seq: number | bigint; head: Digest }>`
-      SELECT seq, head FROM audit_heads WHERE organization_id = ${organizationId}
-    `;
-    const row = rows[0];
-    if (!row) return yield* Effect.die(new Error(`no audit head for organization ${organizationId}`));
-    return { seq: Number(row.seq), head: row.head };
-  });
-
 /** Returns audit events reconstructed from exact stored `preimage_bytes` and `hash_bytes`. */
 export const listAudit = (organizationId: string): Effect.Effect<AuditEvent[], SqlError, SqlClient.SqlClient> =>
-  Effect.map(listStoredAuditRows(organizationId), (rows) => rows.map((r) => r.event));
-
-/** Returns audit rows reconstructed strictly from exact stored `preimage_bytes` and 48-byte `hash_bytes`. */
-export const listStoredAuditRows = (
-  organizationId: string,
-): Effect.Effect<StoredAuditRow[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ preimage_bytes: Uint8Array; hash_bytes: Uint8Array }>`
@@ -202,14 +178,8 @@ export const listStoredAuditRows = (
        WHERE organization_id = ${organizationId}
        ORDER BY seq
     `;
-    return rows.map((r) => {
-      const preimageBytes = toUint8Array(r.preimage_bytes);
-      const hashBytes = toUint8Array(r.hash_bytes);
-      const unhashed = fromCanonicalBytes<Omit<AuditEvent, "hash">>(preimageBytes);
-      return {
-        event: { ...unhashed, hash: base64urlEncode(hashBytes) as Digest },
-        preimageBytes,
-        hashBytes,
-      };
-    });
+    return rows.map((r) => ({
+      ...fromCanonicalBytes<Omit<AuditEvent, "hash">>(r.preimage_bytes),
+      hash: base64urlEncode(toUint8Array(r.hash_bytes)) as Digest,
+    }));
   });

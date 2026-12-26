@@ -17,8 +17,8 @@ export function OfflineBanner() {
   const failing = workspace
     .unsavedDrafts()
     .filter((d) => d.getState().status === "offline" || d.getState().status === "error");
-  const count = failing.length + (workspace.encounters?.unsavedEncounters(true).length ?? 0);
-  const unresolved = workspace.encounters?.unresolvedEncounters() ?? [];
+  const count = failing.length + workspace.encounters.unsavedEncounters(true).length;
+  const unresolved = workspace.encounters.unresolvedEncounters();
   if (count === 0 && unresolved.length === 0) return null;
   return (
     <div className="offline-banner" role="alert">

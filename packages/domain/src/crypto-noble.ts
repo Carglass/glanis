@@ -4,8 +4,7 @@ import { sha384 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
 import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
 import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
-import * as Layer from "effect/Layer";
-import { Crypto, type CryptoBackend, type CryptoOptions, type CryptoShape, makeCrypto } from "./crypto";
+import { type CryptoBackend, type CryptoShape, makeCrypto } from "./crypto";
 
 /**
  * Pure-JavaScript backend on `@noble/*`: runs on Node, browsers
@@ -29,7 +28,4 @@ export const nobleBackend: CryptoBackend = {
   aes256GcmDecrypt: (key, nonce, sealed, aad) => gcm(key, nonce, aad).decrypt(sealed),
 };
 
-export const makeCryptoNoble = (options?: CryptoOptions): CryptoShape => makeCrypto(nobleBackend, options);
-
-/** `Crypto` on `@noble/*`: browsers, Hermes, and anywhere `node:crypto` is unavailable. */
-export const CryptoNobleLive: Layer.Layer<Crypto> = Layer.sync(Crypto, () => makeCryptoNoble());
+export const makeCryptoNoble = (): CryptoShape => makeCrypto(nobleBackend);
