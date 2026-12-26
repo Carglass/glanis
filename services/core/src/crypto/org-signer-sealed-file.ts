@@ -44,7 +44,7 @@ const KEK_ENVELOPE_FORMAT = "glanis-kek-envelope/v1" as const;
 const KEYFILE_AAD_PREFIX = "glanis/org-keyfile/v1";
 
 /** RFC 9106 second recommended Argon2id parameters. */
-export const DEFAULT_ARGON2ID_PARAMS = { t: 3, m: 65536, p: 4 } as const;
+const DEFAULT_ARGON2ID_PARAMS = { t: 3, m: 65536, p: 4 } as const;
 
 export interface Argon2idParams {
   readonly t: number;
@@ -239,16 +239,27 @@ export function checkKeyfileRecovery(crypto: CryptoShape, keyfilePath: string, r
   openKeyfileRecovery(crypto, keyfilePath, recoverySecret, () => undefined);
 }
 
+function readKeyfile(path: string): SealedKeyfileDocument {
+  const doc = JSON.parse(readFileSync(path, "utf8")) as SealedKeyfileDocument;
+  if (!doc || doc.format !== KEYFILE_FORMAT || !Array.isArray(doc.keys)) {
+    throw new OrgSignerError({ reason: "keyfile-corrupt", message: `Invalid sealed keyfile format at ${path}` });
+  }
+  return doc;
+}
+
+/** Reads a 32-byte secret file, stored raw or as base64url text. */
+export function readSecretFile(path: string): Uint8Array {
+  const raw = readFileSync(path);
+  return raw.length === 32 ? new Uint8Array(raw) : base64urlDecode(raw.toString("utf8").trim());
+}
+
 function openKeyfileRecovery(
   crypto: CryptoShape,
   keyfilePath: string,
   recoverySecret: Uint8Array,
   then: (doc: SealedKeyfileDocument, kek: Uint8Array) => void,
 ): void {
-  const doc = JSON.parse(readFileSync(keyfilePath, "utf8")) as SealedKeyfileDocument;
-  if (!doc || doc.format !== KEYFILE_FORMAT || !Array.isArray(doc.keys)) {
-    throw new OrgSignerError({ reason: "keyfile-corrupt", message: `Invalid sealed keyfile format at ${keyfilePath}` });
-  }
+  const doc = readKeyfile(keyfilePath);
   if (!doc.recoveryEnvelope) {
     throw new OrgSignerError({
       reason: "unseal-failed",
@@ -264,7 +275,6 @@ function openKeyfileRecovery(
   }
 }
 
-/** Writes the sealed keyfile atomically. */
 function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument, onReplaced?: () => void): void {
   mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
@@ -303,16 +313,21 @@ function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument, onRepl
   syncDirectoryOf(filePath);
 }
 
+export function fsyncPath(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Makes a rename in `filePath`'s directory durable. */
 function syncDirectoryOf(filePath: string): void {
-  let dirFd: number | undefined;
   try {
-    dirFd = openSync(dirname(filePath), "r");
-    fsyncSync(dirFd);
+    fsyncPath(dirname(filePath));
   } catch (cause) {
     throw new OrgSignerError({ reason: "io-error", message: `Failed to sync the directory of ${filePath}`, cause });
-  } finally {
-    if (dirFd !== undefined) closeSync(dirFd);
   }
 }
 
@@ -341,25 +356,14 @@ function toKeyInfo(r: SealedKeyRecord): OrgKeyInfo {
 export function makeOrgSignerSealedFile(
   crypto: CryptoShape,
   options: OrgSignerSealedFileOptions,
-): Effect.Effect<
-  OrgSignerShape & { readonly recoveryEnvelope: () => KekRecoveryEnvelope | undefined },
-  OrgSignerError
-> {
+): Effect.Effect<OrgSignerShape, OrgSignerError> {
   return Effect.try({
     try: () => {
       let doc: SealedKeyfileDocument;
       let kek: Uint8Array;
 
       if (existsSync(options.path)) {
-        const raw = readFileSync(options.path, "utf8");
-        const parsed = JSON.parse(raw) as SealedKeyfileDocument;
-        if (!parsed || parsed.format !== KEYFILE_FORMAT || !Array.isArray(parsed.keys)) {
-          throw new OrgSignerError({
-            reason: "keyfile-corrupt",
-            message: `Invalid sealed keyfile format at ${options.path}`,
-          });
-        }
-        doc = parsed;
+        doc = readKeyfile(options.path);
         if (doc.kekProtection.mode === "argon2id") {
           if (options.kekSource.mode !== "passphrase") {
             throw new OrgSignerError({
@@ -382,7 +386,7 @@ export function makeOrgSignerSealedFile(
           }
           kek = options.kekSource.kek.slice();
         }
-        // Validate every non-revoked active key unseals cleanly on startup so wrong passphrases fail fast.
+        // Unseal every active or staged key on startup so wrong passphrases fail fast.
         for (const rec of doc.keys) {
           if (rec.status === "active" || rec.status === "staged") {
             const seed = unsealSeed(crypto, kek, rec);
@@ -496,10 +500,7 @@ export function makeOrgSignerSealedFile(
             e instanceof OrgSignerError ? e : new OrgSignerError({ reason: "io-error", message: String(e), cause: e }),
         });
 
-      const signer: OrgSignerShape & { readonly recoveryEnvelope: () => KekRecoveryEnvelope | undefined } = {
-        tier: "sealed-file",
-        recoveryEnvelope: () => doc.recoveryEnvelope,
-
+      const signer: OrgSignerShape = {
         createKey: (organizationId, validFrom) =>
           runSync(() => {
             const existing = doc.keys.find((k) => k.organizationId === organizationId && k.status === "active");
@@ -508,12 +509,6 @@ export function makeOrgSignerSealedFile(
             rawSeed.fill(0);
             commitDoc({ ...doc, keys: [...doc.keys, record] });
             return toKeyInfo(record);
-          }),
-
-        signMessage: (organizationId, message) =>
-          runSync(() => {
-            const active = findActive(organizationId);
-            return signWithRecord(active, message);
           }),
 
         sign: <T extends Typed>(organizationId: OrganizationId, body: T) =>
@@ -563,7 +558,6 @@ export function makeOrgSignerSealedFile(
             return {
               statement,
               newKey: newKeyInfo,
-              oldKeyId: active.keyId,
               commit: () =>
                 runSync(() => {
                   // A stale callback (after abort, or a second commit) never changes custody.

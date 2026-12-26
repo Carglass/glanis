@@ -287,6 +287,9 @@
   gap: 10px;
   align-items: end;
 }
+.enc-add-row-wide {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 
 /* Visit note */
 .enc-template {
@@ -335,13 +338,6 @@
 }
 .enc-inline input {
   width: auto;
-}
-.enc-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  background: var(--off-soft);
-  padding: 1px 6px;
-  border-radius: 4px;
 }
 
 /* Review */
@@ -467,10 +463,6 @@
   }
 }
 
-/* Coded entries: wrap the labels row under each line */
-.enc-line-wrap {
-  flex-wrap: wrap;
-}
 .enc-manual summary {
   cursor: pointer;
   font-size: 13px;
@@ -484,14 +476,6 @@
 }
 .enc-start p {
   margin: 0;
-}
-.enc-add-row-wide {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-@media (max-width: 900px) {
-  .enc-add-row-wide {
-    grid-template-columns: 1fr;
-  }
 }
 .enc-outputs .badge {
   margin-left: 6px;

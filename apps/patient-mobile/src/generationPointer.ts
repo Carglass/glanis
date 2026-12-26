@@ -37,7 +37,6 @@ export async function publishGeneration(
     throw new Error("Could not confirm the current wallet. Unlock again before restoring.");
   }
   const seq = (current?.seq ?? 0) + 1;
-  if (!Number.isSafeInteger(seq)) throw new Error("Wallet generation counter exhausted");
   const slotIndex = malformedSlots[0] ?? (current?.slotIndex === 0 ? 1 : 0);
   // Both slots torn: the other one holds no pointer, but would fail every clean read until cleared.
   const tornOther = malformedSlots.filter((slot) => slot !== slotIndex);

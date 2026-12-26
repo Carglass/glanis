@@ -1,4 +1,5 @@
 import {
+  AllergyDetails,
   IsoDateTime,
   ResultHoldDays,
   ResultRelease,
@@ -17,24 +18,21 @@ import { DomainErrors } from "./errors";
  */
 
 /** How a clinic codes, measures and releases results. Every staff member reads it; only an admin changes it. */
-export const ClinicalSettings = Schema.Struct({
+export const ClinicalSettingsInput = Schema.Struct({
   terminologyRegion: TerminologyRegion,
   unitSystem: UnitSystem,
   /** When results and imaging reports reach the patient. */
   resultRelease: ResultRelease,
   /** Under `clinician-review`, how many days a result waits before it releases on its own. */
   resultHoldDays: ResultHoldDays,
+});
+export type ClinicalSettingsInput = typeof ClinicalSettingsInput.Type;
+
+export const ClinicalSettings = Schema.Struct({
+  ...ClinicalSettingsInput.fields,
   updatedAt: Schema.NullOr(IsoDateTime),
 });
 export type ClinicalSettings = typeof ClinicalSettings.Type;
-
-export const ClinicalSettingsInput = Schema.Struct({
-  terminologyRegion: TerminologyRegion,
-  unitSystem: UnitSystem,
-  resultRelease: ResultRelease,
-  resultHoldDays: ResultHoldDays,
-});
-export type ClinicalSettingsInput = typeof ClinicalSettingsInput.Type;
 
 export const DEFAULT_CLINICAL_SETTINGS: ClinicalSettings = {
   terminologyRegion: "eu",
@@ -50,7 +48,7 @@ export const Concept = Schema.Struct({
   code: Schema.String,
   display: Schema.String,
   /** For allergens: the allergy category it suggests. */
-  allergenCategory: Schema.optionalKey(Schema.Literals(["medication", "food", "environment", "biologic"])),
+  allergenCategory: Schema.optionalKey(AllergyDetails.fields.category),
   /** For laboratory tests: the usual UCUM unit. */
   unit: Schema.optionalKey(Schema.String),
 });

@@ -38,21 +38,19 @@ export interface OidcOptions {
   readonly postLoginRedirect?: string;
   /** Space-separated scopes. */
   readonly scopes?: string;
-  /** Accepted ID-token algorithms. Defaults to the asymmetric algorithms providers use. */
-  readonly algorithms?: readonly Jwk.AsymmetricAlgorithm[];
   /** Allows `http:` provider endpoints. Development and tests only. */
   readonly allowInsecureHttp?: boolean;
   /** A `fetch` for the provider's endpoints (tests). */
   readonly fetch?: typeof globalThis.fetch;
 }
 
-export class OidcError extends Data.TaggedError("OidcError")<{
+class OidcError extends Data.TaggedError("OidcError")<{
   readonly reason: "discovery" | "token" | "id_token";
   readonly message: string;
   readonly cause?: unknown;
 }> {}
 
-export interface OidcIdentity {
+interface OidcIdentity {
   readonly issuer: string;
   readonly subject: string;
 }
@@ -83,7 +81,7 @@ export interface OidcClient {
  */
 const AUTH_TIME_SKEW_MS = 10_000;
 
-const DEFAULT_ALGORITHMS: readonly Jwk.AsymmetricAlgorithm[] = [
+const ALGORITHMS: readonly Jwk.AsymmetricAlgorithm[] = [
   "RS256",
   "RS384",
   "RS512",
@@ -124,7 +122,7 @@ const IdTokenClaims = Schema.Struct({
 /** The PKCE `S256` challenge of a verifier (RFC 7636 §4.2). */
 export const pkceChallenge = (verifier: string): string => createHash("sha256").update(verifier).digest("base64url");
 
-const sameSecret = (a: string, b: string): boolean => {
+export const sameSecret = (a: string, b: string): boolean => {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -138,16 +136,12 @@ const basicCredentials = (id: string, secret: string) => {
 
 export const makeOidcClient = (options: OidcOptions): OidcClient => {
   const fail = (reason: OidcError["reason"], message: string, cause?: unknown) =>
-    new OidcError({ reason, message, ...(cause === undefined ? {} : { cause }) });
+    new OidcError({ reason, message, cause });
   const checkEndpoint = (url: string, what: string) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return Effect.fail(fail("discovery", `${what} is not a URL`));
-    }
+    const parsed = URL.parse(url);
+    if (!parsed) return Effect.fail(fail("discovery", `${what} is not a URL`));
     const ok = parsed.protocol === "https:" || (options.allowInsecureHttp === true && parsed.protocol === "http:");
-    return ok ? Effect.succeed(parsed) : Effect.fail(fail("discovery", `${what} must use HTTPS`));
+    return ok ? Effect.void : Effect.fail(fail("discovery", `${what} must use HTTPS`));
   };
 
   // Redirects are refused: the HTTPS check covers the configured URL only, and a redirect could
@@ -171,14 +165,6 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
   /** Reads at most `MAX_RESPONSE_BYTES` from the response stream, aborting before buffering more. */
   const readBoundedText = (response: HttpClientResponse.HttpClientResponse, reason: OidcError["reason"]) =>
     Effect.gen(function* () {
-      const contentLength = response.headers["content-length"];
-      if (contentLength !== undefined) {
-        const declared = Number(contentLength);
-        if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
-          yield* cancelBody(response);
-          return yield* fail(reason, "Provider response is too large");
-        }
-      }
       const chunks: Uint8Array[] = [];
       let total = 0;
       yield* Stream.runForEach(response.stream, (chunk) => {
@@ -270,8 +256,6 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
     };
   };
 
-  const algorithms = options.algorithms ?? DEFAULT_ALGORITHMS;
-
   return {
     postLoginRedirect: options.postLoginRedirect ?? "/",
     authorizationUrl: ({ state, nonce, codeVerifier }) =>
@@ -314,7 +298,7 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
         const verified = yield* Jwt.verifyWithKeySet(IdTokenClaims, tokens.id_token, {
           issuer: options.issuer,
           audience: options.clientId,
-          algorithms,
+          algorithms: ALGORITHMS,
           requiredClaims: ["iss", "sub", "aud", "exp", "iat"],
           clockTolerance: Duration.seconds(60),
           maxTokenAge: Duration.minutes(10),
@@ -342,5 +326,3 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
       }),
   };
 };
-
-export { sameSecret };

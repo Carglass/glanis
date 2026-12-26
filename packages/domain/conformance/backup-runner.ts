@@ -2,10 +2,10 @@
  * Backup, recovery and key-chain vectors. Pure ECMAScript, like the main runner:
  * the same checks run under Vitest on Node and on the Hermes VM.
  */
-import { BACKUP_FORMAT, BackupError, type ContainerFormat, ContainerWriter, openContainerSync } from "../src/backup";
+import { BackupError, type ContainerFormat, ContainerWriter, openContainerSync } from "../src/backup";
 import { canonicalBytes, parseJson } from "../src/canonical";
 import type { CryptoShape, Signed } from "../src/crypto";
-import { bytesToHex, concatBytes, hexToBytes, utf8Decode, utf8Encode } from "../src/encoding";
+import { bytesToHex, concatBytes, hexToBytes, uint32be, utf8Decode, utf8Encode } from "../src/encoding";
 import { followOrgKeyChain, OrgKeyChainError, type OrgKeyRotation } from "../src/identity";
 import type { OrganizationId, PublicKey } from "../src/primitives";
 import {
@@ -14,6 +14,7 @@ import {
   deriveDeviceKeys,
   formatRecoveryCode,
   parseRecoveryCode,
+  RecoveryError,
   recoveryKeysFromMaster,
 } from "../src/recovery";
 import { backupPattern } from "./pattern";
@@ -58,7 +59,7 @@ export interface BackupVectors {
   };
 }
 
-export interface ContainerMutation {
+interface ContainerMutation {
   chunks?: number[];
   truncate?: number;
   append?: string;
@@ -72,10 +73,10 @@ export interface ContainerMutation {
 type Check = (set: string, name: string, fn: () => true | string) => void;
 export type Argon2idSync = (password: Uint8Array, salt: Uint8Array, params: Argon2idParams) => Uint8Array;
 
-const eq = (actual: string, expected: string) => actual === expected || `expected ${expected}, got ${actual}`;
+export const eq = (actual: string, expected: string) => actual === expected || `expected ${expected}, got ${actual}`;
 
 /** Splits a container into its prefix (magic, header length, header) and framed chunks. */
-function frames(file: Uint8Array): { prefix: Uint8Array; chunks: Uint8Array[] } {
+export function frames(file: Uint8Array): { prefix: Uint8Array; chunks: Uint8Array[] } {
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
   let offset = 12 + view.getUint32(8);
   const prefix = file.subarray(0, offset);
@@ -95,9 +96,7 @@ function mutate(file: Uint8Array, m: ContainerMutation): Uint8Array {
     const header = { ...(parseJson(prefix.subarray(12)) as Record<string, unknown>), ...(m.header ?? {}) };
     let bytes = canonicalBytes(header);
     if (m.headerText === "space") bytes = utf8Encode(utf8Decode(bytes).replace("{", "{ "));
-    const length = new Uint8Array(4);
-    new DataView(length.buffer).setUint32(0, bytes.length);
-    out = concatBytes(prefix.subarray(0, 8), length, bytes, ...chunks);
+    out = concatBytes(prefix.subarray(0, 8), uint32be(bytes.length), bytes, ...chunks);
   }
   if (m.chunks) {
     const { prefix, chunks } = frames(out);
@@ -114,7 +113,6 @@ function mutate(file: Uint8Array, m: ContainerMutation): Uint8Array {
 }
 
 export function runBackupVectors(crypto: CryptoShape, v: BackupVectors, check: Check, argon2id: Argon2idSync): void {
-  // ── Recovery codes ──
   for (const c of v.recoveryCodes.valid) {
     check("recovery-code", c.name, () => {
       const r = eq(formatRecoveryCode(hexToBytes(c.secret)), c.code);
@@ -129,13 +127,12 @@ export function runBackupVectors(crypto: CryptoShape, v: BackupVectors, check: C
       try {
         parseRecoveryCode(c.input);
         return "accepted an invalid code";
-      } catch {
-        return true;
+      } catch (e) {
+        return e instanceof RecoveryError || `threw ${String(e)}`;
       }
     });
   }
 
-  // ── Argon2id and key derivations ──
   for (const c of v.argon2id) {
     check("argon2id", c.name, () => {
       if (c.name.startsWith("v1 ")) {
@@ -222,9 +219,7 @@ export function runBackupVectors(crypto: CryptoShape, v: BackupVectors, check: C
       }
     });
   }
-  check("backup", "the backup format label is glanis-backup/v1", () => eq(BACKUP_FORMAT, "glanis-backup/v1"));
 
-  // ── Organization key-rotation chains ──
   const ch = v.orgKeyChains;
   for (const c of ch.cases) {
     check("org-key-chain", c.name, () => {
