@@ -148,7 +148,8 @@ describe("chart", () => {
     t.clock.advance(1000);
     const newer = await draft("conditions", "Psoriasis");
 
-    const { received, ...chart } = await api.chart({ params });
+    const { received, summary, ...chart } = await api.chart({ params });
+    expect(summary).toEqual(await northside().encounters.clinicalSummary({ params }));
     expect(chart).toEqual({
       patient: { ...b, linked: true, linkGeneration: 1 },
       records: [result, kept].map(({ header, content }) => ({ header: { body: header.body }, content })),

@@ -1,10 +1,10 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { useI18n } from "../i18n/context";
 import { createRetryableLazy, LazyChunk } from "../LazyBoundary";
 import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
-import { patientMatcher } from "./patientSearch";
+import { PATIENTS_SHOWN, patientMatcher } from "./patientSearch";
 import { usePatients } from "./queries";
 
 const registrationChunk = createRetryableLazy(() =>
@@ -24,6 +24,12 @@ export function PatientSidebar() {
   const [adding, setAdding] = useState(false);
   const list = patients.data?.patients ?? [];
   const shown = useMemo(() => list.filter(patientMatcher(deferredQuery)), [list, deferredQuery]);
+  const listed = shown.slice(0, PATIENTS_SHOWN);
+  // The open patient keeps its marked row when the cut would drop it.
+  const cutOpen = shown.slice(PATIENTS_SHOWN).find((p) => p.subject === params.subject);
+  if (cutOpen) listed.push(cutOpen);
+  const cut = listed.length < shown.length;
+  const cutId = useId();
   const clinic = session.clinician.organization.name;
   const preloadSchedule = session.clinician.role === "admin" ? preloadRoute.schedulingAdmin : preloadRoute.deskCalendar;
 
@@ -91,13 +97,14 @@ export function PatientSidebar() {
             type="search"
             placeholder={t("patients.search")}
             aria-label={t("patients.search")}
+            aria-describedby={cut ? cutId : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoComplete="off"
           />
           <nav aria-label={t("patients.heading")}>
             <ul className="patient-list">
-              {shown.map((p) => (
+              {listed.map((p) => (
                 <li key={p.subject}>
                   <Link
                     to="/patients/$subject"
@@ -122,6 +129,11 @@ export function PatientSidebar() {
                 </li>
               )}
             </ul>
+            {cut && (
+              <p id={cutId} className="muted small-text">
+                {t("patients.cut", { shown: listed.length, total: shown.length })}
+              </p>
+            )}
           </nav>
         </>
       )}

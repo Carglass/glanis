@@ -67,6 +67,7 @@ const en = {
   "patients.birthDate": "Date of birth",
   "patients.registerSubmit": "Register patient",
   "patients.scope": "Registered at {clinic}",
+  "patients.cut": "Showing {shown} of {total}. Search to narrow.",
   "patients.none": "No patients registered at {clinic} yet.",
   "patients.noMatch": "No one registered at {clinic} matches.",
   "patients.elsewhere":
@@ -138,7 +139,6 @@ const en = {
   "summary.noVisits": "No visits yet.",
   "summary.openVisit": "Open visit",
   "summary.none": "None recorded.",
-  "summary.failed": "Could not load.",
   "summary.shared": "Shared by the patient from other organizations",
   "summary.available": "Other clinics hold {categories} for this patient, not covered by an active grant.",
   "summary.requestAccess": "Request access",

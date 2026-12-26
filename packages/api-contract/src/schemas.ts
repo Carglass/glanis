@@ -198,20 +198,6 @@ export const ChartRecord = Schema.Struct({
 });
 export type ChartRecord = typeof ChartRecord.Type;
 
-export const Chart = Schema.Struct({
-  patient: Patient,
-  records: Schema.Array(ChartRecord),
-  recordStatuses: Schema.Array(StatusAssertion),
-  drafts: Schema.Array(Draft),
-  received: Schema.Array(ReceivedSummary),
-  grants: Schema.Array(GrantSummary),
-  manifest: Schema.NullOr(Schema.Struct({ categories: Schema.Array(CategoryId), issuedAt: IsoDateTime })),
-  requests: Schema.Array(RequestSummary),
-  /** Results and imaging reports held for review, not yet sent to the patient. */
-  resultHolds: Schema.Array(Schema.Struct({ recordId: RecordId, versionId: VersionId, releaseAt: IsoDateTime })),
-});
-export type Chart = typeof Chart.Type;
-
 const demographics = {
   displayName: Name,
   birthDate: IsoDate,

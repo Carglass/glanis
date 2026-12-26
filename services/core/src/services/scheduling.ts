@@ -40,6 +40,7 @@ import {
   type ClinicianPrincipal,
   type DevicePrincipal,
   nowMillis,
+  orgQuery,
   orgRead,
   orgTransaction,
   orgWrite,
@@ -311,7 +312,7 @@ const requireOfferedSlot = (
 export const settings = (p: ClinicianPrincipal) =>
   Effect.andThen(
     requireRole(p, CONFIG_READERS, "view scheduling settings"),
-    orgRead(p.organizationId, repo.getSettings(p.organizationId)),
+    orgQuery(p.organizationId, repo.getSettings(p.organizationId)),
   );
 
 export const updateSettings = (p: ClinicianPrincipal, input: SchedulingSettings) =>
@@ -332,23 +333,17 @@ export const updateSettings = (p: ClinicianPrincipal, input: SchedulingSettings)
 export const providers = (p: ClinicianPrincipal) =>
   Effect.andThen(
     requireRole(p, CONFIG_READERS, "view providers"),
-    orgRead(
-      p.organizationId,
-      Effect.map(repo.listStaff(p.organizationId), (staff) => ({
-        providers: staff
-          .filter((s) => s.active && s.role === PROVIDER_ROLE)
-          .map((s) => ({ id: s.id, displayName: s.displayName })),
-      })),
-    ),
+    Effect.map(orgQuery(p.organizationId, repo.listStaff(p.organizationId)), (staff) => ({
+      providers: staff
+        .filter((s) => s.active && s.role === PROVIDER_ROLE)
+        .map((s) => ({ id: s.id, displayName: s.displayName })),
+    })),
   );
 
 export const listScheduleTemplates = (p: ClinicianPrincipal) =>
   Effect.andThen(
     requireRole(p, CONFIG_READERS, "view provider schedules"),
-    orgRead(
-      p.organizationId,
-      Effect.map(repo.listTemplates(p.organizationId), (templates) => ({ templates })),
-    ),
+    Effect.map(orgQuery(p.organizationId, repo.listTemplates(p.organizationId)), (templates) => ({ templates })),
   );
 
 const validateTemplate = (organizationId: string, t: ScheduleTemplateInput) =>
@@ -432,10 +427,9 @@ export const deleteScheduleTemplate = (p: ClinicianPrincipal, id: string) =>
 export const listAppointmentTypes = (p: ClinicianPrincipal) =>
   Effect.andThen(
     requireRole(p, CONFIG_READERS, "view appointment types"),
-    orgRead(
-      p.organizationId,
-      Effect.map(repo.listAppointmentTypes(p.organizationId), (appointmentTypes) => ({ appointmentTypes })),
-    ),
+    Effect.map(orgQuery(p.organizationId, repo.listAppointmentTypes(p.organizationId)), (appointmentTypes) => ({
+      appointmentTypes,
+    })),
   );
 
 const normalizeType = (t: AppointmentTypeInput): AppointmentTypeInput => ({
@@ -521,7 +515,7 @@ export const listAppointments = (
   Effect.gen(function* () {
     yield* requireRole(p, CALENDAR_READERS, "view the calendar");
     const { fromMs, toMs } = yield* parseRange(query.from, query.to);
-    const rows = yield* orgRead(
+    const rows = yield* orgQuery(
       p.organizationId,
       repo.appointmentsBetween(p.organizationId, isoAt(fromMs), isoAt(toMs), query.clinicianId),
     );

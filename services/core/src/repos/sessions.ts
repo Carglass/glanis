@@ -2,6 +2,7 @@ import type { ClinicianId, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { type Query, query } from "./query";
 import { iso } from "./rows";
 
 export type SessionMethod = "oidc" | "dev";
@@ -123,22 +124,20 @@ export const insertSession = (s: {
     `),
   );
 
-/** Lock the authorizing session until the write commits. */
-export const sessionStillActive = (
+/** Locks an unrevoked session FOR SHARE until the transaction ends. The caller checks both times. */
+export const lockSession = (
   organizationId: string,
   clinicianId: string,
   id: string,
-  now: number,
-  idleMs: number,
-) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql`SELECT 1 FROM clinician_sessions
-      WHERE organization_id = ${organizationId} AND clinician_id = ${clinicianId} AND id = ${id}
-        AND revoked_at IS NULL AND expires_at > ${new Date(now).toISOString()}::timestamptz
-        AND last_seen_at > ${new Date(now - idleMs).toISOString()}::timestamptz FOR SHARE`;
-    return rows.length > 0;
-  });
+): Query<{ readonly expiresAt: string; readonly lastSeenAt: string } | undefined> =>
+  query(
+    (sql) => sql<{ expires_at: Date | string; last_seen_at: Date | string }>`
+      SELECT expires_at, last_seen_at FROM clinician_sessions
+       WHERE organization_id = ${organizationId} AND clinician_id = ${clinicianId} AND id = ${id}
+         AND revoked_at IS NULL
+       FOR SHARE`,
+    ([r]) => r && { expiresAt: iso(r.expires_at), lastSeenAt: iso(r.last_seen_at) },
+  );
 
 export const touchSession = (sessionId: string, at: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>

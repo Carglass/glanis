@@ -1,15 +1,23 @@
 import type { Subject } from "@glanis/domain";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { Command } from "cmdk";
-import { useSyncExternalStore } from "react";
+import { Command, defaultFilter } from "cmdk";
+import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { useI18n } from "../i18n/context";
 import { SECTION_LABELS, SECTIONS, type Section } from "../search";
 import { useSignedIn } from "../session/session";
+import { PATIENTS_SHOWN, patientMatcher } from "./patientSearch";
 import { usePatients } from "./queries";
 
 /** Moves focus to a field once the section it lives in has rendered. */
 const focusSoon = (id: string) =>
   requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(id)?.focus()));
+
+/**
+ * cmdk ranks what is listed, but `patientMatcher` alone decides which patients match: one it accepted
+ * stays listed even where cmdk scores it 0 (a phone typed as `555.987`, a name typed last name first).
+ */
+const rank: typeof defaultFilter = (value, search, keywords) =>
+  Math.max(defaultFilter(value, search, keywords), /^(patient|tab) /.test(value) ? 0.0001 : 0);
 
 /**
  * The keyboard entry point (Cmd/Ctrl+K): find a patient, switch charts, jump to a section, start a
@@ -24,9 +32,19 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
   const navigate = useNavigate();
   const params = useParams({ strict: false });
   const current = params.subject as Subject | undefined;
-  const nameOf = (subject: Subject) =>
-    patients.data?.patients.find((p) => p.subject === subject)?.displayName ??
-    t("patients.placeholder", { id: subject.slice(0, 8) });
+  const [search, setSearch] = useState("");
+  // Never deferred: Enter acts on what is listed, so the list must follow the text at once.
+  const matches = useMemo(() => patientMatcher(search), [search]);
+  const found = useMemo(() => (patients.data?.patients ?? []).filter(matches), [patients.data, matches]);
+  const cut = found.length > PATIENTS_SHOWN;
+  const cutId = useId();
+  // An open chart opens a patient too, so it is matched like one, by its placeholder name if need be.
+  const tabs = workspace.openTabs().flatMap((subject) => {
+    const patient = patients.data?.patients.find((p) => p.subject === subject);
+    const name = patient?.displayName ?? t("patients.placeholder", { id: subject.slice(0, 8) });
+    const listed = patient ? matches(patient) : name.toLowerCase().includes(search.trim().toLowerCase());
+    return listed ? [{ subject, name }] : [];
+  });
 
   const run = (action: () => void) => {
     props.onOpenChange(false);
@@ -46,11 +64,17 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
       open
       onOpenChange={props.onOpenChange}
       label={t("shell.commands")}
+      filter={rank}
       className="palette"
       overlayClassName="palette-overlay"
       contentClassName="palette-content"
     >
-      <Command.Input placeholder={t("palette.placeholder")} />
+      <Command.Input
+        value={search}
+        onValueChange={setSearch}
+        placeholder={t("palette.placeholder")}
+        aria-describedby={cut ? cutId : undefined}
+      />
       <Command.List>
         <Command.Empty>{t("palette.empty")}</Command.Empty>
         {current && ["nurse", "physician"].includes(session.clinician.role) && (
@@ -91,22 +115,22 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
             )}
           </Command.Group>
         )}
-        {workspace.openTabs().length > 0 && (
+        {tabs.length > 0 && (
           <Command.Group heading={t("palette.tabs")}>
-            {workspace.openTabs().map((subject) => (
+            {tabs.map(({ subject, name }) => (
               <Command.Item
                 key={subject}
                 value={`tab ${subject}`}
-                keywords={[nameOf(subject)]}
+                keywords={[name]}
                 onSelect={() => run(() => void openChart(subject))}
               >
-                {nameOf(subject)}
+                {name}
               </Command.Item>
             ))}
           </Command.Group>
         )}
         <Command.Group heading={t("palette.patients")}>
-          {patients.data?.patients.map((p) => (
+          {found.slice(0, PATIENTS_SHOWN).map((p) => (
             <Command.Item
               key={p.subject}
               value={`patient ${p.subject}`}
@@ -127,6 +151,12 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
           </Command.Item>
         </Command.Group>
       </Command.List>
+      {/* Outside the listbox, which may hold only options. Read with the input, not announced per key. */}
+      {cut && (
+        <p id={cutId} className="muted small-text palette-cut">
+          {t("patients.cut", { shown: PATIENTS_SHOWN, total: found.length })}
+        </p>
+      )}
     </Command.Dialog>
   );
 }
