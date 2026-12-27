@@ -175,7 +175,7 @@ describe("granular WalletRepo, KeyVault and AttachmentStore", () => {
 
     const wallet = await PatientWallet.open(backend, { crypto, fetch: mockFetch });
     // 1. Directory revokes k2 -> wallet persists k2 in conn.revokedOrgKeys immediately and rejects cpByK2.
-    await expect(wallet.sync()).rejects.toThrow(/does not verify/i);
+    await expect(wallet.sync()).rejects.toThrow(/changed its security key/);
     expect(wallet.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
     expect(wallet.connections()[0]?.revokedOrgKeys).toContain(k2Id);
 
@@ -191,7 +191,7 @@ describe("granular WalletRepo, KeyVault and AttachmentStore", () => {
 
     // 3. A later response re-introduces rot12 claiming k2 is active -> wallet still rejects k2!
     dirMode = "stale-active";
-    await expect(reopened.sync()).rejects.toThrow(/does not verify/i);
+    await expect(reopened.sync()).rejects.toThrow(/changed its security key/);
     expect(reopened.organizationKeys(orgId).find((k) => k.keyId === k2Id)?.status).toBe("revoked");
 
     // 4. Even when a directory reports a revocation alongside a fork (so followOrgKeyChain throws

@@ -33,6 +33,7 @@ export const AUDIT_EVENT_TYPES = [
   "feed-pulled",
   "org-key-rotated",
   "org-key-revoked",
+  "org-key-replaced",
   "relink-code-issued",
   "patient-key-rotated",
   "device-revoked",
@@ -66,6 +67,7 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "patient-registered" &&
       t !== "org-key-rotated" &&
       t !== "org-key-revoked" &&
+      t !== "org-key-replaced" &&
       t !== "note-template-updated" &&
       t !== "clinical-settings-updated",
   ),

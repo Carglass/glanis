@@ -13,7 +13,8 @@ import { IntakeCardSection } from "./IntakeCardSection";
 
 const DEFAULT_NODE = process.env.EXPO_PUBLIC_GLANIS_NODE_URL ?? "http://localhost:4000";
 
-function connectionBadge(status: "active" | "relink-required" | "device-revoked") {
+function connectionBadge(status: "active" | "relink-required" | "device-revoked", keyRevoked: boolean) {
+  if (status === "active" && keyRevoked) return { label: "Re-link required", tone: "warn" as const };
   if (status === "active") return { label: "Active", tone: "ok" as const };
   if (status === "relink-required") return { label: "Re-link required", tone: "warn" as const };
   return { label: "Device revoked", tone: "danger" as const };
@@ -322,10 +323,11 @@ export function SettingsScreen() {
       </Card>
 
       <Card>
-        <Text style={s.title}>Re-link after device loss</Text>
+        <Text style={s.title}>Re-link with a code</Text>
         <Muted>
           After restoring a backup or losing a device, enter the re-link code your clinic issued after proofing your
-          identity. This moves authority to a fresh key and cuts off the old device.
+          identity. This moves authority to a fresh key and cuts off the old device. A clinic that changed its security
+          key also gives you a re-link code.
         </Muted>
         <TextInput
           style={s.input}
@@ -399,7 +401,8 @@ export function SettingsScreen() {
 
       {wallet.connections().map((c) => {
         const preview = wallet.discoveryPreview(c.organizationId);
-        const badge = connectionBadge(c.status);
+        const keyRevoked = wallet.clinicKeyRevoked(c.organizationId);
+        const badge = connectionBadge(c.status, keyRevoked);
         const synced = wallet.lastSyncedAt(c.organizationId);
         return (
           <Card key={c.organizationId}>
@@ -416,6 +419,14 @@ export function SettingsScreen() {
                   {c.status === "relink-required"
                     ? "Restored from backup. Use a re-link code above to activate a fresh key, or remote-kill the lost device below."
                     : "This device's access was revoked. Ask the clinic for a re-link code to reconnect."}
+                </Text>
+              </View>
+            )}
+            {c.status === "active" && keyRevoked && (
+              <View style={s.notice}>
+                <Text style={s.noticeText}>
+                  This clinic changed its security key. New records cannot be checked until you re-link. Ask the clinic
+                  for a re-link code and enter it above. The records already on this phone stay.
                 </Text>
               </View>
             )}

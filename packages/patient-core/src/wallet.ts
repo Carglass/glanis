@@ -47,6 +47,7 @@ import {
   type RequestDecline,
   type RequestId,
   type Revocation,
+  relinkCodeNamesKey,
   type Signed,
   statusKey,
   TAXONOMY_VERSION,
@@ -176,6 +177,15 @@ export class WalletLockedError extends Error {
 
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
 
+/** The clinic key chain a re-link adopts together with the new link, never before it verifies. */
+interface RelinkOrgTrust {
+  readonly chain: ChainedOrgKey[];
+  /** Keys whose revocation justified replacing the pin. */
+  readonly revoked: readonly KeyId[];
+  /** The key that replaces the pinned one, after a revocation. */
+  readonly newPin?: PublicKey;
+}
+
 /**
  * The patient's side of Glanis: a local replica of every linked organization's
  * records, the patient's keys (in the `KeyVault`), and every consent decision. Storage is incremental:
@@ -298,6 +308,14 @@ export class PatientWallet {
     const stored = this.state.checkpoints[organizationId] ?? [];
     const latest = this.latestCheckpoint.get(organizationId)?.checkpoint;
     return latest && latest.body.seq !== stored.at(-1)?.body.seq ? [...stored, latest] : [...stored];
+  }
+
+  /**
+   * True when the clinic revoked the newest key this wallet could follow: nothing the clinic signs now
+   * can be trusted until the patient enters a re-link code.
+   */
+  clinicKeyRevoked(organizationId: string): boolean {
+    return this.state.orgKeys[organizationId]?.at(-1)?.status === "revoked";
   }
 
   /** The organization's key chain as the wallet trusts it. */
@@ -524,14 +542,77 @@ export class PatientWallet {
     return promise;
   }
 
-  private async buildCandidateOrgChain(
+  /**
+   * Decides whether a re-link may trust `orgKey`, the key a clinic this wallet already knows presents.
+   * Returns null when the stored chain already trusts it, or the chain to adopt with the new link.
+   */
+  private async orgTrustForRelink(
     existing: Connection,
     nodeUrl: string,
-    expectedOrgKey: PublicKey,
-  ): Promise<ChainedOrgKey[]> {
+    orgKey: PublicKey,
+    code: string,
+  ): Promise<RelinkOrgTrust | null> {
+    const sameNode = nodeUrl === existing.nodeUrl;
+    if (sameNode && this.trustedKeys(existing.organizationId).includes(orgKey)) return null;
     const directory = await this.client(nodeUrl).public.organizationKeys({
       params: { organizationId: existing.organizationId },
     });
+    const replacement = this.replacementOrgTrust(existing, directory, orgKey, code);
+    if (replacement) return replacement;
+    if (!sameNode) return { chain: this.buildCandidateOrgChain(existing, directory, orgKey), revoked: [] };
+    throw new Error(
+      this.clinicKeyRevoked(existing.organizationId)
+        ? `This code does not match the key ${existing.organizationName} presents. Ask the clinic for a new re-link code`
+        : `${existing.organizationName}'s current key does not chain to the key this wallet pinned`,
+    );
+  }
+
+  /**
+   * The chain that replaces a pin broken by a revocation, or null if the pin must stay. It needs both:
+   * - the pinned key, or a later key in its chain, is revoked, so no rotation can introduce a new key;
+   * - the re-link code, received in person, names the new key: a server at the clinic's address cannot
+   *   substitute its own.
+   * The revocation flags are unsigned, but on their own they never make a key trusted.
+   */
+  private replacementOrgTrust(
+    existing: Connection,
+    directory: OrganizationKeys,
+    orgKey: PublicKey,
+    code: string,
+  ): RelinkOrgTrust | null {
+    const { organizationId } = existing;
+    const revoked = new Set<string>([
+      ...(existing.revokedOrgKeys ?? []),
+      ...directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId),
+    ]);
+    const followed = followOrgKeyChain(
+      this.crypto,
+      organizationId,
+      existing.organizationKey,
+      directory.rotations,
+      revoked,
+    );
+    const newKeyId = this.crypto.keyIdOf(orgKey);
+    if (followed.at(-1)?.status !== "revoked") return null;
+    if (revoked.has(newKeyId) || followed.some((k) => k.keyId === newKeyId)) return null;
+    if (!relinkCodeNamesKey(this.crypto, code, organizationId, orgKey)) return null;
+    const fresh = this.freshOrgChain(directory, organizationId, orgKey, revoked);
+    // Keys followed before the revoked one still verify what they signed.
+    const kept = followed
+      .filter((k) => k.status !== "revoked" && !fresh.some((f) => f.keyId === k.keyId))
+      .map((k) => ({ ...k, status: "retired" as const }));
+    return {
+      chain: [...kept, ...fresh],
+      revoked: followed.filter((k) => k.status === "revoked").map((k) => k.keyId),
+      newPin: orgKey,
+    };
+  }
+
+  private buildCandidateOrgChain(
+    existing: Connection,
+    directory: OrganizationKeys,
+    expectedOrgKey: PublicKey,
+  ): ChainedOrgKey[] {
     // Only trust revocations already persisted from the previously pinned origin; never accept
     // unauthenticated `status: "revoked"` flags from an untrusted candidate directory.
     const priorRevoked = new Set<string>(existing.revokedOrgKeys ?? []);
@@ -578,9 +659,8 @@ export class PatientWallet {
     let freshKeyId: PendingRelinkRecord["freshKeyId"];
     let freshPublicKey: PendingRelinkRecord["freshPublicKey"];
     let savedProof: PendingRelinkRecord;
-    // When re-linking an existing org through a replacement nodeUrl, stage only the dual-signed
-    // rotation chain and never persist unauthenticated revocations from a candidate directory.
-    let candidateOrgKeys: ChainedOrgKey[] | null = null;
+    // The key chain to adopt with the link: for a replacement nodeUrl, or a key that replaces a revoked one.
+    let orgTrust: RelinkOrgTrust | null = null;
 
     try {
       // Call the server's redeem endpoint directly here so a committed-code 404 falls into our
@@ -591,16 +671,13 @@ export class PatientWallet {
       if (existing && existing.subject !== ticket.subject) {
         throw new Error(`This code is for another patient record at ${org.name}`);
       }
-      // A known organization must still be the one this wallet pinned, through its key chain.
+      // A known organization must still be the one this wallet pinned, through its key chain or, after a
+      // revocation, through the key the code names. For an unknown one the code is the only evidence.
       if (existing) {
-        if (nodeUrl === existing.nodeUrl) {
-          await this.refreshOrgKeys(existing, true);
-          if (!this.trustedKeys(org.id).includes(org.publicKey)) {
-            throw new Error(`${org.name}'s current key does not chain to the key this wallet pinned`);
-          }
-        } else {
-          candidateOrgKeys = await this.buildCandidateOrgChain(existing, nodeUrl, org.publicKey);
-        }
+        if (nodeUrl === existing.nodeUrl) await this.refreshOrgKeys(existing, true);
+        orgTrust = await this.orgTrustForRelink(existing, nodeUrl, org.publicKey, normalized);
+      } else if (!relinkCodeNamesKey(this.crypto, normalized, org.id, org.publicKey)) {
+        throw new Error(`This code does not match the key ${org.name} presents. Ask the clinic for a new re-link code`);
       }
       // Skip any pending key that matches ticket.oldKeyId: Core already installed it on an earlier
       // attempt whose response was lost, so a new re-link code needs a fresh key.
@@ -673,10 +750,10 @@ export class PatientWallet {
 
     const org = ticket.organization;
     const existing = this.state.connections[org.id];
-    // On a saved-proof retry to a replacement nodeUrl, rebuild the staged candidate key chain from
-    // the local pin so the returned link statement (signed by a rotated org key) can verify.
-    if (existing && nodeUrl !== existing.nodeUrl && !candidateOrgKeys) {
-      candidateOrgKeys = await this.buildCandidateOrgChain(existing, nodeUrl, org.publicKey);
+    // On a saved-proof retry, rebuild the staged key chain so the returned link statement (signed by a
+    // rotated or replaced org key) can verify.
+    if (existing && !orgTrust) {
+      orgTrust = await this.orgTrustForRelink(existing, nodeUrl, org.publicKey, normalized);
     }
     // The proof committed above must still be the one in storage: never send a rotation whose
     // recovery proof is not durable.
@@ -700,8 +777,8 @@ export class PatientWallet {
       throw new Error("The organization answered with an unexpected link generation");
     }
     const verifyOrgKeys = existing
-      ? candidateOrgKeys
-        ? trustedOrgKeys(candidateOrgKeys)
+      ? orgTrust
+        ? trustedOrgKeys(orgTrust.chain)
         : this.trustedKeys(org.id)
       : [org.publicKey];
     this.checkLinkResult(res, freshPublicKey, verifyOrgKeys);
@@ -775,6 +852,7 @@ export class PatientWallet {
               discovery: { include: [], exclude: [] },
               lastSyncedAt: null,
             }),
+            ...(orgTrust?.newPin ? { organizationKey: orgTrust.newPin } : {}),
             organizationName: org.name,
             nodeUrl,
             nodeId: res.nodeId,
@@ -823,14 +901,15 @@ export class PatientWallet {
             const stagedRevoked = new Set<KeyId>([
               ...(conn.revokedOrgKeys ?? []),
               ...(draft.connections[org.id]?.revokedOrgKeys ?? []),
+              ...(orgTrust?.revoked ?? []),
             ]);
             const stagedConn: Connection = {
               ...conn,
               discovery: draft.connections[org.id]?.discovery ?? conn.discovery,
               ...(stagedRevoked.size > 0 ? { revokedOrgKeys: [...stagedRevoked] } : {}),
             };
-            if (existing && candidateOrgKeys) {
-              const candidateChain = candidateOrgKeys.map((k) =>
+            if (existing && orgTrust) {
+              const candidateChain = orgTrust.chain.map((k) =>
                 stagedRevoked.has(k.keyId) ? { ...k, status: "revoked" as const } : k,
               );
               this.setOrgChainIn(draft, org.id, candidateChain, stageTouch);
@@ -871,8 +950,8 @@ export class PatientWallet {
               };
               this.state.connections[org.id] = resultConn;
               const baseChain =
-                existing && candidateOrgKeys
-                  ? (draft.orgKeys[org.id] ?? candidateOrgKeys)
+                existing && orgTrust
+                  ? (draft.orgKeys[org.id] ?? orgTrust.chain)
                   : !existing && freshChain
                     ? (draft.orgKeys[org.id] ?? freshChain)
                     : null;
@@ -880,7 +959,7 @@ export class PatientWallet {
                 this.state.orgKeys[org.id] = baseChain.map((k) =>
                   mergedAcceptedRevoked.has(k.keyId) ? { ...k, status: "revoked" as const } : k,
                 );
-                if (existing && candidateOrgKeys) this.orgKeysCheckedAt.set(org.id, Date.now());
+                if (existing && orgTrust) this.orgKeysCheckedAt.set(org.id, Date.now());
                 if (!existing && freshChain) {
                   this.state.cursors[org.id] = draft.cursors[org.id] ?? { cursor: 0, lastNewsSeq: null };
                 }
@@ -1007,14 +1086,22 @@ export class PatientWallet {
     organizationId: OrganizationId,
     activePublicKey: PublicKey,
   ): Promise<ChainedOrgKey[]> {
-    const activeKeyId = this.crypto.keyIdOf(activePublicKey);
-    const base: ChainedOrgKey[] = [
-      { keyId: activeKeyId, publicKey: activePublicKey, status: "active", rotation: null },
-    ];
     // Propagate key-directory fetch failures so `relinkOnce` leaves the persisted recovery proof
     // intact instead of skipping historical grants and clearing the proof before reconciliation.
     const directory = await this.client(nodeUrl).public.organizationKeys({ params: { organizationId } });
     const revoked = new Set<string>(directory.keys.filter((k) => k.status === "revoked").map((k) => k.keyId));
+    return this.freshOrgChain(directory, organizationId, activePublicKey, revoked);
+  }
+
+  private freshOrgChain(
+    directory: OrganizationKeys,
+    organizationId: OrganizationId,
+    activePublicKey: PublicKey,
+    revoked: ReadonlySet<string>,
+  ): ChainedOrgKey[] {
+    const base: ChainedOrgKey[] = [
+      { keyId: this.crypto.keyIdOf(activePublicKey), publicKey: activePublicKey, status: "active", rotation: null },
+    ];
     return this.prependVerifiedPredecessors(directory, organizationId, activePublicKey, base, revoked);
   }
 
@@ -1363,7 +1450,18 @@ export class PatientWallet {
         }
       }
     }
+    // A re-link replaced the pin while the directory was read: this chain follows the old one.
+    const live = this.state.connections[conn.organizationId];
+    if (live && live.organizationKey !== conn.organizationKey) return;
     this.setOrgChain(conn.organizationId, chain);
+  }
+
+  private checkpointError(conn: Connection): Error {
+    return new Error(
+      this.clinicKeyRevoked(conn.organizationId)
+        ? `${conn.organizationName} changed its security key. Ask the clinic for a re-link code`
+        : `Audit checkpoint from ${conn.organizationName} does not verify`,
+    );
   }
 
   /**
@@ -1592,14 +1690,14 @@ export class PatientWallet {
         this.signedByOrg(conn.organizationId, res.checkpoint);
       // A checkpoint by a key this wallet has not seen yet: follow the rotation chain, then check again.
       if (!checkpointOk()) await this.refreshOrgKeys(conn, true);
-      if (!checkpointOk()) throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+      if (!checkpointOk()) throw this.checkpointError(conn);
       // A record or request by a key this wallet does not trust may only mean the first directory read
       // failed. Applying the page would move the cursor past it for good, so a failure here must throw.
       let signers = await this.entrySigners(conn, res.entries);
       if (!signers) {
         this.conditionalCache.delete(this.feedCacheKey(conn, cursor.cursor));
         await this.refreshOrgKeys(conn, true);
-        if (!checkpointOk()) throw new Error(`Audit checkpoint from ${conn.organizationName} does not verify`);
+        if (!checkpointOk()) throw this.checkpointError(conn);
         signers = await this.entrySigners(conn, res.entries, true);
       }
       // Verify withdrawals before applying any of the page. A bad assertion must leave the
@@ -2586,6 +2684,7 @@ const touchGrantIn = (touch: (table: WalletTable, key: string) => void, id: stri
   touch("revocations", id);
 };
 
-const normalizeCode = (code: string) => code.trim().toUpperCase();
+/** Codes are shown in groups: the separators are not part of the code. */
+const normalizeCode = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
 
 const isUnauthorized = (e: unknown) => e instanceof ApiError && e.status === 401;

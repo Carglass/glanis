@@ -34,7 +34,10 @@ export type ConnectionStatus = "active" | "relink-required" | "device-revoked";
 export interface Connection {
   organizationId: OrganizationId;
   organizationName: string;
-  /** Pinned at link time. Later keys are trusted only through the rotation chain. */
+  /**
+   * Pinned at link time. Later keys are trusted only through the rotation chain. After a revocation breaks
+   * that chain, a re-link replaces the pin with the key its code names.
+   */
   organizationKey: PublicKey;
   nodeUrl: string;
   nodeId: string;

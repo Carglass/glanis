@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { canonicalBytes } from "./canonical";
 import { type CryptoShape, isSignedBy, type Signed } from "./crypto";
 import { IsoDateTime, KeyId, OrganizationId, PublicKey, Subject } from "./primitives";
 
@@ -67,7 +68,8 @@ export class OrgKeyChainError extends Error {
  *
  * - The last key reached is the active one; every earlier one is retired (still valid to verify).
  * - A key the directory reports as revoked is revoked, and the chain is not followed past it:
- *   a stolen key could sign a rotation, so trust after a compromise needs a new link.
+ *   a stolen key could sign a rotation, so trust after a compromise needs a re-link whose code names the
+ *   new key (`relinkCodeNamesKey`).
  * - Two different successors of one key (a fork) fail closed.
  *
  * Revocation is unsigned on purpose: it only ever removes trust.
@@ -116,6 +118,41 @@ export function followOrgKeyChain(
 /** Keys that may verify an organization's signatures: active and retired, never revoked. */
 export function trustedOrgKeys(chain: readonly ChainedOrgKey[]): PublicKey[] {
   return chain.filter((k) => k.status !== "revoked").map((k) => k.publicKey);
+}
+
+/** Symbols of one-time codes, without the ones people misread (I, L, O, 0, 1). */
+export const ONE_TIME_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
+const KEY_FINGERPRINT_LENGTH = 10;
+
+/**
+ * A re-link code: a one-time secret, then a fingerprint of the organization's current key. The patient
+ * receives the code in person, so it authenticates a key that no trusted rotation introduces.
+ *
+ * The fingerprint also covers the secret: nobody can search for a colliding key before the code is used,
+ * which is what makes 10 symbols (48 bits) enough.
+ */
+export function relinkCodeFor(
+  crypto: CryptoShape,
+  secret: string,
+  organizationId: OrganizationId,
+  organizationKey: PublicKey,
+): string {
+  const hash = crypto.hash(canonicalBytes({ type: "glanis/v2/relink-code", secret, organizationId, organizationKey }));
+  const fingerprint = [...hash.slice(0, KEY_FINGERPRINT_LENGTH)].map(
+    (b) => ONE_TIME_CODE_ALPHABET[b % ONE_TIME_CODE_ALPHABET.length],
+  );
+  return secret + fingerprint.join("");
+}
+
+/** Whether a re-link code was issued for this organization while `organizationKey` was its current key. */
+export function relinkCodeNamesKey(
+  crypto: CryptoShape,
+  code: string,
+  organizationId: OrganizationId,
+  organizationKey: PublicKey,
+): boolean {
+  const secret = code.slice(0, -KEY_FINGERPRINT_LENGTH);
+  return secret.length > 0 && relinkCodeFor(crypto, secret, organizationId, organizationKey) === code;
 }
 
 /**

@@ -67,7 +67,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "7.0.0";
+export const CONTRACT_VERSION = "7.1.0";
 
 /** The authenticated caller of a clinician endpoint. */
 export interface ClinicianPrincipal {
@@ -278,7 +278,8 @@ export class ClinicianApi extends HttpApiGroup.make("clinician")
     }),
   )
   .add(
-    // After in-person proofing, for a patient whose device was lost.
+    // After in-person proofing, for a patient whose device was lost or whose clinic replaced a revoked key.
+    // The code ends with a fingerprint of the clinic's current key (`relinkCodeFor`).
     HttpApiEndpoint.post("issueRelinkCode", "/patients/:subject/relink-codes", {
       params: subjectParam,
       success: LinkCode,
