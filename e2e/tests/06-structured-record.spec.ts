@@ -113,7 +113,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
     await todayRow(cPage, "Rosa Mendes").click();
     // An allergy the nurse just added is not on the chart yet; the overview still shows it.
-    await expect(cPage.getByRole("region", { name: "Allergies" })).toContainText("Peanut");
+    await expect(cPage.getByRole("region", { name: "Allergies" })).toContainText(/Peanut.*High criticality.*hives/);
     await cPage.getByRole("button", { name: "Start visit" }).click();
     await cPage
       .getByRole("textbox", { name: "Assessment", exact: true })

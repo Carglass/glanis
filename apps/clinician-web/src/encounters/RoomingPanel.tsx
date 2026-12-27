@@ -11,6 +11,7 @@ import { useUnits } from "../clinical/settings";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
+  addedAllergy,
   allergyReviewConsistent,
   bpInverted,
   reconciliationItem,
@@ -22,7 +23,16 @@ import {
   vitalScale,
   vitalShown,
 } from "./model";
-import { Field, occurrenceKeys, onEnter, PickedTitle, SaveIndicator, Segmented, StaleLine } from "./shared";
+import {
+  Field,
+  occurrenceKeys,
+  onEnter,
+  PickedTitle,
+  SaveIndicator,
+  Segmented,
+  SharedAllergies,
+  StaleLine,
+} from "./shared";
 
 /**
  * Rooming, for a desktop or a tablet in the exam room: reason for visit, vitals (with BMI),
@@ -310,6 +320,7 @@ function AllergiesCard({
         {et("room.nka")}
       </label>
       <p className="muted small-text">{et("room.nkaHint")}</p>
+      <SharedAllergies summary={summary} />
       {chart.length === 0 && review.added.length === 0 && !nka && <p className="muted">{et("room.allergiesNone")}</p>}
       <ul className="enc-lines">
         {summary &&
@@ -350,11 +361,7 @@ function AllergiesCard({
           <li key={addedKeys[i]}>
             <span className="enc-line-title">
               {a.title} <CodeTag code={a.code} />
-              {/* Sign-off applies the same defaults. */}
-              <span className="muted">
-                {" "}
-                · {describeAllergy({ allergy: { type: "allergy", category: "medication", ...a } })}
-              </span>
+              <span className="muted"> · {describeAllergy(addedAllergy(a))}</span>
             </span>
             <span className="badge warn">{et("allergy.new")}</span>
             <ItemLabels

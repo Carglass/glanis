@@ -7,7 +7,7 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 - `blocked-note` retains unfinished rooming work and lets a physician remove a withdrawn plan independently.
 - `today` groups today's patients by what happens next: `Waiting to be roomed`, `Ready for the doctor` (`Ready for you` for a physician), `Visit started`, `Expected` and a collapsed `Done`. A physician sees their own patients unless `All doctors' patients` is checked, plus earlier unsigned visits under `To finish`. The list refreshes itself and says `Not updated since <time>` when it cannot.
 - `up-next` shows the next patient on `My day` / `Today` with one action (`Open visit`, `Room patient` or `Check in`).
-- `overview` opens a visit for the physician on reason, vitals, allergies, medications, problems and last visit. Allergies held only in received records are flagged, not named.
+- `overview` opens a visit for the physician on reason, vitals, allergies, medications, problems and last visit. Each allergy says what today's review made of it. Allergies held only in received records are flagged there and in the rooming review, not named.
 - `tracker` (`/clinic/tracker`, `Unsigned visits` for the admin, `All unsigned visits` in the physician's list) lists open encounters oldest first.
 - `rooming-autosave` autosaves rooming (`Saved <time>`).
 - `bmi` computes BMI from height and weight.

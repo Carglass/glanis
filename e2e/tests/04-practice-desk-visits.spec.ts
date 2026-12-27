@@ -202,6 +202,8 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     const intakeCard = (await pPage.getByLabel("Intake card").textContent())?.trim() ?? "";
     expect(intakeCard).toMatch(/^glanis-intake-1\./);
 
+    // The refused registration is still in its form, so leaving asks first.
+    cPage.once("dialog", (d) => void d.accept());
     await clinicNav.getByRole("link", { name: "Schedule" }).click();
     const details = cPage.getByRole("complementary", { name: "Details" });
     await expect(cPage.locator(".sched-block").first()).toBeAttached();

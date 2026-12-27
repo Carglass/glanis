@@ -1,14 +1,15 @@
 import type { Appointment, AppointmentStatus, EncounterStatus, Patient, Provider } from "@glanis/api-contract";
 import type { ClinicianId, Subject } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-// biome-ignore lint/suspicious/noDeprecatedImports: only its old positional overload is deprecated
-import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api/runtime";
+import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { patientMatcher } from "../workspace/patientSearch";
 import { CURRENT_PATIENTS_STALE_MS, patientsKey, usePatients } from "../workspace/queries";
 import { Registration } from "../workspace/Registration";
+import { useTypedGuard } from "../workspace/useTypedGuard";
 import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 import { ErrorLine, Field } from "./form";
 import {
@@ -68,15 +69,21 @@ export function DeskCalendar({
   const [providerId, setProviderId] = useState<ClinicianId | "">("");
   const [panel, showPanel] = useState<Panel>(null);
   // A half-typed booking or registration lives only in its form: ask before anything replaces it.
-  const typed = useRef(false);
-  const mayLeave = () => !typed.current || window.confirm("Discard what you entered?");
-  useBlocker({ shouldBlockFn: () => !mayLeave(), enableBeforeUnload: () => typed.current });
+  const { typed, mayLeave } = useTypedGuard();
   const setPanel = (next: Panel) => {
     typed.current = false;
     showPanel(next);
   };
   const askPanel = (next: Panel) => {
     if (mayLeave()) setPanel(next);
+  };
+  // Another day or view can take the open appointment, and a reason typed for it, off the page.
+  const look = (change: () => void) => {
+    if (panel?.kind === "appointment" && typed.current) {
+      if (!mayLeave()) return;
+      setPanel(null);
+    }
+    change();
   };
   // The blocker has already asked about unsaved entries when this changes. Then drop it from the
   // address, so choosing the same patient again opens them again.
@@ -87,7 +94,7 @@ export function DeskCalendar({
     setView("day");
     showPanel({ kind: "appointment", id: appointment });
     void navigate({ to: "/schedule", search: {}, replace: true });
-  }, [appointment, navigate]);
+  }, [appointment, navigate, typed]);
   const [showClosed, setShowClosed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const today = dayOf(now, timeZone);
@@ -161,31 +168,52 @@ export function DeskCalendar({
       <header className="sched-toolbar">
         <h1>Schedule</h1>
         <fieldset className="bare sched-nav" aria-label="Day">
-          <button type="button" className="small" onClick={() => setDay(addDays(shownDay, view === "day" ? -1 : -7))}>
+          <button
+            type="button"
+            className="small"
+            onClick={() => look(() => setDay(addDays(shownDay, view === "day" ? -1 : -7)))}
+          >
             ←
           </button>
-          <button type="button" className="small" onClick={() => setDay(null)} disabled={shownDay === today}>
+          <button
+            type="button"
+            className="small"
+            onClick={() => look(() => setDay(null))}
+            disabled={shownDay === today}
+          >
             Today
           </button>
-          <button type="button" className="small" onClick={() => setDay(addDays(shownDay, view === "day" ? 1 : 7))}>
+          <button
+            type="button"
+            className="small"
+            onClick={() => look(() => setDay(addDays(shownDay, view === "day" ? 1 : 7)))}
+          >
             →
           </button>
           <input
             type="date"
             aria-label="Go to date"
             value={shownDay}
-            onChange={(e) => e.target.value && setDay(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next) look(() => setDay(next));
+            }}
           />
         </fieldset>
         <fieldset className="bare sched-nav" aria-label="View">
-          <button type="button" className="small" aria-pressed={view === "day"} onClick={() => setView("day")}>
+          <button
+            type="button"
+            className="small"
+            aria-pressed={view === "day"}
+            onClick={() => look(() => setView("day"))}
+          >
             Day
           </button>
           <button
             type="button"
             className="small"
             aria-pressed={view === "provider"}
-            onClick={() => setView("provider")}
+            onClick={() => look(() => setView("provider"))}
           >
             Provider week
           </button>
@@ -193,7 +221,10 @@ export function DeskCalendar({
             <select
               aria-label="Provider"
               value={provider}
-              onChange={(e) => setProviderId(e.target.value as ClinicianId)}
+              onChange={(e) => {
+                const next = e.target.value as ClinicianId;
+                look(() => setProviderId(next));
+              }}
             >
               {providers.data?.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -389,6 +420,7 @@ function AppointmentPanel({
 }) {
   const invalidate = useInvalidateAppointments();
   const { session, workspace } = useSignedIn();
+  const { date, t } = useI18n();
   const clinical = session.clinician.role !== "receptionist";
   const history = useHistory(a.id);
   const [mode, setMode] = useState<"check-in" | "cancel" | "reschedule">("check-in");
@@ -436,7 +468,7 @@ function AppointmentPanel({
       <div>
         <h2>{a.patientName}</h2>
         <p>
-          Born {a.birthDate} · MRN {a.mrn}
+          Born {date(a.birthDate)} · MRN {a.mrn}
         </p>
         <p className="muted">
           {dateTimeLabel(a.start, timeZone)}–{timeLabel(a.end, timeZone)} · {a.clinicianName}
@@ -446,6 +478,7 @@ function AppointmentPanel({
           {a.walkIn && " · walk-in"} · booked by {a.bookedBy === "patient" ? "the patient (app)" : "staff"}
         </p>
         <p className={`sched-status status-${a.status}`}>{progressOf(a)}</p>
+        {a.visit?.misfiled && <p>Visit {t("today.misfiled")}</p>}
         {a.reasonForVisit && <p>Reason for visit: {a.reasonForVisit}</p>}
         {a.cancelReason && <p className="muted">Cancelled: {a.cancelReason}</p>}
         {a.checkedInAt && (
@@ -458,7 +491,7 @@ function AppointmentPanel({
           <Link to="/patients/$subject" params={{ subject: a.subject }} search={workspace.tabView(a.subject)}>
             {clinical ? "Open chart" : "Registration & app link"}
           </Link>
-          {visit && clinical && (
+          {visit && clinical && !a.visit?.misfiled && (
             <Link to="/encounters/$encounterId" params={{ encounterId: visit }}>
               Open visit
             </Link>

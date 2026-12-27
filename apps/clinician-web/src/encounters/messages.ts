@@ -32,7 +32,6 @@ const en = {
   "tracker.refresh": "Refresh",
 
   "enc.loading": "Loading encounter…",
-  "enc.back": "Today",
   "enc.openChart": "Open chart",
   "enc.visit": "{visit} visit",
   "enc.noVisitType": "Visit",
@@ -59,6 +58,10 @@ const en = {
   "overview.nka": "No known allergies",
   "overview.allergiesUnknown": "Allergies not documented",
   "overview.sharedAllergies": "The patient also shared allergy records from other clinics.",
+  "overview.nkaToday": "No known allergies, recorded today",
+  "overview.allergy.confirmed": "Confirmed today",
+  "overview.allergy.resolved": "Marked resolved today",
+  "overview.allergy.added": "New today",
   "overview.openShared": "See shared records",
   "overview.firstVisit": "No earlier signed visit here.",
   "overview.loading": "Loading…",

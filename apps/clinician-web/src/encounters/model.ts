@@ -8,6 +8,7 @@ import type {
   MedicationChange,
   MedicationReconciliationItem,
   MedicationReconciliationStatus,
+  NewAllergy,
   NoteTemplate,
   RoomingInput,
   RoomingView,
@@ -21,7 +22,7 @@ import {
   VITAL_BOUNDS,
   vitalsView,
 } from "@glanis/api-contract";
-import type { Coding } from "@glanis/domain";
+import type { Coding, RecordContent } from "@glanis/domain";
 import {
   type ClinicianLabel,
   FREQUENCIES,
@@ -279,6 +280,17 @@ export function setNoKnownAllergies(
     added: nka ? [] : review.added,
   };
 }
+
+/** An allergy added while rooming, as the record content sign-off makes of it (same defaults). */
+export const addedAllergy = ({
+  title,
+  code,
+  ...details
+}: NewAllergy): Pick<RecordContent, "title" | "code" | "allergy"> => ({
+  title,
+  ...(code ? { code } : {}),
+  allergy: { type: "allergy", category: "medication", ...details },
+});
 
 /** Marks one chart allergy confirmed or resolved; the review becomes `reviewed`. */
 export function reviewAllergy(

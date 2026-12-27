@@ -5,6 +5,8 @@ import type { MessageKey } from "../i18n/messages";
 import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
 import { Today } from "./Today";
+import { byStage } from "./today";
+import { useToday } from "./useToday";
 
 type Item = readonly [
   to: "/" | "/schedule" | "/patients" | "/practice" | "/practice/templates" | "/practice/clinical" | "/clinic/tracker",
@@ -58,9 +60,7 @@ export function Sidebar({ onSignOut }: { onSignOut: () => void }) {
       </nav>
       {role !== "admin" && (
         <>
-          <button type="button" className="today-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            {t("today.heading")}
-          </button>
+          <TodayToggle open={open} onToggle={() => setOpen(!open)} />
           <div className={open ? "today-wrap open" : "today-wrap"}>
             <Today />
           </div>
@@ -78,5 +78,29 @@ export function Sidebar({ onSignOut }: { onSignOut: () => void }) {
         </button>
       </div>
     </aside>
+  );
+}
+
+/** Opens the list on narrow screens, and says at any width how many patients wait for this person. */
+function TodayToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const { t } = useI18n();
+  const { session } = useSignedIn();
+  const { role, id: me } = session.clinician;
+  const { appointments = [] } = useToday();
+  const count =
+    role === "physician"
+      ? byStage(appointments.filter((a) => a.clinicianId === me)).ready.length
+      : byStage(appointments).waiting.length;
+  return (
+    <>
+      <button type="button" className="today-toggle" aria-expanded={open} onClick={onToggle}>
+        {t("today.heading")} {role !== "receptionist" && count > 0 && <span className="count">{count}</span>}
+      </button>
+      {role !== "receptionist" && (
+        <p className="sr-only" role="status">
+          {t(role === "nurse" ? "today.announceWaiting" : "today.announceReady", { count })}
+        </p>
+      )}
+    </>
   );
 }

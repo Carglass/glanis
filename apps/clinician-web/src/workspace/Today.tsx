@@ -22,7 +22,7 @@ const LEFT_OPEN_SHOWN = 5;
 
 /** The signed-in person's work for today, grouped by what happens next to each patient. */
 export function Today() {
-  const { t, time } = useI18n();
+  const { t, time, date } = useI18n();
   const { session } = useSignedIn();
   const { role, id: me } = session.clinician;
   const [everyone, setEveryone] = useState(false);
@@ -44,7 +44,7 @@ export function Today() {
           { stage: "expected", title: "today.late", items: stages.expected.filter(isLate) },
           { stage: "expected", title: "today.arriving", items: stages.expected.filter((a) => !isLate(a)) },
           { stage: "waiting", title: "today.waiting", items: stages.waiting },
-          { stage: "ready", title: "today.roomed", items: stages.ready },
+          { stage: "ready", title: "today.roomed", items: [...stages.ready, ...stages.started] },
         ]
       : role === "nurse"
         ? [
@@ -71,7 +71,7 @@ export function Today() {
   };
   const detail = (a: Appointment, stage: Stage): string =>
     [
-      hasSharedName(shared, a.patientName) && t("banner.born", { date: a.birthDate }),
+      hasSharedName(shared, a.patientName) && t("banner.born", { date: date(a.birthDate) }),
       stage === "waiting" && a.visit?.roomingStarted && t("today.beingRoomed"),
       !mine && a.clinicianName,
       a.visit?.misfiled && t("today.misfiled"),
@@ -86,13 +86,6 @@ export function Today() {
           <input type="checkbox" checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />
           {t("today.everyone")}
         </label>
-      )}
-      {role !== "receptionist" && (
-        <p className="sr-only" role="status">
-          {role === "nurse"
-            ? t("today.announceWaiting", { count: stages.waiting.length })
-            : t("today.announceReady", { count: stages.ready.length })}
-        </p>
       )}
       {today.failed && (
         <div className="notice" role="alert">

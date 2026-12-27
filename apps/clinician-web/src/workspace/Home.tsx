@@ -15,7 +15,8 @@ export function Home() {
 }
 
 /**
- * Who to see now, and one button to do it. It names the patient without opening the visit: every
+ * Who to see now, and one button to do it. The card is keyed by appointment: when the next patient
+ * changes, a focused button goes away instead of quietly pointing at someone else. It names the patient without opening the visit: every
  * opening is an audited look at their chart, so it stays a decision.
  */
 function UpNext() {
@@ -30,11 +31,18 @@ function UpNext() {
   const toRoom = stages.waiting.find((a) => !a.visit?.roomingStarted);
   const ready = doctor ? stages.ready[0] : undefined;
   const expected = stages.expected[0];
-  if (ready) return <NextCard a={ready} stage="ready" heading="home.ready" action="home.openVisit" today={today} />;
-  if (toRoom) return <NextCard a={toRoom} stage="waiting" heading="home.toRoom" action="home.room" today={today} />;
+  if (ready)
+    return (
+      <NextCard key={ready.id} a={ready} stage="ready" heading="home.ready" action="home.openVisit" today={today} />
+    );
+  if (toRoom)
+    return (
+      <NextCard key={toRoom.id} a={toRoom} stage="waiting" heading="home.toRoom" action="home.room" today={today} />
+    );
   if (expected)
     return (
       <NextCard
+        key={expected.id}
         a={expected}
         stage="expected"
         heading="home.expected"

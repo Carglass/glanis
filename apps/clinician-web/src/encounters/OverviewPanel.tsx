@@ -6,6 +6,8 @@ import { RecordDetails } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
 import { usePatientEncounters } from "./client";
 import { useEncounterText } from "./messages";
+import { addedAllergy } from "./model";
+import { SharedAllergies } from "./shared";
 
 /**
  * What the physician needs before and during the visit, from rooming and the chart. An empty list is
@@ -33,9 +35,21 @@ export function OverviewPanel({
   ) : (
     <p className="muted">{et("overview.loading")}</p>
   );
-  const allergies = summary && [
-    ...summary.allergies.map((a) => ({ key: a.recordId as string, record: a })),
-    ...rooming.allergyReview.added.map((a, i) => ({ key: `added-${i}`, record: a })),
+  const { state, items, added } = rooming.allergyReview;
+  // A review counts only for the version it was made on: a record amended since is not reviewed.
+  const allergies = [
+    ...(summary?.allergies ?? []).map((a) => ({
+      key: a.recordId as string,
+      title: a.title,
+      content: a,
+      review: items.find((i) => i.recordId === a.recordId && i.versionId === a.versionId)?.status,
+    })),
+    ...added.map((a, i) => ({
+      key: `added-${i}`,
+      title: a.title,
+      content: addedAllergy(a),
+      review: "added" as const,
+    })),
   ];
   return (
     <div className="enc-overview">
@@ -50,35 +64,39 @@ export function OverviewPanel({
         {vitals ? <p>{vitals}</p> : <p className="badge warn">{et("overview.notRecorded")}</p>}
       </Card>
       <Card title={et("overview.allergies")}>
-        {!allergies ? (
-          chartNote
-        ) : allergies.length > 0 ? (
+        {!summary && chartNote}
+        {state === "no-known-allergies" ? (
+          <p>{et("overview.nkaToday")}</p>
+        ) : (
+          summary &&
+          allergies.length === 0 &&
+          (summary.noKnownAllergies ? (
+            <p>{et("overview.nka")}</p>
+          ) : (
+            <p className="badge warn">{et("overview.allergiesUnknown")}</p>
+          ))
+        )}
+        {allergies.length > 0 && (
           <ul className="summary-list">
-            {allergies.map(({ key, record }) => (
+            {allergies.map(({ key, title, content, review }) => (
               <li key={key}>
-                <strong>{record.title}</strong>
-                <RecordDetails category="allergies" content={record} />
+                <strong>{title}</strong>{" "}
+                {state !== "not-reviewed" && (
+                  <span className={review === "confirmed" ? "badge ok" : "badge warn"}>
+                    {et(review ? `overview.allergy.${review}` : "overview.notReviewed")}
+                  </span>
+                )}
+                <RecordDetails category="allergies" content={content} />
               </li>
             ))}
           </ul>
-        ) : rooming.allergyReview.state === "no-known-allergies" || summary?.noKnownAllergies ? (
-          <p>{et("overview.nka")}</p>
-        ) : (
-          <p className="badge warn">{et("overview.allergiesUnknown")}</p>
         )}
-        {rooming.allergyReview.state === "not-reviewed" && (
+        {state === "not-reviewed" && (
           <p>
             <span className="badge warn">{et("overview.notReviewed")}</span>
           </p>
         )}
-        {summary?.sharedAllergies && (
-          <p className="small-text">
-            {et("overview.sharedAllergies")}{" "}
-            <Link to="/patients/$subject" params={{ subject: encounter.subject }} search={{ section: "sharing" }}>
-              {et("overview.openShared")}
-            </Link>
-          </p>
-        )}
+        <SharedAllergies summary={summary} />
       </Card>
       <Card title={et("overview.medications")}>
         {!summary ? (
@@ -88,7 +106,9 @@ export function OverviewPanel({
         ) : (
           <ul className="summary-list">
             {summary.medications.map((m) => {
-              const line = rooming.medicationReconciliation.find((i) => i.recordId === m.recordId);
+              const line = rooming.medicationReconciliation.find(
+                (i) => i.recordId === m.recordId && i.versionId === m.versionId,
+              );
               return (
                 <li key={m.recordId}>
                   <strong>{m.title}</strong>{" "}

@@ -1,8 +1,9 @@
+import { Link } from "@tanstack/react-router";
 import { cloneElement, type KeyboardEvent, type ReactElement, useId, useSyncExternalStore } from "react";
 import { CodeTag } from "../clinical/RecordDetails";
 import { useSignedIn } from "../session/session";
 import "./encounters.css";
-import type { EncounterStatus } from "@glanis/api-contract";
+import type { ClinicalSummary, EncounterStatus } from "@glanis/api-contract";
 import type { Coding } from "@glanis/domain";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
@@ -20,6 +21,20 @@ export function useEncounterEnv() {
 export function StatusBadge({ status }: { status: EncounterStatus }) {
   const { et } = useEncounterText();
   return <span className={`enc-status s-${status}`}>{et(`status.${status}`)}</span>;
+}
+
+/** Whoever reviews or relies on allergies must know that other clinics' records list some too. */
+export function SharedAllergies({ summary }: { summary: ClinicalSummary | undefined }) {
+  const { et } = useEncounterText();
+  if (!summary?.sharedAllergies) return null;
+  return (
+    <p className="notice">
+      {et("overview.sharedAllergies")}{" "}
+      <Link to="/patients/$subject" params={{ subject: summary.subject }} search={{ section: "sharing" }}>
+        {et("overview.openShared")}
+      </Link>
+    </p>
+  );
 }
 
 /** Autosave state, with the actions each state offers (retry, resolve a conflict). */

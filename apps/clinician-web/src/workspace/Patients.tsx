@@ -7,6 +7,7 @@ import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
 import { PATIENTS_SHOWN, patientMatcher } from "./patientSearch";
 import { usePatients } from "./queries";
+import { useTypedGuard } from "./useTypedGuard";
 
 const registrationChunk = createRetryableLazy(() =>
   import("./Registration").then((m) => ({ default: m.Registration })),
@@ -21,6 +22,7 @@ export function Patients() {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [adding, setAdding] = useState(false);
+  const { typed, mayLeave } = useTypedGuard();
   const list = patients.data?.patients ?? [];
   const shown = useMemo(() => list.filter(patientMatcher(deferredQuery)), [list, deferredQuery]);
   const cut = shown.length > PATIENTS_SHOWN;
@@ -43,7 +45,11 @@ export function Patients() {
             type="button"
             onPointerEnter={registrationChunk.preload}
             onFocus={registrationChunk.preload}
-            onClick={() => setAdding((a) => !a)}
+            onClick={() => {
+              if (!mayLeave()) return;
+              typed.current = false;
+              setAdding(!adding);
+            }}
             aria-expanded={adding}
           >
             {adding ? t("patients.cancel") : t("patients.register")}
@@ -51,11 +57,19 @@ export function Patients() {
         )}
       </div>
       {adding && (
-        <section className="card">
+        <section
+          className="card"
+          onInput={() => {
+            typed.current = true;
+          }}
+        >
           <LazyChunk
             chunk={registrationChunk}
             props={{
-              onSaved: (p) => void navigate({ to: "/patients/$subject", params: { subject: p.subject } }),
+              onSaved: (p) => {
+                typed.current = false;
+                void navigate({ to: "/patients/$subject", params: { subject: p.subject } });
+              },
             }}
             loading={null}
           />

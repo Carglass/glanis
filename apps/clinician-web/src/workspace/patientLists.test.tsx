@@ -31,6 +31,7 @@ vi.mock("../session/session", () => ({
   }),
 }));
 vi.mock("@tanstack/react-router", () => ({
+  useBlocker: () => undefined,
   useNavigate: () => app.navigate,
   useParams: () => ({ subject: app.current }),
   Link: (props: { children: ReactNode; "aria-current"?: "page" }) => (

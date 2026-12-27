@@ -55,9 +55,15 @@ describe("today's stages", () => {
     expect(stages.ready.map((a) => a.id)).toEqual(["roomed-first", "roomed-late"]);
   });
 
-  it("lists as left open only visits today's list does not show", () => {
-    const rows = [{ id: "enc-a" }, { id: "enc-old" }] as TrackerRow[];
-    expect(leftOpen(rows, [visiting("a", "arrived")]).map((r) => r.id)).toEqual(["enc-old"]);
+  it("lists as left open only visits from an earlier day", () => {
+    const rows = [
+      { id: "enc-a", arrivedAt: "2026-06-09T23:50:00.000Z" },
+      { id: "enc-old", arrivedAt: "2026-06-09T10:00:00.000Z" },
+      { id: "enc-just-in", arrivedAt: "2026-06-10T10:00:00.000Z" },
+    ] as TrackerRow[];
+    expect(leftOpen(rows, [visiting("a", "arrived")], "2026-06-10T00:00:00.000Z").map((r) => r.id)).toEqual([
+      "enc-old",
+    ]);
   });
 });
 

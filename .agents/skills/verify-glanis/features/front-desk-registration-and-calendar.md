@@ -26,7 +26,7 @@ The Northside receptionist registers patients with an MRN and contact details, f
 
 - Sign in as `Sam Patel receptionist · Northside Hospital`. The workspace opens on `Schedule`.
 - `Register` in the `Schedule` toolbar opens the registration form beside the calendar; `Patients` has the same form under `+ Register`. Selecting someone on `Patients` opens their registration view. Selecting someone in today's list opens their appointment, with `Check in` ready.
-- The `Schedule` toolbar has `Walk-in`, `Book`, the `Check-in code`, the `Day` / `Provider week` views and date navigation. Clicking an appointment opens complementary `"Details"` with `Check in`, `Reschedule`, `Cancel`, `No-show` and a collapsed `Status history`. Leaving a form with something typed in it asks `Discard what you entered?` (a `confirm` dialog: answer with `preview_dialog`).
+- The `Schedule` toolbar has `Walk-in`, `Book`, the `Check-in code`, the `Day` / `Provider week` views and date navigation. Clicking an appointment opens complementary `"Details"` with `Check in`, `Reschedule`, `Cancel`, `No-show` and a collapsed `Status history`. Leaving a form with something typed in it asks `Discard what you entered?` (a `confirm` dialog: answer with `preview_dialog`); so does leaving a half-filled registration on `Patients`.
 
 ## Driving it with the T3 preview and curl
 

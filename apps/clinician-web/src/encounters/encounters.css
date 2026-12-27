@@ -11,7 +11,7 @@
 /* Header */
 .enc-head {
   position: sticky;
-  top: 49px;
+  top: var(--topbar);
   z-index: 2;
   padding: 12px 0;
   background: var(--bg);

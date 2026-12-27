@@ -25,13 +25,14 @@ export function useToday() {
   const now = useNow();
   const settings = useDeskSettings();
   const timeZone = settings.data?.timeZone ?? "UTC";
-  const appointments = useAppointments(settings.data ? dayRange(dayOf(now, timeZone), 1, timeZone) : null);
+  const day = settings.data ? dayRange(dayOf(now, timeZone), 1, timeZone) : null;
+  const appointments = useAppointments(day);
   const tracker = useTracker(role === "physician" || role === "nurse");
   return {
     now,
     timeZone,
     appointments: appointments.data,
-    leftOpen: appointments.data && tracker.data ? leftOpen(tracker.data, appointments.data) : [],
+    leftOpen: day && appointments.data && tracker.data ? leftOpen(tracker.data, appointments.data, day.from) : [],
     updatedAt: appointments.dataUpdatedAt,
     failed: settings.isError || appointments.isError || tracker.isError,
     retry: () => {

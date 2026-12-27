@@ -1,4 +1,6 @@
 :root {
+  /* The sticky patient headers sit right below it. */
+  --topbar: 49px;
   --bg: #f5f6f4;
   --surface: #ffffff;
   --text: #17201d;
@@ -381,7 +383,7 @@ a.button {
   position: absolute;
   z-index: 4;
   top: calc(100% + 4px);
-  left: 0;
+  right: 0;
   white-space: nowrap;
 }
 .patient-list {
@@ -590,7 +592,8 @@ kbd {
   position: sticky;
   top: 0;
   z-index: 3;
-  min-height: 49px;
+  flex: none;
+  height: var(--topbar);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -667,7 +670,7 @@ kbd {
 /* Patient identity, always visible above the chart */
 .identity-banner {
   position: sticky;
-  top: 49px;
+  top: var(--topbar);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -915,8 +918,8 @@ kbd {
     padding: 0;
     border: none;
   }
-  .topbar {
-    flex-wrap: wrap;
+  :root {
+    --topbar: 64px;
   }
 }
 @media (max-width: 960px) {
@@ -1155,5 +1158,12 @@ kbd {
 @media (max-width: 1200px) {
   .sidebar .clinic-links {
     flex-direction: row;
+  }
+}
+@media (max-width: 900px) {
+  /* The visit's actions sit on the left there (encounters.css). */
+  .menu[open] > button {
+    right: auto;
+    left: 0;
   }
 }

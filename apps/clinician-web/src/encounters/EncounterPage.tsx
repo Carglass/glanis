@@ -135,11 +135,7 @@ function BlockedNote({
   });
   return (
     <section className="enc-page stack-lg">
-      {onBack && (
-        <button type="button" className="link" onClick={onBack}>
-          ← {et("enc.back")}
-        </button>
-      )}
+      {onBack && <BackLink onBack={onBack} />}
       <h1>{encounter.patient.displayName}</h1>
       <p className="enc-identity">
         {t("identity.line", {
@@ -454,11 +450,7 @@ function Loaded({
   const header = (
     <header className="enc-head">
       <div className="enc-who">
-        {onBack && (
-          <button type="button" className="link" onClick={onBack}>
-            ← {et("enc.back")}
-          </button>
-        )}
+        {onBack && <BackLink onBack={onBack} />}
         <h1>{encounter.patient.displayName}</h1>
         <p className="enc-identity">
           {t("identity.line", {
@@ -498,7 +490,15 @@ function Loaded({
         {actions.includes("cancel") && (
           <details className="menu">
             <summary>{et("enc.more")}</summary>
-            <button type="button" className="danger" disabled={busy} onClick={() => setCancelling(true)}>
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={(e) => {
+                e.currentTarget.closest("details")?.removeAttribute("open");
+                setCancelling(true);
+              }}
+            >
               {et("action.cancel")}
             </button>
           </details>
@@ -708,4 +708,15 @@ function describe(error: unknown, et: ReturnType<typeof useEncounterText>["et"])
   if (failure.kind === "conflict") return et("error.conflict");
   if (failure.kind === "forbidden") return et("error.forbidden");
   return failure.message;
+}
+
+/** Back to the page this role starts from, by the name its navigation uses. */
+function BackLink({ onBack }: { onBack: () => void }) {
+  const { t } = useI18n();
+  const { session } = useSignedIn();
+  return (
+    <button type="button" className="link" onClick={onBack}>
+      ← {t(session.clinician.role === "nurse" ? "nav.today" : "nav.myDay")}
+    </button>
+  );
 }
