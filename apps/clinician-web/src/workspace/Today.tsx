@@ -22,7 +22,7 @@ const LEFT_OPEN_SHOWN = 5;
 
 /** The signed-in person's work for today, grouped by what happens next to each patient. */
 export function Today() {
-  const { t, time, date } = useI18n();
+  const { t, date } = useI18n();
   const { session } = useSignedIn();
   const { role, id: me } = session.clinician;
   const [everyone, setEveryone] = useState(false);
@@ -87,14 +87,6 @@ export function Today() {
           {t("today.everyone")}
         </label>
       )}
-      {today.failed && (
-        <div className="notice" role="alert">
-          {today.appointments ? t("today.stale", { time: time(today.updatedAt) }) : t("today.failed")}{" "}
-          <button type="button" className="small" onClick={today.retry}>
-            {t("today.retry")}
-          </button>
-        </div>
-      )}
       {!today.appointments && !today.failed && <p className="muted">{t("chart.loading")}</p>}
       {today.appointments && shown.length === 0 && <p className="muted">{t("today.none")}</p>}
       {shown.map((g) => (
@@ -110,7 +102,7 @@ export function Today() {
         <GroupList title={t("today.toFinish")} count={unfinished.length} closed={false}>
           {unfinished.slice(0, LEFT_OPEN_SHOWN).map((r) => (
             <li key={r.id}>
-              <Unfinished row={r} now={now} />
+              <Unfinished row={r} now={now} detail={mine ? "" : (r.clinician?.displayName ?? "")} />
             </li>
           ))}
           {unfinished.length > LEFT_OPEN_SHOWN && (
@@ -174,7 +166,7 @@ function Row({ a, stage, note, detail }: { a: Appointment; stage: Stage; note: s
   );
 }
 
-function Unfinished({ row, now }: { row: TrackerRow; now: number }) {
+function Unfinished({ row, now, detail }: { row: TrackerRow; now: number; detail: string }) {
   const { encounterId } = useParams({ strict: false });
   return (
     <Link
@@ -186,7 +178,7 @@ function Unfinished({ row, now }: { row: TrackerRow; now: number }) {
       <RowText
         name={row.patientName}
         note={formatAge(minutesSince(row.arrivedAt, now) * 60)}
-        detail=""
+        detail={detail}
         encounterId={row.id}
       />
     </Link>

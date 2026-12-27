@@ -51,6 +51,7 @@ export function OverviewPanel({
       review: "added" as const,
     })),
   ];
+  const unreviewed = allergies.some((a) => !a.review);
   return (
     <div className="enc-overview">
       <Card title={et("overview.reason")}>
@@ -66,7 +67,9 @@ export function OverviewPanel({
       <Card title={et("overview.allergies")}>
         {!summary && chartNote}
         {state === "no-known-allergies" ? (
-          <p>{et("overview.nkaToday")}</p>
+          <p className={unreviewed ? "badge warn" : undefined}>
+            {et(unreviewed ? "overview.nkaOutdated" : "overview.nkaToday")}
+          </p>
         ) : (
           summary &&
           allergies.length === 0 &&

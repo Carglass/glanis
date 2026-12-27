@@ -34,7 +34,8 @@ export function useToday() {
     appointments: appointments.data,
     leftOpen: day && appointments.data && tracker.data ? leftOpen(tracker.data, appointments.data, day.from) : [],
     updatedAt: appointments.dataUpdatedAt,
-    failed: settings.isError || appointments.isError || tracker.isError,
+    failed: settings.isError || appointments.isError,
+    leftOpenFailed: tracker.isError,
     retry: () => {
       if (settings.isError) void settings.refetch();
       if (settings.data) void appointments.refetch();

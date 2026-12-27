@@ -84,6 +84,10 @@ export function EncounterPage({ encounterId, onBack }: { encounterId: string; on
   // Leaving: clean parts go, unsaved ones keep saving in the background.
   useEffect(() => () => docs.release(encounterId), [docs, encounterId]);
 
+  // Core refuses to open such a visit again; one already open must not stay readable either.
+  const misfiled = useToday().appointments?.some((a) => a.encounterId === encounterId && a.visit?.misfiled);
+
+  if (misfiled) return <div className="empty">{et("enc.misfiled")}</div>;
   if (!caps.viewEncounter) return <div className="empty">{et("enc.notAllowed")}</div>;
   if (query.isPending) return <div className="empty">{et("enc.loading")}</div>;
   if (query.error || !encounter) return <div className="empty error">{classify(query.error).message}</div>;

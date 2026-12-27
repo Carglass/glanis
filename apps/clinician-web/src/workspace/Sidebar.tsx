@@ -60,7 +60,7 @@ export function Sidebar({ onSignOut }: { onSignOut: () => void }) {
       </nav>
       {role !== "admin" && (
         <>
-          <TodayToggle open={open} onToggle={() => setOpen(!open)} />
+          <TodayStatus open={open} onToggle={() => setOpen(!open)} />
           <div className={open ? "today-wrap open" : "today-wrap"}>
             <Today />
           </div>
@@ -81,12 +81,16 @@ export function Sidebar({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-/** Opens the list on narrow screens, and says at any width how many patients wait for this person. */
-function TodayToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const { t } = useI18n();
+/**
+ * What must be known while the list is closed on a narrow screen: how many patients wait for this
+ * person, and that the list (and the home page with it) stopped updating.
+ */
+function TodayStatus({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const { t, time } = useI18n();
   const { session } = useSignedIn();
   const { role, id: me } = session.clinician;
-  const { appointments = [] } = useToday();
+  const today = useToday();
+  const { appointments = [] } = today;
   const count =
     role === "physician"
       ? byStage(appointments.filter((a) => a.clinicianId === me)).ready.length
@@ -100,6 +104,18 @@ function TodayToggle({ open, onToggle }: { open: boolean; onToggle: () => void }
         <p className="sr-only" role="status">
           {t(role === "nurse" ? "today.announceWaiting" : "today.announceReady", { count })}
         </p>
+      )}
+      {(today.failed || today.leftOpenFailed) && (
+        <div className="notice today-failed" role="alert">
+          {!today.failed
+            ? t("today.leftOpenFailed")
+            : today.appointments
+              ? t("today.stale", { time: time(today.updatedAt) })
+              : t("today.failed")}{" "}
+          <button type="button" className="small" onClick={today.retry}>
+            {t("today.retry")}
+          </button>
+        </div>
       )}
     </>
   );

@@ -40,6 +40,10 @@
 * {
   box-sizing: border-box;
 }
+/* Moving focus must not land under the sticky top bar and patient header. */
+html {
+  scroll-padding-top: calc(var(--topbar) + 180px);
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -903,6 +907,10 @@ kbd {
   }
   .today-toggle {
     display: block;
+  }
+  .today-failed {
+    order: 1;
+    flex-basis: 100%;
   }
   .today-wrap {
     display: none;

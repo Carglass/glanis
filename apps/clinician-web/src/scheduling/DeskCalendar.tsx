@@ -205,7 +205,7 @@ export function DeskCalendar({
             type="button"
             className="small"
             aria-pressed={view === "day"}
-            onClick={() => look(() => setView("day"))}
+            onClick={() => view !== "day" && look(() => setView("day"))}
           >
             Day
           </button>
@@ -213,7 +213,7 @@ export function DeskCalendar({
             type="button"
             className="small"
             aria-pressed={view === "provider"}
-            onClick={() => look(() => setView("provider"))}
+            onClick={() => view !== "provider" && look(() => setView("provider"))}
           >
             Provider week
           </button>

@@ -119,6 +119,7 @@ const en = {
     other: "{count} visits still open from earlier days",
   },
   "today.failed": "Could not load today's patients.",
+  "today.leftOpenFailed": "Could not check for visits left open on earlier days.",
   "today.stale": "Not updated since {time}.",
   "today.retry": "Retry",
   "today.announceReady": { one: "{count} patient ready for you", other: "{count} patients ready for you" },
