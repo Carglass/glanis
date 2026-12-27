@@ -54,7 +54,7 @@ export function LinkStatus({ subject, patient }: { subject: Subject; patient: Ch
           {relink.data && (
             <>
               <span className="muted">{t("link.relinkCode", { time: dateTime(relink.data.expiresAt) })}</span>
-              <code className="code">{relink.data.code}</code>
+              <code className="code">{relink.data.code.match(/.{1,5}/g)?.join("-")}</code>
             </>
           )}
           {session.clinician.role === "physician" && (

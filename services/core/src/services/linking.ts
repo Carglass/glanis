@@ -17,6 +17,7 @@ import {
   OrganizationId,
   type PatientKeyRotation,
   PublicKey,
+  relinkCodeFor,
   type Signed,
   type Subject,
   signingInput,
@@ -34,6 +35,7 @@ import {
   getOrganizationPublic,
   listOrganizationKeyRotations,
   listOrganizationKeysForOrgs,
+  lockOrganizationActiveKey,
 } from "../repos/organizations";
 import {
   addRecoveryDeviceToken,
@@ -193,7 +195,8 @@ export const linkDevice = (input: {
 
 /**
  * A re-link code, issued after in-person proofing for a patient who is already linked.
- * Bound to the subject's current link generation, single-use and stored hashed.
+ * Bound to the subject's current link generation, single-use and stored hashed. It names the clinic's
+ * current key, so the wallet can trust that key even after a revocation broke the rotation chain.
  */
 export const issueRelinkCode = (
   clinician: ClinicianPrincipal,
@@ -212,7 +215,9 @@ export const issueRelinkCode = (
       if (!patient) return yield* notFound("Patient");
       const link = yield* getLinkAuth(clinician.organizationId, patient.subject, { lock: "share" });
       if (!link) return yield* conflict("Patient is not linked yet: issue a link code");
-      const code = randomLinkCode(crypto);
+      const activeKey = yield* lockOrganizationActiveKey(clinician.organizationId);
+      if (!activeKey) return yield* conflict("The clinic has no active signing key: create one first");
+      const code = relinkCodeFor(crypto, randomLinkCode(crypto), clinician.organizationId, activeKey.publicKey);
       const nowMs = yield* nowMillis;
       const at = new Date(nowMs).toISOString();
       const expiresAt = new Date(nowMs + LINK_CODE_TTL_MS).toISOString();

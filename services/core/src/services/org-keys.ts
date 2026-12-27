@@ -34,6 +34,7 @@ import { conflict, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import {
   activeOrganizationKeyId,
+  getOrganizationPublic,
   insertOrganizationKey,
   insertOrganizationKeyRotation,
   lockOrganizationActiveKey,
@@ -194,6 +195,51 @@ export const revokeOrganizationKey = (
             Effect.catchTag("OrgSignerError", (e) => (e.reason === "key-not-found" ? Effect.void : Effect.fail(e))),
           );
         return { keyId, revokedAt: at };
+      }),
+    );
+  });
+
+/**
+ * Creates a new active signing key for an organization whose active key was revoked. No rotation
+ * statement introduces it, because a revoked key must not vouch for its successor: patients trust it
+ * only through a re-link code that names it.
+ */
+export const replaceRevokedOrganizationKey = (
+  organizationId: OrganizationId,
+): Effect.Effect<
+  OrgKeyInfo,
+  Conflict | NotFound | SqlError | OrgSignerError,
+  SqlClient.SqlClient | Crypto | OrgSigner
+> =>
+  Effect.gen(function* () {
+    const signer = yield* OrgSigner;
+    const org = yield* getOrganizationPublic(organizationId);
+    if (!org?.hosted) return yield* notFound("Organization");
+    const at = yield* nowIso;
+    return yield* orgTransaction(
+      organizationId,
+      Effect.gen(function* () {
+        const active = yield* activeOrganizationKeyId(organizationId);
+        if (active !== undefined) return yield* conflict(`Key ${active} is active: rotate it instead`);
+        // `createKey` returns the key custody holds as active, if any. One the database already knows is
+        // retired or revoked and must not come back. One it does not know was left by a transaction that
+        // failed to commit, and is safe to use: so a retry of this operation reuses the same key.
+        for (const held of yield* signer.keys(organizationId)) {
+          if (held.status === "active" && (yield* lockOrganizationKey(organizationId, held.keyId))) {
+            yield* signer.revoke(organizationId, held.keyId, at);
+          }
+        }
+        const newKey = yield* signer.createKey(organizationId, at);
+        yield* insertOrganizationKey(newKey);
+        yield* updateOrganizationPublicKey(organizationId, newKey.publicKey);
+        yield* appendAudit(organizationId, {
+          type: "org-key-replaced",
+          at,
+          actor: { kind: "system", id: "key-replacement" },
+          subject: null,
+          details: { newKeyId: newKey.keyId },
+        });
+        return newKey;
       }),
     );
   });

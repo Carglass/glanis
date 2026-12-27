@@ -8,7 +8,7 @@ The patient's wallet is protected by a recovery code that only the patient holds
 - `backup-export` writes an encrypted `.glnsbk` backup file (`Export encrypted backup`) and records `Last backup`.
 - `recovery-rotate` rotates the recovery code, shows the new code once, and makes a fresh backup protected by it.
 - `backup-restore` restores the wallet from a `.glnsbk` file with the recovery code that protects it; every clinic then needs a re-link.
-- `relink` redeems a clinician-issued re-link code. The clinic connection moves to the next `Link generation`.
+- `relink` redeems a clinician-issued re-link code. The clinic connection moves to the next `Link generation`. The code ends with a fingerprint of the clinic's current key, so after the clinic revokes a key it is also how the wallet trusts the new one. No screen revokes a clinic key: `services/core/src/test/key-revocation.test.ts` covers that path.
 
 ## How to get to it (user POV)
 
@@ -16,7 +16,7 @@ The patient's wallet is protected by a recovery code that only the patient holds
 - Patient App `Settings`:
   - `Recovery code` card: `Rotate recovery code & make fresh backup`.
   - `Encrypted backup & restore` card: `Export encrypted backup` and `Restore from backup file`.
-  - `Re-link after device loss` card: `Re-link code` and `Verify re-link code`.
+  - `Re-link with a code` card: `Re-link code` and `Verify re-link code`.
   - Each clinic's card shows `Active` or `Re-link required`, its `Link generation`, and `Remote kill lost device`.
 - Clinician Workspace, `Access & link` section, `Patient app` card for a linked patient: `Issue re-link code` (then `Issue new re-link code`) and `Revoke lost device`.
 
@@ -34,7 +34,7 @@ Preconditions:
   - `click` button `"Unlock wallet"`. On web there is no biometric prompt. The tab bar returns.
 - **Re-link a clinic.**
   - Read the current generation from the server: `curl -fsS -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients"` gives Maya's `linkGeneration` N (1 after a first link). The server value counts, not the card: a restored wallet can show an older generation.
-  - On `clinicianTabId`, `click` the tab whose name starts with `Access & link`, then the button whose name is `Issue re-link code` or, if a code was already issued, `Issue new re-link code` (`role=button[name=/^Issue (new )?re-link code$/]`). `preview_wait_for` `text: "Re-link code — valid until"` and read the code under it.
+  - On `clinicianTabId`, `click` the tab whose name starts with `Access & link`, then the button whose name is `Issue re-link code` or, if a code was already issued, `Issue new re-link code` (`role=button[name=/^Issue (new )?re-link code$/]`). `preview_wait_for` `text: "Re-link code — valid until"` and read the code under it: four groups of five characters. The hyphens are optional when typing it.
   - On `patientTabId`, choose tab `"Settings"`. `type` `clear: true` the code into textbox `"Re-link code"` and `click` button `"Verify re-link code"`.
   - `preview_wait_for` `text: "Confirm re-link to"`, then `click` button `role=button[name=/^Confirm re-link to/]`. `preview_wait_for` `text: "Link generation <N+1>"`: the `Northside Hospital` card stays `Active`. If another clinic's card already shows that generation, the wait can match it early, so rely on the `curl` check below.
   - Check the side effect with the same `curl` (retry until it changes). Maya has `"linked":true,"linkGeneration":<N+1>`.

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "7.0.0",
+    "version": "7.1.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -12673,6 +12673,7 @@
                           "feed-pulled",
                           "org-key-rotated",
                           "org-key-revoked",
+                          "org-key-replaced",
                           "relink-code-issued",
                           "patient-key-rotated",
                           "device-revoked",
@@ -35936,6 +35937,7 @@
                                       "feed-pulled",
                                       "org-key-rotated",
                                       "org-key-revoked",
+                                      "org-key-replaced",
                                       "relink-code-issued",
                                       "patient-key-rotated",
                                       "device-revoked",
