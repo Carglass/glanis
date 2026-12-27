@@ -95,7 +95,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     await cPage.getByLabel("Weight (kg)").fill("81");
     await cPage.getByRole("checkbox", { name: "No Known Allergies" }).check();
     await expect(cPage.getByText("Reviewed")).toBeVisible();
-    await expect(cPage.getByText(/\b25\b/)).toBeVisible();
+    await expect(cPage.locator(".enc-bmi output")).toHaveText("25");
 
     await cPage.getByRole("button", { name: "Complete rooming" }).click();
     await expect(cPage.getByRole("button", { name: /^Complet/ })).toHaveCount(0);
