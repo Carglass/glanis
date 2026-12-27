@@ -7,7 +7,7 @@ import { idleLockMs, useIdleLock } from "../session/idle";
 import { useSignedIn } from "../session/session";
 import { isMac, modKey } from "./keys";
 import { OfflineBanner } from "./OfflineBanner";
-import { PatientSidebar } from "./PatientSidebar";
+import { Sidebar } from "./Sidebar";
 import { TabStrip } from "./TabStrip";
 
 const commandPaletteChunk = createRetryableLazy(() =>
@@ -18,6 +18,7 @@ export function Shell() {
   const { t } = useI18n();
   const { session, workspace, lock, signOut } = useSignedIn();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const findsPatients = session.clinician.role !== "admin";
 
   useIdleLock(
     idleLockMs(session.idleTimeoutSeconds),
@@ -44,7 +45,7 @@ export function Shell() {
       const mod = isMac ? e.metaKey : e.ctrlKey;
       if (!mod || e.altKey) return;
       const key = e.key.toLowerCase();
-      if (key === "k" && !e.shiftKey) {
+      if (key === "k" && !e.shiftKey && findsPatients) {
         e.preventDefault();
         setPaletteOpen((open) => !open);
       } else if (key === "l" && e.shiftKey) {
@@ -65,29 +66,28 @@ export function Shell() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("online", onOnline);
     };
-  }, [lock, workspace]);
+  }, [lock, workspace, findsPatients]);
 
   return (
     <div className="workspace">
-      <PatientSidebar />
+      <Sidebar onSignOut={confirmSignOut} />
       <div className="main-area">
         <header className="topbar">
           <TabStrip />
           <div className="topbar-actions">
-            <button
-              type="button"
-              className="small"
-              onPointerEnter={commandPaletteChunk.preload}
-              onFocus={commandPaletteChunk.preload}
-              onClick={() => setPaletteOpen(true)}
-            >
-              {t("shell.commands")} <kbd>{modKey}K</kbd>
-            </button>
+            {findsPatients && (
+              <button
+                type="button"
+                className="small"
+                onPointerEnter={commandPaletteChunk.preload}
+                onFocus={commandPaletteChunk.preload}
+                onClick={() => setPaletteOpen(true)}
+              >
+                {t("shell.commands")} <kbd>{modKey}K</kbd>
+              </button>
+            )}
             <button type="button" className="small" onClick={() => lock("manual")}>
               {t("shell.lock")} <kbd>{modKey}⇧L</kbd>
-            </button>
-            <button type="button" className="small" onClick={confirmSignOut}>
-              {t("shell.signOut")}
             </button>
           </div>
         </header>

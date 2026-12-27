@@ -158,7 +158,7 @@ export interface EncounterSummaryRow {
 
 // The first publication is always the signed visit note. Guard with status = 'signed' so
 // open/cancelled encounters skip the correlated lookup altogether.
-const misfiledNote = `(e.status = 'signed' AND EXISTS (
+export const misfiledNote = `(e.status = 'signed' AND EXISTS (
   SELECT 1 FROM record_versions v JOIN record_status_assertions s
     ON s.organization_id = v.organization_id AND s.record_id = v.record_id
   WHERE v.organization_id = e.organization_id AND v.version_id = (e.published_version_ids ->> 0)
@@ -178,7 +178,7 @@ export const isMisfiled = (row: EncounterRow) =>
 
 export interface EncounterViewRow {
   readonly encounter: EncounterRow;
-  readonly patient: Pick<Patient, "subject" | "displayName" | "birthDate">;
+  readonly patient: Pick<Patient, "subject" | "displayName" | "birthDate" | "mrn">;
   readonly misfiled: boolean;
 }
 
@@ -189,8 +189,10 @@ export const getEncounterForView = (
 ): Effect.Effect<EncounterViewRow | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<RawEncounter & { patientName: string; birthDate: string; misfiled: boolean }>(
-      `SELECT ${COLUMNS}, p.display_name AS "patientName", p.birth_date::text AS "birthDate",
+    const rows = yield* sql.unsafe<
+      RawEncounter & { patientName: string; birthDate: string; mrn: string; misfiled: boolean }
+    >(
+      `SELECT ${COLUMNS}, p.display_name AS "patientName", p.birth_date::text AS "birthDate", p.mrn,
               ${misfiledNote} AS misfiled
          FROM encounters e
          JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
@@ -198,9 +200,9 @@ export const getEncounterForView = (
       [organizationId, id],
     );
     if (!rows[0]) return;
-    const { patientName, birthDate, misfiled, ...raw } = rows[0];
+    const { patientName, birthDate, mrn, misfiled, ...raw } = rows[0];
     const encounter = toEncounter(raw);
-    return { encounter, patient: { subject: encounter.subject, displayName: patientName, birthDate }, misfiled };
+    return { encounter, patient: { subject: encounter.subject, displayName: patientName, birthDate, mrn }, misfiled };
   });
 
 const listSummaries = (where: string, params: readonly unknown[], order: "ASC" | "DESC") =>

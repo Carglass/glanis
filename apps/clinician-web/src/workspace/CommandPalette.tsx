@@ -108,7 +108,7 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
               <Command.Item
                 value="action new-request"
                 keywords={[t("palette.newRequest")]}
-                onSelect={() => run(() => void goToSection("access").then(() => focusSoon("access-purpose")))}
+                onSelect={() => run(() => void goToSection("sharing").then(() => focusSoon("access-purpose")))}
               >
                 {t("palette.newRequest")}
               </Command.Item>

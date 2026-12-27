@@ -57,12 +57,14 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
 
     // 1. Practice and scheduling setup as Admin (Alex Chen)
     await signInClinician(cPage, "Alex Chen admin · Northside Hospital");
-    await expect(cPage.getByText("Practice administration")).toBeVisible();
+    await expect(cPage.getByRole("heading", { name: "Staff accounts" })).toBeVisible();
     const clinicNav = cPage.getByRole("navigation", { name: "Clinic day" });
     await expect(clinicNav.getByRole("link", { name: "Scheduling" })).toBeVisible();
-    await expect(clinicNav.getByRole("link", { name: "Unsigned encounters" })).toBeVisible();
-    await expect(clinicNav.getByRole("link", { name: "Practice" })).toBeVisible();
-    await expect(cPage.getByRole("heading", { name: "Patients" })).toHaveCount(0);
+    await expect(clinicNav.getByRole("link", { name: "Unsigned visits" })).toBeVisible();
+    // Administrators see no patients: neither a list nor a search.
+    await expect(clinicNav.getByRole("link", { name: "Patients" })).toHaveCount(0);
+    await expect(cPage.getByRole("region", { name: "Today's patients" })).toHaveCount(0);
+    await expect(cPage.getByRole("button", { name: /^Find patient/ })).toHaveCount(0);
 
     // Clinic settings: cancel cutoff = 0, check-in code required = true
     await clinicNav.getByRole("link", { name: "Scheduling" }).click();
@@ -99,7 +101,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await expect(readiness.getByRole("heading", { name: "Ready for booking" })).toBeVisible();
 
     // Create Follow-up SOAP note template from built-in SOAP note
-    await clinicNav.getByRole("link", { name: "Practice" }).click();
+    await clinicNav.getByRole("link", { name: "Note templates" }).click();
     await cPage.getByRole("button", { name: "Use as starting point" }).first().click();
     await cPage.getByRole("textbox", { name: "Template name" }).fill("Follow-up SOAP");
     await cPage.getByRole("combobox", { name: "Default for" }).selectOption({ label: "Follow-up visit" });
@@ -107,6 +109,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await expect(cPage.getByText("Follow-up visit · 4 sections")).toBeVisible();
 
     // Verify staff accounts list (admin's own row disabled)
+    await clinicNav.getByRole("link", { name: "Staff" }).click();
     await expect(cPage.getByRole("combobox", { name: "Role for Alex Chen" })).toBeDisabled();
     await expect(cPage.getByRole("combobox", { name: "Role for Dr. Lucas Brandt" })).toBeEnabled();
     await expect(cPage.getByRole("combobox", { name: "Role for Ines Moreau" })).toBeEnabled();
@@ -140,15 +143,24 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await signOutClinician(cPage);
     await signInClinician(cPage, "Sam Patel receptionist · Northside Hospital");
     await expect(cPage.getByText("Check-in code")).toBeVisible();
-    await expect(clinicNav.getByRole("link", { name: "Calendar" })).toBeVisible();
+    await expect(clinicNav.getByRole("link", { name: "Schedule" })).toBeVisible();
 
     const checkInCode =
       (await cPage.locator('[title^="Patient App check-in code"] strong').textContent())?.trim() ?? "";
     expect(checkInCode).toMatch(/^\d{6}$/);
 
     // Register Noor Haddad with MRN, phone, email -> registration-only view (no chart tabs)
-    await cPage.getByRole("button", { name: "+ Register" }).click();
+    await cPage.getByRole("button", { name: "Register", exact: true }).click();
     await cPage.getByRole("textbox", { name: "Full name" }).fill("Noor Haddad");
+    // A half-typed form is not dropped without asking.
+    let asked = "";
+    cPage.once("dialog", async (dialog) => {
+      asked = dialog.message();
+      await dialog.dismiss();
+    });
+    await clinicNav.getByRole("link", { name: "Patients" }).click();
+    expect(asked).toBe("Discard what you entered?");
+    await expect(cPage.getByRole("textbox", { name: "Full name" })).toHaveValue("Noor Haddad");
     await cPage.getByLabel("Date of birth").fill("1979-03-22");
     await cPage.getByRole("textbox", { name: "MRN (optional)" }).fill("NS-1001");
     await cPage.getByRole("textbox", { name: "Phone" }).fill("+1 555 0100 222");
@@ -159,12 +171,13 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await expect(cPage.getByRole("button", { name: "Issue link code" })).toBeVisible();
     await expect(cPage.getByRole("tab", { name: /^Record/ })).toHaveCount(0);
 
-    // Search sidebar by phone, MRN, email, and non-match
+    // Search the patient list by phone, MRN, email, and non-match
+    await clinicNav.getByRole("link", { name: "Patients" }).click();
     const searchBox = cPage.getByRole("searchbox", { name: "Search patients" });
     for (const query of ["555-0100", "NS-1001", "noor@"]) {
       await searchBox.fill(query);
       await expect(
-        cPage.getByRole("navigation", { name: "Patients" }).getByRole("link", { name: /^Noor Haddad/ }),
+        cPage.getByRole("navigation", { name: "Patients", exact: true }).getByRole("link", { name: /^Noor Haddad/ }),
       ).toBeVisible();
     }
     await searchBox.fill("zzz-no-match");
@@ -189,7 +202,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     const intakeCard = (await pPage.getByLabel("Intake card").textContent())?.trim() ?? "";
     expect(intakeCard).toMatch(/^glanis-intake-1\./);
 
-    await clinicNav.getByRole("link", { name: "Calendar" }).click();
+    await clinicNav.getByRole("link", { name: "Schedule" }).click();
     const details = cPage.getByRole("complementary", { name: "Details" });
     await expect(cPage.locator(".sched-block").first()).toBeAttached();
     await cPage.getByRole("button", { name: "Book", exact: true }).click();
@@ -224,6 +237,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await details.getByRole("button", { name: /^Next open: / }).click();
     await expect(details.getByRole("listbox", { name: "Open times" }).getByRole("option").first()).toBeVisible();
     await expect(details.getByLabel("Day")).toHaveValue("2026-06-17");
+    cPage.once("dialog", (d) => d.accept());
     await details.getByRole("button", { name: "Close" }).click();
 
     // Book appointment #1 (first open slot today -> kept for Patient App check-in)
@@ -245,6 +259,7 @@ test("clinic day: practice setup, front desk registration & calendar, and Patien
     await details.getByRole("button", { name: "Reschedule" }).click();
     await details.getByRole("listbox", { name: "Open times" }).getByRole("option").last().click();
     await details.getByRole("button", { name: "Move appointment" }).click();
+    await details.getByText("Status history").click();
     await expect(details.getByText(/rescheduled/)).toBeVisible();
 
     await details.getByRole("button", { name: "Cancel", exact: true }).click();

@@ -25,9 +25,13 @@
 .sched-toggle,
 .sched-check {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
   font-size: 13px;
+}
+.sched-toggle input {
+  width: auto;
 }
 .sched-code {
   padding: 4px 10px;
@@ -41,6 +45,9 @@
   font-size: 15px;
 }
 .sched-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   font-size: 13px;
 }
 .sched-body {

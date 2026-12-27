@@ -8,7 +8,7 @@ import { type DocFor, type DocKind, EncounterDocs, snapshotOf } from "./registry
 const encounter = (revision: number, over: Partial<Encounter> = {}): Encounter => ({
   id: "e1",
   subject: Subject.make("s1"),
-  patient: { subject: Subject.make("s1"), displayName: "Ada", birthDate: "1980-01-01" },
+  patient: { subject: Subject.make("s1"), displayName: "Ada", birthDate: "1980-01-01", mrn: "M-1" },
   source: "front-desk",
   appointmentId: null,
   visitType: "follow-up",

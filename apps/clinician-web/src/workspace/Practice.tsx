@@ -7,11 +7,19 @@ import { ErrorLine } from "../scheduling/form";
 import { useSignedIn } from "../session/session";
 import { Templates } from "./Templates";
 
-export function Practice() {
+/** One page per task, each its own entry in the administrator's navigation. */
+export function Practice({ page }: { page: "staff" | "templates" | "clinical" }) {
+  const { session } = useSignedIn();
+  if (session.clinician.role !== "admin") return <p>Administrator access required.</p>;
+  if (page === "templates") return <Templates />;
+  if (page === "clinical") return <ClinicalSettingsCard />;
+  return <Staff />;
+}
+
+function Staff() {
   const { session } = useSignedIn();
   const qc = useQueryClient();
-  const admin = session.clinician.role === "admin";
-  const staff = useQuery({ queryKey: ["staff"], queryFn: () => call((api) => api.practice.staff()), enabled: admin });
+  const staff = useQuery({ queryKey: ["staff"], queryFn: () => call((api) => api.practice.staff()) });
   const download = useMutation({
     mutationFn: () => call((api) => api.practice.exportAudit()),
     onSuccess: (events) => {
@@ -23,15 +31,11 @@ export function Practice() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   });
-  if (!admin) return <p>Administrator access required.</p>;
   return (
     <div className="stack-lg">
-      <h1>Practice administration</h1>
-      <ClinicalSettingsCard />
-      <Templates />
       <section className="card stack">
         <div className="card-head">
-          <h2>Staff accounts</h2>
+          <h1>Staff accounts</h1>
           <button type="button" onClick={() => void staff.refetch()}>
             Refresh
           </button>

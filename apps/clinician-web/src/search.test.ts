@@ -3,8 +3,8 @@ import { validateChartSearch } from "./search";
 
 describe("validateChartSearch", () => {
   it("keeps valid enumerations", () => {
-    expect(validateChartSearch({ section: "shared", cat: "medications", sort: "oldest" })).toEqual({
-      section: "shared",
+    expect(validateChartSearch({ section: "sharing", cat: "medications", sort: "oldest" })).toEqual({
+      section: "sharing",
       cat: "medications",
       sort: "oldest",
     });

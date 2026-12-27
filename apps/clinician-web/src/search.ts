@@ -3,15 +3,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MessageKey } from "./i18n/messages";
 
-export const SECTIONS = ["summary", "record", "visits", "notes", "shared", "access"] as const;
+export const SECTIONS = ["summary", "record", "visits", "notes", "sharing"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const SECTION_LABELS: Record<Section, MessageKey> = {
   summary: "section.summary",
   record: "section.record",
   visits: "section.visits",
   notes: "section.notes",
-  shared: "section.shared",
-  access: "section.access",
+  sharing: "section.sharing",
 };
 export const SORTS = ["newest", "oldest", "category", "title"] as const;
 export type Sort = (typeof SORTS)[number];

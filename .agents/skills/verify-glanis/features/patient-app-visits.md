@@ -40,7 +40,7 @@ Preconditions:
   curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" \
     "http://127.0.0.1:$CORE_PORT/v1/scheduling/appointments?from=${DAY}T00:00:00Z&to=${DAY}T23:59:59Z"
   ```
-  Expect HTTP `200`, the checked-in visit with `"checkInSource":"patient-app"` and an `encounterId`, and the app-booked visit (on its own day: widen `to`) with `"bookedBy":"patient"` and `"status":"cancelled"`. The `Unsigned encounters` tracker now has a second `Arrived` row.
+  Expect HTTP `200`, the checked-in visit with `"checkInSource":"patient-app"` and an `encounterId`, and the app-booked visit (on its own day: widen `to`) with `"bookedBy":"patient"` and `"status":"cancelled"`. The nurse's `Waiting to be roomed` list now has a second patient visit.
 - **Proof.** Save `visits-booked.png` + `.aria.txt`, `check-in-refused.png` + `.aria.txt`, `checked-in.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/patient-app-visits/<run-id>/`.
 
 - **Stale visit.** In a separate run, open `Reschedule` on a future visit. Move that visit at the desk. Submit a different free slot in the app. Expect a conflict, a return to the list and the desk’s new time. Repeat with `Cancel visit` before the next automatic list refresh. Reload the calendar and confirm that the visit stays scheduled at the desk’s time.

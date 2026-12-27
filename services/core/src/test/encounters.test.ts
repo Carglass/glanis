@@ -499,7 +499,12 @@ describe("encounters", () => {
     });
     // Writes read the encounter and patient separately, so their response checks the combined read byte for byte.
     expect(JSON.stringify(await nurse().get({ params }))).toBe(JSON.stringify(open));
-    expect(open.patient).toEqual({ subject, displayName: "Maya Lind", birthDate: "1980-04-02" });
+    expect(open.patient).toEqual({
+      subject,
+      displayName: "Maya Lind",
+      birthDate: "1980-04-02",
+      mrn: expect.any(String),
+    });
     expect(open.clinician?.displayName).toBe("Dr. Lucas Brandt");
 
     const signed = await physician().sign({ params, payload: { expectedRevision: open.revision } });

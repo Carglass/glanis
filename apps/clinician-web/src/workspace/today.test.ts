@@ -1,0 +1,81 @@
+import type { Appointment, EncounterStatus, TrackerRow } from "@glanis/api-contract";
+import { describe, expect, it } from "vitest";
+import { ageOf, byStage, hasSharedName, leftOpen, minutesSince, sharedNames, stageOf } from "./today";
+
+const appointment = (id: string, over: Partial<Appointment> = {}) =>
+  ({
+    id,
+    subject: id,
+    patientName: id,
+    start: "2026-06-10T10:00:00.000Z",
+    status: "scheduled",
+    encounterId: null,
+    visit: null,
+    checkedInAt: null,
+    ...over,
+  }) as Appointment;
+const visiting = (
+  id: string,
+  status: EncounterStatus,
+  over: Partial<Appointment> = {},
+  roomedAt: string | null = null,
+) =>
+  appointment(id, {
+    status: "checked_in",
+    encounterId: `enc-${id}`,
+    checkedInAt: "2026-06-10T09:50:00.000Z",
+    visit: { status, roomingStarted: false, roomedAt, misfiled: false },
+    ...over,
+  });
+
+describe("today's stages", () => {
+  it("follows the visit, and drops patients who need nothing more", () => {
+    expect(stageOf(appointment("a"))).toBe("expected");
+    expect(stageOf(visiting("a", "arrived"))).toBe("waiting");
+    expect(stageOf(visiting("a", "roomed"))).toBe("ready");
+    expect(stageOf(visiting("a", "in_progress"))).toBe("started");
+    expect(stageOf(visiting("a", "signed"))).toBe("done");
+    // The appointment stays checked in when its visit is abandoned.
+    expect(stageOf(visiting("a", "cancelled"))).toBeNull();
+    expect(stageOf(appointment("a", { status: "no_show" }))).toBeNull();
+    expect(stageOf(appointment("a", { status: "cancelled" }))).toBeNull();
+  });
+
+  it("puts whoever has waited longest in their stage first, whatever their appointment time", () => {
+    const stages = byStage([
+      visiting("early-slot", "arrived", { checkedInAt: "2026-06-10T09:55:00.000Z" }),
+      visiting("came-first", "arrived", {
+        start: "2026-06-10T11:00:00.000Z",
+        checkedInAt: "2026-06-10T09:30:00.000Z",
+      }),
+      visiting("roomed-late", "roomed", {}, "2026-06-10T10:20:00.000Z"),
+      visiting("roomed-first", "roomed", {}, "2026-06-10T10:05:00.000Z"),
+    ]);
+    expect(stages.waiting.map((a) => a.id)).toEqual(["came-first", "early-slot"]);
+    expect(stages.ready.map((a) => a.id)).toEqual(["roomed-first", "roomed-late"]);
+  });
+
+  it("lists as left open only visits today's list does not show", () => {
+    const rows = [{ id: "enc-a" }, { id: "enc-old" }] as TrackerRow[];
+    expect(leftOpen(rows, [visiting("a", "arrived")]).map((r) => r.id)).toEqual(["enc-old"]);
+  });
+});
+
+it("tells apart two patients with one name, not one patient's two appointments", () => {
+  const shared = sharedNames([
+    { subject: "1", patientName: "Maya Day" },
+    { subject: "2", patientName: "maya day " },
+    { subject: "3", patientName: "Noor Haddad" },
+    { subject: "3", patientName: "Noor Haddad" },
+  ]);
+  expect(hasSharedName(shared, "Maya Day")).toBe(true);
+  expect(hasSharedName(shared, "Noor Haddad")).toBe(false);
+});
+
+it("counts waiting minutes and whole years", () => {
+  const now = Date.parse("2026-06-10T10:00:59.000Z");
+  expect(minutesSince("2026-06-10T09:46:00.000Z", now)).toBe(14);
+  expect(minutesSince("2026-06-10T10:01:30.000Z", now)).toBe(0);
+  expect(ageOf("1990-06-10", new Date(2026, 5, 10))).toBe(36);
+  expect(ageOf("1990-06-11", new Date(2026, 5, 10))).toBe(35);
+});

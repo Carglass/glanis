@@ -3,12 +3,14 @@ import {
   createVisitType,
   linkClinicInPatientApp,
   openClinicianContext,
+  openPatient,
   openPatientContext,
   readIssuedCode,
   signInClinician,
   signOutClinician,
   startStack,
   syncPatientWallet,
+  todayRow,
   walkIn,
 } from "../src/stack";
 
@@ -61,6 +63,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
 
     // 1. Switch Northside to US customary units as Admin
     await signInClinician(cPage, "Alex Chen admin · Northside Hospital");
+    await cPage.getByRole("link", { name: "Clinical settings" }).click();
     await expect(cPage.getByText("Clinical coding and units")).toBeVisible();
     await cPage.getByRole("combobox", { name: "Unit system" }).selectOption("us-customary");
     await cPage.getByRole("button", { name: "Save clinical settings" }).click();
@@ -73,10 +76,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     // 2. Room in US units & add coded Peanut allergy as Nurse
     await signOutClinician(cPage);
     await signInClinician(cPage, "Ines Moreau nurse · Northside Hospital");
-    await cPage
-      .getByRole("row", { name: /Rosa Mendes/ })
-      .getByRole("button", { name: "Open" })
-      .click();
+    await todayRow(cPage, "Rosa Mendes").click();
     await cPage.getByLabel("Systolic (mmHg)").fill("132");
     await cPage.getByLabel("Diastolic (mmHg)").fill("84");
     await cPage.getByLabel("Heart rate (bpm)").fill("76");
@@ -111,11 +111,9 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     // 3. Physician documents coded diagnosis, medication start, lab, imaging & uncoded referral
     await signOutClinician(cPage);
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await cPage.getByRole("link", { name: "Unsigned encounters" }).click();
-    await cPage
-      .getByRole("row", { name: /Rosa Mendes/ })
-      .getByRole("button", { name: "Open" })
-      .click();
+    await todayRow(cPage, "Rosa Mendes").click();
+    // An allergy the nurse just added is not on the chart yet; the overview still shows it.
+    await expect(cPage.getByRole("region", { name: "Allergies" })).toContainText("Peanut");
     await cPage.getByRole("button", { name: "Start visit" }).click();
     await cPage
       .getByRole("textbox", { name: "Assessment", exact: true })
@@ -212,7 +210,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await expect(cPage.getByText("Previous version")).toBeVisible();
 
     // 7. Patient App Units toggle (US <-> Metric) & label badges
-    await cPage.getByRole("tab", { name: /^Access & link/ }).click();
+    await cPage.getByRole("tab", { name: /^Sharing/ }).click();
     await cPage.getByRole("button", { name: "Issue link code" }).click();
     const linkCode = await readIssuedCode(cPage, "Link code — valid until");
 
@@ -239,6 +237,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
 
     await signOutClinician(cPage);
     await signInClinician(cPage, "Alex Chen admin · Northside Hospital");
+    await cPage.getByRole("link", { name: "Clinical settings" }).click();
     await cPage.getByRole("combobox", { name: "Release results to the patient" }).selectOption("clinician-review");
     await cPage.getByLabel("Release automatically after (days)").fill("2");
     await cPage.getByRole("button", { name: "Save clinical settings" }).click();
@@ -246,7 +245,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
 
     await signOutClinician(cPage);
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await cPage.getByRole("link", { name: /^Rosa Mendes/ }).click();
+    await openPatient(cPage, "Rosa Mendes");
     await cPage.getByRole("tab", { name: /^Notes/ }).click();
     await cPage.getByRole("combobox", { name: "Category" }).selectOption("results");
     await cPage.getByRole("textbox", { name: "Title" }).fill("Held fasting glucose");

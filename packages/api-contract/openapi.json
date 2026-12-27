@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "7.1.0",
+    "version": "8.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -10461,6 +10461,9 @@
                         "noKnownAllergies": {
                           "type": "boolean"
                         },
+                        "sharedAllergies": {
+                          "type": "boolean"
+                        },
                         "latestVitals": {
                           "anyOf": [
                             {
@@ -13351,12 +13354,16 @@
                         "birthDate": {
                           "type": "string",
                           "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "subject",
                         "displayName",
-                        "birthDate"
+                        "birthDate",
+                        "mrn"
                       ],
                       "additionalProperties": false
                     },
@@ -14580,12 +14587,16 @@
                         "birthDate": {
                           "type": "string",
                           "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "subject",
                         "displayName",
-                        "birthDate"
+                        "birthDate",
+                        "mrn"
                       ],
                       "additionalProperties": false
                     },
@@ -16081,12 +16092,16 @@
                         "birthDate": {
                           "type": "string",
                           "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "subject",
                         "displayName",
-                        "birthDate"
+                        "birthDate",
+                        "mrn"
                       ],
                       "additionalProperties": false
                     },
@@ -17331,12 +17346,16 @@
                         "birthDate": {
                           "type": "string",
                           "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "subject",
                         "displayName",
-                        "birthDate"
+                        "birthDate",
+                        "mrn"
                       ],
                       "additionalProperties": false
                     },
@@ -19091,12 +19110,16 @@
                         "birthDate": {
                           "type": "string",
                           "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "subject",
                         "displayName",
-                        "birthDate"
+                        "birthDate",
+                        "mrn"
                       ],
                       "additionalProperties": false
                     },
@@ -20483,12 +20506,16 @@
                             "birthDate": {
                               "type": "string",
                               "format": "date"
+                            },
+                            "mrn": {
+                              "type": "string"
                             }
                           },
                           "required": [
                             "subject",
                             "displayName",
-                            "birthDate"
+                            "birthDate",
+                            "mrn"
                           ],
                           "additionalProperties": false
                         },
@@ -22387,12 +22414,16 @@
                         "birthDate": {
                           "type": "string",
                           "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "subject",
                         "displayName",
-                        "birthDate"
+                        "birthDate",
+                        "mrn"
                       ],
                       "additionalProperties": false
                     },
@@ -25149,6 +25180,9 @@
                       }
                     },
                     "noKnownAllergies": {
+                      "type": "boolean"
+                    },
+                    "sharedAllergies": {
                       "type": "boolean"
                     },
                     "latestVitals": {
@@ -29876,6 +29910,13 @@
                           "patientName": {
                             "type": "string"
                           },
+                          "birthDate": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "mrn": {
+                            "type": "string"
+                          },
                           "clinicianId": {
                             "type": "string",
                             "minLength": 1,
@@ -29943,6 +29984,53 @@
                               }
                             ]
                           },
+                          "visit": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "arrived",
+                                      "roomed",
+                                      "in_progress",
+                                      "signed",
+                                      "cancelled"
+                                    ]
+                                  },
+                                  "roomingStarted": {
+                                    "type": "boolean"
+                                  },
+                                  "roomedAt": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "misfiled": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "roomingStarted",
+                                  "roomedAt",
+                                  "misfiled"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "checkedInAt": {
                             "anyOf": [
                               {
@@ -29989,6 +30077,8 @@
                           "id",
                           "subject",
                           "patientName",
+                          "birthDate",
+                          "mrn",
                           "clinicianId",
                           "clinicianName",
                           "appointmentTypeId",
@@ -30000,6 +30090,7 @@
                           "bookedBy",
                           "reasonForVisit",
                           "encounterId",
+                          "visit",
                           "checkedInAt",
                           "checkInSource",
                           "cancelReason",
@@ -30134,6 +30225,13 @@
                     "patientName": {
                       "type": "string"
                     },
+                    "birthDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "mrn": {
+                      "type": "string"
+                    },
                     "clinicianId": {
                       "type": "string",
                       "minLength": 1,
@@ -30201,6 +30299,53 @@
                         }
                       ]
                     },
+                    "visit": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "arrived",
+                                "roomed",
+                                "in_progress",
+                                "signed",
+                                "cancelled"
+                              ]
+                            },
+                            "roomingStarted": {
+                              "type": "boolean"
+                            },
+                            "roomedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "misfiled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "roomingStarted",
+                            "roomedAt",
+                            "misfiled"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "checkedInAt": {
                       "anyOf": [
                         {
@@ -30247,6 +30392,8 @@
                     "id",
                     "subject",
                     "patientName",
+                    "birthDate",
+                    "mrn",
                     "clinicianId",
                     "clinicianName",
                     "appointmentTypeId",
@@ -30258,6 +30405,7 @@
                     "bookedBy",
                     "reasonForVisit",
                     "encounterId",
+                    "visit",
                     "checkedInAt",
                     "checkInSource",
                     "cancelReason",
@@ -30704,6 +30852,13 @@
                     "patientName": {
                       "type": "string"
                     },
+                    "birthDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "mrn": {
+                      "type": "string"
+                    },
                     "clinicianId": {
                       "type": "string",
                       "minLength": 1,
@@ -30771,6 +30926,53 @@
                         }
                       ]
                     },
+                    "visit": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "arrived",
+                                "roomed",
+                                "in_progress",
+                                "signed",
+                                "cancelled"
+                              ]
+                            },
+                            "roomingStarted": {
+                              "type": "boolean"
+                            },
+                            "roomedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "misfiled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "roomingStarted",
+                            "roomedAt",
+                            "misfiled"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "checkedInAt": {
                       "anyOf": [
                         {
@@ -30817,6 +31019,8 @@
                     "id",
                     "subject",
                     "patientName",
+                    "birthDate",
+                    "mrn",
                     "clinicianId",
                     "clinicianName",
                     "appointmentTypeId",
@@ -30828,6 +31032,7 @@
                     "bookedBy",
                     "reasonForVisit",
                     "encounterId",
+                    "visit",
                     "checkedInAt",
                     "checkInSource",
                     "cancelReason",
@@ -31000,6 +31205,13 @@
                     "patientName": {
                       "type": "string"
                     },
+                    "birthDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "mrn": {
+                      "type": "string"
+                    },
                     "clinicianId": {
                       "type": "string",
                       "minLength": 1,
@@ -31067,6 +31279,53 @@
                         }
                       ]
                     },
+                    "visit": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "arrived",
+                                "roomed",
+                                "in_progress",
+                                "signed",
+                                "cancelled"
+                              ]
+                            },
+                            "roomingStarted": {
+                              "type": "boolean"
+                            },
+                            "roomedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "misfiled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "roomingStarted",
+                            "roomedAt",
+                            "misfiled"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "checkedInAt": {
                       "anyOf": [
                         {
@@ -31113,6 +31372,8 @@
                     "id",
                     "subject",
                     "patientName",
+                    "birthDate",
+                    "mrn",
                     "clinicianId",
                     "clinicianName",
                     "appointmentTypeId",
@@ -31124,6 +31385,7 @@
                     "bookedBy",
                     "reasonForVisit",
                     "encounterId",
+                    "visit",
                     "checkedInAt",
                     "checkInSource",
                     "cancelReason",
@@ -31291,6 +31553,13 @@
                     "patientName": {
                       "type": "string"
                     },
+                    "birthDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "mrn": {
+                      "type": "string"
+                    },
                     "clinicianId": {
                       "type": "string",
                       "minLength": 1,
@@ -31358,6 +31627,53 @@
                         }
                       ]
                     },
+                    "visit": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "arrived",
+                                "roomed",
+                                "in_progress",
+                                "signed",
+                                "cancelled"
+                              ]
+                            },
+                            "roomingStarted": {
+                              "type": "boolean"
+                            },
+                            "roomedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "misfiled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "roomingStarted",
+                            "roomedAt",
+                            "misfiled"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "checkedInAt": {
                       "anyOf": [
                         {
@@ -31404,6 +31720,8 @@
                     "id",
                     "subject",
                     "patientName",
+                    "birthDate",
+                    "mrn",
                     "clinicianId",
                     "clinicianName",
                     "appointmentTypeId",
@@ -31415,6 +31733,7 @@
                     "bookedBy",
                     "reasonForVisit",
                     "encounterId",
+                    "visit",
                     "checkedInAt",
                     "checkInSource",
                     "cancelReason",
@@ -31579,6 +31898,13 @@
                         "patientName": {
                           "type": "string"
                         },
+                        "birthDate": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
+                        },
                         "clinicianId": {
                           "type": "string",
                           "minLength": 1,
@@ -31646,6 +31972,53 @@
                             }
                           ]
                         },
+                        "visit": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "arrived",
+                                    "roomed",
+                                    "in_progress",
+                                    "signed",
+                                    "cancelled"
+                                  ]
+                                },
+                                "roomingStarted": {
+                                  "type": "boolean"
+                                },
+                                "roomedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "misfiled": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "roomingStarted",
+                                "roomedAt",
+                                "misfiled"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "checkedInAt": {
                           "anyOf": [
                             {
@@ -31692,6 +32065,8 @@
                         "id",
                         "subject",
                         "patientName",
+                        "birthDate",
+                        "mrn",
                         "clinicianId",
                         "clinicianName",
                         "appointmentTypeId",
@@ -31703,6 +32078,7 @@
                         "bookedBy",
                         "reasonForVisit",
                         "encounterId",
+                        "visit",
                         "checkedInAt",
                         "checkInSource",
                         "cancelReason",
@@ -31879,6 +32255,13 @@
                         "patientName": {
                           "type": "string"
                         },
+                        "birthDate": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "mrn": {
+                          "type": "string"
+                        },
                         "clinicianId": {
                           "type": "string",
                           "minLength": 1,
@@ -31946,6 +32329,53 @@
                             }
                           ]
                         },
+                        "visit": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "arrived",
+                                    "roomed",
+                                    "in_progress",
+                                    "signed",
+                                    "cancelled"
+                                  ]
+                                },
+                                "roomingStarted": {
+                                  "type": "boolean"
+                                },
+                                "roomedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "misfiled": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "roomingStarted",
+                                "roomedAt",
+                                "misfiled"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "checkedInAt": {
                           "anyOf": [
                             {
@@ -31992,6 +32422,8 @@
                         "id",
                         "subject",
                         "patientName",
+                        "birthDate",
+                        "mrn",
                         "clinicianId",
                         "clinicianName",
                         "appointmentTypeId",
@@ -32003,6 +32435,7 @@
                         "bookedBy",
                         "reasonForVisit",
                         "encounterId",
+                        "visit",
                         "checkedInAt",
                         "checkInSource",
                         "cancelReason",

@@ -1,7 +1,8 @@
-import type { Appointment, AppointmentStatus, Patient, Provider } from "@glanis/api-contract";
+import type { Appointment, AppointmentStatus, EncounterStatus, Patient, Provider } from "@glanis/api-contract";
 import type { ClinicianId, Subject } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+// biome-ignore lint/suspicious/noDeprecatedImports: only its old positional overload is deprecated
+import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api/runtime";
 import { useSignedIn } from "../session/session";
@@ -35,10 +36,26 @@ const STATUS_LABEL: Record<AppointmentStatus, string> = {
   no_show: "No-show",
 };
 
-type Panel = { kind: "appointment"; id: string } | { kind: "book" } | { kind: "walk-in" } | null;
+/** The desk needs to know where a checked-in patient is, not only that they came. */
+const VISIT_LABEL: Record<EncounterStatus, string> = {
+  arrived: "Checked in",
+  roomed: "In a room",
+  in_progress: "Visit started",
+  signed: "Visit finished",
+  cancelled: "Visit cancelled",
+};
+const progressOf = (a: Appointment) =>
+  a.status === "checked_in" && a.visit ? VISIT_LABEL[a.visit.status] : STATUS_LABEL[a.status];
+
+type Panel = { kind: "appointment"; id: string } | { kind: "book" } | { kind: "walk-in" } | { kind: "register" } | null;
 
 /** The front desk's day: provider columns for one day, or one provider's week. */
-export function DeskCalendar() {
+export function DeskCalendar({
+  appointment,
+}: {
+  /** Today's appointment to open, from today's list. */ appointment?: string | undefined;
+}) {
+  const navigate = useNavigate();
   const { session } = useSignedIn();
   const role = session.clinician.role;
   const settings = useDeskSettings();
@@ -49,8 +66,29 @@ export function DeskCalendar() {
   const [day, setDay] = useState<string | null>(null);
   const [view, setView] = useState<"day" | "provider">("day");
   const [providerId, setProviderId] = useState<ClinicianId | "">("");
-  const [panel, setPanel] = useState<Panel>(null);
-  const [showClosed, setShowClosed] = useState(true);
+  const [panel, showPanel] = useState<Panel>(null);
+  // A half-typed booking or registration lives only in its form: ask before anything replaces it.
+  const typed = useRef(false);
+  const mayLeave = () => !typed.current || window.confirm("Discard what you entered?");
+  useBlocker({ shouldBlockFn: () => !mayLeave(), enableBeforeUnload: () => typed.current });
+  const setPanel = (next: Panel) => {
+    typed.current = false;
+    showPanel(next);
+  };
+  const askPanel = (next: Panel) => {
+    if (mayLeave()) setPanel(next);
+  };
+  // The blocker has already asked about unsaved entries when this changes. Then drop it from the
+  // address, so choosing the same patient again opens them again.
+  useEffect(() => {
+    if (!appointment) return;
+    typed.current = false;
+    setDay(null);
+    setView("day");
+    showPanel({ kind: "appointment", id: appointment });
+    void navigate({ to: "/schedule", search: {}, replace: true });
+  }, [appointment, navigate]);
+  const [showClosed, setShowClosed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const today = dayOf(now, timeZone);
   useEffect(() => {
@@ -70,7 +108,7 @@ export function DeskCalendar() {
     setPanel({ kind: "appointment", id: a.id });
   };
   const canEdit = DESK_ROLES.includes(role);
-  const code = useCheckInCode(CALENDAR_ROLES.includes(role), today);
+  const code = useCheckInCode(canEdit, today);
 
   if (!CALENDAR_ROLES.includes(role)) return <p>The calendar is available to the front desk and the care team.</p>;
   const error = settings.error ?? providers.error ?? appointments.error;
@@ -165,10 +203,6 @@ export function DeskCalendar() {
             </select>
           )}
         </fieldset>
-        <label className="sched-toggle">
-          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show
-          cancelled &amp; no-shows
-        </label>
         <div className="grow" />
         {code.data && code.data.date === today && (
           <span className="sched-code" title={`Patient App check-in code for ${code.data.date}`}>
@@ -176,13 +210,18 @@ export function DeskCalendar() {
             {!code.data.required && <span className="muted"> (optional)</span>}
           </span>
         )}
+        {role === "receptionist" && (
+          <button type="button" onClick={() => askPanel({ kind: "register" })}>
+            Register
+          </button>
+        )}
         {canEdit && (
           <>
             <button
               type="button"
               disabled={readiness?.canWalkIn === false}
               title={readiness?.canWalkIn === false ? notReady : undefined}
-              onClick={() => setPanel({ kind: "walk-in" })}
+              onClick={() => askPanel({ kind: "walk-in" })}
             >
               Walk-in
             </button>
@@ -191,17 +230,21 @@ export function DeskCalendar() {
               className="primary"
               disabled={readiness?.canBook === false}
               title={readiness?.canBook === false ? notReady : undefined}
-              onClick={() => setPanel({ kind: "book" })}
+              onClick={() => askPanel({ kind: "book" })}
             >
               Book
             </button>
           </>
         )}
       </header>
-      <p className="muted sched-summary">
+      <div className="muted sched-summary">
         {view === "day" ? dayLabel(shownDay) : `Week of ${dayLabel(firstDay)}`} · {timeZone} · {counts.scheduled}{" "}
         scheduled · {counts.checked_in} checked in · {counts.no_show} no-show · {counts.cancelled} cancelled
-      </p>
+        <label className="sched-toggle">
+          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show
+          cancelled &amp; no-shows
+        </label>
+      </div>
       <ErrorLine error={error} />
       {readiness && readiness.missing.length > 0 && (
         <p role="status" className="notice sched-setup">
@@ -248,8 +291,8 @@ export function DeskCalendar() {
                     key={a.id}
                     className={`sched-appt status-${a.status}${selected?.id === a.id ? " selected" : ""}`}
                     style={{ top, height }}
-                    onClick={() => setPanel({ kind: "appointment", id: a.id })}
-                    title={`${a.patientName} · ${a.appointmentTypeName} · ${STATUS_LABEL[a.status]}`}
+                    onClick={() => askPanel({ kind: "appointment", id: a.id })}
+                    title={`${a.patientName} · ${a.appointmentTypeName} · ${progressOf(a)}`}
                   >
                     <span className="sched-appt-time">{timeLabel(a.start, timeZone)}</span>{" "}
                     <strong>{a.patientName}</strong>
@@ -257,7 +300,7 @@ export function DeskCalendar() {
                       {a.appointmentTypeName}
                       {a.walkIn ? " · walk-in" : ""}
                       {" · "}
-                      {STATUS_LABEL[a.status]}
+                      {progressOf(a)}
                     </span>
                   </button>
                 );
@@ -269,8 +312,14 @@ export function DeskCalendar() {
           )}
         </div>
         {panel && (
-          <aside className="sched-panel card" aria-label="Details">
-            <button type="button" className="small sched-close" onClick={() => setPanel(null)} aria-label="Close">
+          <aside
+            className="sched-panel card"
+            aria-label="Details"
+            onInput={() => {
+              typed.current = true;
+            }}
+          >
+            <button type="button" className="small sched-close" onClick={() => askPanel(null)} aria-label="Close">
               ×
             </button>
             {panel.kind === "appointment" && selected && (
@@ -281,6 +330,9 @@ export function DeskCalendar() {
                 canEdit={canEdit}
                 today={today}
                 onMove={showAppointment}
+                onDone={() => {
+                  typed.current = false;
+                }}
               />
             )}
             {panel.kind === "appointment" && !selected && <p className="muted">This appointment is not in view.</p>}
@@ -293,6 +345,17 @@ export function DeskCalendar() {
                 defaultProvider={view === "provider" ? provider : ""}
                 onDone={showAppointment}
               />
+            )}
+            {panel.kind === "register" && (
+              <div className="stack">
+                <h2>Register patient</h2>
+                <Registration
+                  onSaved={(p) => {
+                    typed.current = false;
+                    void navigate({ to: "/patients/$subject", params: { subject: p.subject } });
+                  }}
+                />
+              </div>
             )}
             {panel.kind === "walk-in" && <WalkInPanel providers={providers.data ?? []} onDone={showAppointment} />}
           </aside>
@@ -314,8 +377,11 @@ function AppointmentPanel({
   canEdit,
   today,
   onMove,
+  onDone,
 }: {
   onMove: (a: Appointment) => void;
+  /** An action was saved: nothing typed here is pending any more. */
+  onDone: () => void;
   a: Appointment;
   timeZone: string;
   canEdit: boolean;
@@ -325,11 +391,12 @@ function AppointmentPanel({
   const { session, workspace } = useSignedIn();
   const clinical = session.clinician.role !== "receptionist";
   const history = useHistory(a.id);
-  const [mode, setMode] = useState<"none" | "check-in" | "cancel" | "reschedule">("none");
+  const [mode, setMode] = useState<"check-in" | "cancel" | "reschedule">("check-in");
   const [reason, setReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
   const done = () => {
-    setMode("none");
+    setMode("check-in");
+    onDone();
     void invalidate();
   };
   const checkIn = useMutation({
@@ -368,6 +435,9 @@ function AppointmentPanel({
     <div className="stack">
       <div>
         <h2>{a.patientName}</h2>
+        <p>
+          Born {a.birthDate} · MRN {a.mrn}
+        </p>
         <p className="muted">
           {dateTimeLabel(a.start, timeZone)}–{timeLabel(a.end, timeZone)} · {a.clinicianName}
         </p>
@@ -375,7 +445,7 @@ function AppointmentPanel({
           {a.appointmentTypeName}
           {a.walkIn && " · walk-in"} · booked by {a.bookedBy === "patient" ? "the patient (app)" : "staff"}
         </p>
-        <p className={`sched-status status-${a.status}`}>{STATUS_LABEL[a.status]}</p>
+        <p className={`sched-status status-${a.status}`}>{progressOf(a)}</p>
         {a.reasonForVisit && <p>Reason for visit: {a.reasonForVisit}</p>}
         {a.cancelReason && <p className="muted">Cancelled: {a.cancelReason}</p>}
         {a.checkedInAt && (
@@ -396,17 +466,34 @@ function AppointmentPanel({
         </div>
       </div>
 
-      {canEdit && open && (
-        <div className="row-actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={!isToday}
-            title={isToday ? undefined : "Only today's appointments can be checked in"}
-            onClick={() => setMode("check-in")}
-          >
+      {canEdit && open && isToday && mode === "check-in" && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            checkIn.mutate();
+          }}
+        >
+          <Field label="Reason for visit (optional)">
+            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <p className="muted small-text">
+            Check-in opens the visit's encounter and lets the care team room the patient.
+          </p>
+          <button type="submit" className="primary" disabled={checkIn.isPending}>
             Check in
           </button>
+          <ErrorLine error={checkIn.error} />
+        </form>
+      )}
+      {canEdit && open && (
+        <div className="row-actions">
+          {!isToday && <p className="muted small-text">Check-in opens on the day of the appointment.</p>}
+          {isToday && mode !== "check-in" && (
+            <button type="button" onClick={() => setMode("check-in")}>
+              Back to check-in
+            </button>
+          )}
           <button type="button" onClick={() => setMode("reschedule")}>
             Reschedule
           </button>
@@ -425,26 +512,6 @@ function AppointmentPanel({
       )}
       <ErrorLine error={noShow.error} />
 
-      {mode === "check-in" && (
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            checkIn.mutate();
-          }}
-        >
-          <Field label="Reason for visit (optional)">
-            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <p className="muted small-text">
-            Check-in opens the visit's encounter and lets the care team room the patient.
-          </p>
-          <button type="submit" className="primary" disabled={checkIn.isPending}>
-            Confirm check-in
-          </button>
-          <ErrorLine error={checkIn.error} />
-        </form>
-      )}
       {mode === "cancel" && (
         <form
           className="stack"
@@ -473,8 +540,8 @@ function AppointmentPanel({
         />
       )}
 
-      <section>
-        <h3>Status history</h3>
+      <details>
+        <summary>Status history</summary>
         <ErrorLine error={history.error} />
         <ol className="sched-history">
           {history.data?.map((e) => (
@@ -491,7 +558,7 @@ function AppointmentPanel({
             </li>
           ))}
         </ol>
-      </section>
+      </details>
     </div>
   );
 }

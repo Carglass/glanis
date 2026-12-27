@@ -1,13 +1,79 @@
-import { Navigate } from "@tanstack/react-router";
+import type { Appointment } from "@glanis/api-contract";
+import { Link, Navigate } from "@tanstack/react-router";
 import { useI18n } from "../i18n/context";
+import type { MessageKey } from "../i18n/messages";
+import { timeLabel } from "../scheduling/time";
 import { useSignedIn } from "../session/session";
-import { modKey } from "./keys";
+import { ageOf, byStage, minutesSince, type Stage, sinceOf } from "./today";
+import { useToday } from "./useToday";
 
 export function Home() {
-  const { t } = useI18n();
   const { session } = useSignedIn();
   if (session.clinician.role === "admin") return <Navigate to="/practice" replace />;
   if (session.clinician.role === "receptionist") return <Navigate to="/schedule" replace />;
-  if (session.clinician.role === "nurse") return <Navigate to="/clinic/tracker" replace />;
-  return <div className="empty">{t("home.empty", { shortcut: `${modKey}K` })}</div>;
+  return <UpNext />;
+}
+
+/**
+ * Who to see now, and one button to do it. It names the patient without opening the visit: every
+ * opening is an audited look at their chart, so it stays a decision.
+ */
+function UpNext() {
+  const { t } = useI18n();
+  const { session } = useSignedIn();
+  const today = useToday();
+  const { role, id: me } = session.clinician;
+  if (!today.appointments) return <div className="empty">{today.failed ? t("today.failed") : t("chart.loading")}</div>;
+  const doctor = role === "physician";
+  const stages = byStage(today.appointments.filter((a) => !doctor || a.clinicianId === me));
+  // Someone already rooming a patient does not need help.
+  const toRoom = stages.waiting.find((a) => !a.visit?.roomingStarted);
+  const ready = doctor ? stages.ready[0] : undefined;
+  const expected = stages.expected[0];
+  if (ready) return <NextCard a={ready} stage="ready" heading="home.ready" action="home.openVisit" today={today} />;
+  if (toRoom) return <NextCard a={toRoom} stage="waiting" heading="home.toRoom" action="home.room" today={today} />;
+  if (expected)
+    return (
+      <NextCard
+        a={expected}
+        stage="expected"
+        heading="home.expected"
+        action={doctor ? "home.checkIn" : "home.seeSchedule"}
+        today={today}
+      />
+    );
+  return <div className="empty">{t("home.empty")}</div>;
+}
+
+function NextCard(props: {
+  a: Appointment;
+  stage: Stage;
+  heading: MessageKey;
+  action: MessageKey;
+  today: ReturnType<typeof useToday>;
+}) {
+  const { a, stage, today } = props;
+  const { t, date } = useI18n();
+  const waited = minutesSince(sinceOf(a, stage), today.now);
+  return (
+    <section className="up-next card" aria-labelledby="up-next">
+      <p className="muted">{t(props.heading)}</p>
+      <h1 id="up-next">{a.patientName}</h1>
+      <p>
+        {t("identity.line", { date: date(a.birthDate), age: ageOf(a.birthDate), mrn: a.mrn })}
+        <br />
+        {a.appointmentTypeName} · {timeLabel(a.start, today.timeZone)} · {a.clinicianName}
+        {stage !== "expected" && ` · ${t("home.waited", { count: waited })}`}
+      </p>
+      {stage === "expected" || !a.encounterId ? (
+        <Link to="/schedule" search={{ appointment: a.id }} className="button primary">
+          {t(props.action)}
+        </Link>
+      ) : (
+        <Link to="/encounters/$encounterId" params={{ encounterId: a.encounterId }} className="button primary">
+          {t(props.action)}
+        </Link>
+      )}
+    </section>
+  );
 }

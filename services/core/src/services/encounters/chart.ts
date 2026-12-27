@@ -21,12 +21,15 @@ import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
+import { listGrants } from "../../repos/consent";
 import { listStatusAssertions, type StoredStatusAssertion } from "../../repos/encounters";
 import { getPatient } from "../../repos/patients";
 import { batch } from "../../repos/query";
+import { listReceivedHeaders } from "../../repos/received";
 import { chainHeads, listVersions, type UnsignedRecordVersion } from "../../repos/records";
 import { listResultHolds, type ResultHold } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
+import { readableReceived } from "../received-access";
 import { requireCurrentActor } from "../staff-authority";
 import { actorOf, CLINICAL, requireRole, type Services } from "./context";
 
@@ -255,7 +258,16 @@ export const clinicalSummary = (
             versionIds: [...state.active.values()].map((v) => v.header.body.versionId),
           },
         });
-        return summarize(state, patient.subject, held);
+        const grants = yield* listGrants(c.organizationId, subject);
+        const shared = yield* readableReceived(c, subject, at, {
+          held: yield* listReceivedHeaders(c.organizationId, subject),
+          grants,
+          linked: patient.linked,
+        });
+        return {
+          ...summarize(state, patient.subject, held),
+          sharedAllergies: shared.some((r) => r.headerBody.category === "allergies"),
+        };
       }),
     );
   });

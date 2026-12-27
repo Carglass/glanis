@@ -22,28 +22,6 @@ export function StatusBadge({ status }: { status: EncounterStatus }) {
   return <span className={`enc-status s-${status}`}>{et(`status.${status}`)}</span>;
 }
 
-const STEPS: readonly EncounterStatus[] = ["arrived", "roomed", "in_progress", "signed"];
-
-/** `arrived → roomed → in progress → signed`, with the current step marked. */
-export function Lifecycle({ status }: { status: EncounterStatus }) {
-  const { et } = useEncounterText();
-  if (status === "cancelled") return <StatusBadge status={status} />;
-  const at = STEPS.indexOf(status);
-  return (
-    <ol className="enc-steps" aria-label={et("enc.lifecycle")}>
-      {STEPS.map((s, i) => (
-        <li
-          key={s}
-          className={i < at ? "done" : i === at ? "current" : ""}
-          aria-current={i === at ? "step" : undefined}
-        >
-          {et(`status.${s}`)}
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 /** Autosave state, with the actions each state offers (retry, resolve a conflict). */
 export function SaveIndicator<T>({ saver }: { saver: DocAutosaver<T> }) {
   const state = useSyncExternalStore(saver.subscribe, saver.getState);

@@ -4,9 +4,11 @@ import type {
   AppointmentType,
   AppointmentTypeInput,
   CheckInSource,
+  EncounterStatus,
   ScheduleTemplate,
   ScheduleTemplateInput,
   SchedulingSettings,
+  VisitProgress,
 } from "@glanis/api-contract";
 import { ClinicianId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -15,6 +17,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { formatLocalTime, parseLocalTime } from "../services/scheduling-slots";
 import type { StaffRow } from "./encounters";
+import { misfiledNote } from "./encounters";
 import { type Query, query } from "./query";
 import { iso, isoOrNull } from "./rows";
 
@@ -195,6 +198,8 @@ export interface AppointmentRow {
   readonly id: string;
   readonly subject: Subject;
   readonly patientName: string;
+  readonly birthDate: string;
+  readonly mrn: string;
   readonly clinicianId: ClinicianId;
   readonly clinicianName: string;
   readonly appointmentTypeId: string;
@@ -207,27 +212,38 @@ export interface AppointmentRow {
   readonly bookedBy: "staff" | "patient";
   readonly reasonForVisit: string | null;
   readonly encounterId: string | null;
+  readonly visit: VisitProgress | null;
   readonly checkedInAt: string | null;
   readonly checkInSource: CheckInSource | null;
   readonly cancelReason: string | null;
   readonly revision: number;
 }
 
-type RawAppointment = Omit<AppointmentRow, "start" | "end" | "checkedInAt" | "subject" | "clinicianId"> & {
+type RawAppointment = Omit<AppointmentRow, "start" | "end" | "checkedInAt" | "subject" | "clinicianId" | "visit"> & {
   subject: string;
   clinicianId: string;
+  visitStatus: EncounterStatus | null;
+  roomingStarted: boolean | null;
+  roomedAt: unknown;
+  misfiled: boolean | null;
   start: unknown;
   end: unknown;
   checkedInAt: unknown;
 };
 
-const appointmentRow = (r: RawAppointment): AppointmentRow => ({
+const appointmentRow = ({ visitStatus, roomingStarted, roomedAt, misfiled, ...r }: RawAppointment): AppointmentRow => ({
   ...r,
   subject: Subject.make(r.subject),
   clinicianId: ClinicianId.make(r.clinicianId),
   start: iso(r.start),
   end: iso(r.end),
   checkedInAt: isoOrNull(r.checkedInAt),
+  visit: visitStatus && {
+    status: visitStatus,
+    roomingStarted: Boolean(roomingStarted),
+    roomedAt: isoOrNull(roomedAt),
+    misfiled: Boolean(misfiled),
+  },
 });
 
 const selectAppointments = (
@@ -236,16 +252,20 @@ const selectAppointments = (
   where: Statement.Fragment,
   forUpdate = false,
 ) => sql<RawAppointment>`
-  SELECT a.id, a.subject, p.display_name AS "patientName", a.clinician_id AS "clinicianId",
+  SELECT a.id, a.subject, p.display_name AS "patientName", p.birth_date::text AS "birthDate", p.mrn,
+         a.clinician_id AS "clinicianId",
          c.display_name AS "clinicianName", a.appointment_type_id AS "appointmentTypeId",
          t.name AS "appointmentTypeName", t.note_template_id AS "noteTemplateId",
          a.start_at AS start, a.end_at AS "end", a.status, a.walk_in AS "walkIn", a.booked_by AS "bookedBy",
          a.reason_for_visit AS "reasonForVisit", a.encounter_id AS "encounterId", a.checked_in_at AS "checkedInAt",
-         a.check_in_source AS "checkInSource", a.cancel_reason AS "cancelReason", a.revision
+         a.check_in_source AS "checkInSource", a.cancel_reason AS "cancelReason", a.revision,
+         e.status AS "visitStatus", (e.status = 'arrived' AND e.revision > 1) AS "roomingStarted",
+         e.roomed_at AS "roomedAt", ${sql.literal(misfiledNote)} AS misfiled
     FROM appointments a
     JOIN patients p ON p.organization_id = a.organization_id AND p.subject = a.subject
     JOIN clinicians c ON c.id = a.clinician_id
     JOIN appointment_types t ON t.organization_id = a.organization_id AND t.id = a.appointment_type_id
+    LEFT JOIN encounters e ON e.organization_id = a.organization_id AND e.id = a.encounter_id
    WHERE a.organization_id = ${organizationId} AND ${where}
    ORDER BY a.start_at, c.display_name, a.id
    ${forUpdate ? sql`FOR UPDATE OF a` : sql``}`;
@@ -492,14 +512,20 @@ export const ensureCheckInCode = (organizationId: string, day: string, code: str
 
 // ── Patients (registry columns read and confirmed at check-in) ──────────
 
-export const patientContact = (
-  organizationId: string,
-  subject: string,
-): Q<{ displayName: string; phone: string; email: string; revision: number } | undefined> =>
+interface PatientContact {
+  readonly displayName: string;
+  readonly birthDate: string;
+  readonly mrn: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly revision: number;
+}
+
+export const patientContact = (organizationId: string, subject: string): Q<PatientContact | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{ displayName: string; phone: string; email: string; revision: number }>`
-        SELECT display_name AS "displayName", phone, email, revision FROM patients
+      sql<PatientContact>`
+        SELECT display_name AS "displayName", birth_date::text AS "birthDate", mrn, phone, email, revision FROM patients
          WHERE organization_id = ${organizationId} AND subject = ${subject}`,
       (rows) => rows[0],
     ),

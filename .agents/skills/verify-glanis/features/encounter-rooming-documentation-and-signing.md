@@ -5,7 +5,10 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 ## Sub-features
 
 - `blocked-note` retains unfinished rooming work and lets a physician remove a withdrawn plan independently.
-- `tracker` lists open encounters oldest first (`Unsigned encounters`), with status filter, and `Only mine` for physicians.
+- `today` groups today's patients by what happens next: `Waiting to be roomed`, `Ready for the doctor` (`Ready for you` for a physician), `Visit started`, `Expected` and a collapsed `Done`. A physician sees their own patients unless `All doctors' patients` is checked, plus earlier unsigned visits under `To finish`. The list refreshes itself and says `Not updated since <time>` when it cannot.
+- `up-next` shows the next patient on `My day` / `Today` with one action (`Open visit`, `Room patient` or `Check in`).
+- `overview` opens a visit for the physician on reason, vitals, allergies, medications, problems and last visit. Allergies held only in received records are flagged, not named.
+- `tracker` (`/clinic/tracker`, `Unsigned visits` for the admin, `All unsigned visits` in the physician's list) lists open encounters oldest first.
 - `rooming-autosave` autosaves rooming (`Saved <time>`).
 - `bmi` computes BMI from height and weight.
 - `rooming-incomplete-confirm` asks for confirmation before completing rooming without blood pressure or heart rate.
@@ -18,8 +21,8 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 
 ## How to get to it (user POV)
 
-- Nurse: sign in as `Ines Moreau nurse · Northside Hospital` (opens `/clinic/tracker`) → `Open` on a row.
-- Physician: sign in as `Dr. Lucas Brandt physician · Northside Hospital` → sidebar `Unsigned encounters` → `Open` → `Start visit` → tabs `Rooming`, `Visit note`, `Review & sign`.
+- Nurse: sign in as `Ines Moreau nurse · Northside Hospital` (opens `Today`) → `Room patient`, or a name in `Today's patients`.
+- Physician: sign in as `Dr. Lucas Brandt physician · Northside Hospital` → `My day` → `Open visit`, or a name in `Today's patients` → `Start visit` → tabs `Overview`, `Rooming`, `Visit note`, `Review & sign`.
 - From the desk calendar, clinical staff also get `Open visit` on a checked-in appointment.
 
 ## Driving it with the T3 preview and curl
@@ -28,17 +31,17 @@ Preconditions:
 
 - [Front desk registration and calendar](./front-desk-registration-and-calendar.md) checked in the `Noor Haddad` walk-in (`Headache for three days`). [Practice and scheduling setup](./practice-and-scheduling-setup.md) made `Follow-up SOAP` the default template for `Follow-up visit`.
 - For the wallet check, `patientTabId` has Northside linked ([Patient App visits](./patient-app-visits.md)).
-- Read the walk-in's `encounterId` from the desk appointments API (as `dev-brandt`) or from the URL after `Open`.
+- Read the walk-in's `encounterId` from the desk appointments API (as `dev-brandt`) or from the URL after opening the visit.
 
-- **Room as the nurse.** Sign out, then sign in as `"Ines Moreau nurse · Northside Hospital"` and `preview_wait_for` `urlIncludes: "/clinic/tracker"`. The table shows `Noor Haddad · Arrived · Dr. Lucas Brandt · Follow-up visit`. `click` `role=row[name=/Arrived/] >> role=button[name="Open"] >> nth=0` (rows are oldest first, so the first is the walk-in; after the Patient App check-in there are two `Arrived` rows and the locator without `nth` fails strict mode), then `preview_wait_for` `urlIncludes: "/encounters/<encounterId>"` with the walk-in's saved id (stop if another encounter opened) and `text: "Complete rooming"`. Textbox `"Reason for visit / chief complaint"` holds `Headache for three days`.
+- **Room as the nurse.** Sign out, then sign in as `"Ines Moreau nurse · Northside Hospital"` and `preview_wait_for` `text: "Waiting to be roomed"`. `click` link `"Room patient"` (it takes whoever arrived first; to pick another, `click` their name in region `"Today's patients"`), then `preview_wait_for` `urlIncludes: "/encounters/<encounterId>"` with the walk-in's saved id (stop if another encounter opened) and `text: "Complete rooming"`. Textbox `"Reason for visit / chief complaint"` holds `Headache for three days`.
 - **Incomplete-vitals confirm.** Before entering vitals, `click` button `"Complete rooming"`. Without blood pressure or heart rate it opens a `confirm` dialog (`Rooming is incomplete:` followed by one bullet per gap, such as `• Blood pressure or heart rate is missing.` and `• Allergies are not reviewed.`, then `Complete rooming anyway?`). `preview_status` shows it under `dialog`. Answer with `preview_dialog` `accept: false` to go back.
 - **Enter vitals.** `type` `clear: true` `128` on `"Systolic (mmHg)"`, `82` on `"Diastolic (mmHg)"`, `72` on `"Heart rate (bpm)"`, `180` on `"Height (cm)"` and `81` on `"Weight (kg)"`, then `click` checkbox `"No Known Allergies"`. `preview_wait_for` `text: "Reviewed"`. The BMI status reads `25`.
-- **Complete rooming.** `click` button `"Complete rooming"`. The button disappears and the tracker row reads `Roomed`. Over the API, `GET /v1/encounters/<id>` as `dev-moreau` returns `"status":"roomed"`, `rooming.vitals.bmi` `25`, and `documentation.sections` `Subjective: Headache for three days` and `Objective: BP 128/82 mmHg, HR 72 bpm, Height 180 cm, Weight 81 kg, BMI 25` from `Follow-up SOAP`.
-- **Start the visit as the physician.** Sign in as `"Dr. Lucas Brandt physician · Northside Hospital"`, `click` link `"Unsigned encounters"`, then `role=row[name=/Roomed/] >> role=button[name="Open"]`. `click` button `"Start visit"`. Tab `"Visit note"` is selected and combobox `"Template"` shows `Follow-up SOAP`.
+- **Complete rooming.** `click` button `"Complete rooming"`. The button disappears and the patient moves to `Ready for the doctor` in the list. Over the API, `GET /v1/encounters/<id>` as `dev-moreau` returns `"status":"roomed"`, `rooming.vitals.bmi` `25`, and `documentation.sections` `Subjective: Headache for three days` and `Objective: BP 128/82 mmHg, HR 72 bpm, Height 180 cm, Weight 81 kg, BMI 25` from `Follow-up SOAP`.
+- **Start the visit as the physician.** Sign in as `"Dr. Lucas Brandt physician · Northside Hospital"`, `click` link `"Open visit"`. Tab `"Overview"` is selected and shows today's vitals and the reason for visit. `click` button `"Start visit"`. Tab `"Visit note"` is selected and combobox `"Template"` shows `Follow-up SOAP`.
 - **Document.** `type` `clear: true` on textbox `"Assessment"` (`Tension-type headache, no red flags.`) and on textbox `"Plan"` (`Hydration, sleep hygiene, review in two weeks.`): both are required. Under `Diagnoses / assessment`, `type` `tension` on combobox `"Find a diagnosis"` and `preview_wait_for` `text: "G44.2"`, then `click` `role=option[name=/Tension-type headache.*ICD-10 G44\.2/]` (the clinic's default `eu` region lists WHO ICD-10 and SNOMED CT matches). The line reads `ICD-10 G44.2 Tension-type headache`. `click` checkbox `"Add to problem list"`: an `Onset` date input appears (leave it empty). Under `Orders & prescriptions`, `select` `Lab` on combobox `"Type"`, `type` `metabolic` on combobox `"Find a lab test"` and `click` `role=option[name=/Basic metabolic panel/]` (`Record “…” as Uncoded` is the escape hatch for a test outside the terminology), `type` `Fasting, this week` on textbox `"Instructions"`, then `click` button `"Add"`. `type` `Headache diary; return if worsening.` on textbox `"Care plan"`. The status `Saved <time>` updates after each pause.
-- **Review.** `click` tab `"Review & sign"` and `preview_wait_for` `text: "Everything required is documented."`. The publish list reads `ENCOUNTERS Visit note`, `VITALS …`, `CONDITIONS New problem: Tension-type headache`, `ALLERGIES No Known Allergies`, `CARE-PLAN lab: Basic metabolic panel …` and `CARE-PLAN Care plan`.
+- **Review.** `click` tab `"Review & sign"` (the header has a button of the same name) and `preview_wait_for` `text: "Everything required is documented."`. The publish list reads `ENCOUNTERS Visit note`, `VITALS …`, `CONDITIONS New problem: Tension-type headache`, `ALLERGIES No Known Allergies`, `CARE-PLAN lab: Basic metabolic panel …` and `CARE-PLAN Care plan`.
 - **Nurse cannot sign (API).** Before signing, `curl -sS -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -H "Authorization: Bearer dev-moreau" -d '{"expectedRevision":1}' "http://127.0.0.1:$CORE_PORT/v1/encounters/<id>/sign"` prints `403`. `GET /v1/encounters/<id>` prints `403` for `dev-desk` and `dev-admin`.
-- **Sign.** `click` button `"Sign encounter"` and `preview_wait_for` `text: "Signed note"`. The page shows `Signed by Dr. Lucas Brandt (physician) on <date>`, the locked sections, and `PUBLISHED TO THE RECORD` with 6 entries. The progress list reaches `Signed`, and `Unsigned encounters` no longer lists this visit.
+- **Sign.** `click` button `"Sign encounter"` and `preview_wait_for` `text: "Signed note"`. The page shows `Signed by Dr. Lucas Brandt (physician) on <date>`, the locked sections, and `PUBLISHED TO THE RECORD` with 6 entries. The header badge reads `Signed`, and the patient moves to `Done` in the list.
 - **Patient wallet receives the records.** On `patientTabId`, `click` button `"Sync now"`, then tab `role=tab[name=/^Records/]`, and `preview_wait_for` `text: "Tension-type headache"`. Expect `No known allergies`, `Tension-type headache`, `Vital signs`, `Basic metabolic panel`, `Care plan` and `Visit note — Follow-up visit`, all from `Northside Hospital`.
 - **Verify the chart over the API.** `curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients/<subject>/chart"` returns `200` with 6 `records` (categories `encounters`, `vitals`, `conditions`, `allergies` and 2× `care-plan`).
 - **Proof.** Save `rooming.png` + `.aria.txt`, `review.png` + `.aria.txt`, `signed.png` + `.aria.txt`, `wallet-records.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/encounter-rooming-documentation-and-signing/<run-id>/`.
@@ -65,14 +68,14 @@ Preconditions:
   doctor "$visit" | jq -e '.requiresNoteReset and .canRemoveWithdrawnPlan and (.documentation.carePlan == "")'
   ```
 
-  `click` link `Unsigned encounters`, wait at least five seconds for the cached visit to go stale, then `Open` this visit. Wait for `Note unavailable`. Use `preview_evaluate` with `window.savedConfirm = window.confirm; window.confirm = () => false`, `click` `Start a clean note` and verify the blocked screen remains. Use `preview_evaluate` with `window.confirm = () => true`, `click` `Remove withdrawn care plan` and restore `window.confirm = window.savedConfirm`. Click `Rooming` and verify height still reads `12.`. Check the saved fields with a fresh read.
+  `click` link `My day`, wait at least five seconds for the cached visit to go stale, then open this visit from the list. Wait for `Note unavailable`. Use `preview_evaluate` with `window.savedConfirm = window.confirm; window.confirm = () => false`, `click` `Start a clean note` and verify the blocked screen remains. Use `preview_evaluate` with `window.confirm = () => true`, `click` `Remove withdrawn care plan` and restore `window.confirm = window.savedConfirm`. Click `Rooming` and verify height still reads `12.`. Check the saved fields with a fresh read.
 
   ```bash
   doctor "$visit" | jq -e --argjson before "$current" '(.requiresNoteReset != true) and (.documentation == ($before.documentation + {carePlan:""}))'
   ```
 
 - **Note citation.** On a separate unsigned visit repeat the blocked draft steps with `sourceVersionIds` in place of `carePlanSourceVersionIds`. After retraction, expect `.requiresNoteReset == true` and `.canRemoveWithdrawnPlan != true`. Reopen the visit and verify that only `Start a clean note` is offered. `Remove withdrawn care plan` must be absent.
-- **Cancelled visit.** After the note citation check, click `Calendar` with the unfinished height still retained. Run the following command from the same shell. Wait at least five seconds, then use browser Back in the same tab and verify that `Cancelled visit` hides the note. Click `Discard my unsaved copy` and verify the button and unsaved warning disappear.
+- **Cancelled visit.** After the note citation check, click `Schedule` with the unfinished height still retained. Run the following command from the same shell. Wait at least five seconds, then use browser Back in the same tab and verify that `Cancelled visit` hides the note. Click `Discard my unsaved copy` and verify the button and unsaved warning disappear.
 
   ```bash
   doctor "$visit/cancel" -d "$(doctor "$visit" | jq -c '{expectedRevision:.revision,reason:"Patient left"}')" | jq -e '.status=="cancelled"'
@@ -87,5 +90,5 @@ Preconditions:
 - Sensitivity labels checked under `Sensitivity labels for visit records` apply to every published record of the visit. Each coded entry also has its own labels (`Label…` select, `+ <label> suggested` buttons when its code suggests one, e.g. F41.1 → `Mental health`); those apply only to that entry's record and the visit note. Suggestions never apply themselves. `Review & sign` badges each output with its own labels.
 - `Saved <time>` and `Arrived <time>` use the browser's time zone, not the clinic's.
 - Both rooming and the note autosave to the node, debounced. Until a save succeeds, edits live only in that tab. Keep it open through outages. After session expiry, unlock with the same account.
-- The receptionist and admin have no `Unsigned encounters` access to clinical content (`403`). The admin's sidebar link exists and lists the tracker without an `Open` button; the receptionist has no link, and both get `403` from the encounter API.
-- A second open encounter (from the app check-in) stays `Arrived` in the tracker. Leave it, or use `Cancel encounter`, before reporting tracker counts.
+- The admin's `Unsigned visits` lists the tracker without an `Open` button. The receptionist has no such link, and both get `403` from the encounter API.
+- A second open encounter (from the app check-in) stays under `Waiting to be roomed`. Leave it, or use `More` › `Cancel encounter`, before reporting tracker counts.

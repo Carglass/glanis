@@ -5,10 +5,11 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "./CommandPalette";
-import { PatientSidebar } from "./PatientSidebar";
+import { Patients } from "./Patients";
 
 const app = vi.hoisted(() => ({
   patients: [] as Patient[],
+  role: "physician",
   openTabs: [] as Subject[],
   current: undefined as Subject | undefined,
   navigate: vi.fn(async () => undefined),
@@ -19,7 +20,7 @@ vi.mock("./queries", () => ({ usePatients: () => ({ data: { patients: app.patien
 vi.mock("../routes", () => ({ preloadRoute: {} }));
 vi.mock("../session/session", () => ({
   useSignedIn: () => ({
-    session: { clinician: { role: "physician", displayName: "Dr. Day", organization: { name: "Clinic" } } },
+    session: { clinician: { role: app.role, displayName: "Dr. Day", organization: { name: "Clinic" } } },
     workspace: {
       subscribe: () => () => undefined,
       snapshot: () => 0,
@@ -68,6 +69,7 @@ let unmount: () => Promise<void>;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  app.role = "physician";
   app.patients = [];
   app.openTabs = [];
   app.current = undefined;
@@ -102,12 +104,12 @@ const texts = (selector: string) => [...document.querySelectorAll(selector)].map
 /** What a screen reader reads after the search field's name. */
 const description = () => document.getElementById(input().getAttribute("aria-describedby") ?? "")?.textContent;
 
-describe("sidebar", () => {
+describe("patients page", () => {
   const rows = () => texts(".patient-list a");
 
   it("lists 50 of 51 patients, says so, and finds the last by search", async () => {
     app.patients = [...many(50), noor];
-    await show(<PatientSidebar />);
+    await show(<Patients />);
     expect(rows()).toHaveLength(50);
     expect(description()).toBe("Showing 50 of 51. Search to narrow.");
 
@@ -118,30 +120,22 @@ describe("sidebar", () => {
 
   it("shows no hint for 50 patients", async () => {
     app.patients = many(50);
-    await show(<PatientSidebar />);
+    await show(<Patients />);
     expect(rows()).toHaveLength(50);
     expect(container.textContent).not.toContain("Search to narrow");
   });
 
-  it("keeps the open patient's marked row past the cut, unless the search excludes them", async () => {
-    app.patients = [...many(60), noor];
-    app.current = noor.subject;
-    await show(<PatientSidebar />);
-    expect(rows()).toHaveLength(51);
-    expect(texts('[aria-current="page"]')).toEqual([expect.stringContaining("Noor Haddad")]);
-    expect(description()).toBe("Showing 51 of 61. Search to narrow.");
+  it("offers registration to the front desk, and sends a physician to the schedule for it", async () => {
+    app.patients = [noor];
+    const register = () => texts("button").filter((b) => b === "+ Register");
+    await show(<Patients />);
+    expect(register()).toEqual([]);
+    await type("nobody");
+    expect(container.textContent).toContain("choose Book or Walk-in in the schedule");
 
-    await type("patient");
-    expect(rows()).toHaveLength(50);
-    expect(texts('[aria-current="page"]')).toEqual([]);
-  });
-
-  it("shows no hint when the open patient was the only one cut", async () => {
-    app.patients = [...many(50), noor];
-    app.current = noor.subject;
-    await show(<PatientSidebar />);
-    expect(rows()).toHaveLength(51);
-    expect(container.textContent).not.toContain("Search to narrow");
+    app.role = "receptionist";
+    await show(<Patients key="desk" />);
+    expect(register()).toHaveLength(1);
   });
 });
 

@@ -52,6 +52,7 @@ import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction,
 import { heldUntil, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
+import { readableReceived } from "./received-access";
 import { feedOrHold } from "./result-release";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -251,21 +252,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       );
       const records = versions.filter((r) => !wrongPatient.has(r.header.body.recordId));
       const crypto = yield* Crypto;
-      const received = held.filter((r) => r.state === "active");
-      let readable = received;
-      if (received.length > 0) {
-        const team = yield* careTeam(org);
-        const evaluation = yield* nodeVerifiedEvaluationContext(org, subject, at, held, [], {
-          linkVerified: patient.linked,
-          grants,
-        });
-        const reader = { organizationId: org, clinicianId: c.clinicianId };
-        const active = grants.filter((g) => g.status === "active");
-        readable = received.filter((r) => {
-          const verified = toVerifiedHeldHeader(r.headerBody);
-          return active.some((g) => canReadVerified(reader, team, g.grant, verified, evaluation.ctx));
-        });
-      }
+      const readable = yield* readableReceived(c, subject, at, { held, grants, linked: patient.linked });
       const orgName =
         readable.length > 0 ? yield* listOrganizationNames(readable.map((r) => r.sourceOrgId)) : new Map();
       yield* appendAudit(org, {

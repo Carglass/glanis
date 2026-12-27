@@ -70,7 +70,12 @@ export const encounterView = (row: EncounterRow, preload: EncounterViewPreload =
     const view: Encounter = {
       id: row.id,
       subject: row.subject,
-      patient: { subject: patient.subject, displayName: patient.displayName, birthDate: patient.birthDate },
+      patient: {
+        subject: patient.subject,
+        displayName: patient.displayName,
+        birthDate: patient.birthDate,
+        mrn: patient.mrn,
+      },
       appointmentId: row.appointmentId,
       visitType: row.visitType,
       source: row.source,

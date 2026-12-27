@@ -3,10 +3,12 @@ import { expect, test } from "@playwright/test";
 import {
   createVisitType,
   openClinicianContext,
+  openPatient,
   signInClinician,
   signOutClinician,
   signRecord,
   startStack,
+  todayRow,
   walkIn,
 } from "../src/stack";
 
@@ -45,10 +47,8 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     }
 
     await signInClinician(page, "Dr. Amara Okafor physician · Harbor Family Clinic");
-    await expect(page.getByRole("link", { name: /^Alice Tabs/ })).toBeVisible();
-
     // Open both patients as tabs and verify persistent identity banner + independent tab view state
-    await page.getByRole("link", { name: /^Alice Tabs/ }).click();
+    await openPatient(page, "Alice Tabs");
     await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
     await page.getByRole("tab", { name: /^Record/ }).click();
     await page.locator(".table-toolbar select").nth(0).selectOption("vitals");
@@ -67,7 +67,7 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
 
     // Switch to Bob on Notes, verify tab strip lists both, then test virtualization
-    await page.getByRole("link", { name: /^Bob Bulk/ }).click();
+    await openPatient(page, "Bob Bulk");
     await expect(page.locator(".identity-banner")).toContainText("Bob Bulk");
     await page.getByRole("tab", { name: /^Notes/ }).click();
 
@@ -85,7 +85,7 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
 
     // Close Alice's tab and reopen -> defaults restored (no cat/sort)
     await page.getByRole("button", { name: "Close Alice Tabs" }).click();
-    await page.getByRole("link", { name: /^Alice Tabs/ }).click();
+    await openPatient(page, "Alice Tabs");
     await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
     expect(page.url()).not.toContain("cat=vitals");
 
@@ -134,7 +134,7 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
     // Manual lock (Ctrl+Shift+L) + cross-tab lock coordination
     const tab2 = await clinician.context.newPage();
     await tab2.goto(stack.clinicianUrl);
-    await expect(tab2.getByRole("link", { name: /^Alice Tabs/ })).toBeVisible();
+    await expect(tab2.getByText("Nobody is waiting for you.")).toBeVisible();
 
     await page.keyboard.press("Control+Shift+L");
     await expect(page.getByText("Workspace locked")).toBeVisible();
@@ -164,12 +164,13 @@ test("clinician workspace: tabs, URL state, palette, virtualization, offline dra
 
     // Sign-out clears tabs and revokes session
     await signInClinician(page, "Dr. Amara Okafor physician · Harbor Family Clinic");
-    await page.getByRole("link", { name: /^Alice Tabs/ }).click();
+    await openPatient(page, "Alice Tabs");
     await expect(page.locator(".identity-banner")).toContainText("Alice Tabs");
     await signOutClinician(page);
     await expect.poll(() => page.evaluate(async () => (await fetch("/v1/auth/session")).status)).toBe(401);
     await signInClinician(page, "Dr. Amara Okafor physician · Harbor Family Clinic");
-    await expect(page.getByText("Open a patient from the list")).toBeVisible();
+    await expect(page.getByText("Nobody is waiting for you.")).toBeVisible();
+    await expect(page.locator(".tabstrip")).not.toContainText("Alice Tabs");
   } finally {
     await clinician?.context.close();
     await stack.close();
@@ -236,18 +237,17 @@ test("clinician workspace: opened received-record 5-min TTL and idle lock", asyn
     await page.clock.install();
     await page.goto(stack.clinicianUrl);
     await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
-    await page.getByRole("link", { name: /^Maya Timer/ }).click();
-    await page.getByRole("tab", { name: /^Shared with us/ }).click();
+    await openPatient(page, "Maya Timer");
+    await page.getByRole("tab", { name: /^Sharing/ }).click();
 
     const row = page.getByRole("row", { name: /Allergies and intolerances/i });
     await row.getByRole("button", { name: "Open" }).click();
     await expect(page.getByText("Latex — urticaria")).toBeVisible();
 
     // Switching patient wipes opened PHI
-    const patientsNav = page.getByRole("navigation", { name: "Patients" });
-    await patientsNav.getByRole("link", { name: /^Second Patient/ }).click();
-    await patientsNav.getByRole("link", { name: /^Maya Timer/ }).click();
-    await page.getByRole("tab", { name: /^Shared with us/ }).click();
+    await openPatient(page, "Second Patient");
+    await openPatient(page, "Maya Timer");
+    await page.getByRole("tab", { name: /^Sharing/ }).click();
     await expect(row).toContainText("Not opened");
 
     // Re-open and fast-forward 5 minutes -> auto-wipes without interaction
@@ -297,7 +297,7 @@ test("clinician workspace: notes and encounter changes leave the patient list al
     };
 
     await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
-    await page.getByRole("link", { name: /^Lena List/ }).click();
+    await openPatient(page, "Lena List");
     await page.getByRole("tab", { name: /^Notes/ }).click();
     const title = page.getByRole("textbox", { name: "Title" });
 
@@ -314,17 +314,12 @@ test("clinician workspace: notes and encounter changes leave the patient list al
 
     // The explicit Refresh still brings in a patient another desk registered meanwhile
     await stack.api("dev-desk", "/patients", { body: { displayName: "Omar Otherdesk", birthDate: "1971-11-30" } });
-    const afterRefresh = await listReadsDuring(async () => {
-      await page.getByRole("button", { name: "Refresh" }).click();
-      await expect(page.getByRole("link", { name: /^Omar Otherdesk/ })).toBeVisible();
-    });
+    const afterRefresh = await listReadsDuring(() => page.getByRole("button", { name: "Refresh" }).click());
+    await page.getByRole("navigation", { name: "Clinic day" }).getByRole("link", { name: "Patients" }).click();
+    await expect(page.getByRole("link", { name: /^Omar Otherdesk/ })).toBeVisible();
 
-    // An encounter change (the chart is not open here, so the tracker shows it is done)
-    await page.getByRole("link", { name: "Unsigned encounters" }).click();
-    await page
-      .getByRole("row", { name: /Lena List/ })
-      .getByRole("button", { name: "Open" })
-      .click();
+    // An encounter change (the chart is not open here, so the visit page shows it is done)
+    await todayRow(page, "Lena List").click();
     page.once("dialog", (d) => d.accept());
     const beforeRooming = listReads;
     await page.getByRole("button", { name: "Complete rooming" }).click();

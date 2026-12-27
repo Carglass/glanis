@@ -42,6 +42,15 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
       });
     const { encounterId, appointment } = await walkIn("Follow up");
     expect(appointment.status).toBe("checked_in");
+    expect(appointment).toMatchObject({ patientName: "Maya Day", birthDate: "1990-07-05" });
+    // How far the visit has come, as today's list shows it to every role (the desk included).
+    const progress = async () => {
+      const { appointments } = await desk.scheduling.listAppointments({
+        query: { from: appointment.start, to: new Date(Date.parse(appointment.start) + 60_000).toISOString() },
+      });
+      return appointments.find((a) => a.id === appointment.id)?.visit;
+    };
+    expect(await progress()).toEqual({ status: "arrived", roomingStarted: false, roomedAt: null, misfiled: false });
     const params = { encounterId };
     await expect(desk.encounters.get({ params })).rejects.toMatchObject({ status: 403 });
     await expect(admin.encounters.get({ params })).rejects.toMatchObject({ status: 403 });
@@ -61,8 +70,10 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
       },
     });
     expect(saved.rooming.vitals.bmi).toBe(25);
+    expect(await progress()).toMatchObject({ status: "arrived", roomingStarted: true });
     const roomed = await nurse.completeRooming({ params, payload: { expectedRevision: saved.revision } });
     expect(roomed.status).toBe("roomed");
+    expect(await progress()).toMatchObject({ status: "roomed", roomingStarted: false, roomedAt: roomed.roomedAt });
     const draft = await doctor.encounters.saveDocumentation({
       params,
       payload: {
@@ -199,6 +210,7 @@ it("takes a linked walk-in from the desk to the nurse, signer, and patient walle
       payload: { status: "retracted-wrong-patient", reason: "Misfiled" },
     });
     await wallet.sync();
+    expect(await progress()).toMatchObject({ status: "signed", misfiled: true });
     expect(held()).toEqual([prior.header.body.versionId, plan.header.body.versionId].sort());
     await expect(doctor.encounters.get({ params: laterParams })).rejects.toMatchObject({ status: 404 });
   } finally {

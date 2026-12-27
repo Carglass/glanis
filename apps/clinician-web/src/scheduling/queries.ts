@@ -24,6 +24,9 @@ const templatesQuery = queryOptions({
 
 // Clinic setup for the administrator's forms, at the app's short default age: saves carry no
 // revision check, so a form opened on older data could overwrite a colleague's change.
+/** Every view of the appointments: the calendar's ranges and today's list. */
+export const appointmentsKey = key("appointments");
+
 export const useSchedulingSettings = () => useQuery(settingsQuery);
 export const useProviders = () => useQuery(providersQuery);
 export const useAppointmentTypes = () => useQuery(typesQuery);
@@ -106,7 +109,7 @@ export function useInvalidateAppointments() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      [key("appointments"), key("slots"), key("history"), ["encounters"]].map((queryKey) =>
+      [appointmentsKey, key("slots"), key("history"), ["encounters"]].map((queryKey) =>
         qc.invalidateQueries({ queryKey }),
       ),
     );

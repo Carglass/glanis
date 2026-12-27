@@ -11,6 +11,7 @@ import {
 import { validateChartSearch } from "./search";
 import { useSignedIn } from "./session/session";
 import { Home } from "./workspace/Home";
+import { Patients } from "./workspace/Patients";
 import { Shell } from "./workspace/Shell";
 
 const RouteFallback = <div className="empty">Loading…</div>;
@@ -31,11 +32,31 @@ export const chartRoute = createRoute({
   component: ChartRouteWrapper,
 });
 
-function PracticeRoute() {
-  return <LazyChunk chunk={practiceChunk} props={{}} loading={RouteFallback} />;
+function StaffRoute() {
+  return <LazyChunk chunk={practiceChunk} props={{ page: "staff" }} loading={RouteFallback} />;
 }
-
-const practiceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/practice", component: PracticeRoute });
+function TemplatesRoute() {
+  return <LazyChunk chunk={practiceChunk} props={{ page: "templates" }} loading={RouteFallback} />;
+}
+function ClinicalRoute() {
+  return <LazyChunk chunk={practiceChunk} props={{ page: "clinical" }} loading={RouteFallback} />;
+}
+const practiceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/practice",
+  component: StaffRoute,
+});
+const templatesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/practice/templates",
+  component: TemplatesRoute,
+});
+const clinicalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/practice/clinical",
+  component: ClinicalRoute,
+});
+const patientsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/patients", component: Patients });
 
 function TrackerRoute() {
   const navigate = useNavigate();
@@ -57,7 +78,7 @@ function VisitRoute() {
       chunk={encounterPageChunk}
       props={{
         encounterId,
-        onBack: () => void navigate({ to: "/clinic/tracker" }),
+        onBack: () => void navigate({ to: "/" }),
       }}
       loading={RouteFallback}
       resetKey={encounterId}
@@ -66,15 +87,10 @@ function VisitRoute() {
 }
 function CalendarRoute() {
   const { session } = useSignedIn();
-  const { role } = session.clinician;
-  return (
-    <LazyChunk
-      key={role}
-      chunk={role === "admin" ? schedulingAdminChunk : deskCalendarChunk}
-      props={{}}
-      loading={RouteFallback}
-    />
-  );
+  const { appointment } = calendarRoute.useSearch();
+  if (session.clinician.role === "admin")
+    return <LazyChunk chunk={schedulingAdminChunk} props={{}} loading={RouteFallback} />;
+  return <LazyChunk chunk={deskCalendarChunk} props={{ appointment }} loading={RouteFallback} />;
 }
 const trackerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/clinic/tracker", component: TrackerRoute });
 const visitRoute = createRoute({
@@ -82,11 +98,21 @@ const visitRoute = createRoute({
   path: "/encounters/$encounterId",
   component: VisitRoute,
 });
-const calendarRoute = createRoute({ getParentRoute: () => rootRoute, path: "/schedule", component: CalendarRoute });
+const calendarRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/schedule",
+  /** `appointment`: one of today's, opened from today's list. */
+  validateSearch: (raw: Record<string, unknown>): { readonly appointment?: string | undefined } =>
+    typeof raw.appointment === "string" ? { appointment: raw.appointment } : {},
+  component: CalendarRoute,
+});
 const routeTree = rootRoute.addChildren([
   homeRoute,
   chartRoute,
+  patientsRoute,
   practiceRoute,
+  templatesRoute,
+  clinicalRoute,
   trackerRoute,
   visitRoute,
   calendarRoute,

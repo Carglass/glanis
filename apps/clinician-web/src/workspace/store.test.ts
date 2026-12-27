@@ -24,7 +24,7 @@ const store = () =>
 
 it("remembers chart views independently until close or sign-out", () => {
   const w = store();
-  w.openTab(maya, { section: "shared" });
+  w.openTab(maya, { section: "sharing" });
   w.openTab(jonas, { section: "notes" });
   w.openTab(maya, { section: "record", cat: "allergies", sort: "oldest" });
   expect(w.openTabs()).toEqual([maya, jonas]);
