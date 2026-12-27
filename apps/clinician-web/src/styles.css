@@ -40,9 +40,13 @@
 * {
   box-sizing: border-box;
 }
-/* Moving focus must not land under the sticky top bar and patient header. */
-html {
-  scroll-padding-top: calc(var(--topbar) + 180px);
+/* Moving focus must not land under the sticky top bar and patient header. Not page-wide scroll
+   padding: focusing the sticky controls themselves would then scroll the page. */
+.main :is(a, button, input, select, textarea, summary) {
+  scroll-margin-top: calc(var(--topbar) + 180px);
+}
+.main :is(.enc-head, .identity-banner) * {
+  scroll-margin-top: 0;
 }
 body {
   margin: 0;

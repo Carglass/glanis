@@ -50,6 +50,9 @@ const progressOf = (a: Appointment) =>
 
 type Panel = { kind: "appointment"; id: string } | { kind: "book" } | { kind: "walk-in" } | { kind: "register" } | null;
 
+// In the panels below, what a save does to the page is given to `mutate`, which skips it once its form
+// is gone: a slow save must not replace, or stop guarding, what someone started next.
+
 /** The front desk's day: provider columns for one day, or one provider's week. */
 export function DeskCalendar({
   appointment,
@@ -75,6 +78,7 @@ export function DeskCalendar({
     showPanel(next);
   };
   const askPanel = (next: Panel) => {
+    if (next && panel?.kind === next.kind && (next.kind !== "appointment" || next.id === selected?.id)) return;
     if (mayLeave()) setPanel(next);
   };
   // Another day or view can take the open appointment, and a reason typed for it, off the page.
@@ -429,7 +433,6 @@ function AppointmentPanel({
   const done = () => {
     setMode("check-in");
     onDone();
-    void invalidate();
   };
   const checkIn = useMutation({
     mutationFn: () =>
@@ -439,7 +442,7 @@ function AppointmentPanel({
           payload: { expectedRevision: a.revision, ...(reason.trim() ? { reasonForVisit: reason.trim() } : {}) },
         }),
       ),
-    onSuccess: done,
+    onSuccess: () => void invalidate(),
   });
   const visit = checkIn.data?.encounterId ?? a.encounterId;
   const cancel = useMutation({
@@ -450,14 +453,14 @@ function AppointmentPanel({
           payload: { reason: cancelReason.trim(), expectedRevision: a.revision },
         }),
       ),
-    onSuccess: done,
+    onSuccess: () => void invalidate(),
   });
   const noShow = useMutation({
     mutationFn: () =>
       call((api) =>
         api.scheduling.markNoShow({ params: { appointmentId: a.id }, payload: { expectedRevision: a.revision } }),
       ),
-    onSuccess: done,
+    onSuccess: () => void invalidate(),
   });
   const isToday = dayOf(Date.parse(a.start), timeZone) === today;
   const started = Date.parse(a.start) <= Date.now();
@@ -504,7 +507,7 @@ function AppointmentPanel({
           className="stack"
           onSubmit={(e) => {
             e.preventDefault();
-            checkIn.mutate();
+            checkIn.mutate(undefined, { onSuccess: done });
           }}
         >
           <Field label="Reason for visit (optional)">
@@ -537,7 +540,7 @@ function AppointmentPanel({
             type="button"
             disabled={!started || noShow.isPending}
             title={started ? undefined : "Available once the appointment starts"}
-            onClick={() => noShow.mutate()}
+            onClick={() => noShow.mutate(undefined, { onSuccess: done })}
           >
             No-show
           </button>
@@ -550,7 +553,7 @@ function AppointmentPanel({
           className="stack"
           onSubmit={(e) => {
             e.preventDefault();
-            cancel.mutate();
+            cancel.mutate(undefined, { onSuccess: done });
           }}
         >
           <Field label="Reason">
@@ -866,10 +869,7 @@ function BookingPanel({
           },
         }),
       ),
-    onSuccess: (a) => {
-      void invalidate();
-      onDone(a);
-    },
+    onSuccess: () => void invalidate(),
   });
   return (
     // The patient picker sits outside the form: it can open its own registration form.
@@ -880,7 +880,7 @@ function BookingPanel({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (slot && subject) book.mutate(slot);
+          if (slot && subject) book.mutate(slot, { onSuccess: (a) => onDone(a) });
         }}
       >
         <TypeSelect
@@ -943,6 +943,7 @@ function ReschedulePanel({
   timeZone: string;
   onDone: (a: Appointment) => void;
 }) {
+  const invalidate = useInvalidateAppointments();
   const providers = useDeskProviders();
   const [day, setDay] = useState(dayOf(Date.parse(a.start), timeZone));
   const [clinicianId, setClinicianId] = useState<ClinicianId | "">(a.clinicianId);
@@ -959,14 +960,14 @@ function ReschedulePanel({
           },
         }),
       ),
-    onSuccess: onDone,
+    onSuccess: () => void invalidate(),
   });
   return (
     <form
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
-        if (slot) move.mutate(slot);
+        if (slot) move.mutate(slot, { onSuccess: (a) => onDone(a) });
       }}
     >
       <ProviderSelect
@@ -1033,10 +1034,9 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
         }),
       );
     },
-    onSuccess: (r) => {
+    onSuccess: () => {
       pending.current = null;
       void invalidate();
-      onDone(r.appointment);
     },
   });
   return (
@@ -1048,7 +1048,7 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          walkIn.mutate();
+          walkIn.mutate(undefined, { onSuccess: (r) => onDone(r.appointment) });
         }}
       >
         <TypeSelect value={typeId} onChange={setTypeId} />

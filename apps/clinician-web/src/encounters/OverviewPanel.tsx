@@ -65,9 +65,9 @@ export function OverviewPanel({
         {vitals ? <p>{vitals}</p> : <p className="badge warn">{et("overview.notRecorded")}</p>}
       </Card>
       <Card title={et("overview.allergies")}>
-        {!summary && chartNote}
+        {(failed || !summary) && chartNote}
         {state === "no-known-allergies" ? (
-          <p className={unreviewed ? "badge warn" : undefined}>
+          <p className={unreviewed ? "notice" : undefined}>
             {et(unreviewed ? "overview.nkaOutdated" : "overview.nkaToday")}
           </p>
         ) : (
@@ -102,6 +102,7 @@ export function OverviewPanel({
         <SharedAllergies summary={summary} />
       </Card>
       <Card title={et("overview.medications")}>
+        {failed && summary && chartNote}
         {!summary ? (
           chartNote
         ) : summary.medications.length === 0 ? (
@@ -126,6 +127,7 @@ export function OverviewPanel({
         )}
       </Card>
       <Card title={et("overview.problems")}>
+        {failed && summary && chartNote}
         {!summary ? (
           chartNote
         ) : summary.problems.length === 0 ? (

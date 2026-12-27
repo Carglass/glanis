@@ -75,10 +75,11 @@ export function useTracker(enabled: boolean) {
   });
 }
 
-export function usePatientEncounters(subject: Subject) {
+export function usePatientEncounters(subject: Subject, refetchInterval: number | false = false) {
   return useQuery({
     queryKey: patientEncountersKey(subject),
     queryFn: async () => (await call((api) => api.encounters.listForPatient({ params: { subject } }))).encounters,
+    refetchInterval,
     refetchOnWindowFocus: false,
   });
 }

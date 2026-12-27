@@ -2,7 +2,7 @@ import type { Encounter, EncounterStatus, SignedEncounter } from "@glanis/api-co
 import { MAX_NOTE_SECTIONS, signOffBlockers } from "@glanis/api-contract";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
 import { useUnits } from "../clinical/settings";
 import { useI18n } from "../i18n/context";
@@ -22,6 +22,7 @@ import {
   trackerKey,
   useClinicalSummary,
   useEncounter,
+  usePatientEncounters,
   useTemplates,
 } from "./client";
 import { DocumentationPanel, UnsavedCopy } from "./DocumentationPanel";
@@ -84,10 +85,6 @@ export function EncounterPage({ encounterId, onBack }: { encounterId: string; on
   // Leaving: clean parts go, unsaved ones keep saving in the background.
   useEffect(() => () => docs.release(encounterId), [docs, encounterId]);
 
-  // Core refuses to open such a visit again; one already open must not stay readable either.
-  const misfiled = useToday().appointments?.some((a) => a.encounterId === encounterId && a.visit?.misfiled);
-
-  if (misfiled) return <div className="empty">{et("enc.misfiled")}</div>;
   if (!caps.viewEncounter) return <div className="empty">{et("enc.notAllowed")}</div>;
   if (query.isPending) return <div className="empty">{et("enc.loading")}</div>;
   if (query.error || !encounter) return <div className="empty error">{classify(query.error).message}</div>;
@@ -95,7 +92,23 @@ export function EncounterPage({ encounterId, onBack }: { encounterId: string; on
     return (
       <BlockedNote key={encounter.id} encounter={encounter} docs={docs} canReset={caps.document} onBack={onBack} />
     );
-  return <Loaded key={encounterId} encounter={encounter} docs={docs} caps={caps} onBack={onBack} />;
+  return (
+    <UnlessMisfiled encounter={encounter}>
+      <Loaded key={encounterId} encounter={encounter} docs={docs} caps={caps} onBack={onBack} />
+    </UnlessMisfiled>
+  );
+}
+
+/**
+ * Core refuses to open a visit once it is retracted as wrong-patient; one already open must not stay
+ * readable either. The patient's visit list says so, and unlike the visit itself its reads are not audited.
+ */
+function UnlessMisfiled({ encounter, children }: { encounter: Encounter; children: ReactNode }) {
+  const { et } = useEncounterText();
+  const visits = usePatientEncounters(encounter.subject, 30_000);
+  if (visits.data?.some((v) => v.id === encounter.id && v.misfiled))
+    return <div className="empty">{et("enc.misfiled")}</div>;
+  return children;
 }
 
 /** Never hydrate retained editor state over a redacted response. */
