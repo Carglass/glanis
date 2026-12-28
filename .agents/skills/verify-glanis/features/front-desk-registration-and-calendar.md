@@ -79,7 +79,7 @@ Preconditions:
 
 - The receptionist never sees the reason for visit. Booking and walk-in forms accept it, but the desk's details panel and API responses show none. Do not report this as a lost field: read it back as `dev-brandt`.
 - The calendar's times (`05:00 PM`) use the clinic time zone. Tracker and encounter times use the browser's time zone, so the same visit can show two different clock times.
-- `Check in` is offered only for today's appointments: on another day the details show `Check-in is only possible on the day of the appointment.` and no check-in form (the API answers `409` `Only today's appointments can be checked in`). `No-show` is disabled until the start time has passed.
+- `Check in` is offered only for today's appointments: for a scheduled appointment on another day the details show `Check-in is only possible on the day of the appointment.` and no check-in form (the API answers `409` `Only today's appointments can be checked in`). `No-show` is disabled until the start time has passed.
 - `Book` appears twice (toolbar and form). Scope the submit with `role=complementary[name="Details"]`. The same goes for `Cancel` (details action vs. elsewhere) and `Reason`.
 - `Show cancelled & no-shows` is unchecked by default, so cancelled and no-show rows are missing from the grid. The summary counts still include them.
 - A receptionist opening `/patients/<subject>` gets the registration view. Notes, records and encounters are not reachable (`GET /v1/encounters/:id` returns `403` for `dev-desk`).
