@@ -34,8 +34,8 @@ export function Today() {
     [today.appointments, mine, me],
   );
   const stages = useMemo(() => byStage(appointments), [appointments]);
-  const shared = useMemo(() => sharedNames(appointments), [appointments]);
   const unfinished = today.leftOpen.filter((r) => !mine || !r.clinician || r.clinician.clinicianId === me);
+  const shared = sharedNames([...appointments, ...unfinished]);
 
   const isLate = (a: Appointment) => Date.parse(a.start) < now;
   const groups: Group[] =
@@ -102,7 +102,16 @@ export function Today() {
         <GroupList title={t("today.toFinish")} count={unfinished.length} closed={false}>
           {unfinished.slice(0, LEFT_OPEN_SHOWN).map((r) => (
             <li key={r.id}>
-              <Unfinished row={r} now={now} detail={mine ? "" : (r.clinician?.displayName ?? "")} />
+              <Unfinished
+                row={r}
+                now={now}
+                detail={[
+                  hasSharedName(shared, r.patientName) && t("banner.born", { date: date(r.birthDate) }),
+                  !mine && r.clinician?.displayName,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
             </li>
           ))}
           {unfinished.length > LEFT_OPEN_SHOWN && (

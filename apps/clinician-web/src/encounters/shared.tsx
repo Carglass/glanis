@@ -37,6 +37,22 @@ export function SharedAllergies({ summary }: { summary: ClinicalSummary | undefi
   );
 }
 
+/** In place of a list the chart was to fill: one that could not be read must not pass for an empty one. */
+export function ChartNote({ failed, onRetry }: { failed: boolean; onRetry?: () => void }) {
+  const { et } = useEncounterText();
+  if (!failed) return <p className="muted">{et("overview.loading")}</p>;
+  return (
+    <p className="error">
+      {et("overview.failed")}{" "}
+      {onRetry && (
+        <button type="button" className="small" onClick={onRetry}>
+          {et("overview.retry")}
+        </button>
+      )}
+    </p>
+  );
+}
+
 /** Autosave state, with the actions each state offers (retry, resolve a conflict). */
 export function SaveIndicator<T>({ saver }: { saver: DocAutosaver<T> }) {
   const state = useSyncExternalStore(saver.subscribe, saver.getState);

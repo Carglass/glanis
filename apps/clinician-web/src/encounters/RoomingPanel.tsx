@@ -24,6 +24,7 @@ import {
   vitalShown,
 } from "./model";
 import {
+  ChartNote,
   Field,
   occurrenceKeys,
   onEnter,
@@ -41,12 +42,17 @@ import {
 export function RoomingPanel({
   saver,
   summary,
+  failed,
+  onRetry,
   editable,
   rawVitals,
   onRawVitals,
 }: {
   saver: DocAutosaver<RoomingInput>;
   summary: ClinicalSummary | undefined;
+  /** The chart could not be read, or not again: `summary` is then missing or old. */
+  failed: boolean;
+  onRetry: () => void;
   editable: boolean;
   /** Typed vital text, held by the encounter page so an unparsed entry outlives a tab switch. */
   rawVitals: RawVitals;
@@ -66,6 +72,7 @@ export function RoomingPanel({
         <SaveIndicator saver={saver} />
       </div>
       {!editable && <p className="notice">{et("room.readOnly")}</p>}
+      {failed && <ChartNote failed onRetry={onRetry} />}
       <fieldset className="bare stack-lg" disabled={locked}>
         <section className="card">
           <Field label={et("room.cc")} hint={et("room.ccHint")}>
@@ -89,11 +96,13 @@ export function RoomingPanel({
         <MedicationsCard
           items={doc.medicationReconciliation}
           summary={summary}
+          failed={failed}
           onChange={(medicationReconciliation) => set((d) => ({ ...d, medicationReconciliation }))}
         />
         <AllergiesCard
           review={doc.allergyReview}
           summary={summary}
+          failed={failed}
           onChange={(allergyReview) => set((d) => ({ ...d, allergyReview }))}
         />
       </fieldset>
@@ -221,10 +230,12 @@ function VitalsCard({
 function MedicationsCard({
   items,
   summary,
+  failed,
   onChange,
 }: {
   items: readonly MedicationReconciliationItem[];
   summary: ClinicalSummary | undefined;
+  failed: boolean;
   onChange: (items: MedicationReconciliationItem[]) => void;
 }) {
   const { et } = useEncounterText();
@@ -237,8 +248,9 @@ function MedicationsCard({
   return (
     <section className="card">
       <h3>{et("room.meds")}</h3>
+      {!summary && <ChartNote failed={failed} />}
       {rows.length === 0 ? (
-        <p className="muted">{et("room.medsNone")}</p>
+        summary && <p className="muted">{et("room.medsNone")}</p>
       ) : (
         <ul className="enc-lines">
           {rows.map((m) => {
@@ -285,10 +297,12 @@ function MedicationsCard({
 function AllergiesCard({
   review,
   summary,
+  failed,
   onChange,
 }: {
   review: RoomingInput["allergyReview"];
   summary: ClinicalSummary | undefined;
+  failed: boolean;
   onChange: (r: RoomingInput["allergyReview"]) => void;
 }) {
   const { et } = useEncounterText();
@@ -315,13 +329,18 @@ function AllergiesCard({
         <input
           type="checkbox"
           checked={nka}
+          // It resolves what the chart lists, so the chart must have been read.
+          disabled={!summary && !nka}
           onChange={(e) => onChange(setNoKnownAllergies(review, e.target.checked, chart))}
         />
         {et("room.nka")}
       </label>
       <p className="muted small-text">{et("room.nkaHint")}</p>
       <SharedAllergies summary={summary} />
-      {chart.length === 0 && review.added.length === 0 && !nka && <p className="muted">{et("room.allergiesNone")}</p>}
+      {!summary && <ChartNote failed={failed} />}
+      {summary && chart.length === 0 && review.added.length === 0 && !nka && (
+        <p className="muted">{et("room.allergiesNone")}</p>
+      )}
       <ul className="enc-lines">
         {summary &&
           review.items

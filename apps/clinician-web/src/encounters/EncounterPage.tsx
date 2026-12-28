@@ -630,6 +630,8 @@ function Loaded({
           <RoomingPanel
             saver={rooming}
             summary={summary.data}
+            failed={summary.isError}
+            onRetry={() => void summary.refetch()}
             editable={roomingEditable(encounter.status, caps) && !busy}
             rawVitals={rawVitals}
             onRawVitals={setRawVitals}

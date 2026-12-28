@@ -457,9 +457,6 @@
   .enc-add-row {
     grid-template-columns: 1fr;
   }
-  .enc-steps li {
-    padding: 6px 8px;
-  }
 }
 
 .enc-manual summary {

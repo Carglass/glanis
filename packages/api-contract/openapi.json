@@ -12834,6 +12834,9 @@
                           "patientName": {
                             "type": "string"
                           },
+                          "birthDate": {
+                            "type": "string"
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -12932,6 +12935,7 @@
                           "id",
                           "subject",
                           "patientName",
+                          "birthDate",
                           "status",
                           "clinician",
                           "visitType",
@@ -13091,6 +13095,9 @@
                           "patientName": {
                             "type": "string"
                           },
+                          "birthDate": {
+                            "type": "string"
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -13184,6 +13191,7 @@
                           "id",
                           "subject",
                           "patientName",
+                          "birthDate",
                           "status",
                           "clinician",
                           "visitType",

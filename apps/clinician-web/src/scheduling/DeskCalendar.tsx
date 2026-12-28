@@ -1,6 +1,6 @@
 import type { Appointment, AppointmentStatus, EncounterStatus, Patient, Provider } from "@glanis/api-contract";
 import type { ClinicianId, Subject } from "@glanis/domain";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../api/runtime";
@@ -127,12 +127,21 @@ export function DeskCalendar({
   // On a narrow screen the panel sits below the calendar: bring what was just opened into view, once
   // the address has settled (the router scrolls to the top after each change of it).
   const panelRef = useRef<HTMLElement>(null);
+  const reveal = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per opening, not when the day changes under it
+  useEffect(() => {
+    reveal.current = true;
+  }, [panel, opened]);
+  const filled = panel !== null && (panel.kind !== "appointment" || selected !== undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each opening, once its content is there
   useEffect(() => {
-    if (appointment) return;
-    const frame = requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "nearest" }));
+    if (appointment || !filled || !reveal.current) return;
+    const frame = requestAnimationFrame(() => {
+      reveal.current = false;
+      panelRef.current?.scrollIntoView({ block: "nearest" });
+    });
     return () => cancelAnimationFrame(frame);
-  }, [panel, opened, selected?.id, appointment]);
+  }, [panel, opened, filled, appointment]);
 
   if (!CALENDAR_ROLES.includes(role)) return <p>The calendar is available to the front desk and the care team.</p>;
   const error = settings.error ?? providers.error ?? appointments.error;
@@ -419,6 +428,8 @@ const countByStatus = (list: readonly Appointment[]) => {
   return out;
 };
 
+const changeKey = (appointmentId: string) => ["change-appointment", appointmentId];
+
 function AppointmentPanel({
   a,
   timeZone,
@@ -447,7 +458,10 @@ function AppointmentPanel({
     setMode("check-in");
     onDone();
   };
+  // Every change of this appointment, the reschedule form's included.
+  const busy = useIsMutating({ mutationKey: changeKey(a.id) }) > 0;
   const checkIn = useMutation({
+    mutationKey: changeKey(a.id),
     mutationFn: () =>
       call((api) =>
         api.scheduling.checkIn({
@@ -459,6 +473,7 @@ function AppointmentPanel({
   });
   const visit = checkIn.data?.encounterId ?? a.encounterId;
   const cancel = useMutation({
+    mutationKey: changeKey(a.id),
     mutationFn: () =>
       call((api) =>
         api.scheduling.cancel({
@@ -469,6 +484,7 @@ function AppointmentPanel({
     onSuccess: () => void invalidate(),
   });
   const noShow = useMutation({
+    mutationKey: changeKey(a.id),
     mutationFn: () =>
       call((api) =>
         api.scheduling.markNoShow({ params: { appointmentId: a.id }, payload: { expectedRevision: a.revision } }),
@@ -480,7 +496,7 @@ function AppointmentPanel({
   const open = a.status === "scheduled";
 
   return (
-    <fieldset className="bare stack" disabled={checkIn.isPending || cancel.isPending || noShow.isPending}>
+    <fieldset className="bare stack" disabled={busy}>
       <div>
         <h2>{a.patientName}</h2>
         <p>
@@ -965,6 +981,7 @@ function ReschedulePanel({
   const [clinicianId, setClinicianId] = useState<ClinicianId | "">(a.clinicianId);
   const [slot, setSlot] = useState<ChosenSlot | null>(null);
   const move = useMutation({
+    mutationKey: changeKey(a.id),
     mutationFn: (slot: ChosenSlot) =>
       call((api) =>
         api.scheduling.reschedule({

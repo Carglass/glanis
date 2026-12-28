@@ -246,6 +246,7 @@
 @media (max-width: 900px) {
   .sched-body {
     flex-direction: column;
+    align-items: stretch;
   }
   .sched-panel {
     width: 100%;

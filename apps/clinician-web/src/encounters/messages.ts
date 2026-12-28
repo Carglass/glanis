@@ -67,6 +67,7 @@ const en = {
   "overview.openShared": "See shared records",
   "overview.firstVisit": "No earlier signed visit here.",
   "overview.loading": "Loading…",
+  "overview.retry": "Retry",
   "overview.failed": "Could not load this from the chart. Open the chart to check.",
 
   "action.completeRooming": "Complete rooming",

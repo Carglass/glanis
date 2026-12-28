@@ -7,7 +7,7 @@ import { useUnits } from "../clinical/settings";
 import { usePatientEncounters } from "./client";
 import { useEncounterText } from "./messages";
 import { addedAllergy } from "./model";
-import { SharedAllergies } from "./shared";
+import { ChartNote, SharedAllergies } from "./shared";
 
 /**
  * What the physician needs before and during the visit, from rooming and the chart. An empty list is
@@ -30,11 +30,7 @@ export function OverviewPanel({
   const visits = usePatientEncounters(encounter.subject);
   const last = visits.data?.find((v) => v.id !== encounter.id && v.status === "signed" && !v.misfiled);
   const vitals = Object.keys(rooming.vitals).length > 0 ? formatVitals(vitalsView(rooming.vitals), units) : null;
-  const chartNote = failed ? (
-    <p className="error">{et("overview.failed")}</p>
-  ) : (
-    <p className="muted">{et("overview.loading")}</p>
-  );
+  const chartNote = <ChartNote failed={failed} />;
   const { state, items, added } = rooming.allergyReview;
   // A review counts only for the version it was made on: a record amended since is not reviewed.
   const allergies = [
