@@ -5,6 +5,9 @@ import { dayOf, dayRange } from "../scheduling/time";
 import { useSignedIn } from "../session/session";
 import { leftOpen } from "./today";
 
+/** The list refreshes every 30 seconds: this old, it has missed several. */
+const OVERDUE_MS = 120_000;
+
 /** The current time, moving every half minute, for waiting times. */
 function useNow() {
   const [now, setNow] = useState(Date.now);
@@ -28,13 +31,18 @@ export function useToday() {
   const day = settings.data ? dayRange(dayOf(now, timeZone), 1, timeZone) : null;
   const appointments = useAppointments(day);
   const tracker = useTracker(role === "physician" || role === "nurse");
+  // A refresh that never answers does not fail either.
+  const overdue = appointments.data !== undefined && now - appointments.dataUpdatedAt > OVERDUE_MS;
   return {
     now,
     timeZone,
     appointments: appointments.data,
-    leftOpen: day && appointments.data && tracker.data ? leftOpen(tracker.data, appointments.data, day.from) : [],
+    leftOpen:
+      day && appointments.data && tracker.data
+        ? leftOpen(tracker.data, appointments.data, day.from, appointments.dataUpdatedAt)
+        : [],
     updatedAt: appointments.dataUpdatedAt,
-    failed: settings.isError || appointments.isError,
+    failed: settings.isError || appointments.isError || overdue,
     leftOpenFailed: tracker.isError,
     retry: () => {
       if (settings.isError) void settings.refetch();

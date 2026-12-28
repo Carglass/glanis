@@ -248,9 +248,9 @@ function MedicationsCard({
   return (
     <section className="card">
       <h3>{et("room.meds")}</h3>
-      {!summary && <ChartNote failed={failed} />}
+      {(failed || !summary) && <ChartNote failed={failed} />}
       {rows.length === 0 ? (
-        summary && <p className="muted">{et("room.medsNone")}</p>
+        !failed && summary && <p className="muted">{et("room.medsNone")}</p>
       ) : (
         <ul className="enc-lines">
           {rows.map((m) => {
@@ -344,8 +344,8 @@ function AllergiesCard({
       </label>
       <p className="muted small-text">{et("room.nkaHint")}</p>
       <SharedAllergies summary={summary} />
-      {!summary && <ChartNote failed={failed} />}
-      {summary && chart.length === 0 && review.added.length === 0 && !nka && (
+      {unread && <ChartNote failed={failed} />}
+      {!unread && chart.length === 0 && review.added.length === 0 && !nka && (
         <p className="muted">{et("room.allergiesNone")}</p>
       )}
       <ul className="enc-lines">

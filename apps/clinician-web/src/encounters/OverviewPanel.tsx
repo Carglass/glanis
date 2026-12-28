@@ -141,7 +141,7 @@ export function OverviewPanel({
         )}
       </Card>
       <Card title={et("overview.lastVisit")}>
-        {visits.isError && last && <p className="error">{et("overview.failed")}</p>}
+        {visits.isError && <ChartNote failed onRetry={() => void visits.refetch()} />}
         {last ? (
           <p>
             <Link to="/encounters/$encounterId" params={{ encounterId: last.id }}>
@@ -153,10 +153,10 @@ export function OverviewPanel({
               {last.clinician && ` · ${last.clinician.displayName}`}
             </span>
           </p>
-        ) : visits.isError ? (
-          <p className="error">{et("overview.failed")}</p>
         ) : (
-          <p className="muted">{visits.isPending ? et("overview.loading") : et("overview.firstVisit")}</p>
+          !visits.isError && (
+            <p className="muted">{visits.isPending ? et("overview.loading") : et("overview.firstVisit")}</p>
+          )
         )}
       </Card>
     </div>

@@ -551,6 +551,10 @@ a.button {
   color: var(--text);
   font-size: 13px;
 }
+.chip:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
 .chip input {
   width: auto;
   margin: 0;

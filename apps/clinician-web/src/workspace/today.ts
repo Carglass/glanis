@@ -52,16 +52,18 @@ export function byStage(appointments: readonly Appointment[]): Record<Stage, rea
 }
 
 /**
- * Open visits left unsigned on an earlier day. The day's start counts too, not only today's list: the
- * tracker may already show a check-in that the list has yet to load.
+ * Open visits that today's list leaves out: from an earlier day, or checked in after midnight for the
+ * evening before. One that arrived after the list was loaded (`listedAt`) may still appear in it.
  */
 export const leftOpen = (
   tracker: readonly TrackerRow[],
   today: readonly Appointment[],
   dayStart: string,
+  listedAt: number,
 ): readonly TrackerRow[] => {
   const shown = new Set(today.map((a) => a.encounterId));
-  return tracker.filter((r) => !shown.has(r.id) && Date.parse(r.arrivedAt) < Date.parse(dayStart));
+  const before = Math.max(Date.parse(dayStart), listedAt);
+  return tracker.filter((r) => !shown.has(r.id) && Date.parse(r.arrivedAt) < before);
 };
 
 /** Names that more than one of these patients share: their rows also need the birth date. */

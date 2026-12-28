@@ -156,7 +156,7 @@ const en = {
   "room.gap.chiefComplaint": "Enter the reason for visit.",
   "room.gap.vitalsInvalid": "Diastolic must be lower than systolic.",
   "room.gap.vitalsMissing": "Blood pressure or heart rate is missing.",
-  "room.gap.chart": "The chart could not be read: medications and allergies may be missing.",
+  "room.gap.chart": "The chart has not been read: medications and allergies may be missing.",
   "room.gap.medications": "Some medications are not reconciled.",
   "room.gap.allergies": "Allergies are not reviewed.",
   "room.confirmGaps": "Rooming is incomplete:\n{gaps}\n\nComplete rooming anyway?",
