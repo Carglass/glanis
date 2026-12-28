@@ -51,5 +51,5 @@ Preconditions:
 - With the default 24-hour cutoff, `Reschedule` and `Cancel visit` are replaced by `To change this visit now, call the clinic.` for visits within a day. This recipe relies on setting the cutoff to `0`.
 - `Cancel visit` acts at once, with no confirmation and no reason.
 - App times are 24-hour in the clinic time zone (`17:00`). The desk shows `05:00 PM`.
-- Only types with `Patients may book it in the app` are offered. Without any, the book form has no `Visit type` chips.
+- Only types with `Patients may book it in the app` are offered. Without any, `Visits` has no `Book a visit` button and reads `<clinic> does not offer online booking yet. Call the clinic to book.`
 - The wrong-code refusal comes from the server (`403`). It is not client-side validation, so it proves the code is enforced.
