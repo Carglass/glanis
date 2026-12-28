@@ -14,6 +14,8 @@ export function Home() {
   return <UpNext />;
 }
 
+const LATE_MINUTES = 15;
+
 /**
  * Who to see now, and one button to do it. The card is keyed by appointment: when the next patient
  * changes, a focused button goes away instead of quietly pointing at someone else. It names the patient without opening the visit: every
@@ -30,7 +32,8 @@ function UpNext() {
   // Whoever nobody has started on comes first. Rooming that was started may also have been interrupted.
   const toRoom = stages.waiting.find((a) => !a.visit?.roomingStarted) ?? stages.waiting[0];
   const ready = doctor ? stages.ready[0] : undefined;
-  const expected = stages.expected[0];
+  // Whoever is well past their time may not come: the next one due goes before them.
+  const expected = stages.expected.find((a) => minutesSince(a.start, today.now) < LATE_MINUTES) ?? stages.expected[0];
   if (ready)
     return (
       <NextCard key={ready.id} a={ready} stage="ready" heading="home.ready" action="home.openVisit" today={today} />
@@ -67,6 +70,7 @@ function NextCard(props: {
   const { a, stage, today } = props;
   const { t, date } = useI18n();
   const waited = minutesSince(sinceOf(a, stage), today.now);
+  const minutes = stage === "expected" ? "today.lateBy" : "home.waited";
   return (
     <section className="up-next card" aria-labelledby="up-next">
       <p className="muted">
@@ -78,7 +82,7 @@ function NextCard(props: {
         {t("identity.line", { date: date(a.birthDate), age: ageOf(a.birthDate), mrn: a.mrn })}
         <br />
         {a.appointmentTypeName} · {timeLabel(a.start, today.timeZone)} · {a.clinicianName}
-        {stage !== "expected" && ` · ${t("home.waited", { count: waited })}`}
+        {(stage !== "expected" || waited > 0) && ` · ${t(minutes, { count: waited })}`}
       </p>
       {stage === "expected" || !a.encounterId ? (
         <Link to="/schedule" search={today.inCalendar(a)} className="button primary">

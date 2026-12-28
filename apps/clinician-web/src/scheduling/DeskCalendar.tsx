@@ -98,7 +98,8 @@ export function DeskCalendar({
   // The blocker has already asked about unsaved entries when this changes. Then drop it from the
   // address, so choosing the same patient again opens them again.
   useEffect(() => {
-    if (!appointment) return;
+    // Which day is today depends on the clinic's time zone.
+    if (!appointment || !settings.data) return;
     typed.current = false;
     // `null` keeps following today past midnight.
     setDay(appointmentDay && appointmentDay !== dayOf(Date.now(), timeZone) ? appointmentDay : null);
@@ -106,7 +107,7 @@ export function DeskCalendar({
     showPanel({ kind: "appointment", id: appointment });
     setOpened((n) => n + 1);
     void navigate({ to: "/schedule", search: {}, replace: true });
-  }, [appointment, appointmentDay, navigate, timeZone, typed]);
+  }, [appointment, appointmentDay, navigate, settings.data, timeZone, typed]);
   const [showClosed, setShowClosed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const today = dayOf(now, timeZone);
