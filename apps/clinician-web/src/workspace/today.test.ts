@@ -1,6 +1,6 @@
 import type { Appointment, EncounterStatus, TrackerRow } from "@glanis/api-contract";
 import { describe, expect, it } from "vitest";
-import { ageOf, byStage, carriedOver, hasSharedName, leftOpen, minutesSince, sharedNames, stageOf } from "./today";
+import { ageOf, byStage, hasSharedName, leftOpen, minutesSince, sharedNames, stageOf, workingDay } from "./today";
 
 const appointment = (id: string, over: Partial<Appointment> = {}) =>
   ({
@@ -55,17 +55,21 @@ describe("today's stages", () => {
     expect(stages.ready.map((a) => a.id)).toEqual(["roomed-first", "roomed-late"]);
   });
 
-  it("keeps the previous evening on the list after midnight", () => {
-    const evening = [
-      appointment("late", { start: "2026-06-09T23:30:00.000Z" }),
-      visiting("came-after-midnight", "arrived", { checkedInAt: "2026-06-10T00:05:00.000Z" }),
-      visiting("waiting-since-evening", "arrived", { checkedInAt: "2026-06-09T23:40:00.000Z" }),
-      visiting("morning", "signed", { checkedInAt: "2026-06-09T09:00:00.000Z" }),
+  it("keeps patients who are here on the list across midnight", () => {
+    const evening = "2026-06-09T23:30:00.000Z";
+    const around = [
+      appointment("not-here", { start: evening }),
+      visiting("came-after-midnight", "arrived", { start: evening, checkedInAt: "2026-06-10T00:05:00.000Z" }),
+      visiting("since-evening", "arrived", { start: evening, checkedInAt: "2026-06-09T23:20:00.000Z" }),
+      visiting("morning", "signed", { start: "2026-06-09T09:00:00.000Z", checkedInAt: "2026-06-09T09:00:00.000Z" }),
+      appointment("today", { start: "2026-06-10T09:00:00.000Z" }),
+      appointment("tomorrow", { start: "2026-06-11T00:10:00.000Z" }),
+      visiting("early", "arrived", { start: "2026-06-11T00:10:00.000Z", checkedInAt: "2026-06-10T23:50:00.000Z" }),
     ];
-    const at = (time: string) =>
-      carriedOver(evening, "2026-06-10T00:00:00.000Z", Date.parse(`2026-06-10T${time}Z`)).map((a) => a.id);
-    expect(at("00:10:00")).toEqual(["late", "came-after-midnight", "waiting-since-evening"]);
-    expect(at("08:00:00")).toEqual(["came-after-midnight"]);
+    const day = { from: "2026-06-10T00:00:00.000Z", to: "2026-06-11T00:00:00.000Z" };
+    const at = (time: string) => workingDay(around, day, Date.parse(`2026-06-10T${time}Z`)).map((a) => a.id);
+    expect(at("00:10:00")).toEqual(["came-after-midnight", "since-evening", "today", "early"]);
+    expect(at("23:55:00")).toEqual(["came-after-midnight", "today", "early"]);
   });
 
   it("lists as left open only visits from an earlier day", () => {

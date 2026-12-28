@@ -557,7 +557,7 @@ function AppointmentPanel({
       )}
       {canEdit && open && (
         <div className="row-actions">
-          {!isToday && <p className="muted small-text">Check-in opens on the day of the appointment.</p>}
+          {!isToday && <p className="muted small-text">Check-in is only possible on the day of the appointment.</p>}
           {isToday && mode !== "check-in" && (
             <button type="button" onClick={() => setMode("check-in")}>
               Back to check-in

@@ -51,13 +51,24 @@ export function byStage(appointments: readonly Appointment[]): Record<Stage, rea
   return out;
 }
 
-/** How long after midnight the previous evening still belongs to the working day. */
+/** How long after midnight a patient who came the evening before stays on the list. */
 const EVENING_MS = 4 * 3_600_000;
 
-/** The previous day's appointments still being worked on: from the last hours, or checked in since midnight. */
-export const carriedOver = (previousDay: readonly Appointment[], dayStart: string, now: number) => {
-  const since = Math.min(Date.parse(dayStart), now - EVENING_MS);
-  return previousDay.filter((a) => Date.parse(a.checkedInAt ?? a.start) >= since);
+/**
+ * The day's appointments, and patients already here for one on the other side of midnight. Those not
+ * here yet stay off: staff can only check in an appointment on its own day.
+ */
+export const workingDay = (
+  appointments: readonly Appointment[],
+  day: { readonly from: string; readonly to: string },
+  now: number,
+): readonly Appointment[] => {
+  const [from, to] = [Date.parse(day.from), Date.parse(day.to)];
+  return appointments.filter((a) => {
+    const start = Date.parse(a.start);
+    if (start >= from && start < to) return true;
+    return a.checkedInAt !== null && Date.parse(a.checkedInAt) >= Math.min(from, now - EVENING_MS);
+  });
 };
 
 /**
