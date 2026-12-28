@@ -70,6 +70,7 @@ export function OverviewPanel({
           </p>
         ) : (
           summary &&
+          !failed &&
           allergies.length === 0 &&
           (summary.noKnownAllergies ? (
             <p>{et("overview.nka")}</p>
@@ -104,7 +105,7 @@ export function OverviewPanel({
         {!summary ? (
           chartNote
         ) : summary.medications.length === 0 ? (
-          <p className="muted">{et("overview.none")}</p>
+          !failed && <p className="muted">{et("overview.none")}</p>
         ) : (
           <ul className="summary-list">
             {summary.medications.map((m) => {
@@ -129,7 +130,7 @@ export function OverviewPanel({
         {!summary ? (
           chartNote
         ) : summary.problems.length === 0 ? (
-          <p className="muted">{et("overview.none")}</p>
+          !failed && <p className="muted">{et("overview.none")}</p>
         ) : (
           <ul className="summary-list">
             {summary.problems.map((p) => (

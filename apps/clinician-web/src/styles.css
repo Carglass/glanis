@@ -316,7 +316,7 @@ fieldset.bare {
   color: inherit;
   text-decoration: none;
 }
-a.today-row:hover {
+a.today-row:not([aria-current="page"]):hover {
   background: var(--bg);
 }
 .today-row[aria-current="page"] {

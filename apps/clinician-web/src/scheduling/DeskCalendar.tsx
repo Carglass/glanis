@@ -56,8 +56,12 @@ type Panel = { kind: "appointment"; id: string } | { kind: "book" } | { kind: "w
 /** The front desk's day: provider columns for one day, or one provider's week. */
 export function DeskCalendar({
   appointment,
+  appointmentDay,
 }: {
-  /** Today's appointment to open, from today's list. */ appointment?: string | undefined;
+  /** The appointment to open, from today's list. */
+  appointment?: string | undefined;
+  /** Its day, when that is not today. */
+  appointmentDay?: string | undefined;
 }) {
   const navigate = useNavigate();
   const { session } = useSignedIn();
@@ -96,12 +100,12 @@ export function DeskCalendar({
   useEffect(() => {
     if (!appointment) return;
     typed.current = false;
-    setDay(null);
+    setDay(appointmentDay ?? null);
     setView("day");
     showPanel({ kind: "appointment", id: appointment });
     setOpened((n) => n + 1);
     void navigate({ to: "/schedule", search: {}, replace: true });
-  }, [appointment, navigate, typed]);
+  }, [appointment, appointmentDay, navigate, typed]);
   const [showClosed, setShowClosed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const today = dayOf(now, timeZone);

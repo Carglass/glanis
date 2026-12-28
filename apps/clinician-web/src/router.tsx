@@ -87,10 +87,10 @@ function VisitRoute() {
 }
 function CalendarRoute() {
   const { session } = useSignedIn();
-  const { appointment } = calendarRoute.useSearch();
+  const { appointment, day } = calendarRoute.useSearch();
   if (session.clinician.role === "admin")
     return <LazyChunk chunk={schedulingAdminChunk} props={{}} loading={RouteFallback} />;
-  return <LazyChunk chunk={deskCalendarChunk} props={{ appointment }} loading={RouteFallback} />;
+  return <LazyChunk chunk={deskCalendarChunk} props={{ appointment, appointmentDay: day }} loading={RouteFallback} />;
 }
 const trackerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/clinic/tracker", component: TrackerRoute });
 const visitRoute = createRoute({
@@ -101,9 +101,13 @@ const visitRoute = createRoute({
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/schedule",
-  /** `appointment`: one of today's, opened from today's list. */
-  validateSearch: (raw: Record<string, unknown>): { readonly appointment?: string | undefined } =>
-    typeof raw.appointment === "string" ? { appointment: raw.appointment } : {},
+  /** `appointment`: one to open, from today's list. `day`: its day, when that is not today. */
+  validateSearch: (
+    raw: Record<string, unknown>,
+  ): { readonly appointment?: string | undefined; readonly day?: string | undefined } => ({
+    ...(typeof raw.appointment === "string" ? { appointment: raw.appointment } : {}),
+    ...(typeof raw.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.day) ? { day: raw.day } : {}),
+  }),
   component: CalendarRoute,
 });
 const routeTree = rootRoute.addChildren([

@@ -51,19 +51,26 @@ export function byStage(appointments: readonly Appointment[]): Record<Stage, rea
   return out;
 }
 
+/** How long after midnight the previous evening still belongs to the working day. */
+const EVENING_MS = 4 * 3_600_000;
+
+/** The previous day's appointments still being worked on: from the last hours, or checked in since midnight. */
+export const carriedOver = (previousDay: readonly Appointment[], dayStart: string, now: number) => {
+  const since = Math.min(Date.parse(dayStart), now - EVENING_MS);
+  return previousDay.filter((a) => Date.parse(a.checkedInAt ?? a.start) >= since);
+};
+
 /**
- * Open visits that today's list leaves out: from an earlier day, or checked in after midnight for the
- * evening before. One that arrived after the list was loaded (`listedAt`) may still appear in it.
+ * Open visits left unsigned on an earlier day. The day's start counts too, not only today's list: the
+ * tracker may already show a check-in that the list has yet to load.
  */
 export const leftOpen = (
   tracker: readonly TrackerRow[],
   today: readonly Appointment[],
   dayStart: string,
-  listedAt: number,
 ): readonly TrackerRow[] => {
   const shown = new Set(today.map((a) => a.encounterId));
-  const before = Math.max(Date.parse(dayStart), listedAt);
-  return tracker.filter((r) => !shown.has(r.id) && Date.parse(r.arrivedAt) < before);
+  return tracker.filter((r) => !shown.has(r.id) && Date.parse(r.arrivedAt) < Date.parse(dayStart));
 };
 
 /** Names that more than one of these patients share: their rows also need the birth date. */

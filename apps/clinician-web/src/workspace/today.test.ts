@@ -1,6 +1,6 @@
 import type { Appointment, EncounterStatus, TrackerRow } from "@glanis/api-contract";
 import { describe, expect, it } from "vitest";
-import { ageOf, byStage, hasSharedName, leftOpen, minutesSince, sharedNames, stageOf } from "./today";
+import { ageOf, byStage, carriedOver, hasSharedName, leftOpen, minutesSince, sharedNames, stageOf } from "./today";
 
 const appointment = (id: string, over: Partial<Appointment> = {}) =>
   ({
@@ -55,16 +55,28 @@ describe("today's stages", () => {
     expect(stages.ready.map((a) => a.id)).toEqual(["roomed-first", "roomed-late"]);
   });
 
-  it("lists as left open the visits today's list leaves out, once it has caught up", () => {
+  it("keeps the previous evening on the list after midnight", () => {
+    const evening = [
+      appointment("late", { start: "2026-06-09T23:30:00.000Z" }),
+      visiting("came-after-midnight", "arrived", { checkedInAt: "2026-06-10T00:05:00.000Z" }),
+      visiting("waiting-since-evening", "arrived", { checkedInAt: "2026-06-09T23:40:00.000Z" }),
+      visiting("morning", "signed", { checkedInAt: "2026-06-09T09:00:00.000Z" }),
+    ];
+    const at = (time: string) =>
+      carriedOver(evening, "2026-06-10T00:00:00.000Z", Date.parse(`2026-06-10T${time}Z`)).map((a) => a.id);
+    expect(at("00:10:00")).toEqual(["late", "came-after-midnight", "waiting-since-evening"]);
+    expect(at("08:00:00")).toEqual(["came-after-midnight"]);
+  });
+
+  it("lists as left open only visits from an earlier day", () => {
     const rows = [
       { id: "enc-a", arrivedAt: "2026-06-09T23:50:00.000Z" },
       { id: "enc-old", arrivedAt: "2026-06-09T10:00:00.000Z" },
-      { id: "enc-late-evening", arrivedAt: "2026-06-10T00:05:00.000Z" },
       { id: "enc-just-in", arrivedAt: "2026-06-10T10:00:00.000Z" },
     ] as TrackerRow[];
-    const listedAt = Date.parse("2026-06-10T09:59:50.000Z");
-    const open = leftOpen(rows, [visiting("a", "arrived")], "2026-06-10T00:00:00.000Z", listedAt);
-    expect(open.map((r) => r.id)).toEqual(["enc-old", "enc-late-evening"]);
+    expect(leftOpen(rows, [visiting("a", "arrived")], "2026-06-10T00:00:00.000Z").map((r) => r.id)).toEqual([
+      "enc-old",
+    ]);
   });
 });
 

@@ -93,7 +93,13 @@ export function Today() {
         <GroupList key={g.title} title={t(g.title)} count={g.items.length} closed={g.closed ?? false}>
           {g.items.map((a) => (
             <li key={a.id}>
-              <Row a={a} stage={g.stage} note={note(a, g.stage)} detail={detail(a, g.stage)} />
+              <Row
+                a={a}
+                inCalendar={today.inCalendar(a)}
+                stage={g.stage}
+                note={note(a, g.stage)}
+                detail={detail(a, g.stage)}
+              />
             </li>
           ))}
         </GroupList>
@@ -152,14 +158,21 @@ function GroupList(props: { title: string; count: number; closed: boolean; child
 }
 
 /** A visit opens the visit; anyone still expected (and any desk row) opens in the calendar. */
-function Row({ a, stage, note, detail }: { a: Appointment; stage: Stage; note: string; detail: string }) {
+function Row(props: {
+  a: Appointment;
+  inCalendar: { appointment: string; day?: string };
+  stage: Stage;
+  note: string;
+  detail: string;
+}) {
+  const { a, inCalendar, stage, note, detail } = props;
   const { session } = useSignedIn();
   const { encounterId } = useParams({ strict: false });
   const content = <RowText name={a.patientName} note={note} detail={detail} encounterId={a.encounterId} />;
   if (a.visit?.misfiled) return <div className="today-row">{content}</div>;
   if (stage === "expected" || session.clinician.role === "receptionist" || !a.encounterId)
     return (
-      <Link to="/schedule" search={{ appointment: a.id }} className="today-row" activeProps={{ className: "" }}>
+      <Link to="/schedule" search={inCalendar} className="today-row" activeProps={{ className: "" }}>
         {content}
       </Link>
     );
