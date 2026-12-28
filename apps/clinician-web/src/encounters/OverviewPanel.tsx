@@ -30,7 +30,10 @@ export function OverviewPanel({
   const { et, dateTime } = useEncounterText();
   const units = useUnits();
   const visits = usePatientEncounters(encounter.subject);
-  const last = visits.data?.find((v) => v.id !== encounter.id && v.status === "signed" && !v.misfiled);
+  // Before this visit: one left open may be read after a later visit was signed.
+  const last = visits.data?.find(
+    (v) => v.status === "signed" && !v.misfiled && Date.parse(v.arrivedAt) < Date.parse(encounter.arrivedAt),
+  );
   const vitals = Object.keys(rooming.vitals).length > 0 ? formatVitals(vitalsView(rooming.vitals), units) : null;
   const chartNote = <ChartNote failed={failed} onRetry={onRetry} />;
   const { state, items, added } = rooming.allergyReview;

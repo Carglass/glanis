@@ -160,7 +160,7 @@ function GroupList(props: { title: string; count: number; closed: boolean; child
 /** A visit opens the visit; anyone still expected (and any desk row) opens in the calendar. */
 function Row(props: {
   a: Appointment;
-  inCalendar: { appointment: string; day?: string };
+  inCalendar: { appointment: string; day: string };
   stage: Stage;
   note: string;
   detail: string;

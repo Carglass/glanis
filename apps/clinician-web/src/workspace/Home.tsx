@@ -81,7 +81,7 @@ function NextCard(props: {
         {stage !== "expected" && ` · ${t("home.waited", { count: waited })}`}
       </p>
       {stage === "expected" || !a.encounterId ? (
-        <Link to="/schedule" search={{ appointment: a.id }} className="button primary">
+        <Link to="/schedule" search={today.inCalendar(a)} className="button primary">
           {t(props.action)}
         </Link>
       ) : (

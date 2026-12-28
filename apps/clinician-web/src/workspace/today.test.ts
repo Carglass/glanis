@@ -57,19 +57,32 @@ describe("today's stages", () => {
 
   it("keeps patients who are here on the list across midnight", () => {
     const evening = "2026-06-09T23:30:00.000Z";
-    const around = [
-      appointment("not-here", { start: evening }),
-      visiting("came-after-midnight", "arrived", { start: evening, checkedInAt: "2026-06-10T00:05:00.000Z" }),
-      visiting("since-evening", "arrived", { start: evening, checkedInAt: "2026-06-09T23:20:00.000Z" }),
-      visiting("morning", "signed", { start: "2026-06-09T09:00:00.000Z", checkedInAt: "2026-06-09T09:00:00.000Z" }),
-      appointment("today", { start: "2026-06-10T09:00:00.000Z" }),
-      appointment("tomorrow", { start: "2026-06-11T00:10:00.000Z" }),
-      visiting("early", "arrived", { start: "2026-06-11T00:10:00.000Z", checkedInAt: "2026-06-10T23:50:00.000Z" }),
-    ];
+    const tomorrow = "2026-06-11T00:10:00.000Z";
     const day = { from: "2026-06-10T00:00:00.000Z", to: "2026-06-11T00:00:00.000Z" };
-    const at = (time: string) => workingDay(around, day, Date.parse(`2026-06-10T${time}Z`)).map((a) => a.id);
-    expect(at("00:10:00")).toEqual(["came-after-midnight", "since-evening", "today", "early"]);
-    expect(at("23:55:00")).toEqual(["came-after-midnight", "today", "early"]);
+    const kept = (time: string, around: Appointment[]) =>
+      workingDay(around, day, Date.parse(`2026-06-10T${time}Z`)).map((a) => a.id);
+    const sinceEvening = visiting("since-evening", "arrived", {
+      start: evening,
+      checkedInAt: "2026-06-09T23:20:00.000Z",
+    });
+    const today = appointment("today", { start: "2026-06-10T09:00:00.000Z" });
+    expect(
+      kept("00:10:00", [
+        visiting("morning", "signed", { start: "2026-06-09T09:00:00.000Z", checkedInAt: "2026-06-09T09:00:00.000Z" }),
+        appointment("not-here", { start: evening }),
+        visiting("came-after-midnight", "arrived", { start: evening, checkedInAt: "2026-06-10T00:05:00.000Z" }),
+        sinceEvening,
+        today,
+      ]),
+    ).toEqual(["came-after-midnight", "since-evening", "today"]);
+    expect(
+      kept("23:55:00", [
+        sinceEvening,
+        today,
+        appointment("not-here-yet", { start: tomorrow }),
+        visiting("early", "arrived", { start: tomorrow, checkedInAt: "2026-06-10T23:50:00.000Z" }),
+      ]),
+    ).toEqual(["today", "early"]);
   });
 
   it("lists as left open only visits from an earlier day", () => {

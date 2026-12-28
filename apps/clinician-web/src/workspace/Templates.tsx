@@ -12,7 +12,7 @@ export function Templates() {
   return (
     <section className="card stack">
       <div className="card-head">
-        <h2>Visit note templates</h2>
+        <h1>Visit note templates</h1>
         <button
           type="button"
           disabled={Boolean(editing)}

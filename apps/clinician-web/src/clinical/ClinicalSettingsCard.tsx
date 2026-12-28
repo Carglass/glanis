@@ -65,7 +65,7 @@ export function ClinicalSettingsCard() {
     draft.resultHoldDays <= RESULT_HOLD_DAYS_MAX;
   return (
     <section className="card stack" aria-labelledby="clinical-settings">
-      <h2 id="clinical-settings">Clinical coding and units</h2>
+      <h1 id="clinical-settings">Clinical coding and units</h1>
       <p className="muted">
         The region chooses the code sets clinicians search. Measurements are stored in metric at full precision and only
         converted for entry and display. Results and imaging reports either reach the patient when they are signed, or

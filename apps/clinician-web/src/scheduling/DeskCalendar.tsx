@@ -60,7 +60,7 @@ export function DeskCalendar({
 }: {
   /** The appointment to open, from today's list. */
   appointment?: string | undefined;
-  /** Its day, when that is not today. */
+  /** Its day. */
   appointmentDay?: string | undefined;
 }) {
   const navigate = useNavigate();
@@ -100,12 +100,13 @@ export function DeskCalendar({
   useEffect(() => {
     if (!appointment) return;
     typed.current = false;
-    setDay(appointmentDay ?? null);
+    // `null` keeps following today past midnight.
+    setDay(appointmentDay && appointmentDay !== dayOf(Date.now(), timeZone) ? appointmentDay : null);
     setView("day");
     showPanel({ kind: "appointment", id: appointment });
     setOpened((n) => n + 1);
     void navigate({ to: "/schedule", search: {}, replace: true });
-  }, [appointment, appointmentDay, navigate, typed]);
+  }, [appointment, appointmentDay, navigate, timeZone, typed]);
   const [showClosed, setShowClosed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const today = dayOf(now, timeZone);

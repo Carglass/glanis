@@ -43,10 +43,7 @@ export function useToday() {
     timeZone,
     appointments,
     /** Where the calendar opens this appointment. */
-    inCalendar: (a: Appointment) => {
-      const its = dayOf(Date.parse(a.start), timeZone);
-      return { appointment: a.id, ...(its === date ? {} : { day: its }) };
-    },
+    inCalendar: (a: Appointment) => ({ appointment: a.id, day: dayOf(Date.parse(a.start), timeZone) }),
     leftOpen: day && appointments && tracker.data ? leftOpen(tracker.data, appointments, day.from) : [],
     updatedAt: around.dataUpdatedAt,
     failed: settings.isError || old(around),

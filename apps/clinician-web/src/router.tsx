@@ -101,7 +101,7 @@ const visitRoute = createRoute({
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/schedule",
-  /** `appointment`: one to open, from today's list. `day`: its day, when that is not today. */
+  /** `appointment`: one to open, from today's list. `day`: its day. */
   validateSearch: (
     raw: Record<string, unknown>,
   ): { readonly appointment?: string | undefined; readonly day?: string | undefined } => ({
