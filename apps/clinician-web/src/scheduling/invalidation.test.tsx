@@ -110,6 +110,7 @@ const node = vi.hoisted(() => {
 
 vi.mock("../api/runtime", () => ({
   call: (request: (api: unknown) => unknown) => request(node.api),
+  read: (request: (api: unknown) => unknown) => request(node.api),
   classify: (e: unknown) => ({ message: String(e) }),
 }));
 vi.mock("../session/session", () => ({

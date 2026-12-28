@@ -1,13 +1,13 @@
 import type { ClinicianId } from "@glanis/domain";
 import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { call } from "../api/runtime";
+import { call, read } from "../api/runtime";
 
 const schedulingKey = ["scheduling"] as const;
 const key = (...parts: unknown[]) => [...schedulingKey, ...parts] as const;
 
 const settingsQuery = queryOptions({
   queryKey: key("settings"),
-  queryFn: () => call((api) => api.scheduling.settings()),
+  queryFn: () => read((api) => api.scheduling.settings()),
 });
 const providersQuery = queryOptions({
   queryKey: key("providers"),
@@ -52,7 +52,7 @@ export function useAppointments(range: { from: string; to: string } | null, clin
     queryKey: key("appointments", range?.from, range?.to, clinicianId ?? null),
     queryFn: range
       ? () =>
-          call((api) =>
+          read((api) =>
             api.scheduling.listAppointments({ query: { ...range, ...(clinicianId ? { clinicianId } : {}) } }),
           ).then((r) => r.appointments)
       : skipToken,

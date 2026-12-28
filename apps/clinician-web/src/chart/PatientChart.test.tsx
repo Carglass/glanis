@@ -23,6 +23,7 @@ const node = vi.hoisted(() => ({
 
 vi.mock("../api/runtime", () => ({
   call: async (request: (api: unknown) => unknown) => request(node.api),
+  read: async (request: (api: unknown) => unknown) => request(node.api),
   classify: (e: unknown) => ({ message: String(e) }),
 }));
 vi.mock("../session/session", () => ({ useSignedIn: () => node.session }));

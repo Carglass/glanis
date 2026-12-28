@@ -37,7 +37,7 @@ export function Today() {
   const unfinished = today.leftOpen.filter((r) => !mine || !r.clinician || r.clinician.clinicianId === me);
   const shared = sharedNames([...appointments, ...unfinished]);
 
-  const isLate = (a: Appointment) => Date.parse(a.start) < now;
+  const isLate = (a: Appointment) => minutesSince(a.start, now) > 0;
   const groups: Group[] =
     role === "receptionist"
       ? [

@@ -6,9 +6,6 @@ import { addDays, dayOf, dayRange } from "../scheduling/time";
 import { useSignedIn } from "../session/session";
 import { leftOpen, workingDay } from "./today";
 
-/** The lists refresh every 30 or 60 seconds: this old, one has missed several. */
-const OVERDUE_MS = 180_000;
-
 /** The current time, moving every half minute, for waiting times. */
 function useNow() {
   const [now, setNow] = useState(Date.now);
@@ -34,9 +31,6 @@ export function useToday() {
   const day = settings.data ? dayRange(date, 1, timeZone) : null;
   const around = useAppointments(settings.data ? dayRange(addDays(date, -1), 3, timeZone) : null);
   const tracker = useTracker(role === "physician" || role === "nurse");
-  // A refresh that never answers does not fail either.
-  const old = (q: { isError: boolean; data: unknown; dataUpdatedAt: number }) =>
-    q.isError || (q.data !== undefined && now - q.dataUpdatedAt > OVERDUE_MS);
   const appointments = day && around.data ? workingDay(around.data, day, now) : undefined;
   return {
     now,
@@ -46,12 +40,12 @@ export function useToday() {
     inCalendar: (a: Appointment) => ({ appointment: a.id, day: dayOf(Date.parse(a.start), timeZone) }),
     leftOpen: day && appointments && tracker.data ? leftOpen(tracker.data, appointments, day.from) : [],
     updatedAt: around.dataUpdatedAt,
-    failed: settings.isError || old(around),
-    leftOpenFailed: old(tracker),
+    failed: settings.isError || around.isError,
+    leftOpenFailed: tracker.isError,
     retry: () => {
       if (settings.isError) void settings.refetch();
       if (settings.data) void around.refetch();
-      if (old(tracker)) void tracker.refetch();
+      if (tracker.isError) void tracker.refetch();
     },
   };
 }
