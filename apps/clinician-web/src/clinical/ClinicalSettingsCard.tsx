@@ -9,7 +9,7 @@ import {
   type UnitSystem,
 } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { useUnsavedGuard } from "../workspace/useTypedGuard";
 import { clinicalSettingsKey, useClinicalSettings } from "./settings";
@@ -44,19 +44,19 @@ const fields = (s: ClinicalSettings): ClinicalSettingsInput => ({
 export function ClinicalSettingsCard() {
   const qc = useQueryClient();
   const settings = useClinicalSettings();
-  const [draft, setDraft] = useState<ClinicalSettingsInput | null>(null);
-  useEffect(() => {
-    if (settings.data && draft === null) setDraft(fields(settings.data));
-  }, [settings.data, draft]);
+  // What was changed here. Until then the form follows the saved settings, also when newer ones load.
+  const [edited, setDraft] = useState<ClinicalSettingsInput | null>(null);
+  const saved = settings.data ? fields(settings.data) : null;
+  const draft = edited ?? saved;
   const save = useMutation({
     mutationFn: (input: ClinicalSettingsInput) =>
       call((api) => api.terminology.putClinicalSettings({ payload: input })),
     onSuccess: (saved: ClinicalSettings) => {
       qc.setQueryData(clinicalSettingsKey, saved);
+      setDraft(null);
       void qc.invalidateQueries({ queryKey: ["terminology"] });
     },
   });
-  const saved = settings.data ? fields(settings.data) : null;
   const unchanged =
     !draft || !saved || (Object.keys(draft) as (keyof ClinicalSettingsInput)[]).every((k) => draft[k] === saved[k]);
   useUnsavedGuard(!unchanged);

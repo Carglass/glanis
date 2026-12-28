@@ -138,7 +138,10 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
               onSelect={() => run(() => void openChart(p.subject))}
             >
               {p.displayName}
-              <span className="muted"> · {p.birthDate}</span>
+              <span className="muted">
+                {" "}
+                · {p.birthDate} · MRN {p.mrn}
+              </span>
             </Command.Item>
           ))}
         </Command.Group>

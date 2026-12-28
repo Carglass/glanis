@@ -1,6 +1,6 @@
 import { STAFF_ROLES, type StaffAccount, type StaffRole } from "@glanis/api-contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { call } from "../api/runtime";
 import { ClinicalSettingsCard } from "../clinical/ClinicalSettingsCard";
 import { ErrorLine } from "../scheduling/form";
@@ -20,6 +20,9 @@ export function Practice({ page }: { page: "staff" | "templates" | "clinical" })
 function Staff() {
   const { session } = useSignedIn();
   const qc = useQueryClient();
+  const [edited, setEdited] = useState(0);
+  const countEdited = useCallback((change: 1 | -1) => setEdited((n) => n + change), []);
+  useUnsavedGuard(edited > 0);
   const staff = useQuery({ queryKey: ["staff"], queryFn: () => call((api) => api.practice.staff()) });
   const download = useMutation({
     mutationFn: () => call((api) => api.practice.exportAudit()),
@@ -50,6 +53,7 @@ function Staff() {
             key={JSON.stringify(account)}
             account={account}
             self={account.id === session.clinician.id}
+            onEdited={countEdited}
             refresh={(updated) => {
               qc.setQueryData<readonly StaffAccount[]>(["staff"], (list) =>
                 list?.map((s) => (s.id === updated.id ? updated : s)),
@@ -74,10 +78,13 @@ function Staff() {
 function StaffRow({
   account,
   self,
+  onEdited,
   refresh,
 }: {
   account: StaffAccount;
   self: boolean;
+  /** One more (1) or one fewer (-1) row differs from what is saved. */
+  onEdited: (change: 1 | -1) => void;
   refresh: (updated: StaffAccount) => void;
 }) {
   const [role, setRole] = useState(account.role);
@@ -98,7 +105,11 @@ function StaffRow({
     onSuccess: refresh,
   });
   const unchanged = role === account.role && active === account.active;
-  useUnsavedGuard(!unchanged);
+  useEffect(() => {
+    if (unchanged) return;
+    onEdited(1);
+    return () => onEdited(-1);
+  }, [unchanged, onEdited]);
   return (
     <fieldset className="bare staff-row" disabled={self || save.isPending}>
       <strong>{account.displayName}</strong>
