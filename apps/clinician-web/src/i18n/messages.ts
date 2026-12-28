@@ -138,6 +138,7 @@ const en = {
   "home.seeSchedule": "Show in schedule",
   "home.waited": "waiting {count} min",
   "home.empty": "Nobody is waiting for you.",
+  "home.emptyStale": "Nobody was waiting for you at {time}. The list has not updated since.",
 
   "identity.line": "Born {date} ({age}) · MRN {mrn}",
 

@@ -20,7 +20,7 @@ export function Home() {
  * opening is an audited look at their chart, so it stays a decision.
  */
 function UpNext() {
-  const { t } = useI18n();
+  const { t, time } = useI18n();
   const { session } = useSignedIn();
   const today = useToday();
   const { role, id: me } = session.clinician;
@@ -50,7 +50,11 @@ function UpNext() {
         today={today}
       />
     );
-  return <div className="empty">{t("home.empty")}</div>;
+  return (
+    <div className="empty">
+      {today.failed ? t("home.emptyStale", { time: time(today.updatedAt) }) : t("home.empty")}
+    </div>
+  );
 }
 
 function NextCard(props: {

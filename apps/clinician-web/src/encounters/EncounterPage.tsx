@@ -334,7 +334,9 @@ function Loaded({
     mutationFn: async () => {
       if (unparsed) throw new Error(et("vital.unparsed"));
       const doc = rooming.getState().doc;
-      const gaps = doc ? roomingGaps(doc, summary.data?.medications.map((m) => m.recordId) ?? []) : [];
+      const gaps = doc
+        ? roomingGaps(doc, summary.isError ? undefined : summary.data?.medications.map((m) => m.recordId))
+        : [];
       if (gaps.some((g) => BLOCKING_GAPS.includes(g))) throw new Error(gaps.map((g) => et(`room.gap.${g}`)).join(" "));
       if (
         gaps.length > 0 &&
@@ -477,7 +479,7 @@ function Loaded({
           <StatusBadge status={encounter.status} />
         </p>
         <p className="muted">
-          {encounter.visitType ? et("enc.visit", { visit: encounter.visitType }) : et("enc.noVisitType")}
+          {encounter.visitType ?? et("enc.noVisitType")}
           {" · "}
           {et("enc.arrived", { time: timeOrDate(encounter.arrivedAt) })}
           {encounter.clinician && ` · ${et("enc.with", { name: encounter.clinician.displayName })}`}
@@ -624,7 +626,13 @@ function Loaded({
       </div>
       <div role="tabpanel" id={`enc-panel-${tab}`} aria-labelledby={`enc-tab-${tab}`}>
         {tab === "overview" && roomingDoc && (
-          <OverviewPanel encounter={encounter} rooming={roomingDoc} summary={summary.data} failed={summary.isError} />
+          <OverviewPanel
+            encounter={encounter}
+            rooming={roomingDoc}
+            summary={summary.data}
+            failed={summary.isError}
+            onRetry={() => void summary.refetch()}
+          />
         )}
         {tab === "rooming" && (
           <RoomingPanel

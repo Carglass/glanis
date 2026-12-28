@@ -232,16 +232,20 @@ export function roomingInput(view: RoomingView): RoomingInput {
   };
 }
 
-export type RoomingGap = "chiefComplaint" | "vitalsInvalid" | "vitalsMissing" | "medications" | "allergies";
+export type RoomingGap = "chiefComplaint" | "vitalsInvalid" | "vitalsMissing" | "chart" | "medications" | "allergies";
 
 /** Gaps that block "Complete rooming": a chief complaint and no implausible vital. */
 export const BLOCKING_GAPS: readonly RoomingGap[] = ["chiefComplaint", "vitalsInvalid"];
 
 /**
  * What rooming still lacks. Missing vitals, unreconciled medications and an unreviewed allergy list
- * are warnings (a patient may decline vitals), confirmed before completing.
+ * are warnings (a patient may decline vitals), confirmed before completing. No medication ids at
+ * all means the chart could not be read.
  */
-export function roomingGaps(doc: RoomingInput, activeMedicationIds: readonly string[]): readonly RoomingGap[] {
+export function roomingGaps(
+  doc: RoomingInput,
+  activeMedicationIds: readonly string[] | undefined,
+): readonly RoomingGap[] {
   const gaps: RoomingGap[] = [];
   if (!doc.chiefComplaint.trim()) gaps.push("chiefComplaint");
   if (bpInverted(doc.vitals)) gaps.push("vitalsInvalid");
@@ -249,7 +253,8 @@ export function roomingGaps(doc: RoomingInput, activeMedicationIds: readonly str
   if (v.systolicMmHg === undefined || v.diastolicMmHg === undefined || v.heartRateBpm === undefined)
     gaps.push("vitalsMissing");
   const reviewed = new Set<string>(doc.medicationReconciliation.map((m) => m.recordId));
-  if (activeMedicationIds.some((id) => !reviewed.has(id))) gaps.push("medications");
+  if (!activeMedicationIds) gaps.push("chart");
+  else if (activeMedicationIds.some((id) => !reviewed.has(id))) gaps.push("medications");
   if (!allergyReviewConsistent(doc.allergyReview) || doc.allergyReview.state === "not-reviewed") gaps.push("allergies");
   return gaps;
 }

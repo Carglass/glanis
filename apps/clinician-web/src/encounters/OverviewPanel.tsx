@@ -18,19 +18,21 @@ export function OverviewPanel({
   rooming,
   summary,
   failed,
+  onRetry,
 }: {
   encounter: Encounter;
   rooming: RoomingInput;
   summary: ClinicalSummary | undefined;
   /** The chart could not be read. */
   failed: boolean;
+  onRetry: () => void;
 }) {
   const { et, dateTime } = useEncounterText();
   const units = useUnits();
   const visits = usePatientEncounters(encounter.subject);
   const last = visits.data?.find((v) => v.id !== encounter.id && v.status === "signed" && !v.misfiled);
   const vitals = Object.keys(rooming.vitals).length > 0 ? formatVitals(vitalsView(rooming.vitals), units) : null;
-  const chartNote = <ChartNote failed={failed} />;
+  const chartNote = <ChartNote failed={failed} onRetry={onRetry} />;
   const { state, items, added } = rooming.allergyReview;
   // A review counts only for the version it was made on: a record amended since is not reviewed.
   const allergies = [

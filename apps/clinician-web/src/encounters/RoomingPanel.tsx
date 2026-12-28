@@ -307,6 +307,7 @@ function AllergiesCard({
 }) {
   const { et } = useEncounterText();
   const chart = summary?.allergies ?? [];
+  const unread = failed || !summary;
   const nka = review.state === "no-known-allergies";
   const addedKeys = occurrenceKeys(review.added, (a) => a.title);
   const [draft, setDraft] = useState<AllergyDraft | null>(null);
@@ -330,8 +331,14 @@ function AllergiesCard({
           type="checkbox"
           checked={nka}
           // It resolves what the chart lists, so the chart must have been read.
-          disabled={!summary && !nka}
-          onChange={(e) => onChange(setNoKnownAllergies(review, e.target.checked, chart))}
+          disabled={unread && !nka}
+          onChange={(e) =>
+            onChange(
+              unread
+                ? { state: "not-reviewed", items: [], added: [] }
+                : setNoKnownAllergies(review, e.target.checked, chart),
+            )
+          }
         />
         {et("room.nka")}
       </label>

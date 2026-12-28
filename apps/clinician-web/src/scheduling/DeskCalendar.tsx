@@ -9,7 +9,7 @@ import { useSignedIn } from "../session/session";
 import { patientMatcher } from "../workspace/patientSearch";
 import { CURRENT_PATIENTS_STALE_MS, patientsKey, usePatients } from "../workspace/queries";
 import { Registration } from "../workspace/Registration";
-import { useTypedGuard } from "../workspace/useTypedGuard";
+import { confirmDiscard, useTypedGuard } from "../workspace/useTypedGuard";
 import { ADMIN_HINT, blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 import { ErrorLine, Field } from "./form";
 import {
@@ -717,13 +717,16 @@ export function PatientPicker({ value, onChange }: { value: Subject | ""; onChan
   const [registered, setRegistered] = useState<Patient | null>(null);
   // Each registration attempt gets a token: a save that lands after "Back to search" is ignored.
   const attempt = useRef(0);
+  const typed = useRef(false);
   const startRegistering = () => {
     attempt.current++;
+    typed.current = false;
     // Nothing stays selected behind the form, so Book or walk-in cannot act on another patient.
     onChange("");
     setRegistering(true);
   };
   const stopRegistering = () => {
+    if (typed.current && !confirmDiscard()) return;
     attempt.current++;
     setRegistering(false);
   };
@@ -736,7 +739,13 @@ export function PatientPicker({ value, onChange }: { value: Subject | ""; onChan
     // A query that reads as a name seeds the registration; an MRN, date or phone does not.
     const name = /\d|@/.test(query) ? "" : query;
     return (
-      <section className="stack" aria-label="Register new patient">
+      <section
+        className="stack"
+        aria-label="Register new patient"
+        onInput={() => {
+          typed.current = true;
+        }}
+      >
         <div className="card-head">
           <strong>Register at {clinic}</strong>
           <button type="button" className="small" onClick={stopRegistering}>

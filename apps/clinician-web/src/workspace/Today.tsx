@@ -106,7 +106,7 @@ export function Today() {
                 row={r}
                 now={now}
                 detail={[
-                  hasSharedName(shared, r.patientName) && t("banner.born", { date: date(r.birthDate) }),
+                  hasSharedName(shared, r.patientName) && r.birthDate && t("banner.born", { date: date(r.birthDate) }),
                   !mine && r.clinician?.displayName,
                 ]
                   .filter(Boolean)

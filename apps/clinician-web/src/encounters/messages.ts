@@ -33,7 +33,6 @@ const en = {
 
   "enc.loading": "Loading encounter…",
   "enc.openChart": "Open chart",
-  "enc.visit": "{visit} visit",
   "enc.noVisitType": "Visit",
   "enc.arrived": "Arrived {time}",
   "enc.with": "with {name}",
@@ -68,7 +67,7 @@ const en = {
   "overview.firstVisit": "No earlier signed visit here.",
   "overview.loading": "Loading…",
   "overview.retry": "Retry",
-  "overview.failed": "Could not load this from the chart. Open the chart to check.",
+  "overview.failed": "Could not read the chart. Open it to check.",
 
   "action.completeRooming": "Complete rooming",
   "action.completingRooming": "Completing…",
@@ -157,6 +156,7 @@ const en = {
   "room.gap.chiefComplaint": "Enter the reason for visit.",
   "room.gap.vitalsInvalid": "Diastolic must be lower than systolic.",
   "room.gap.vitalsMissing": "Blood pressure or heart rate is missing.",
+  "room.gap.chart": "The chart could not be read: medications and allergies may be missing.",
   "room.gap.medications": "Some medications are not reconciled.",
   "room.gap.allergies": "Allergies are not reviewed.",
   "room.confirmGaps": "Rooming is incomplete:\n{gaps}\n\nComplete rooming anyway?",

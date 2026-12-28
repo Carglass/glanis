@@ -2,6 +2,7 @@ import type { EncounterStatus } from "@glanis/api-contract";
 import { OPEN_ENCOUNTER_STATUSES } from "@glanis/api-contract";
 import { useEffect, useState } from "react";
 import { classify } from "../api/runtime";
+import { useI18n } from "../i18n/context";
 import { useTracker } from "./client";
 import { useEncounterText } from "./messages";
 import { ageBand, formatAge, liveAgeSeconds } from "./model";
@@ -14,6 +15,7 @@ import { StatusBadge, useEncounterEnv } from "./shared";
  */
 export function UnsignedTracker({ onOpen }: { onOpen: (encounterId: string) => void }) {
   const { et, timeOrDate } = useEncounterText();
+  const { t, date } = useI18n();
   const { caps, me } = useEncounterEnv();
   const tracker = useTracker(caps.viewTracker);
   const [status, setStatus] = useState<EncounterStatus | "all">("all");
@@ -100,6 +102,7 @@ export function UnsignedTracker({ onOpen }: { onOpen: (encounterId: string) => v
                   <tr key={r.id} className={`age-${ageBand(age)}`}>
                     <td>
                       <strong>{r.patientName}</strong>
+                      {r.birthDate && <div className="muted">{t("banner.born", { date: date(r.birthDate) })}</div>}
                     </td>
                     <td>
                       <StatusBadge status={r.status} />
