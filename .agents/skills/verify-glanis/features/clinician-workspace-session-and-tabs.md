@@ -7,7 +7,7 @@ The Clinician Workspace keeps several patient charts open as tabs, each with its
 - `tab-view` remembers section, category and sort independently until the tab closes.
 - `tabs-banner` opens several charts as tabs; the identity banner (name, birth date, age, MRN, link status) stays visible in every section.
 - `route-reload` keeps the open chart, section (`?section=`), category (`?cat=`) and sort (`?sort=`) across reloads. Only enumerations go in the URL: the free-text table filter never does, and unknown values are dropped.
-- `palette` (`Ctrl/Cmd+K`) searches patients, switches open charts, jumps to a section, starts a new draft or an access request, locks or signs out. Patients and open charts match as in the `Patients` search (`search-identifiers` in [Front desk](./front-desk-registration-and-calendar.md)).
+- `palette` (`Ctrl/Cmd+K`) searches patients, switches open charts, jumps to a section, starts a new draft or an access request, locks or signs out. Patients and open charts match as in the `Patients` search (`search-identifiers` in [Front desk](./front-desk-registration-and-calendar.md)); each row reads `<name> · <birth date> · MRN <mrn>`, so match it by prefix.
 - `patient-cut` lists at most 50 patients on `Patients` and in the palette. When more match, both read `Showing 50 of <N>. Search to narrow.`
 - `records-virtual` renders the `Record` and `Received records` tables virtualized: a few dozen DOM rows for hundreds of entries.
 - `received-ttl` opens a received record into an in-memory store; it is wiped after 5 minutes (checked against the wall clock, also on focus/visibility), on patient switch or tab close, and on lock or sign-out.
