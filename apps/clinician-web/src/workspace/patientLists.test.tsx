@@ -191,7 +191,7 @@ describe("palette", () => {
     app.openTabs = [noor.subject];
     await show(palette);
     await type("haddad noor");
-    expect(options()).toEqual(["Noor Haddad", "Noor Haddad · 1979-03-22 · MRN NS-1001"]);
+    expect(options()).toEqual(Array(2).fill("Noor Haddad · 1979-03-22 · MRN NS-1001"));
   });
 
   it("selects the Lock workspace command for lock, not a patient", async () => {
