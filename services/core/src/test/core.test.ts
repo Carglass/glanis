@@ -175,7 +175,7 @@ describe("chart", () => {
     const newer = await draft("conditions", "Psoriasis");
 
     const { received, summary, ...chart } = await api.chart({ params });
-    expect(summary).toEqual(await northside().encounters.clinicalSummary({ params }));
+    expect({ ...summary, sharedAllergies: true }).toEqual(await northside().encounters.clinicalSummary({ params }));
     expect(chart).toEqual({
       patient: { ...b, linked: true, linkGeneration: 1 },
       records: [result, kept].map(({ header, content }) => ({ header: { body: header.body }, content })),

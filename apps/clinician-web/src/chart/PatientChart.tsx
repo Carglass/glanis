@@ -5,8 +5,8 @@ import { Tabs } from "radix-ui";
 import { classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
 import { SECTION_LABELS, SECTIONS, type Section } from "../search";
-import { useSignedIn } from "../session/session";
 import { useChart, useRefreshChart } from "../workspace/queries";
+import { ageOf } from "../workspace/today";
 import { AccessSection } from "./AccessSection";
 import { NotesSection } from "./NotesSection";
 import { PatientVisits } from "./PatientVisits";
@@ -60,10 +60,8 @@ export function PatientChart({ subject }: { subject: Subject }) {
         <Tabs.Content value="notes" className="section">
           <NotesSection subject={subject} drafts={c.drafts} />
         </Tabs.Content>
-        <Tabs.Content value="shared" className="section">
+        <Tabs.Content value="sharing" className="section stack-lg">
           <SharedSection subject={subject} chart={c} />
-        </Tabs.Content>
-        <Tabs.Content value="access" className="section">
           <AccessSection subject={subject} chart={c} />
         </Tabs.Content>
       </Tabs.Root>
@@ -78,19 +76,16 @@ function SectionCount({ section, chart }: { section: Section; chart: Chart }) {
       ? currentRecords(chart.records, chart.recordStatuses).length
       : section === "notes"
         ? chart.drafts.length
-        : section === "shared"
-          ? chart.received.length
-          : chart.requests.filter((r) => r.status === "pending").length;
+        : chart.received.length;
   return count > 0 ? <span className="count">{count}</span> : null;
 }
 
 /**
  * Always visible above the chart, whatever the section or scroll position: whose chart this is
- * (name, birth date, subject), whether their app is linked, and which organisation holds it.
+ * (name, birth date, MRN) and whether their app is linked.
  */
 function IdentityBanner({ subject, chart, fetching }: { subject: Subject; chart: Chart; fetching: boolean }) {
   const { t, date, dateTime } = useI18n();
-  const { session } = useSignedIn();
   const refresh = useRefreshChart(subject);
   const p = chart.patient;
   const link = !p.linked
@@ -102,20 +97,10 @@ function IdentityBanner({ subject, chart, fetching }: { subject: Subject; chart:
     <section className="identity-banner" aria-labelledby="identity-name">
       <div className="identity-main">
         <h1 id="identity-name">{p.displayName}</h1>
-        <span className="muted">{t("banner.born", { date: date(p.birthDate) })}</span>
+        <span className="muted">
+          {t("identity.line", { date: date(p.birthDate), age: ageOf(p.birthDate), mrn: p.mrn })}
+        </span>
       </div>
-      <dl className="identity-facts">
-        <div>
-          <dt>{t("banner.subject")}</dt>
-          <dd>
-            <code title={subject}>{subject}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{t("banner.custodian")}</dt>
-          <dd>{session.clinician.organization.name}</dd>
-        </div>
-      </dl>
       <span className={link.className}>{link.text}</span>
       <button type="button" className="small" onClick={() => void refresh()} disabled={fetching}>
         {fetching ? t("banner.refreshing") : t("banner.refresh")}

@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import {
   linkClinicInPatientApp,
   openClinicianContext,
+  openPatient,
   openPatientContext,
   readIssuedCode,
   readRecoveryCode,
@@ -46,8 +47,8 @@ test("patient wallet custody: lock/unlock, re-link, encrypted backup export, rec
     await signRecord(stack, "dev-brandt", created.data.subject, "allergies", "Sulfa drugs — rash");
 
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await cPage.getByRole("link", { name: /^Maya Custody/ }).click();
-    await cPage.getByRole("tab", { name: /^Access & link/ }).click();
+    await openPatient(cPage, "Maya Custody");
+    await cPage.getByRole("tab", { name: /^Sharing/ }).click();
     await cPage.getByRole("button", { name: "Issue link code" }).click();
     const linkCode = await readIssuedCode(cPage, "Link code — valid until");
 

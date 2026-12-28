@@ -25,7 +25,7 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
 import { DomainErrors } from "./errors";
-import { CheckInSource } from "./scheduling";
+import { CheckInSource, EncounterStatus } from "./scheduling";
 import { ChartRecord, Draft, GrantSummary, Patient, ReceivedSummary, RequestSummary } from "./schemas";
 
 /**
@@ -50,9 +50,6 @@ const defaultEmpty = <S extends Schema.Top>(item: S, max: number) =>
   Schema.Array(item)
     .check(Schema.isMaxLength(max))
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-
-export const EncounterStatus = Schema.Literals(["arrived", "roomed", "in_progress", "signed", "cancelled"]);
-export type EncounterStatus = typeof EncounterStatus.Type;
 
 /** Encounters still waiting for sign-off. */
 export const OPEN_ENCOUNTER_STATUSES: readonly EncounterStatus[] = ["arrived", "roomed", "in_progress"];
@@ -342,7 +339,12 @@ export const BUILTIN_SOAP_TEMPLATE: NoteTemplate = {
   updatedAt: null,
 };
 
-export const PatientRef = Schema.Struct({ subject: Subject, displayName: Schema.String, birthDate: IsoDate });
+export const PatientRef = Schema.Struct({
+  subject: Subject,
+  displayName: Schema.String,
+  birthDate: IsoDate,
+  mrn: Schema.String,
+});
 
 export const Addendum = Schema.Struct({
   id: Identifier,
@@ -391,6 +393,10 @@ export const EncounterSummary = Schema.Struct({
   id: Identifier,
   subject: Subject,
   patientName: Schema.String,
+  /** `YYYY-MM-DD`, to tell apart patients with one name before opening the visit. Null for admins. */
+  birthDate: Schema.NullOr(Schema.String),
+  /** Tells apart patients who share even that. Null for admins. */
+  mrn: Schema.NullOr(Schema.String),
   status: EncounterStatus,
   clinician: Schema.NullOr(StaffRef),
   visitType: Schema.NullOr(Schema.String),
@@ -463,6 +469,11 @@ export const ClinicalSummary = Schema.Struct({
   allergies: Schema.Array(ActiveRecord),
   /** The latest allergy statement is No Known Allergies and no allergy is active. */
   noKnownAllergies: Schema.Boolean,
+  /**
+   * The patient shared allergy records from other organizations that this clinician may read. The lists
+   * above leave them out. Set by the `clinicalSummary` endpoint only: a chart lists them in `received`.
+   */
+  sharedAllergies: Schema.optionalKey(Schema.Boolean),
   latestVitals: Schema.NullOr(Schema.Struct({ vitals: VitalsView, recordedAt: IsoDateTime })),
   /** The most recent laboratory results and imaging reports, newest first. */
   recentResults: Schema.Array(ActiveRecord),

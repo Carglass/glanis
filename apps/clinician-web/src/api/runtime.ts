@@ -66,6 +66,16 @@ async function run<A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>, no
  */
 export const call = <A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>): Promise<A> => run(request, true);
 
+/** How long a read may take before it counts as failed, below the 30 seconds between refreshes. */
+const READ_TIMEOUT_MS = 20_000;
+
+/** Like `call`, for what staff rely on being current: a read that never answers fails, and can be retried. */
+export async function read<A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>): Promise<A> {
+  const answer = await call((api) => Effect.timeoutOption(request(api), READ_TIMEOUT_MS));
+  if (Option.isNone(answer)) throw new ApiError(503, "unreachable", "The node did not answer in time.");
+  return answer.value;
+}
+
 /** Like `call`, but a 401 is an expected answer (the session probe), so it does not notify. */
 export const probe = <A, E>(request: (api: GlanisClient) => Effect.Effect<A, E>): Promise<A> => run(request, false);
 

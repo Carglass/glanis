@@ -2,7 +2,7 @@ import type { DocumentationInput, Encounter, RoomingInput } from "@glanis/api-co
 import { ApiError } from "@glanis/api-contract";
 import type { Subject, VersionId } from "@glanis/domain";
 import { useQuery } from "@tanstack/react-query";
-import { call, classify } from "../api/runtime";
+import { call, classify, read } from "../api/runtime";
 import { DocAutosaver } from "./doc-autosaver";
 import { type DocFor, type DocKind, EncounterDocs, snapshotOf } from "./registry";
 
@@ -69,16 +69,17 @@ export function useEncounter(id: string, enabled: boolean) {
 export function useTracker(enabled: boolean) {
   return useQuery({
     queryKey: trackerKey,
-    queryFn: async () => (await call((api) => api.encounters.tracker())).encounters,
+    queryFn: async () => (await read((api) => api.encounters.tracker())).encounters,
     enabled,
     refetchInterval: 60_000,
   });
 }
 
-export function usePatientEncounters(subject: Subject) {
+export function usePatientEncounters(subject: Subject, refetchInterval: number | false = false) {
   return useQuery({
     queryKey: patientEncountersKey(subject),
-    queryFn: async () => (await call((api) => api.encounters.listForPatient({ params: { subject } }))).encounters,
+    queryFn: async () => (await read((api) => api.encounters.listForPatient({ params: { subject } }))).encounters,
+    refetchInterval,
     refetchOnWindowFocus: false,
   });
 }
@@ -86,7 +87,7 @@ export function usePatientEncounters(subject: Subject) {
 export function useClinicalSummary(subject: Subject) {
   return useQuery({
     queryKey: summaryKey(subject),
-    queryFn: () => call((api) => api.encounters.clinicalSummary({ params: { subject } })),
+    queryFn: () => read((api) => api.encounters.clinicalSummary({ params: { subject } })),
     refetchOnWindowFocus: false,
   });
 }

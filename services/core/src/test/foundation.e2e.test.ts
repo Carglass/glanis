@@ -128,6 +128,11 @@ describe("Foundation demonstration", () => {
     expect(chart.received.map((r) => r.category).sort()).toEqual(["allergies", "medications"]);
     // Listing shows metadata only: no clinical content.
     expect(JSON.stringify(chart.received)).not.toContain("Penicillin");
+    const summary = await northside().encounters.clinicalSummary({
+      params: { subject: ids.northsideSubject as Subject },
+    });
+    // A visit's overview warns that this clinic's allergy list is not the whole story.
+    expect(summary.sharedAllergies).toBe(true);
 
     const opened = await northside().clinician.openReceived({
       params: { versionId: ids.versions.allergies as VersionId },
@@ -148,6 +153,10 @@ describe("Foundation demonstration", () => {
     const chart = await northside().clinician.chart({ params: { subject: ids.northsideSubject as Subject } });
     expect(chart.received).toEqual([]);
     expect(chart.grants[0]?.status).toBe("revoked");
+    const summary = await northside().encounters.clinicalSummary({
+      params: { subject: ids.northsideSubject as Subject },
+    });
+    expect(summary.sharedAllergies).toBe(false);
     await expect(
       northside().clinician.openReceived({ params: { versionId: ids.versions.allergies as VersionId } }),
     ).rejects.toMatchObject({ status: 404 });

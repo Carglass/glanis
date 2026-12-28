@@ -174,6 +174,7 @@ describe("encounters", () => {
     const tracked = await admin().tracker();
     expect(tracked.encounters).toHaveLength(1);
     expect(tracked.encounters[0]).toMatchObject({ id: encounterId, status: "arrived", patientName: "Maya Lind" });
+    expect(tracked.encounters[0]).toMatchObject({ birthDate: null, mrn: null });
     expect(JSON.stringify(tracked)).not.toContain("Cough");
     await expect(desk().tracker()).rejects.toMatchObject({ status: 403 });
     await expect(desk().get({ params: { encounterId } })).rejects.toMatchObject({ status: 403 });
@@ -499,7 +500,12 @@ describe("encounters", () => {
     });
     // Writes read the encounter and patient separately, so their response checks the combined read byte for byte.
     expect(JSON.stringify(await nurse().get({ params }))).toBe(JSON.stringify(open));
-    expect(open.patient).toEqual({ subject, displayName: "Maya Lind", birthDate: "1980-04-02" });
+    expect(open.patient).toEqual({
+      subject,
+      displayName: "Maya Lind",
+      birthDate: "1980-04-02",
+      mrn: expect.any(String),
+    });
     expect(open.clinician?.displayName).toBe("Dr. Lucas Brandt");
 
     const signed = await physician().sign({ params, payload: { expectedRevision: open.revision } });

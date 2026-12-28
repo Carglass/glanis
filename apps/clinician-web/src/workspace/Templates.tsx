@@ -5,6 +5,7 @@ import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { templatesKey, useTemplates } from "../encounters/client";
 import { useAppointmentTypes } from "../scheduling/queries";
+import { useUnsavedGuard } from "./useTypedGuard";
 
 export function Templates() {
   const templates = useTemplates();
@@ -12,7 +13,7 @@ export function Templates() {
   return (
     <section className="card stack">
       <div className="card-head">
-        <h2>Visit note templates</h2>
+        <h1>Visit note templates</h1>
         <button
           type="button"
           disabled={Boolean(editing)}
@@ -50,6 +51,8 @@ function Editor({ template, close }: { template: NoteTemplate; close: () => void
   const [visitType, setType] = useState(template.visitType ?? "");
   const [sections, setSections] = useState(template.sections);
   const [phrases, setPhrases] = useState(() => template.phrases.map((p) => ({ ...p, id: newId() })));
+  const now = JSON.stringify([name, visitType, sections, phrases]);
+  const [opened] = useState(now);
   const qc = useQueryClient();
   const types = useAppointmentTypes();
   const save = useMutation({
@@ -70,6 +73,7 @@ function Editor({ template, close }: { template: NoteTemplate; close: () => void
       close();
     },
   });
+  useUnsavedGuard(now !== opened);
   return (
     <form
       onSubmit={(e) => {

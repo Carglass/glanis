@@ -43,7 +43,7 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
     const patient = patients.data?.patients.find((p) => p.subject === subject);
     const name = patient?.displayName ?? t("patients.placeholder", { id: subject.slice(0, 8) });
     const listed = patient ? matches(patient) : name.toLowerCase().includes(search.trim().toLowerCase());
-    return listed ? [{ subject, name }] : [];
+    return listed ? [{ subject, name, patient }] : [];
   });
 
   const run = (action: () => void) => {
@@ -108,7 +108,7 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
               <Command.Item
                 value="action new-request"
                 keywords={[t("palette.newRequest")]}
-                onSelect={() => run(() => void goToSection("access").then(() => focusSoon("access-purpose")))}
+                onSelect={() => run(() => void goToSection("sharing").then(() => focusSoon("access-purpose")))}
               >
                 {t("palette.newRequest")}
               </Command.Item>
@@ -117,7 +117,7 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
         )}
         {tabs.length > 0 && (
           <Command.Group heading={t("palette.tabs")}>
-            {tabs.map(({ subject, name }) => (
+            {tabs.map(({ subject, name, patient }) => (
               <Command.Item
                 key={subject}
                 value={`tab ${subject}`}
@@ -125,6 +125,7 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
                 onSelect={() => run(() => void openChart(subject))}
               >
                 {name}
+                {patient && <Identity p={patient} />}
               </Command.Item>
             ))}
           </Command.Group>
@@ -138,7 +139,7 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
               onSelect={() => run(() => void openChart(p.subject))}
             >
               {p.displayName}
-              <span className="muted"> · {p.birthDate}</span>
+              <Identity p={p} />
             </Command.Item>
           ))}
         </Command.Group>
@@ -160,3 +161,11 @@ export function CommandPalette(props: { onOpenChange: (open: boolean) => void; o
     </Command.Dialog>
   );
 }
+
+/** Tells apart patients who share a name. */
+const Identity = ({ p }: { p: { birthDate: string; mrn: string } }) => (
+  <span className="muted">
+    {" "}
+    · {p.birthDate} · MRN {p.mrn}
+  </span>
+);

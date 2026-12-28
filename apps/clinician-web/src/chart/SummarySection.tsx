@@ -149,7 +149,7 @@ function SharedHistory({ subject, chart }: { subject: Subject; chart: Chart }) {
           <button
             type="button"
             className="small"
-            onClick={() => void navigate({ search: (prev) => ({ ...prev, section: "access" }), replace: true })}
+            onClick={() => void navigate({ search: (prev) => ({ ...prev, section: "sharing" }), replace: true })}
           >
             {t("summary.requestAccess")}
           </button>

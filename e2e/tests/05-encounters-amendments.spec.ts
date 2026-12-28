@@ -65,12 +65,9 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
 
     // 1. Nurse rooming with incomplete-vitals confirm dialog + BMI calculation
     await signInClinician(cPage, "Ines Moreau nurse · Northside Hospital");
-    await expect(cPage).toHaveURL(/\/clinic\/tracker/);
-    await cPage
-      .getByRole("row", { name: /Arrived/ })
-      .getByRole("button", { name: "Open" })
-      .first()
-      .click();
+    // Home names the next patient; opening the (audited) visit stays the nurse's click.
+    await expect(cPage.getByRole("heading", { level: 1, name: /Noor/ })).toBeVisible();
+    await cPage.getByRole("link", { name: "Room patient" }).click();
     await expect(cPage).toHaveURL(new RegExp(`/encounters/${encounterId}`));
     await expect(cPage.getByRole("button", { name: "Complete rooming" })).toBeVisible();
     await expect(cPage.getByRole("textbox", { name: "Reason for visit / chief complaint" })).toHaveValue(
@@ -107,11 +104,12 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     // 2. Physician documentation, review, role boundary checks, and signing
     await signOutClinician(cPage);
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await cPage.getByRole("link", { name: "Unsigned encounters" }).click();
-    await cPage
-      .getByRole("row", { name: /Roomed/ })
-      .getByRole("button", { name: "Open" })
-      .click();
+    await expect(cPage.getByText("Ready for you").first()).toBeVisible();
+    await cPage.getByRole("link", { name: "Open visit" }).click();
+    // The overview: what the nurse just recorded, before anything is started.
+    await expect(cPage.getByRole("region", { name: "Reason for visit" })).toContainText("Headache for three days");
+    await expect(cPage.getByRole("region", { name: "Vitals" })).toContainText("BP 128/82 mmHg");
+    await expect(cPage.getByRole("region", { name: "Allergies" })).toContainText("No known allergies");
     await cPage.getByRole("button", { name: "Start visit" }).click();
     await expect(cPage.getByRole("combobox", { name: "Template" })).toHaveValue("follow-up-soap");
 
@@ -132,7 +130,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     await cPage.getByRole("textbox", { name: "Care plan" }).fill("Headache diary; return if worsening.");
     await expect(cPage.getByText(/Saved /)).toBeVisible();
 
-    await cPage.getByRole("tab", { name: "Review & sign" }).click();
+    await cPage.getByRole("button", { name: "Review & sign" }).click();
     await expect(cPage.getByText("Everything required is documented.")).toBeVisible();
 
     await cPage.getByRole("button", { name: "Sign encounter" }).click();
@@ -287,12 +285,10 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
     expect(putDoc1.ok).toBe(true);
 
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await cPage.getByRole("link", { name: "Unsigned encounters" }).click();
-    await cPage
-      .getByRole("row", { name: /Noor Blocked/ })
-      .getByRole("button", { name: "Open" })
-      .first()
-      .click();
+    // The same patient has two visits here, so rows are told apart by the visit they open.
+    const visitRow = (id: string) =>
+      cPage.getByRole("region", { name: "Today's patients" }).locator(`a[href="/encounters/${id}"]`);
+    await visitRow(enc1Id).click();
     await expect(cPage).toHaveURL(new RegExp(`/encounters/${enc1Id}`));
     await cPage.getByRole("tab", { name: "Rooming" }).click();
     await cPage.getByLabel("Height (cm)").fill("12.");
@@ -305,13 +301,9 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
     expect(enc1After.data.canRemoveWithdrawnPlan).toBe(true);
 
     // Navigate away and back within the SPA (preserving in-memory rooming edit) after query cache stales (~5s)
-    await cPage.getByRole("link", { name: "Unsigned encounters" }).click();
+    await cPage.getByRole("link", { name: "My day" }).click();
     await cPage.clock.fastForward(6_000);
-    await cPage
-      .getByRole("row", { name: /Noor Blocked/ })
-      .getByRole("button", { name: "Open" })
-      .first()
-      .click();
+    await visitRow(enc1Id).click();
     await expect(cPage.getByText("Note unavailable")).toBeVisible();
     await expect(cPage.getByRole("button", { name: "Remove withdrawn care plan" })).toBeVisible();
 
@@ -345,12 +337,9 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
       },
     });
 
-    await cPage.getByRole("link", { name: "Unsigned encounters" }).click();
-    await cPage
-      .getByRole("row", { name: /Noor Blocked/ })
-      .getByRole("button", { name: "Open" })
-      .nth(1)
-      .click();
+    // Today's list looks again every half minute.
+    await cPage.clock.fastForward(31_000);
+    await visitRow(enc2Id).click();
     await expect(cPage).toHaveURL(new RegExp(`/encounters/${enc2Id}`));
     await cPage.getByRole("tab", { name: "Rooming" }).click();
     await cPage.getByLabel("Height (cm)").fill("12.");
@@ -359,20 +348,16 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
       body: { status: "retracted-wrong-patient", reason: "Test correction" },
     });
 
-    await cPage.getByRole("link", { name: "Unsigned encounters" }).click();
+    await cPage.getByRole("link", { name: "My day" }).click();
     await cPage.clock.fastForward(6_000);
-    await cPage
-      .getByRole("row", { name: /Noor Blocked/ })
-      .getByRole("button", { name: "Open" })
-      .nth(1)
-      .click();
+    await visitRow(enc2Id).click();
     await expect(cPage).toHaveURL(new RegExp(`/encounters/${enc2Id}`));
     await expect(cPage.getByText("Note unavailable")).toBeVisible();
     await expect(cPage.getByRole("button", { name: "Start a clean note" })).toBeVisible();
     await expect(cPage.getByRole("button", { name: "Remove withdrawn care plan" })).toHaveCount(0);
 
     // Navigate via Calendar with unfinished height retained, cancel encounter, go back -> Discard my unsaved copy
-    await cPage.getByRole("link", { name: "Calendar" }).click();
+    await cPage.getByRole("link", { name: "Schedule" }).click();
 
     const enc2Cur = await stack.api<EncounterResponse>("dev-brandt", `/encounters/${enc2Id}`);
     const cancelled = await stack.api("dev-brandt", `/encounters/${enc2Id}/cancel`, {

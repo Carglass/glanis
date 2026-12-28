@@ -9,8 +9,9 @@ import {
   type UnitSystem,
 } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { call, classify } from "../api/runtime";
+import { useUnsavedGuard } from "../workspace/useTypedGuard";
 import { clinicalSettingsKey, useClinicalSettings } from "./settings";
 
 const REGIONS: Record<TerminologyRegion, string> = {
@@ -43,21 +44,24 @@ const fields = (s: ClinicalSettings): ClinicalSettingsInput => ({
 export function ClinicalSettingsCard() {
   const qc = useQueryClient();
   const settings = useClinicalSettings();
-  const [draft, setDraft] = useState<ClinicalSettingsInput | null>(null);
-  useEffect(() => {
-    if (settings.data && draft === null) setDraft(fields(settings.data));
-  }, [settings.data, draft]);
+  // What was changed here. Until then the form follows the saved settings, also when newer ones load.
+  const [edited, setDraft] = useState<ClinicalSettingsInput | null>(null);
+  const saved = settings.data ? fields(settings.data) : null;
+  const draft = edited ?? saved;
   const save = useMutation({
     mutationFn: (input: ClinicalSettingsInput) =>
       call((api) => api.terminology.putClinicalSettings({ payload: input })),
-    onSuccess: (saved: ClinicalSettings) => {
+    onSuccess: async (saved: ClinicalSettings) => {
+      // A read started before the save would put the old values back.
+      await qc.cancelQueries({ queryKey: clinicalSettingsKey });
       qc.setQueryData(clinicalSettingsKey, saved);
+      setDraft(null);
       void qc.invalidateQueries({ queryKey: ["terminology"] });
     },
   });
-  const saved = settings.data ? fields(settings.data) : null;
   const unchanged =
     !draft || !saved || (Object.keys(draft) as (keyof ClinicalSettingsInput)[]).every((k) => draft[k] === saved[k]);
+  useUnsavedGuard(!unchanged);
   const validHold =
     draft !== null &&
     Number.isInteger(draft.resultHoldDays) &&
@@ -65,7 +69,7 @@ export function ClinicalSettingsCard() {
     draft.resultHoldDays <= RESULT_HOLD_DAYS_MAX;
   return (
     <section className="card stack" aria-labelledby="clinical-settings">
-      <h2 id="clinical-settings">Clinical coding and units</h2>
+      <h1 id="clinical-settings">Clinical coding and units</h1>
       <p className="muted">
         The region chooses the code sets clinicians search. Measurements are stored in metric at full precision and only
         converted for entry and display. Results and imaging reports either reach the patient when they are signed, or
@@ -73,83 +77,85 @@ export function ClinicalSettingsCard() {
       </p>
       {settings.error && <p role="alert">{classify(settings.error).message}</p>}
       {draft && (
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save.mutate(draft);
-          }}
-        >
-          <label>
-            Terminology region
-            <select
-              value={draft.terminologyRegion}
-              onChange={(e) => setDraft({ ...draft, terminologyRegion: e.target.value as TerminologyRegion })}
-            >
-              {TERMINOLOGY_REGIONS.map((r) => (
-                <option key={r} value={r}>
-                  {REGIONS[r]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Unit system
-            <select
-              value={draft.unitSystem}
-              onChange={(e) => setDraft({ ...draft, unitSystem: e.target.value as UnitSystem })}
-            >
-              {UNIT_SYSTEMS.map((u) => (
-                <option key={u} value={u}>
-                  {UNITS[u]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Release results to the patient
-            <select
-              value={draft.resultRelease}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  resultRelease: e.target.value as ResultRelease,
-                  // The hold period is saved under either policy; never keep a blank one behind a hidden field.
-                  resultHoldDays: validHold
-                    ? draft.resultHoldDays
-                    : (saved?.resultHoldDays ?? DEFAULT_CLINICAL_SETTINGS.resultHoldDays),
-                })
-              }
-            >
-              {RESULT_RELEASE_POLICIES.map((r) => (
-                <option key={r} value={r}>
-                  {RELEASE[r]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {draft.resultRelease === "clinician-review" && (
+        <fieldset className="bare" disabled={save.isPending}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save.mutate(draft);
+            }}
+          >
             <label>
-              Release automatically after (days)
-              <input
-                type="number"
-                min={1}
-                max={RESULT_HOLD_DAYS_MAX}
-                step={1}
-                value={Number.isNaN(draft.resultHoldDays) ? "" : draft.resultHoldDays}
-                aria-invalid={!validHold || undefined}
-                onChange={(e) => setDraft({ ...draft, resultHoldDays: e.target.valueAsNumber })}
-              />
+              Terminology region
+              <select
+                value={draft.terminologyRegion}
+                onChange={(e) => setDraft({ ...draft, terminologyRegion: e.target.value as TerminologyRegion })}
+              >
+                {TERMINOLOGY_REGIONS.map((r) => (
+                  <option key={r} value={r}>
+                    {REGIONS[r]}
+                  </option>
+                ))}
+              </select>
             </label>
-          )}
-          <div className="row-actions">
-            <button type="submit" className="primary" disabled={unchanged || !validHold || save.isPending}>
-              {save.isPending ? "Saving…" : "Save clinical settings"}
-            </button>
-          </div>
-          {save.isSuccess && unchanged && <p role="status">Saved.</p>}
-          {save.error && <p role="alert">{classify(save.error).message}</p>}
-        </form>
+            <label>
+              Unit system
+              <select
+                value={draft.unitSystem}
+                onChange={(e) => setDraft({ ...draft, unitSystem: e.target.value as UnitSystem })}
+              >
+                {UNIT_SYSTEMS.map((u) => (
+                  <option key={u} value={u}>
+                    {UNITS[u]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Release results to the patient
+              <select
+                value={draft.resultRelease}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    resultRelease: e.target.value as ResultRelease,
+                    // The hold period is saved under either policy; never keep a blank one behind a hidden field.
+                    resultHoldDays: validHold
+                      ? draft.resultHoldDays
+                      : (saved?.resultHoldDays ?? DEFAULT_CLINICAL_SETTINGS.resultHoldDays),
+                  })
+                }
+              >
+                {RESULT_RELEASE_POLICIES.map((r) => (
+                  <option key={r} value={r}>
+                    {RELEASE[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {draft.resultRelease === "clinician-review" && (
+              <label>
+                Release automatically after (days)
+                <input
+                  type="number"
+                  min={1}
+                  max={RESULT_HOLD_DAYS_MAX}
+                  step={1}
+                  value={Number.isNaN(draft.resultHoldDays) ? "" : draft.resultHoldDays}
+                  aria-invalid={!validHold || undefined}
+                  onChange={(e) => setDraft({ ...draft, resultHoldDays: e.target.valueAsNumber })}
+                />
+              </label>
+            )}
+            <div className="row-actions">
+              <button type="submit" className="primary" disabled={unchanged || !validHold}>
+                {save.isPending ? "Saving…" : "Save clinical settings"}
+              </button>
+            </div>
+            {save.isSuccess && unchanged && <p role="status">Saved.</p>}
+            {save.error && <p role="alert">{classify(save.error).message}</p>}
+          </form>
+        </fieldset>
       )}
     </section>
   );

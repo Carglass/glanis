@@ -11,8 +11,7 @@ import { LabelPicker } from "./NotesSection";
 
 export function AccessSection({ subject, chart }: { subject: Subject; chart: Chart }) {
   const { session } = useSignedIn();
-  if (session.clinician.role !== "physician")
-    return <p>Contact the clinician for access requests or device changes.</p>;
+  if (session.clinician.role !== "physician") return null;
   return (
     <div className="columns">
       <Discovery subject={subject} chart={chart} />

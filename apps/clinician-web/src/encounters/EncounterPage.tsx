@@ -1,12 +1,15 @@
-import type { Encounter, SignedEncounter } from "@glanis/api-contract";
+import type { Encounter, EncounterStatus, SignedEncounter } from "@glanis/api-contract";
 import { MAX_NOTE_SECTIONS, signOffBlockers } from "@glanis/api-contract";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
 import { useUnits } from "../clinical/settings";
+import { useI18n } from "../i18n/context";
+import { appointmentsKey } from "../scheduling/queries";
 import { useSignedIn } from "../session/session";
 import { chartKey } from "../workspace/queries";
+import { ageOf } from "../workspace/today";
 import {
   cancelEncounter,
   completeRooming,
@@ -18,6 +21,7 @@ import {
   trackerKey,
   useClinicalSummary,
   useEncounter,
+  usePatientEncounters,
   useTemplates,
 } from "./client";
 import { DocumentationPanel, UnsavedCopy } from "./DocumentationPanel";
@@ -36,14 +40,18 @@ import {
   roomingGaps,
   templateFits,
 } from "./model";
+import { OverviewPanel } from "./OverviewPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { type RawVitals, RoomingPanel, unparsedVitals } from "./RoomingPanel";
 import { type EncounterDocs, snapshotOf } from "./registry";
 import { SignedView } from "./SignedView";
-import { Lifecycle, useEncounterEnv } from "./shared";
+import { StatusBadge, useEncounterEnv } from "./shared";
 import { smartTemplate } from "./smart-text";
 
-type Tab = "rooming" | "documentation" | "review";
+/** Forward only: a list read before this page's own action never looks newer. */
+const PROGRESS: readonly EncounterStatus[] = ["arrived", "roomed", "in_progress", "signed", "cancelled"];
+
+type Tab = "overview" | "rooming" | "documentation" | "review";
 
 /**
  * One encounter: rooming, the visit note, review and sign-off, then the signed note and its addenda.
@@ -83,7 +91,23 @@ export function EncounterPage({ encounterId, onBack }: { encounterId: string; on
     return (
       <BlockedNote key={encounter.id} encounter={encounter} docs={docs} canReset={caps.document} onBack={onBack} />
     );
-  return <Loaded key={encounterId} encounter={encounter} docs={docs} caps={caps} onBack={onBack} />;
+  return (
+    <UnlessMisfiled encounter={encounter}>
+      <Loaded key={encounterId} encounter={encounter} docs={docs} caps={caps} onBack={onBack} />
+    </UnlessMisfiled>
+  );
+}
+
+/**
+ * Core refuses to open a visit once it is retracted as wrong-patient; one already open must not stay
+ * readable either. The patient's visit list says so, and unlike the visit itself its reads are not audited.
+ */
+function UnlessMisfiled({ encounter, children }: { encounter: Encounter; children: ReactNode }) {
+  const { et } = useEncounterText();
+  const visits = usePatientEncounters(encounter.subject, 30_000);
+  if (visits.data?.some((v) => v.id === encounter.id && v.misfiled))
+    return <div className="empty">{et("enc.misfiled")}</div>;
+  return children;
 }
 
 /** Never hydrate retained editor state over a redacted response. */
@@ -101,6 +125,7 @@ function BlockedNote({
   const qc = useQueryClient();
   const { id, revision } = encounter;
   const closed = encounter.status === "cancelled";
+  const { t, date } = useI18n();
   const { et } = useEncounterText();
   useSyncExternalStore(docs.subscribe, docs.snapshot);
   useLayoutEffect(() => {
@@ -126,12 +151,15 @@ function BlockedNote({
   });
   return (
     <section className="enc-page stack-lg">
-      {onBack && (
-        <button type="button" className="link" onClick={onBack}>
-          ← Back to tracker
-        </button>
-      )}
+      {onBack && <BackLink onBack={onBack} />}
       <h1>{encounter.patient.displayName}</h1>
+      <p className="enc-identity">
+        {t("identity.line", {
+          date: date(encounter.patient.birthDate),
+          age: ageOf(encounter.patient.birthDate),
+          mrn: encounter.patient.mrn,
+        })}
+      </p>
       <div className="card stack">
         <h2>{closed ? "Cancelled visit" : "Note unavailable"}</h2>
         <p>This note used a chart entry that was withdrawn or could not be verified. Its contents are hidden.</p>
@@ -200,6 +228,7 @@ function Loaded({
   const id = encounter.id;
   const { subject } = encounter;
   const { workspace } = useSignedIn();
+  const { t, date } = useI18n();
   const open = isOpen(encounter.status);
   // Re-render when parts are dropped (signed, cancelled, or a retained copy discarded).
   useSyncExternalStore(docs.subscribe, docs.snapshot);
@@ -218,7 +247,11 @@ function Loaded({
   const units = useUnits();
   const templates = useTemplates();
   const [tab, setTab] = useState<Tab>(() =>
-    encounter.status === "in_progress" && caps.document ? "documentation" : "rooming",
+    !caps.document || encounter.status === "arrived"
+      ? "rooming"
+      : encounter.status === "roomed"
+        ? "overview"
+        : "documentation",
   );
   const [signed, setSigned] = useState<SignedEncounter | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -237,6 +270,7 @@ function Loaded({
   const refreshAround = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: trackerKey }),
+      qc.invalidateQueries({ queryKey: appointmentsKey }),
       qc.invalidateQueries({ queryKey: patientEncountersKey(subject) }),
       qc.invalidateQueries({ queryKey: summaryKey(subject) }),
       qc.invalidateQueries({ queryKey: chartKey(subject) }),
@@ -277,6 +311,17 @@ function Loaded({
     throw new Error(et("action.needsSave"));
   };
 
+  // Reading a visit is audited, so the page never polls it. The patient's visit list does update by
+  // itself (UnlessMisfiled), and says when this visit has moved on under the reader.
+  const listed = usePatientEncounters(subject).data?.find((v) => v.id === id)?.status;
+  const outdated = listed !== undefined && PROGRESS.indexOf(listed) > PROGRESS.indexOf(encounter.status);
+  const update = useMutation({
+    mutationFn: async () => {
+      await Promise.all([reload(), summary.refetch()]);
+      if (caps.document && listed === "roomed") setTab("overview");
+    },
+  });
+
   const actionKey = ["encounter-action", id];
   const busy = useIsMutating({ mutationKey: actionKey }) > 0;
   const onConflict = async (error: unknown) => {
@@ -289,7 +334,9 @@ function Loaded({
     mutationFn: async () => {
       if (unparsed) throw new Error(et("vital.unparsed"));
       const doc = rooming.getState().doc;
-      const gaps = doc ? roomingGaps(doc, summary.data?.medications.map((m) => m.recordId) ?? []) : [];
+      const gaps = doc
+        ? roomingGaps(doc, summary.isError ? undefined : summary.data?.medications.map((m) => m.recordId))
+        : [];
       if (gaps.some((g) => BLOCKING_GAPS.includes(g))) throw new Error(gaps.map((g) => et(`room.gap.${g}`)).join(" "));
       if (
         gaps.length > 0 &&
@@ -411,7 +458,7 @@ function Loaded({
           ...(unparsed ? ["vitals-unparsed"] : []),
         ]
       : [];
-  const error = complete.error ?? start.error ?? sign.error ?? cancel.error;
+  const error = complete.error ?? start.error ?? sign.error ?? cancel.error ?? update.error;
   const serverMissing = missingFrom(sign.error);
   // A refused sign's `missing` list holds until the next edit (then the local check takes over).
   const resetSign = sign.reset;
@@ -421,14 +468,18 @@ function Loaded({
   const header = (
     <header className="enc-head">
       <div className="enc-who">
-        {onBack && (
-          <button type="button" className="link" onClick={onBack}>
-            ← {et("enc.back")}
-          </button>
-        )}
+        {onBack && <BackLink onBack={onBack} />}
         <h1>{encounter.patient.displayName}</h1>
+        <p className="enc-identity">
+          {t("identity.line", {
+            date: date(encounter.patient.birthDate),
+            age: ageOf(encounter.patient.birthDate),
+            mrn: encounter.patient.mrn,
+          })}{" "}
+          <StatusBadge status={encounter.status} />
+        </p>
         <p className="muted">
-          {encounter.visitType ? et("enc.visit", { visit: encounter.visitType }) : et("enc.noVisitType")}
+          {encounter.visitType ?? et("enc.noVisitType")}
           {" · "}
           {et("enc.arrived", { time: timeOrDate(encounter.arrivedAt) })}
           {encounter.clinician && ` · ${et("enc.with", { name: encounter.clinician.displayName })}`}
@@ -438,7 +489,6 @@ function Loaded({
           </Link>
         </p>
       </div>
-      <Lifecycle status={encounter.status} />
       <div className="enc-actions">
         {actions.includes("completeRooming") && (
           <button type="button" className="primary" disabled={busy} onClick={() => complete.mutate()}>
@@ -450,12 +500,36 @@ function Loaded({
             {start.isPending ? et("action.startingVisit") : et("action.startVisit")}
           </button>
         )}
-        {actions.includes("cancel") && (
-          <button type="button" className="danger" disabled={busy} onClick={() => setCancelling(true)}>
-            {et("action.cancel")}
+        {actions.includes("sign") && tab !== "review" && (
+          <button type="button" className="primary" onClick={() => setTab("review")}>
+            {et("action.review")}
           </button>
         )}
+        {actions.includes("cancel") && (
+          <details className="menu">
+            <summary>{et("enc.more")}</summary>
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={(e) => {
+                e.currentTarget.closest("details")?.removeAttribute("open");
+                setCancelling(true);
+              }}
+            >
+              {et("action.cancel")}
+            </button>
+          </details>
+        )}
       </div>
+      {outdated && (
+        <div className="notice enc-outdated" role="status">
+          {et("enc.outdated", { status: et(`status.${listed}`) })}{" "}
+          <button type="button" className="small" disabled={update.isPending} onClick={() => update.mutate()}>
+            {et("enc.update")}
+          </button>
+        </div>
+      )}
       {error != null && !serverMissing && <p className="error enc-error">{describe(error, et)}</p>}
     </header>
   );
@@ -511,6 +585,7 @@ function Loaded({
   }
 
   const tabs: { id: Tab; label: string; dirty: boolean }[] = [
+    ...(caps.document ? [{ id: "overview" as const, label: et("enc.tab.overview"), dirty: false }] : []),
     { id: "rooming", label: et("enc.tab.rooming"), dirty: rooming.hasUnsavedChanges || unparsed },
     ...(caps.document
       ? [
@@ -531,7 +606,8 @@ function Loaded({
           onKeep={() => setCancelling(false)}
         />
       )}
-      <div className="enc-tabs" role="tablist">
+      {/* A nurse only rooms: one tab is no choice. */}
+      <div className="enc-tabs" role="tablist" hidden={tabs.length === 1}>
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -548,11 +624,25 @@ function Loaded({
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`enc-panel-${tab}`} aria-labelledby={`enc-tab-${tab}`}>
+      <div
+        id={`enc-panel-${tab}`}
+        {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": `enc-tab-${tab}` } : {})}
+      >
+        {tab === "overview" && roomingDoc && (
+          <OverviewPanel
+            encounter={encounter}
+            rooming={roomingDoc}
+            summary={summary.data}
+            failed={summary.isError}
+            onRetry={() => void summary.refetch()}
+          />
+        )}
         {tab === "rooming" && (
           <RoomingPanel
             saver={rooming}
             summary={summary.data}
+            failed={summary.isError}
+            onRetry={() => void summary.refetch()}
             editable={roomingEditable(encounter.status, caps) && !busy}
             rawVitals={rawVitals}
             onRawVitals={setRawVitals}
@@ -647,4 +737,15 @@ function describe(error: unknown, et: ReturnType<typeof useEncounterText>["et"])
   if (failure.kind === "conflict") return et("error.conflict");
   if (failure.kind === "forbidden") return et("error.forbidden");
   return failure.message;
+}
+
+/** Back to the page this role starts from, by the name its navigation uses. */
+function BackLink({ onBack }: { onBack: () => void }) {
+  const { t } = useI18n();
+  const { session } = useSignedIn();
+  return (
+    <button type="button" className="link" onClick={onBack}>
+      ← {t(session.clinician.role === "nurse" ? "nav.today" : "nav.myDay")}
+    </button>
+  );
 }

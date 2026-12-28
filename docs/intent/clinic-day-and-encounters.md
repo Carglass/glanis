@@ -66,6 +66,7 @@ A doctor’s office is operated by a care team, not solo clinicians. Access must
 - **Amendments & addenda:**
   - Signed encounter notes are supplemented via **append-only, attributed, timestamped addenda** while preserving the original signed text intact.
   - Longitudinal clinical entries (problems, medications, allergies) evolve via versioned corrections or explicit entered-in-error / wrong-patient retractions so history stays auditable.
+- **One workspace per role:** The workspace shows each role its own day. Receptionists get the schedule, registration and check-in. Nurses get who to room next. Physicians get who is ready for them, and which visits to finish. Admins get setup, without patients. The side list holds today's patients in the order of what happens next; everyone else is one search away. Rare tasks stay out of the way of daily ones.
 - **Unsigned-encounter tracker:** Clinicians and practice admins have a clear view of open, unsigned encounters sorted by age so charts close promptly.
 
 ---

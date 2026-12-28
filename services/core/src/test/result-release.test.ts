@@ -203,7 +203,9 @@ describe("result release policy", () => {
       { versionId: result.versionId, releaseAt: chart.resultHolds[0]?.releaseAt },
     ]);
     expect(chart.summary.smartVersions?.[".results"]).toEqual([]);
-    expect(chart.summary).toEqual(await nurse().encounters.clinicalSummary({ params: { subject } }));
+    expect({ ...chart.summary, sharedAllergies: false }).toEqual(
+      await nurse().encounters.clinicalSummary({ params: { subject } }),
+    );
   });
 
   it("withdraws a held chain when its newest version is entered in error, and holds a later correction", async () => {

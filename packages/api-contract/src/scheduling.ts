@@ -82,10 +82,28 @@ export type AppointmentStatus = typeof AppointmentStatus.Type;
 export const CheckInSource = Schema.Literals(["front-desk", "patient-app"]);
 export type CheckInSource = typeof CheckInSource.Type;
 
+/** An encounter's clinical lifecycle. An encounter is created at check-in. */
+export const EncounterStatus = Schema.Literals(["arrived", "roomed", "in_progress", "signed", "cancelled"]);
+export type EncounterStatus = typeof EncounterStatus.Type;
+
+/** How far a checked-in patient's visit has come. No clinical content: the front desk sees it too. */
+export const VisitProgress = Schema.Struct({
+  status: EncounterStatus,
+  /** Someone has saved rooming details, though the status is still `arrived`. */
+  roomingStarted: Schema.Boolean,
+  roomedAt: Schema.NullOr(IsoDateTime),
+  /** The signed visit was retracted as wrong patient and can no longer be opened. */
+  misfiled: Schema.Boolean,
+});
+export type VisitProgress = typeof VisitProgress.Type;
+
 export const Appointment = Schema.Struct({
   id: Identifier,
   subject: Subject,
   patientName: Schema.String,
+  /** With the MRN, tells apart patients who share a name. */
+  birthDate: IsoDate,
+  mrn: Schema.String,
   clinicianId: ClinicianId,
   clinicianName: Schema.String,
   appointmentTypeId: Identifier,
@@ -98,6 +116,8 @@ export const Appointment = Schema.Struct({
   /** Clinical: only physicians and nurses see it; `null` for everyone else. */
   reasonForVisit: Schema.NullOr(Schema.String),
   encounterId: Schema.NullOr(Identifier),
+  /** `null` until check-in. */
+  visit: Schema.NullOr(VisitProgress),
   checkedInAt: Schema.NullOr(IsoDateTime),
   checkInSource: Schema.NullOr(CheckInSource),
   cancelReason: Schema.NullOr(Schema.String),

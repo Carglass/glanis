@@ -64,6 +64,8 @@ const node = vi.hoisted(() => {
         id: "appt-1",
         subject: "subject-1",
         patientName: "Maya Day",
+        birthDate: "1990-07-05",
+        mrn: "1",
         appointmentTypeId: "type-1",
         appointmentTypeName: "Visit",
         status: "scheduled",
@@ -71,6 +73,7 @@ const node = vi.hoisted(() => {
         bookedBy: "staff",
         reasonForVisit: null,
         encounterId: null,
+        visit: null,
         checkedInAt: null,
         checkInSource: null,
         cancelReason: null,
@@ -107,6 +110,7 @@ const node = vi.hoisted(() => {
 
 vi.mock("../api/runtime", () => ({
   call: (request: (api: unknown) => unknown) => request(node.api),
+  read: (request: (api: unknown) => unknown) => request(node.api),
   classify: (e: unknown) => ({ message: String(e) }),
 }));
 vi.mock("../session/session", () => ({
@@ -125,7 +129,11 @@ vi.mock("../workspace/queries", () => ({
   }),
 }));
 vi.mock("../workspace/Registration", () => ({ Registration: () => null }));
-vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  useBlocker: () => undefined,
+  useNavigate: () => async () => undefined,
+}));
 
 const CONFIGURATION = ["settings", "providers", "listAppointmentTypes", "listScheduleTemplates"];
 

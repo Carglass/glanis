@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   linkClinicInPatientApp,
   openClinicianContext,
+  openPatient,
   openPatientContext,
   readIssuedCode,
   signInClinician,
@@ -51,7 +52,9 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
 
     // 1. Clinician sign-in & no-token-in-the-page check
     await signInClinician(cPage, "Dr. Amara Okafor physician · Harbor Family Clinic");
-    await expect(cPage.getByText("Open a patient from the list")).toBeVisible();
+    await expect(cPage.getByText("Nobody is waiting for you.")).toBeVisible();
+    const clinicNav = cPage.getByRole("navigation", { name: "Clinic day" });
+    await clinicNav.getByRole("link", { name: "Patients" }).click();
     await expect(cPage.getByText("Registered at Harbor Family Clinic", { exact: true })).toBeVisible();
     await expect(cPage.getByText("No patients registered at Harbor Family Clinic yet.")).toBeVisible();
 
@@ -64,13 +67,16 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     }));
     expect(leaked).toEqual({ cookie: "", local: 0, session: 0, idb: 0, caches: 0 });
 
-    await cPage.getByRole("button", { name: "+ Register" }).click();
-    await cPage.getByRole("textbox", { name: "Full name" }).fill("Maya Lindqvist");
-    await cPage.getByLabel("Date of birth").fill("1988-04-12");
-    await cPage.getByRole("button", { name: "Register patient" }).click();
-    await expect(cPage.getByText("Born")).toBeVisible();
+    // Registering belongs to the front desk (or to booking), so a physician's list offers none.
+    await expect(cPage.getByRole("button", { name: "+ Register" })).toHaveCount(0);
+    const registered = await stack.api("dev-okafor", "/patients", {
+      body: { displayName: "Maya Lindqvist", birthDate: "1988-04-12", mrn: "HF-1" },
+    });
+    expect(registered.ok).toBe(true);
+    await cPage.reload();
+    await openPatient(cPage, "Maya Lindqvist");
     await expect(cPage.locator(".identity-banner")).toContainText("Maya Lindqvist");
-    await expect(cPage.locator(".identity-banner")).toContainText("Harbor Family Clinic");
+    await expect(cPage.locator(".identity-banner")).toContainText(/Born Apr 12, 1988 \(\d+\) · MRN HF-1/);
     await expect(cPage.locator(".identity-banner")).toContainText("App not linked");
     await expect(
       cPage.getByRole("navigation", { name: "Open charts" }).getByRole("link", { name: "Maya Lindqvist" }),
@@ -99,8 +105,9 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
 
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
     // Maya is registered at Harbor only: Northside's list is its own, and says nothing about Harbor.
+    await clinicNav.getByRole("link", { name: "Patients" }).click();
     await expect(cPage.getByText("No patients registered at Northside Hospital yet.")).toBeVisible();
-    await expect(cPage.getByRole("complementary").first()).not.toContainText("Harbor");
+    await expect(cPage.locator("body")).not.toContainText("Harbor");
     const northsideEmpty = await stack.api<PatientsResponse>("dev-brandt", "/patients");
     expect(northsideEmpty.status).toBe(200);
     expect(northsideEmpty.data.patients).toEqual([]);
@@ -108,8 +115,7 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     // 2. Clinical records and sign-off across all 5 foundation categories
     await signOutClinician(cPage);
     await signInClinician(cPage, "Dr. Amara Okafor physician · Harbor Family Clinic");
-    await cPage.getByRole("link", { name: /^Maya Lindqvist/ }).click();
-    await expect(cPage.getByText("Born")).toBeVisible();
+    await openPatient(cPage, "Maya Lindqvist");
     await cPage.getByRole("tab", { name: /^Notes/ }).click();
     await expect(cPage.getByText("drafts save automatically")).toBeVisible();
 
@@ -174,7 +180,7 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     ]);
 
     // 3. Patient app linking and sync (mobile app viewport)
-    await cPage.getByRole("tab", { name: /^Access & link/ }).click();
+    await cPage.getByRole("tab", { name: /^Sharing/ }).click();
     await cPage.getByRole("button", { name: "Issue link code" }).click();
     const harborCode = await readIssuedCode(cPage, "Link code — valid until");
 
@@ -199,13 +205,13 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     // 4. Cross-clinic discovery and consent grant (Northside Hospital)
     await signOutClinician(cPage);
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
-    await cPage.getByRole("button", { name: "+ Register" }).click();
-    await cPage.getByRole("textbox", { name: "Full name" }).fill("Maya Lindqvist");
-    await cPage.getByLabel("Date of birth").fill("1988-04-12");
-    await cPage.getByRole("button", { name: "Register patient" }).click();
-    await expect(cPage.getByText("Born")).toBeVisible();
+    const atNorthside = await stack.api("dev-desk", "/patients", {
+      body: { displayName: "Maya Lindqvist", birthDate: "1988-04-12" },
+    });
+    expect(atNorthside.ok).toBe(true);
+    await openPatient(cPage, "Maya Lindqvist");
 
-    await cPage.getByRole("tab", { name: /^Access & link/ }).click();
+    await cPage.getByRole("tab", { name: /^Sharing/ }).click();
     await cPage.getByRole("button", { name: "Issue link code" }).click();
     const northsideCode = await readIssuedCode(cPage, "Link code — valid until");
 
@@ -244,7 +250,7 @@ test("foundation end-to-end: sign-in, records, wallet sync, discovery, consent g
     // Northside verifies metadata-only listing and opens Allergy only
     await cPage.getByRole("button", { name: "Refresh" }).click();
     await expect(cPage.getByText("granted")).toBeVisible();
-    await cPage.getByRole("tab", { name: /^Shared with us/ }).click();
+    await cPage.getByRole("tab", { name: /^Sharing/ }).click();
     await expect(cPage.getByText("Grant active")).toBeVisible();
     await expect(cPage.getByText(/2 records delivered/)).toBeVisible();
 

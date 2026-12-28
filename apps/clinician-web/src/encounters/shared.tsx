@@ -1,8 +1,9 @@
+import { Link } from "@tanstack/react-router";
 import { cloneElement, type KeyboardEvent, type ReactElement, useId, useSyncExternalStore } from "react";
 import { CodeTag } from "../clinical/RecordDetails";
 import { useSignedIn } from "../session/session";
 import "./encounters.css";
-import type { EncounterStatus } from "@glanis/api-contract";
+import type { ClinicalSummary, EncounterStatus } from "@glanis/api-contract";
 import type { Coding } from "@glanis/domain";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
@@ -22,25 +23,33 @@ export function StatusBadge({ status }: { status: EncounterStatus }) {
   return <span className={`enc-status s-${status}`}>{et(`status.${status}`)}</span>;
 }
 
-const STEPS: readonly EncounterStatus[] = ["arrived", "roomed", "in_progress", "signed"];
-
-/** `arrived → roomed → in progress → signed`, with the current step marked. */
-export function Lifecycle({ status }: { status: EncounterStatus }) {
+/** Whoever reviews or relies on allergies must know that other clinics' records list some too. */
+export function SharedAllergies({ summary }: { summary: ClinicalSummary | undefined }) {
   const { et } = useEncounterText();
-  if (status === "cancelled") return <StatusBadge status={status} />;
-  const at = STEPS.indexOf(status);
+  if (!summary?.sharedAllergies) return null;
   return (
-    <ol className="enc-steps" aria-label={et("enc.lifecycle")}>
-      {STEPS.map((s, i) => (
-        <li
-          key={s}
-          className={i < at ? "done" : i === at ? "current" : ""}
-          aria-current={i === at ? "step" : undefined}
-        >
-          {et(`status.${s}`)}
-        </li>
-      ))}
-    </ol>
+    <p className="notice">
+      {et("overview.sharedAllergies")}{" "}
+      <Link to="/patients/$subject" params={{ subject: summary.subject }} search={{ section: "sharing" }}>
+        {et("overview.openShared")}
+      </Link>
+    </p>
+  );
+}
+
+/** In place of a list the chart was to fill: one that could not be read must not pass for an empty one. */
+export function ChartNote({ failed, onRetry }: { failed: boolean; onRetry?: () => void }) {
+  const { et } = useEncounterText();
+  if (!failed) return <p className="muted">{et("overview.loading")}</p>;
+  return (
+    <p className="error">
+      {et("overview.failed")}{" "}
+      {onRetry && (
+        <button type="button" className="small" onClick={onRetry}>
+          {et("overview.retry")}
+        </button>
+      )}
+    </p>
   );
 }
 

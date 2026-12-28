@@ -1,13 +1,13 @@
 import type { ClinicianId } from "@glanis/domain";
 import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { call } from "../api/runtime";
+import { call, read } from "../api/runtime";
 
 const schedulingKey = ["scheduling"] as const;
 const key = (...parts: unknown[]) => [...schedulingKey, ...parts] as const;
 
 const settingsQuery = queryOptions({
   queryKey: key("settings"),
-  queryFn: () => call((api) => api.scheduling.settings()),
+  queryFn: () => read((api) => api.scheduling.settings()),
 });
 const providersQuery = queryOptions({
   queryKey: key("providers"),
@@ -21,6 +21,9 @@ const templatesQuery = queryOptions({
   queryKey: key("templates"),
   queryFn: () => call((api) => api.scheduling.listScheduleTemplates()).then((r) => r.templates),
 });
+
+/** Every view of the appointments: the calendar's ranges and today's list. */
+export const appointmentsKey = key("appointments");
 
 // Clinic setup for the administrator's forms, at the app's short default age: saves carry no
 // revision check, so a form opened on older data could overwrite a colleague's change.
@@ -49,7 +52,7 @@ export function useAppointments(range: { from: string; to: string } | null, clin
     queryKey: key("appointments", range?.from, range?.to, clinicianId ?? null),
     queryFn: range
       ? () =>
-          call((api) =>
+          read((api) =>
             api.scheduling.listAppointments({ query: { ...range, ...(clinicianId ? { clinicianId } : {}) } }),
           ).then((r) => r.appointments)
       : skipToken,
@@ -106,7 +109,7 @@ export function useInvalidateAppointments() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      [key("appointments"), key("slots"), key("history"), ["encounters"]].map((queryKey) =>
+      [appointmentsKey, key("slots"), key("history"), ["encounters"]].map((queryKey) =>
         qc.invalidateQueries({ queryKey }),
       ),
     );

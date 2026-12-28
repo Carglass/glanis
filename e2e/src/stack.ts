@@ -175,6 +175,19 @@ export async function signOutClinician(page: Page): Promise<void> {
   await expect(page.getByText("Clinician sign-in")).toBeVisible();
 }
 
+/** Finds someone in the clinic's patient list and opens them. */
+export async function openPatient(page: Page, name: string): Promise<void> {
+  await page.getByRole("navigation", { name: "Clinic day" }).getByRole("link", { name: "Patients" }).click();
+  await page
+    .getByRole("navigation", { name: "Patients", exact: true })
+    .getByRole("link", { name: new RegExp(`^${name}`) })
+    .click();
+}
+
+/** A patient's row in the sidebar's list for today. */
+export const todayRow = (page: Page, name: string) =>
+  page.getByRole("region", { name: "Today's patients" }).getByRole("link", { name: new RegExp(`^${name}`) });
+
 export async function linkClinicInPatientApp(
   patientPage: Page,
   coreUrl: string,

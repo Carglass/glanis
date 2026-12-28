@@ -25,7 +25,7 @@ Preconditions:
 
 - **Revoke the grant in the Patient App.** On `patientTabId`, take a fresh `preview_snapshot`, `click` tab `"Sharing"`, and `preview_wait_for` `text: "Stop sharing"`. Confirm the `Northside Hospital` card shows badge `Sharing`, `2 records delivered`, and button `Stop sharing`. Take a fresh snapshot and `click` button `"Stop sharing"`. `preview_wait_for` `text: "Revoked"`.
 - **Verify sealed vs. deleted retention counts.** On `patientTabId`, `preview_wait_for` `text: "1 sealed"`. Take a fresh snapshot and confirm the `Northside Hospital` card shows badge `Revoked` and `2 records delivered · 1 sealed · 1 deleted`, and the `Stop sharing` button is gone.
-- **Verify clinic UI and API refusal.** On `clinicianTabId` (signed in as `Dr. Lucas Brandt`, `Northside Hospital`), make sure the tab whose name starts with `Shared with us` is selected (`Grant revoked` renders only there), then `click` button `"Refresh"`. `preview_wait_for` `text: "Grant revoked"`. Confirm the `Shared with us` section's `Received records` table is empty (`No records delivered yet.`). Verify API refusal against the `$ALLERGY_VERSION_ID` captured in Feature 4:
+- **Verify clinic UI and API refusal.** On `clinicianTabId` (signed in as `Dr. Lucas Brandt`, `Northside Hospital`), make sure the tab whose name starts with `Sharing` is selected (`Grant revoked` renders only there), then `click` button `"Refresh"`. `preview_wait_for` `text: "Grant revoked"`. Confirm the `Sharing` section's `Received records` table is empty (`No records delivered yet.`). Verify API refusal against the `$ALLERGY_VERSION_ID` captured in Feature 4:
   ```bash
   source .verify-artifacts/<run-id>/instance.env
   curl -sS -w '\nHTTP %{http_code}\n' \
@@ -57,7 +57,7 @@ Preconditions:
   northside "$base/patients/$NORTHSIDE_SUBJECT/access-requests" -d '{"categories":["allergies"],"sensitivityScopes":[],"purpose":{"code":"continuity-of-care","text":"Review"},"requestedDurationDays":30}'
   ```
 
-  On `patientTabId`, `click` `Sync now`, tab `Requests`, `Review`, then `Share`. Click tab `Sharing` and wait for `1 record delivered` on the active grant. On `clinicianTabId` at Northside, `click` `Refresh` and verify only the new allergy appears under `Shared with us`.
+  On `patientTabId`, `click` `Sync now`, tab `Requests`, `Review`, then `Share`. Click tab `Sharing` and wait for `1 record delivered` on the active grant. On `clinicianTabId` at Northside, `click` `Refresh` and verify only the new allergy appears under `Sharing`.
 
   ```bash
   northside "$base/patients/$NORTHSIDE_SUBJECT/chart" | jq -e --arg v "$new" '[.received[].versionId] == [$v]'

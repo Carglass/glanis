@@ -67,7 +67,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "7.1.0";
+export const CONTRACT_VERSION = "8.0.0";
 
 /** The authenticated caller of a clinician endpoint. */
 export interface ClinicianPrincipal {

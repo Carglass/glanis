@@ -62,12 +62,14 @@ export function Registration({
           )
         : call((api) => api.clinician.registerPatient({ payload: { ...payload, confirmDistinct } }));
     },
-    onSuccess: (p) => {
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: patientsKey });
       if (patient) void qc.invalidateQueries({ queryKey: chartKey(patient.subject) });
-      onSaved(p);
     },
   });
+  // Given to `mutate`, so it is skipped once this form is gone: a slow save must not move someone
+  // away from what they started next.
+  const submit = (confirmDistinct: boolean) => save.mutate(confirmDistinct, { onSuccess: (p) => onSaved(p) });
   const input = (key: keyof typeof fields, label: string, type = "text", required = false) => (
     <label>
       {label}
@@ -87,7 +89,7 @@ export function Registration({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(false);
+        submit(false);
       }}
     >
       <fieldset className="bare stack" disabled={save.isPending || reload.isPending}>
@@ -134,7 +136,7 @@ export function Registration({
         )}
         <ErrorLine error={reload.error} />
         {save.error && classify(save.error).code === "possible_duplicate" && (
-          <button type="button" onClick={() => save.mutate(true)}>
+          <button type="button" onClick={() => submit(true)}>
             Confirm separate patient
           </button>
         )}

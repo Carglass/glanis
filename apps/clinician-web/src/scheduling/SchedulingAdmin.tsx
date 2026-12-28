@@ -48,7 +48,7 @@ function ReadinessCard() {
       text:
         providers.data.length > 0
           ? `Physicians: ${providers.data.map((p) => p.displayName).join(", ")}`
-          : "Add staff with the physician role (Practice)",
+          : "Add staff with the physician role (Staff)",
     },
     {
       done: active.length > 0,
