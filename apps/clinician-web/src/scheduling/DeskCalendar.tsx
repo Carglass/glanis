@@ -113,9 +113,16 @@ export function DeskCalendar({
   const today = dayOf(now, timeZone);
   useEffect(() => {
     const tomorrow = Date.parse(dayRange(today, 1, timeZone).to);
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, tomorrow - Date.now()));
+    const timer = setTimeout(
+      () => {
+        // An open appointment, and a reason being typed for it, would leave the page with its day.
+        if (panel?.kind === "appointment") setDay((shown) => shown ?? today);
+        setNow(Date.now());
+      },
+      Math.max(1, tomorrow - Date.now()),
+    );
     return () => clearTimeout(timer);
-  }, [today, timeZone]);
+  }, [today, timeZone, panel]);
   const shownDay = day ?? today;
   const provider = providerId || providers.data?.[0]?.id || "";
   const firstDay = view === "day" ? shownDay : weekStart(shownDay);

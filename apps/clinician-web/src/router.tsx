@@ -101,12 +101,18 @@ const visitRoute = createRoute({
 const calendarRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/schedule",
-  /** `appointment`: one to open, from today's list. `day`: its day. */
+  /**
+   * `appointment`: one to open, from today's list. `day`: its day. What is not valid is set to
+   * `undefined`: a key left out would keep its raw value.
+   */
   validateSearch: (
     raw: Record<string, unknown>,
   ): { readonly appointment?: string | undefined; readonly day?: string | undefined } => ({
-    ...(typeof raw.appointment === "string" ? { appointment: raw.appointment } : {}),
-    ...(typeof raw.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.day) ? { day: raw.day } : {}),
+    appointment: typeof raw.appointment === "string" ? raw.appointment : undefined,
+    day:
+      typeof raw.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.day) && Number.isFinite(Date.parse(raw.day))
+        ? raw.day
+        : undefined,
   }),
   component: CalendarRoute,
 });

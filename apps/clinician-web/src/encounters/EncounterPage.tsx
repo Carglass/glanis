@@ -624,7 +624,10 @@ function Loaded({
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`enc-panel-${tab}`} aria-labelledby={`enc-tab-${tab}`}>
+      <div
+        id={`enc-panel-${tab}`}
+        {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": `enc-tab-${tab}` } : {})}
+      >
         {tab === "overview" && roomingDoc && (
           <OverviewPanel
             encounter={encounter}

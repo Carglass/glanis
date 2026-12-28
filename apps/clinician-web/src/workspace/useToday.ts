@@ -40,7 +40,7 @@ export function useToday() {
     inCalendar: (a: Appointment) => ({ appointment: a.id, day: dayOf(Date.parse(a.start), timeZone) }),
     leftOpen: day && appointments && tracker.data ? leftOpen(tracker.data, appointments, day.from) : [],
     updatedAt: around.dataUpdatedAt,
-    failed: settings.isError || around.isError,
+    failed: (settings.isError && !settings.data) || around.isError,
     leftOpenFailed: tracker.isError,
     retry: () => {
       if (settings.isError) void settings.refetch();
