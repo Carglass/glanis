@@ -51,9 +51,10 @@ export function ClinicalSettingsCard() {
   const save = useMutation({
     mutationFn: (input: ClinicalSettingsInput) =>
       call((api) => api.terminology.putClinicalSettings({ payload: input })),
-    onSuccess: (saved: ClinicalSettings) => {
+    onSuccess: (saved: ClinicalSettings, input) => {
       qc.setQueryData(clinicalSettingsKey, saved);
-      setDraft(null);
+      // Unless something else was changed while this was saving.
+      setDraft((now) => (now === input ? null : now));
       void qc.invalidateQueries({ queryKey: ["terminology"] });
     },
   });
