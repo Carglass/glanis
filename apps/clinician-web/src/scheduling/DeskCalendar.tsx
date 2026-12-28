@@ -123,6 +123,16 @@ export function DeskCalendar({
   };
   const canEdit = DESK_ROLES.includes(role);
   const code = useCheckInCode(canEdit, today);
+  const selected = panel?.kind === "appointment" ? appointments.data?.find((a) => a.id === panel.id) : undefined;
+  // On a narrow screen the panel sits below the calendar: bring what was just opened into view, once
+  // the address has settled (the router scrolls to the top after each change of it).
+  const panelRef = useRef<HTMLElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each opening, once its content is there
+  useEffect(() => {
+    if (appointment) return;
+    const frame = requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [panel, opened, selected?.id, appointment]);
 
   if (!CALENDAR_ROLES.includes(role)) return <p>The calendar is available to the front desk and the care team.</p>;
   const error = settings.error ?? providers.error ?? appointments.error;
@@ -167,7 +177,6 @@ export function DeskCalendar({
       ? bookingReadiness({ types: types.data, providers: providers.data, templates: templates.data })
       : null;
   const notReady = readiness ? `Booking is not set up: ${readiness.missing.join(", ")}. ${ADMIN_HINT}` : "";
-  const selected = panel?.kind === "appointment" ? appointments.data?.find((a) => a.id === panel.id) : undefined;
   const counts = countByStatus(appointments.data ?? []);
 
   return (
@@ -351,6 +360,7 @@ export function DeskCalendar({
         </div>
         {panel && (
           <aside
+            ref={panelRef}
             className="sched-panel card"
             aria-label="Details"
             onInput={() => {
@@ -470,7 +480,7 @@ function AppointmentPanel({
   const open = a.status === "scheduled";
 
   return (
-    <div className="stack">
+    <fieldset className="bare stack" disabled={checkIn.isPending || cancel.isPending || noShow.isPending}>
       <div>
         <h2>{a.patientName}</h2>
         <p>
@@ -598,7 +608,7 @@ function AppointmentPanel({
           ))}
         </ol>
       </details>
-    </div>
+    </fieldset>
   );
 }
 

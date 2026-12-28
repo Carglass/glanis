@@ -24,7 +24,7 @@ function UpNext() {
   const { session } = useSignedIn();
   const today = useToday();
   const { role, id: me } = session.clinician;
-  if (!today.appointments) return <div className="empty">{today.failed ? t("today.failed") : t("chart.loading")}</div>;
+  if (!today.appointments) return <div className="empty">{today.failed ? t("today.failed") : t("today.loading")}</div>;
   const doctor = role === "physician";
   const stages = byStage(today.appointments.filter((a) => !doctor || a.clinicianId === me));
   // Whoever nobody has started on comes first. Rooming that was started may also have been interrupted.

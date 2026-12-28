@@ -112,6 +112,7 @@ const en = {
   "today.misfiled": "retracted, wrong patient",
   "today.minutes": "{count} min",
   "today.lateBy": "{count} min late",
+  "today.loading": "Loading…",
   "today.none": "No patients left on today's list.",
   "today.allOpen": "All unsigned visits",
   "today.leftOpen": {

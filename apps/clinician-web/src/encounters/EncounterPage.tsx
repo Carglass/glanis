@@ -10,7 +10,6 @@ import { appointmentsKey } from "../scheduling/queries";
 import { useSignedIn } from "../session/session";
 import { chartKey } from "../workspace/queries";
 import { ageOf } from "../workspace/today";
-import { useToday } from "../workspace/useToday";
 import {
   cancelEncounter,
   completeRooming,
@@ -312,9 +311,9 @@ function Loaded({
     throw new Error(et("action.needsSave"));
   };
 
-  // Reading a visit is audited, so the page never polls it. Today's list does update by itself, and
-  // says when this visit has moved on under the reader.
-  const listed = useToday().appointments?.find((a) => a.encounterId === id)?.visit?.status;
+  // Reading a visit is audited, so the page never polls it. The patient's visit list does update by
+  // itself (UnlessMisfiled), and says when this visit has moved on under the reader.
+  const listed = usePatientEncounters(subject).data?.find((v) => v.id === id)?.status;
   const outdated = listed !== undefined && PROGRESS.indexOf(listed) > PROGRESS.indexOf(encounter.status);
   const update = useMutation({
     mutationFn: async () => {

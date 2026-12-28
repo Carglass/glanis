@@ -87,7 +87,7 @@ export function Today() {
           {t("today.everyone")}
         </label>
       )}
-      {!today.appointments && !today.failed && <p className="muted">{t("chart.loading")}</p>}
+      {!today.appointments && !today.failed && <p className="muted">{t("today.loading")}</p>}
       {today.appointments && shown.length === 0 && <p className="muted">{t("today.none")}</p>}
       {shown.map((g) => (
         <GroupList key={g.title} title={t(g.title)} count={g.items.length} closed={g.closed ?? false}>

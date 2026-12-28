@@ -181,6 +181,7 @@
   padding: 16px;
 }
 .sched-panel {
+  scroll-margin-top: calc(var(--topbar) + 8px);
   width: 360px;
   flex-shrink: 0;
   position: relative;
