@@ -108,7 +108,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
     await cPage.getByRole("link", { name: "Open visit" }).click();
     // The overview: what the nurse just recorded, before anything is started.
     await expect(cPage.getByRole("region", { name: "Reason for visit" })).toContainText("Headache for three days");
-    await expect(cPage.getByRole("region", { name: "Vitals today" })).toContainText("BP 128/82 mmHg");
+    await expect(cPage.getByRole("region", { name: "Vitals" })).toContainText("BP 128/82 mmHg");
     await expect(cPage.getByRole("region", { name: "Allergies" })).toContainText("No known allergies");
     await cPage.getByRole("button", { name: "Start visit" }).click();
     await expect(cPage.getByRole("combobox", { name: "Template" })).toHaveValue("follow-up-soap");

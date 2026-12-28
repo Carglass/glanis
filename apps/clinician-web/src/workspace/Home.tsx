@@ -27,8 +27,8 @@ function UpNext() {
   if (!today.appointments) return <div className="empty">{today.failed ? t("today.failed") : t("chart.loading")}</div>;
   const doctor = role === "physician";
   const stages = byStage(today.appointments.filter((a) => !doctor || a.clinicianId === me));
-  // Someone already rooming a patient does not need help.
-  const toRoom = stages.waiting.find((a) => !a.visit?.roomingStarted);
+  // Whoever nobody has started on comes first. Rooming that was started may also have been interrupted.
+  const toRoom = stages.waiting.find((a) => !a.visit?.roomingStarted) ?? stages.waiting[0];
   const ready = doctor ? stages.ready[0] : undefined;
   const expected = stages.expected[0];
   if (ready)
@@ -65,7 +65,10 @@ function NextCard(props: {
   const waited = minutesSince(sinceOf(a, stage), today.now);
   return (
     <section className="up-next card" aria-labelledby="up-next">
-      <p className="muted">{t(props.heading)}</p>
+      <p className="muted">
+        {t(props.heading)}
+        {stage === "waiting" && a.visit?.roomingStarted && ` · ${t("today.beingRoomed")}`}
+      </p>
       <h1 id="up-next">{a.patientName}</h1>
       <p>
         {t("identity.line", { date: date(a.birthDate), age: ageOf(a.birthDate), mrn: a.mrn })}

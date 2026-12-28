@@ -68,7 +68,7 @@ export function OverviewPanel({
         {(failed || !summary) && chartNote}
         {state === "no-known-allergies" ? (
           <p className={unreviewed ? "notice" : undefined}>
-            {et(unreviewed ? "overview.nkaOutdated" : "overview.nkaToday")}
+            {et(unreviewed ? "overview.nkaOutdated" : "overview.nkaRecorded")}
           </p>
         ) : (
           summary &&
@@ -143,6 +143,7 @@ export function OverviewPanel({
         )}
       </Card>
       <Card title={et("overview.lastVisit")}>
+        {visits.isError && last && <p className="error">{et("overview.failed")}</p>}
         {last ? (
           <p>
             <Link to="/encounters/$encounterId" params={{ encounterId: last.id }}>

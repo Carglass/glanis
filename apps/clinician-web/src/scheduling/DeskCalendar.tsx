@@ -71,6 +71,8 @@ export function DeskCalendar({
   const [view, setView] = useState<"day" | "provider">("day");
   const [providerId, setProviderId] = useState<ClinicianId | "">("");
   const [panel, showPanel] = useState<Panel>(null);
+  // Opening the same appointment again from today's list starts its form afresh.
+  const [opened, setOpened] = useState(0);
   // A half-typed booking or registration lives only in its form: ask before anything replaces it.
   const { typed, mayLeave } = useTypedGuard();
   const setPanel = (next: Panel) => {
@@ -97,6 +99,7 @@ export function DeskCalendar({
     setDay(null);
     setView("day");
     showPanel({ kind: "appointment", id: appointment });
+    setOpened((n) => n + 1);
     void navigate({ to: "/schedule", search: {}, replace: true });
   }, [appointment, navigate, typed]);
   const [showClosed, setShowClosed] = useState(false);
@@ -359,7 +362,7 @@ export function DeskCalendar({
             </button>
             {panel.kind === "appointment" && selected && (
               <AppointmentPanel
-                key={`${selected.id}:${selected.revision}`}
+                key={`${selected.id}:${selected.revision}:${opened}`}
                 a={selected}
                 timeZone={timeZone}
                 canEdit={canEdit}
@@ -872,64 +875,67 @@ function BookingPanel({
     onSuccess: () => void invalidate(),
   });
   return (
-    // The patient picker sits outside the form: it can open its own registration form.
+    // The patient picker sits outside the form: it can open its own registration form. Nothing can be
+    // entered while a save is pending: its result replaces this panel.
     <div className="stack">
       <h2>Book appointment</h2>
-      <PatientPicker value={subject} onChange={setSubject} />
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (slot && subject) book.mutate(slot, { onSuccess: (a) => onDone(a) });
-        }}
-      >
-        <TypeSelect
-          value={typeId}
-          onChange={(id) => {
-            setTypeId(id);
-            setSlot(null);
+      <fieldset className="bare stack" disabled={book.isPending}>
+        <PatientPicker value={subject} onChange={setSubject} />
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (slot && subject) book.mutate(slot, { onSuccess: (a) => onDone(a) });
           }}
-        />
-        <ProviderSelect
-          providers={providers}
-          value={clinicianId}
-          anyLabel="Any provider"
-          onChange={(id) => {
-            setClinicianId(id);
-            setSlot(null);
-          }}
-        />
-        <Field label="Day">
-          <input
-            type="date"
-            value={day}
-            onChange={(e) => {
-              if (!e.target.value) return;
-              setDay(e.target.value);
+        >
+          <TypeSelect
+            value={typeId}
+            onChange={(id) => {
+              setTypeId(id);
               setSlot(null);
             }}
           />
-        </Field>
-        <SlotPicker
-          appointmentTypeId={typeId}
-          clinicianId={clinicianId}
-          day={day}
-          timeZone={timeZone}
-          value={slot}
-          onChange={setSlot}
-          onDay={(d) => {
-            setDay(d);
-            setSlot(null);
-          }}
-        />
-        <Field label="Reason for visit (optional)">
-          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-        </Field>
-        <button type="submit" className="primary" disabled={!slot || !subject || book.isPending}>
-          Book
-        </button>
-        <ErrorLine error={book.error} />
-      </form>
+          <ProviderSelect
+            providers={providers}
+            value={clinicianId}
+            anyLabel="Any provider"
+            onChange={(id) => {
+              setClinicianId(id);
+              setSlot(null);
+            }}
+          />
+          <Field label="Day">
+            <input
+              type="date"
+              value={day}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                setDay(e.target.value);
+                setSlot(null);
+              }}
+            />
+          </Field>
+          <SlotPicker
+            appointmentTypeId={typeId}
+            clinicianId={clinicianId}
+            day={day}
+            timeZone={timeZone}
+            value={slot}
+            onChange={setSlot}
+            onDay={(d) => {
+              setDay(d);
+              setSlot(null);
+            }}
+          />
+          <Field label="Reason for visit (optional)">
+            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <button type="submit" className="primary" disabled={!slot || !subject || book.isPending}>
+            Book
+          </button>
+          <ErrorLine error={book.error} />
+        </form>
+      </fieldset>
     </div>
   );
 }
@@ -1043,24 +1049,26 @@ function WalkInPanel({ providers, onDone }: { providers: readonly Provider[]; on
     <div className="stack">
       <h2>Walk-in</h2>
       <p className="muted small-text">Checks the patient in now and opens the encounter.</p>
-      <PatientPicker value={subject} onChange={setSubject} />
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          walkIn.mutate(undefined, { onSuccess: (r) => onDone(r.appointment) });
-        }}
-      >
-        <TypeSelect value={typeId} onChange={setTypeId} />
-        <ProviderSelect providers={providers} value={clinicianId} onChange={setClinicianId} />
-        <Field label="Reason for visit (optional)">
-          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-        </Field>
-        <button type="submit" className="primary" disabled={!subject || !typeId || !clinicianId || walkIn.isPending}>
-          Check in walk-in
-        </button>
-        <ErrorLine error={walkIn.error} />
-      </form>
+      <fieldset className="bare stack" disabled={walkIn.isPending}>
+        <PatientPicker value={subject} onChange={setSubject} />
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            walkIn.mutate(undefined, { onSuccess: (r) => onDone(r.appointment) });
+          }}
+        >
+          <TypeSelect value={typeId} onChange={setTypeId} />
+          <ProviderSelect providers={providers} value={clinicianId} onChange={setClinicianId} />
+          <Field label="Reason for visit (optional)">
+            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <button type="submit" className="primary" disabled={!subject || !typeId || !clinicianId || walkIn.isPending}>
+            Check in walk-in
+          </button>
+          <ErrorLine error={walkIn.error} />
+        </form>
+      </fieldset>
     </div>
   );
 }
