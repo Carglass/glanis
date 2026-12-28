@@ -174,7 +174,7 @@ describe("encounters", () => {
     const tracked = await admin().tracker();
     expect(tracked.encounters).toHaveLength(1);
     expect(tracked.encounters[0]).toMatchObject({ id: encounterId, status: "arrived", patientName: "Maya Lind" });
-    expect(tracked.encounters[0]?.birthDate).toBeNull();
+    expect(tracked.encounters[0]).toMatchObject({ birthDate: null, mrn: null });
     expect(JSON.stringify(tracked)).not.toContain("Cough");
     await expect(desk().tracker()).rejects.toMatchObject({ status: 403 });
     await expect(desk().get({ params: { encounterId } })).rejects.toMatchObject({ status: 403 });

@@ -6,6 +6,7 @@ import { ClinicalSettingsCard } from "../clinical/ClinicalSettingsCard";
 import { ErrorLine } from "../scheduling/form";
 import { useSignedIn } from "../session/session";
 import { Templates } from "./Templates";
+import { useUnsavedGuard } from "./useTypedGuard";
 
 /** One page per task, each its own entry in the administrator's navigation. */
 export function Practice({ page }: { page: "staff" | "templates" | "clinical" }) {
@@ -96,6 +97,8 @@ function StaffRow({
       ),
     onSuccess: refresh,
   });
+  const unchanged = role === account.role && active === account.active;
+  useUnsavedGuard(!unchanged);
   return (
     <fieldset className="bare staff-row" disabled={self || save.isPending}>
       <strong>{account.displayName}</strong>
@@ -107,7 +110,7 @@ function StaffRow({
       <label>
         <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active
       </label>
-      <button type="button" onClick={() => save.mutate()} disabled={role === account.role && active === account.active}>
+      <button type="button" onClick={() => save.mutate()} disabled={unchanged}>
         Save
       </button>
       <ErrorLine error={save.error} />

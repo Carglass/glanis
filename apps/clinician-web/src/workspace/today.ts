@@ -84,20 +84,31 @@ export const leftOpen = (
   return tracker.filter((r) => !shown.has(r.id) && Date.parse(r.arrivedAt) < Date.parse(dayStart));
 };
 
-/** Names that more than one of these patients share: their rows also need the birth date. */
-export function sharedNames(patients: readonly { subject: string; patientName: string }[]): ReadonlySet<string> {
-  const subjects = new Map<string, string>();
-  const shared = new Set<string>();
-  for (const { subject, patientName } of patients) {
-    const name = patientName.trim().toLowerCase();
-    const seen = subjects.get(name);
-    if (seen !== undefined && seen !== subject) shared.add(name);
-    subjects.set(name, subject);
-  }
-  return shared;
+interface Identified {
+  readonly subject: string;
+  readonly patientName: string;
+  readonly birthDate: string | null;
 }
 
-export const hasSharedName = (shared: ReadonlySet<string>, name: string) => shared.has(name.trim().toLowerCase());
+/** What a row needs beside the name: the birth date on a shared name, the record number if both are shared. */
+export function tellApart(patients: readonly Identified[]): (p: Identified) => "birthDate" | "mrn" | null {
+  const nameOf = (p: Identified) => p.patientName.trim().toLowerCase();
+  const bothOf = (p: Identified) => `${nameOf(p)} ${p.birthDate}`;
+  const sharing = (keyOf: (p: Identified) => string) => {
+    const subjects = new Map<string, string>();
+    const shared = new Set<string>();
+    for (const p of patients) {
+      const key = keyOf(p);
+      const seen = subjects.get(key);
+      if (seen !== undefined && seen !== p.subject) shared.add(key);
+      subjects.set(key, p.subject);
+    }
+    return shared;
+  };
+  const names = sharing(nameOf);
+  const both = sharing(bothOf);
+  return (p) => (both.has(bothOf(p)) ? "mrn" : names.has(nameOf(p)) ? "birthDate" : null);
+}
 
 /** Whole years, on the reader's calendar. */
 export function ageOf(birthDate: string, now = new Date()): number {

@@ -395,6 +395,8 @@ export const EncounterSummary = Schema.Struct({
   patientName: Schema.String,
   /** `YYYY-MM-DD`, to tell apart patients with one name before opening the visit. Null for admins. */
   birthDate: Schema.NullOr(Schema.String),
+  /** Tells apart patients who share even that. Null for admins. */
+  mrn: Schema.NullOr(Schema.String),
   status: EncounterStatus,
   clinician: Schema.NullOr(StaffRef),
   visitType: Schema.NullOr(Schema.String),

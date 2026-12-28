@@ -15,6 +15,7 @@ vi.mock("../api/runtime", () => ({
   }),
   classify: (e: unknown) => ({ message: String(e) }),
 }));
+vi.mock("@tanstack/react-router", () => ({ useBlocker: () => {} }));
 
 it("restores a valid hold period when a blank one would be hidden by switching to immediate release", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -154,6 +154,7 @@ export interface EncounterSummaryRow {
   readonly cancelledAt: string | null;
   readonly patientName: string;
   readonly birthDate: string;
+  readonly mrn: string;
   readonly misfiled: boolean;
 }
 
@@ -219,7 +220,7 @@ const listSummaries = (where: string, params: readonly unknown[], order: "ASC" |
       `SELECT e.id, e.subject, e.appointment_id AS "appointmentId",
               e.clinician_id AS "clinicianId", e.visit_type AS "visitType", e.status,
               e.arrived_at AS "arrivedAt", e.signed_at AS "signedAt", e.cancelled_at AS "cancelledAt",
-              p.display_name AS "patientName", p.birth_date::text AS "birthDate", ${misfiledNote} AS misfiled
+              p.display_name AS "patientName", p.birth_date::text AS "birthDate", p.mrn, ${misfiledNote} AS misfiled
          FROM encounters e
          JOIN patients p ON p.organization_id = e.organization_id AND p.subject = e.subject
         WHERE ${where}

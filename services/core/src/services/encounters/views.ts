@@ -135,7 +135,7 @@ export const tracker = (c: ClinicianPrincipal) =>
       encounters: rows.map(
         (r): TrackerRow => ({
           ...r,
-          birthDate: c.role === "admin" ? null : r.birthDate,
+          ...(c.role === "admin" ? { birthDate: null, mrn: null } : {}),
           ageSeconds: Math.max(0, Math.floor((now - Date.parse(r.arrivedAt)) / 1000)),
         }),
       ),

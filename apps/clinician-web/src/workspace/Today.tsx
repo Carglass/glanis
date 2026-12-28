@@ -6,7 +6,7 @@ import { useI18n } from "../i18n/context";
 import type { MessageKey } from "../i18n/messages";
 import { timeLabel } from "../scheduling/time";
 import { useSignedIn } from "../session/session";
-import { byStage, hasSharedName, minutesSince, type Stage, sharedNames, sinceOf } from "./today";
+import { byStage, minutesSince, type Stage, sinceOf, tellApart } from "./today";
 import { useToday } from "./useToday";
 
 interface Group {
@@ -35,7 +35,13 @@ export function Today() {
   );
   const stages = useMemo(() => byStage(appointments), [appointments]);
   const unfinished = today.leftOpen.filter((r) => !mine || !r.clinician || r.clinician.clinicianId === me);
-  const shared = sharedNames([...appointments, ...unfinished]);
+  const needs = tellApart([...appointments, ...unfinished]);
+  const identity = (p: Appointment | TrackerRow) => {
+    const need = needs(p);
+    if (!need || !p.birthDate) return null;
+    const born = t("banner.born", { date: date(p.birthDate) });
+    return need === "mrn" ? `${born} · MRN ${p.mrn}` : born;
+  };
 
   const isLate = (a: Appointment) => minutesSince(a.start, now) > 0;
   const groups: Group[] =
@@ -71,7 +77,7 @@ export function Today() {
   };
   const detail = (a: Appointment, stage: Stage): string =>
     [
-      hasSharedName(shared, a.patientName) && t("banner.born", { date: date(a.birthDate) }),
+      identity(a),
       stage === "waiting" && a.visit?.roomingStarted && t("today.beingRoomed"),
       !mine && a.clinicianName,
       a.visit?.misfiled && t("today.misfiled"),
@@ -111,12 +117,7 @@ export function Today() {
               <Unfinished
                 row={r}
                 now={now}
-                detail={[
-                  hasSharedName(shared, r.patientName) && r.birthDate && t("banner.born", { date: date(r.birthDate) }),
-                  !mine && r.clinician?.displayName,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                detail={[identity(r), !mine && r.clinician?.displayName].filter(Boolean).join(" · ")}
               />
             </li>
           ))}

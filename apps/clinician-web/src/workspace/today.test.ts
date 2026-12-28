@@ -1,6 +1,6 @@
 import type { Appointment, EncounterStatus, TrackerRow } from "@glanis/api-contract";
 import { describe, expect, it } from "vitest";
-import { ageOf, byStage, hasSharedName, leftOpen, minutesSince, sharedNames, stageOf, workingDay } from "./today";
+import { ageOf, byStage, leftOpen, minutesSince, stageOf, tellApart, workingDay } from "./today";
 
 const appointment = (id: string, over: Partial<Appointment> = {}) =>
   ({
@@ -98,14 +98,16 @@ describe("today's stages", () => {
 });
 
 it("tells apart two patients with one name, not one patient's two appointments", () => {
-  const shared = sharedNames([
-    { subject: "1", patientName: "Maya Day" },
-    { subject: "2", patientName: "maya day " },
-    { subject: "3", patientName: "Noor Haddad" },
-    { subject: "3", patientName: "Noor Haddad" },
-  ]);
-  expect(hasSharedName(shared, "Maya Day")).toBe(true);
-  expect(hasSharedName(shared, "Noor Haddad")).toBe(false);
+  const row = (subject: string, patientName: string, birthDate: string) => ({ subject, patientName, birthDate });
+  const rows = [
+    row("1", "Maya Day", "1990-01-01"),
+    row("2", "maya day ", "1985-05-05"),
+    row("3", "Noor Haddad", "1970-01-01"),
+    row("3", "Noor Haddad", "1970-01-01"),
+    row("4", "Ana Ruiz", "2000-02-02"),
+    row("5", "Ana Ruiz", "2000-02-02"),
+  ];
+  expect(rows.map(tellApart(rows))).toEqual(["birthDate", "birthDate", null, null, "mrn", "mrn"]);
 });
 
 it("counts waiting minutes and whole years", () => {

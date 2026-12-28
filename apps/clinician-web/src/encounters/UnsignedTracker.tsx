@@ -102,7 +102,11 @@ export function UnsignedTracker({ onOpen }: { onOpen: (encounterId: string) => v
                   <tr key={r.id} className={`age-${ageBand(age)}`}>
                     <td>
                       <strong>{r.patientName}</strong>
-                      {r.birthDate && <div className="muted">{t("banner.born", { date: date(r.birthDate) })}</div>}
+                      {r.birthDate && (
+                        <div className="muted">
+                          {t("banner.born", { date: date(r.birthDate) })} · MRN {r.mrn}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <StatusBadge status={r.status} />

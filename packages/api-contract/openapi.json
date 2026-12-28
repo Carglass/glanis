@@ -12844,6 +12844,16 @@
                               }
                             ]
                           },
+                          "mrn": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -12943,6 +12953,7 @@
                           "subject",
                           "patientName",
                           "birthDate",
+                          "mrn",
                           "status",
                           "clinician",
                           "visitType",
@@ -13112,6 +13123,16 @@
                               }
                             ]
                           },
+                          "mrn": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -13206,6 +13227,7 @@
                           "subject",
                           "patientName",
                           "birthDate",
+                          "mrn",
                           "status",
                           "clinician",
                           "visitType",

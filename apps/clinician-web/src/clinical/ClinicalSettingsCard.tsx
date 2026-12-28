@@ -11,6 +11,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call, classify } from "../api/runtime";
+import { useUnsavedGuard } from "../workspace/useTypedGuard";
 import { clinicalSettingsKey, useClinicalSettings } from "./settings";
 
 const REGIONS: Record<TerminologyRegion, string> = {
@@ -58,6 +59,7 @@ export function ClinicalSettingsCard() {
   const saved = settings.data ? fields(settings.data) : null;
   const unchanged =
     !draft || !saved || (Object.keys(draft) as (keyof ClinicalSettingsInput)[]).every((k) => draft[k] === saved[k]);
+  useUnsavedGuard(!unchanged);
   const validHold =
     draft !== null &&
     Number.isInteger(draft.resultHoldDays) &&

@@ -1,3 +1,4 @@
+import { isIsoDate } from "@glanis/domain";
 import { createRootRoute, createRoute, createRouter, useNavigate } from "@tanstack/react-router";
 import { LazyChunk } from "./LazyBoundary";
 import {
@@ -109,10 +110,7 @@ const calendarRoute = createRoute({
     raw: Record<string, unknown>,
   ): { readonly appointment?: string | undefined; readonly day?: string | undefined } => ({
     appointment: typeof raw.appointment === "string" ? raw.appointment : undefined,
-    day:
-      typeof raw.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.day) && Number.isFinite(Date.parse(raw.day))
-        ? raw.day
-        : undefined,
+    day: typeof raw.day === "string" && isIsoDate(raw.day) ? raw.day : undefined,
   }),
   component: CalendarRoute,
 });
