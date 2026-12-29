@@ -1,7 +1,7 @@
 import { gunzipSync } from "node:zlib";
 import type { Subject } from "@glanis/domain";
 import { PatientWallet } from "@glanis/patient-core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
 /**

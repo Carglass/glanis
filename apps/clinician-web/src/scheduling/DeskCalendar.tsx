@@ -141,12 +141,12 @@ export function DeskCalendar({
   // the address has settled (the router scrolls to the top after each change of it).
   const panelRef = useRef<HTMLElement>(null);
   const reveal = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once per opening, not when the day changes under it
+  // Once per opening, not when the day changes under it
   useEffect(() => {
     reveal.current = true;
   }, [panel, opened]);
   const filled = panel !== null && (panel.kind !== "appointment" || selected !== undefined);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each opening, once its content is there
+  // Each opening, once its content is there
   useEffect(() => {
     if (appointment || !filled || !reveal.current) return;
     const frame = requestAnimationFrame(() => {
@@ -410,7 +410,7 @@ export function DeskCalendar({
               <BookingPanel
                 providers={providers.data ?? []}
                 timeZone={timeZone}
-                // biome-ignore lint/complexity/useMathMinMax: ISO day strings compare lexically; Math.max would coerce them to NaN.
+                // ISO day strings compare lexically; Math.max would coerce them to NaN.
                 day={shownDay < today ? today : shownDay}
                 defaultProvider={view === "provider" ? provider : ""}
                 onDone={showAppointment}
@@ -745,7 +745,10 @@ export function PatientPicker({ value, onChange }: { value: Subject | ""; onChan
   };
   const clinic = session.clinician.organization.name;
   const all = patients.data?.patients ?? [];
-  const matches = useMemo(() => all.filter(patientMatcher(filter)), [all, filter]);
+  const matches = useMemo(
+    () => (patients.data?.patients ?? []).filter(patientMatcher(filter)),
+    [patients.data, filter],
+  );
   const shown = matches.slice(0, PICKER_LIMIT);
   const query = filter.trim();
   if (registering) {

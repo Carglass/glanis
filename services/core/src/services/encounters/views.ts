@@ -97,17 +97,15 @@ export const encounterView = (row: EncounterRow, preload: EncounterViewPreload =
       cancelledBy: staffRef(staff, row.cancelledBy),
       cancelReason: blocked ? null : row.cancelReason,
       publishedVersionIds: row.publishedVersionIds,
-      addenda: addenda.map(
-        (a): Addendum => ({
-          id: a.id,
-          encounterId: a.encounterId,
-          text: a.text,
-          author: staffRef(staff, a.authorId, a.authorRole) as StaffRef,
-          createdAt: a.createdAt,
-          recordId: a.recordId,
-          versionId: a.versionId,
-        }),
-      ),
+      addenda: addenda.map((a): Addendum => ({
+        id: a.id,
+        encounterId: a.encounterId,
+        text: a.text,
+        author: staffRef(staff, a.authorId, a.authorRole) as StaffRef,
+        createdAt: a.createdAt,
+        recordId: a.recordId,
+        versionId: a.versionId,
+      })),
       updatedAt: row.updatedAt,
     };
     return view;
@@ -132,13 +130,11 @@ export const tracker = (c: ClinicianPrincipal) =>
       Effect.flatMap(listOpenEncounterSummaries(c.organizationId), (rows) => summaryRows(c.organizationId, rows)),
     );
     return {
-      encounters: rows.map(
-        (r): TrackerRow => ({
-          ...r,
-          ...(c.role === "admin" ? { birthDate: null, mrn: null } : {}),
-          ageSeconds: Math.max(0, Math.floor((now - Date.parse(r.arrivedAt)) / 1000)),
-        }),
-      ),
+      encounters: rows.map((r): TrackerRow => ({
+        ...r,
+        ...(c.role === "admin" ? { birthDate: null, mrn: null } : {}),
+        ageSeconds: Math.max(0, Math.floor((now - Date.parse(r.arrivedAt)) / 1000)),
+      })),
     };
   });
 

@@ -1,5 +1,5 @@
 import type { AppointmentType, Provider, ScheduleTemplate } from "@glanis/api-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { blocksOn, bookingReadiness, emptySlotsMessage } from "./booking-help";
 
 const brandt = { id: "clin-brandt", displayName: "Dr. Lucas Brandt" } as Provider;

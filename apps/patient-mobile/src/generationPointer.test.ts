@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { type GenerationPointer, publishGeneration, UncertainPublication } from "./generationPointer";
 
 const current = { generationId: "old", seq: 4, slotIndex: 1 } as const;

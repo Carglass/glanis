@@ -3,7 +3,7 @@ import type { Patient } from "@glanis/api-contract";
 import type { Subject } from "@glanis/domain";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { CommandPalette } from "./CommandPalette";
 import { Patients } from "./Patients";
 

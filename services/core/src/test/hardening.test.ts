@@ -16,7 +16,7 @@ import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { coreCrypto } from "../crypto/node";
 import { OrgSignerMemoryLive } from "../crypto/org-signer-memory";
 import { OrgSignerSealedFileLive } from "../crypto/org-signer-sealed-file";

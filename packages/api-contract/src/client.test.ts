@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { createClient } from "./client";
 
 const endpointSpy = vi.hoisted(() => ({ count: 0 }));

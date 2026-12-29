@@ -71,6 +71,7 @@ const jcsValid: [string, string | Uint8Array, string][] = [
   [
     "RFC 8785 §3.2.3 member sorting by UTF-16 code units",
     '{"\\u20ac":"Euro Sign","\\r":"Carriage Return","\\ufb33":"Hebrew Letter Dalet With Dagesh","1":"One","\\ud83d\\ude00":"Emoji: Grinning Face","\\u0080":"Control","\\u00f6":"Latin Small Letter O With Diaeresis"}',
+    // oxlint-disable-next-line eslint/prefer-template -- spells out the raw code points one by one
     '{"\\r":"Carriage Return","1":"One","' +
       String.fromCharCode(0x80) +
       '":"Control","ö":"Latin Small Letter O With Diaeresis","€":"Euro Sign","' +
@@ -285,6 +286,7 @@ assert(
 );
 const hedged = nodeCrypto.sign(null, message, k0.key);
 const flipped = Buffer.from(hedged);
+// oxlint-disable-next-line eslint/operator-assignment -- `^=` does not type-check on an indexed read
 flipped[100] = (flipped[100] as number) ^ 0x01;
 const withContext = nodeCrypto.sign(null, message, { key: k0.key, context: Buffer.from("glanis") } as never);
 const verifyCases = [

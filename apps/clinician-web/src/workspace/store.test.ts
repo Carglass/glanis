@@ -1,6 +1,5 @@
 import { Digest, type RecordContent, type Subject } from "@glanis/domain";
-
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { DraftAutosaver } from "../drafts/autosaver";
 import { EncounterDocs } from "../encounters/registry";
 import { OPENED_TTL_MS, WorkspaceStore } from "./store";

@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { onTestFinished, vi } from "vitest";
+import { onTestFinished, vi } from "vite-plus/test";
 
 /** Renders `node` into the page; it is unmounted when the test ends. */
 export async function mount(node: ReactNode): Promise<HTMLElement> {

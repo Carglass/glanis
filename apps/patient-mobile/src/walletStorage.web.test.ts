@@ -1,6 +1,6 @@
 import { makeCryptoNoble, utf8Encode } from "@glanis/domain";
 import { recoveryBackupRequired } from "@glanis/patient-core";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { createWalletCustody } from "./walletStorage.web";
 
 afterEach(() => vi.unstubAllGlobals());

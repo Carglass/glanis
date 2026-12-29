@@ -2,7 +2,7 @@
 import type { PatientSchedulingOverview, SlotsResult } from "@glanis/api-contract";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { AppointmentsScreen } from "./AppointmentsScreen";
 
 const core = vi.hoisted(() => ({ groupings: 0 }));

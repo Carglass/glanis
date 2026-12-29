@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { LabObservation } from "@glanis/domain";
 import { act, useState } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { enter, mount } from "../test-dom";
 import { DecimalInput, ObservationRow, type Structured, StructuredEditor } from "./StructuredEditor";
 

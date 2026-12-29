@@ -1,6 +1,6 @@
 import { expandSmartText } from "@glanis/api-contract";
 import { type CategoryId, OrganizationId, type RecordId, type Subject, type VersionId } from "@glanis/domain";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
 import { readFeed } from "../repos/feed";
 import { orgRead } from "../services/context";

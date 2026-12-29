@@ -133,7 +133,7 @@ function RecordFacts({ category, content: c, units }: { category: string; conten
         const flag = interpretationOf(o);
         const flagged = flag !== undefined && flag !== "normal";
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: observations are immutable signed content
+          // oxlint-disable-next-line react/no-array-index-key -- observations are immutable signed content
           <Text key={i} style={[s.body, flagged ? { color: colors.danger, fontWeight: "600" } : null]}>
             {describeObservation(o)}
           </Text>

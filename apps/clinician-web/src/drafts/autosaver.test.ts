@@ -1,5 +1,5 @@
 import { Digest } from "@glanis/domain";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DraftAutosaver, type DraftFields } from "./autosaver";
 
 const revision = Digest.make("A".repeat(64));

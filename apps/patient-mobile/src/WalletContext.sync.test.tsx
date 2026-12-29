@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { useWallet, WalletProvider } from "./WalletContext";
 
 const calls = vi.hoisted(() => [] as string[]);

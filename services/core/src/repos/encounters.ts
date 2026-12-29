@@ -227,14 +227,12 @@ const listSummaries = (where: string, params: readonly unknown[], order: "ASC" |
         ORDER BY e.arrived_at ${order}, e.id ${order}`,
       params,
     );
-    return rows.map(
-      (r): EncounterSummaryRow => ({
-        ...r,
-        arrivedAt: iso(r.arrivedAt),
-        signedAt: isoOrNull(r.signedAt),
-        cancelledAt: isoOrNull(r.cancelledAt),
-      }),
-    );
+    return rows.map((r): EncounterSummaryRow => ({
+      ...r,
+      arrivedAt: iso(r.arrivedAt),
+      signedAt: isoOrNull(r.signedAt),
+      cancelledAt: isoOrNull(r.cancelledAt),
+    }));
   });
 
 /** Open (unsigned, not cancelled) encounters, oldest first, without rooming/documentation JSONB payloads. */
@@ -375,13 +373,11 @@ const statusRows = (where: string, params: readonly unknown[]) =>
         params,
       ),
     (rows) =>
-      rows.map(
-        (r): StoredStatusAssertion => ({
-          id: r.id,
-          assertion: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
-          reason: r.reason,
-        }),
-      ),
+      rows.map((r): StoredStatusAssertion => ({
+        id: r.id,
+        assertion: fromSignedBytes<StatusAssertion>(r.signed_bytes, r.signatures, "status"),
+        reason: r.reason,
+      })),
   );
 
 export const listStatusAssertions = (organizationId: string, subject: string): Query<StoredStatusAssertion[]> =>

@@ -10,11 +10,11 @@ import {
 import { CanonicalizationError, parseJson } from "@glanis/domain";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
-import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -23,7 +23,7 @@ import { decompressRequestBody } from "./compression";
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 
-const badRequest = (message: string, details: ReadonlyArray<{ code?: string; path: unknown; message: string }>) =>
+const badRequest = (message: string, details: readonly { code?: string; path: unknown; message: string }[]) =>
   new BadRequest({ code: "bad_request", message, details: details as never });
 
 const tooLarge = (limit: number) =>

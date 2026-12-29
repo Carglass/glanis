@@ -12,8 +12,8 @@ import { NotesSection } from "./NotesSection";
 import { PatientVisits } from "./PatientVisits";
 import { RecordSection } from "./RecordSection";
 import { SharedSection } from "./SharedSection";
-import { SummarySection } from "./SummarySection";
 import { currentRecords } from "./summary";
+import { SummarySection } from "./SummarySection";
 
 const route = getRouteApi("/patients/$subject");
 

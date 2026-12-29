@@ -12,7 +12,7 @@ mkdirSync(DIST_DIR, { recursive: true });
 
 // Bundle services/core + workspace TypeScript packages (@glanis/domain, @glanis/api-contract)
 // into a single ESM artifact for Node 26 while keeping third-party runtime npm packages external
-// (production builds drop tsx).
+// (production builds drop the TypeScript loader).
 await build({
   entryPoints: [resolve(CORE_DIR, "src/main.ts")],
   outfile: resolve(DIST_DIR, "main.mjs"),
@@ -36,7 +36,7 @@ await build({
 });
 
 // Copy SQL migrations next to dist/main.mjs so migrate.ts resolves ./migrations/ identically
-// in both tsx dev and bundled node dist/main.mjs production runs.
+// in both vpx dev and bundled node dist/main.mjs production runs.
 cpSync(resolve(CORE_DIR, "src/db/migrations"), resolve(DIST_DIR, "migrations"), { recursive: true });
 
 console.log("Built services/core/dist/main.mjs, dist/recover-keyfile.mjs + dist/migrations/");

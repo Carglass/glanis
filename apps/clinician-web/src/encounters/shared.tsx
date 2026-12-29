@@ -1,10 +1,10 @@
-import { Link } from "@tanstack/react-router";
-import { cloneElement, type KeyboardEvent, type ReactElement, useId, useSyncExternalStore } from "react";
-import { CodeTag } from "../clinical/RecordDetails";
-import { useSignedIn } from "../session/session";
-import "./encounters.css";
 import type { ClinicalSummary, EncounterStatus } from "@glanis/api-contract";
 import type { Coding } from "@glanis/domain";
+import { Link } from "@tanstack/react-router";
+import { cloneElement, type KeyboardEvent, type ReactElement, useId, useSyncExternalStore } from "react";
+import "./encounters.css";
+import { CodeTag } from "../clinical/RecordDetails";
+import { useSignedIn } from "../session/session";
 import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import { capabilitiesFor } from "./model";

@@ -24,7 +24,10 @@ export function Patients() {
   const [adding, setAdding] = useState(false);
   const { typed, mayLeave } = useTypedGuard();
   const list = patients.data?.patients ?? [];
-  const shown = useMemo(() => list.filter(patientMatcher(deferredQuery)), [list, deferredQuery]);
+  const shown = useMemo(
+    () => (patients.data?.patients ?? []).filter(patientMatcher(deferredQuery)),
+    [patients.data, deferredQuery],
+  );
   const cut = shown.length > PATIENTS_SHOWN;
   const cutId = useId();
   const { role, organization } = session.clinician;

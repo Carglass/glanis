@@ -274,6 +274,7 @@ export function WalletProvider({
     })();
     return () => {
       active = false;
+      // oxlint-disable-next-line react/exhaustive-deps -- a counter, not a rendered node: the latest value is the one to bump
       epochRef.current++;
       const current = sessionRef.current;
       sessionRef.current = null;

@@ -41,7 +41,7 @@ class ChunkErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: matches React.lazy's ComponentType<any> constraint
+// oxlint-disable-next-line typescript/no-explicit-any -- matches React.lazy's ComponentType<any> constraint
 type AnyComponent = ComponentType<any>;
 
 export interface RetryableLazy<T extends AnyComponent> {

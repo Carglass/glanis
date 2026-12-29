@@ -25,7 +25,7 @@ export default async function globalSetup(): Promise<void> {
   // Build both web apps into isolated E2E output directories once for all parallel Playwright workers (~2s total).
   run(
     "pnpm",
-    ["--filter", "@glanis/clinician-web", "exec", "vite", "build", "--outDir", CLINICIAN_DIST, "--emptyOutDir"],
+    ["--filter", "@glanis/clinician-web", "exec", "vp", "build", "--outDir", CLINICIAN_DIST, "--emptyOutDir"],
     REPO_ROOT,
   );
   run(

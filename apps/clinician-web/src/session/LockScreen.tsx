@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { classify } from "../api/runtime";
 import { useI18n } from "../i18n/context";
 import { idleLockMs } from "./idle";
-import { AuthCard } from "./SignInPage";
 import { type SessionState, useSession } from "./session";
+import { AuthCard } from "./SignInPage";
 
 /**
  * Nothing about any patient is rendered here. Unlocking means authenticating again: a new

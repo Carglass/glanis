@@ -20,7 +20,7 @@ import {
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
 import { rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";

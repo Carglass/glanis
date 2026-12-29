@@ -3,7 +3,7 @@ import { classify } from "../api/runtime";
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as `children`.
+    // The control is passed in as `children`.
     <label className="sched-field">
       <span>{label}</span>
       {children}

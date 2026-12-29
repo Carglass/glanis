@@ -1,5 +1,5 @@
 import { OrganizationId } from "@glanis/domain";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { updateStaff } from "../services/practice";
 import { startTestNode } from "./testing";
 

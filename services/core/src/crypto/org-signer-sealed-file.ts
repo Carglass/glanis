@@ -282,7 +282,7 @@ function writeKeyfileAtomic(filePath: string, doc: SealedKeyfileDocument, onRepl
   let fd: number | undefined;
   try {
     fd = openSync(tmpPath, "wx", 0o600);
-    for (let offset = 0; offset < payload.byteLength; ) {
+    for (let offset = 0; offset < payload.byteLength;) {
       const written = writeSync(fd, payload, offset, payload.byteLength - offset);
       if (written <= 0)
         throw new Error(`No progress writing sealed keyfile (${offset} of ${payload.byteLength} bytes)`);

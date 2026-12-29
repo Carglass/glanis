@@ -2,7 +2,7 @@ import type { DocumentationInput, RoomingInput } from "@glanis/api-contract";
 import { ClinicianId, findChainBreak, OrganizationId, type RecordId, type Subject, VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { coreCrypto } from "../crypto/node";
 import { listAudit } from "../repos/audit";
 import { readFeed } from "../repos/feed";

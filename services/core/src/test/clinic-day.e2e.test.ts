@@ -1,6 +1,6 @@
 import type { ChartRecord } from "@glanis/api-contract";
 import { ClinicianId, verifyRecordVersion } from "@glanis/domain";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { openMemoryWallet, signRecord, startTestNode } from "./testing";
 
 it("takes a linked walk-in from the desk to the nurse, signer, and patient wallet", async () => {

@@ -4,7 +4,7 @@ import type { Subject } from "@glanis/domain";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { DraftAutosaver } from "../drafts/autosaver";
 import type { ChartSearch } from "../search";
 import { PatientChart } from "./PatientChart";

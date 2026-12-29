@@ -397,17 +397,15 @@ export async function openSqliteWalletDatabase(
         }>(
           "SELECT organization_id, key_id, public_key, status, nonce, sealed_seed, created_at FROM vault_keys ORDER BY created_at",
         );
-        return rows.map(
-          (r): SealedVaultKey => ({
-            organizationId: r.organization_id,
-            keyId: r.key_id,
-            publicKey: base64urlEncode(asBytes(r.public_key)),
-            status: r.status,
-            nonce: asBytes(r.nonce).slice(),
-            sealed: asBytes(r.sealed_seed).slice(),
-            createdAt: r.created_at,
-          }),
-        );
+        return rows.map((r): SealedVaultKey => ({
+          organizationId: r.organization_id,
+          keyId: r.key_id,
+          publicKey: base64urlEncode(asBytes(r.public_key)),
+          status: r.status,
+          nonce: asBytes(r.nonce).slice(),
+          sealed: asBytes(r.sealed_seed).slice(),
+          createdAt: r.created_at,
+        }));
       }),
     putKeys: (keys, remove = []) =>
       withTransaction(async () => {

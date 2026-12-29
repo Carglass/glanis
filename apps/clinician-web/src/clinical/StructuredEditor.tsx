@@ -154,7 +154,7 @@ interface FieldsProps {
 
 function Labeled({ label, children }: { label: string; children: ReactNode }) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as `children`.
+    // The control is passed in as `children`.
     <label>
       <span>{label}</span>
       {children}
@@ -413,7 +413,7 @@ function ResultFields({ value, onChange }: FieldsProps) {
       {rows.length > 0 && (
         <ul className="observation-rows">
           {rows.map((o, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and edited in place
+            // oxlint-disable-next-line react/no-array-index-key -- rows are positional and edited in place
             <li key={i}>
               <ObservationRow
                 value={o}

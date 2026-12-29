@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { createRetryableLazy, LazyChunk } from "./LazyBoundary";
 
 it("catches a failed lazy chunk load without unmounting siblings and recovers on retry", async () => {

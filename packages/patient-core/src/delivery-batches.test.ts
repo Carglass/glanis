@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { filterDeliveryBatch, packDeliveryBatches } from "./delivery-batches";
 
 const proofA = { sourceLink: { body: { id: "a" } }, binding: { body: { id: "a" } } };

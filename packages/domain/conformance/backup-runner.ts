@@ -93,7 +93,7 @@ function mutate(file: Uint8Array, m: ContainerMutation): Uint8Array {
   let out = file;
   if (m.header || m.headerText) {
     const { prefix, chunks } = frames(out);
-    const header = { ...(parseJson(prefix.subarray(12)) as Record<string, unknown>), ...(m.header ?? {}) };
+    const header = { ...(parseJson(prefix.subarray(12)) as Record<string, unknown>), ...m.header };
     let bytes = canonicalBytes(header);
     if (m.headerText === "space") bytes = utf8Encode(utf8Decode(bytes).replace("{", "{ "));
     out = concatBytes(prefix.subarray(0, 8), uint32be(bytes.length), bytes, ...chunks);

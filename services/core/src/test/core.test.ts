@@ -14,7 +14,7 @@ import {
 import { bindingKey, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { initAuditHead, listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
 import { getPatient } from "../repos/patients";

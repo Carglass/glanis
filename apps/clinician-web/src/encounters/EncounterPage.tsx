@@ -41,11 +41,11 @@ import {
   templateFits,
 } from "./model";
 import { OverviewPanel } from "./OverviewPanel";
+import { type EncounterDocs, snapshotOf } from "./registry";
 import { ReviewPanel } from "./ReviewPanel";
 import { type RawVitals, RoomingPanel, unparsedVitals } from "./RoomingPanel";
-import { type EncounterDocs, snapshotOf } from "./registry";
-import { SignedView } from "./SignedView";
 import { StatusBadge, useEncounterEnv } from "./shared";
+import { SignedView } from "./SignedView";
 import { smartTemplate } from "./smart-text";
 
 /** Forward only: a list read before this page's own action never looks newer. */
@@ -462,7 +462,7 @@ function Loaded({
   const serverMissing = missingFrom(sign.error);
   // A refused sign's `missing` list holds until the next edit (then the local check takes over).
   const resetSign = sign.reset;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on any change to either part
+  // Reset on any change to either part
   useEffect(() => resetSign(), [roomingState.doc, docState.doc, resetSign]);
 
   const header = (

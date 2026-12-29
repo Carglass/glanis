@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { coreCrypto } from "./node";
 import { makeOrgSignerSealedFile } from "./org-signer-sealed-file";
 

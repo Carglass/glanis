@@ -268,35 +268,29 @@ export const STARTER_CATALOG: readonly CatalogEntry[] = [
         [rxnorm, rx],
         [atc, atcCode],
       ] as const
-    ).map(
-      ([system, code]): CatalogEntry => ({
-        system,
-        code,
-        display,
-        synonyms: words(syn),
-        domains: ["medication", "substance"],
-        allergenCategory: "medication",
-      }),
-    ),
+    ).map(([system, code]): CatalogEntry => ({
+      system,
+      code,
+      display,
+      synonyms: words(syn),
+      domains: ["medication", "substance"],
+      allergenCategory: "medication",
+    })),
   ),
   ...SUBSTANCES,
-  ...LABS.map(
-    ([code, display, syn, unit]): CatalogEntry => ({
-      system: loinc,
-      code,
-      display,
-      synonyms: words(syn),
-      domains: ["lab"],
-      ...(unit ? { unit } : {}),
-    }),
-  ),
-  ...PROCEDURES.map(
-    ([code, display, syn]): CatalogEntry => ({
-      system: snomed,
-      code,
-      display,
-      synonyms: words(syn),
-      domains: ["procedure"],
-    }),
-  ),
+  ...LABS.map(([code, display, syn, unit]): CatalogEntry => ({
+    system: loinc,
+    code,
+    display,
+    synonyms: words(syn),
+    domains: ["lab"],
+    ...(unit ? { unit } : {}),
+  })),
+  ...PROCEDURES.map(([code, display, syn]): CatalogEntry => ({
+    system: snomed,
+    code,
+    display,
+    synonyms: words(syn),
+    domains: ["procedure"],
+  })),
 ];

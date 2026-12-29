@@ -195,13 +195,10 @@ export function makeExternalOrgSigner(
 
     sign: <T extends Typed>(organizationId: OrganizationId, body: T) =>
       Effect.flatMap(getActive(organizationId), (active) =>
-        Effect.map(
-          signWithEntry(active, signingInput(body)),
-          (sig): Signed<T> => ({
-            body,
-            signatures: [sig],
-          }),
-        ),
+        Effect.map(signWithEntry(active, signingInput(body)), (sig): Signed<T> => ({
+          body,
+          signatures: [sig],
+        })),
       ),
 
     keys: (organizationId) => Effect.sync(() => (byOrg.get(organizationId) ?? []).map((e) => e.info)),

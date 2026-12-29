@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { addDays, dayOf, dayRange, instantOf, minuteOf, weekStart } from "./time";
 
 describe("clinic time", () => {
