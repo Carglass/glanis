@@ -116,13 +116,10 @@ export function makeOrgSignerMemory(
       }),
 
     sign: <T extends Typed>(organizationId: OrganizationId, body: T) =>
-      Effect.map(
-        getActiveEntry(organizationId),
-        (active): Signed<T> => ({
-          body,
-          signatures: [signWithEntry(active, signingInput(body))],
-        }),
-      ),
+      Effect.map(getActiveEntry(organizationId), (active): Signed<T> => ({
+        body,
+        signatures: [signWithEntry(active, signingInput(body))],
+      })),
 
     keys: (organizationId) => Effect.sync(() => getEntries(organizationId).map((e) => e.info)),
 

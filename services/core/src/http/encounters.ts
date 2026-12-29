@@ -13,7 +13,6 @@ import { signEncounter, validateEncounter } from "../services/encounters/signing
 import { listNoteTemplates, putNoteTemplate } from "../services/encounters/templates";
 import { getEncounterView, listForPatient, tracker } from "../services/encounters/views";
 import { releaseResult } from "../services/result-release";
-
 import { asClinician } from "./handler";
 
 /** Handlers of the `encounters` group. Role checks live in the service. */

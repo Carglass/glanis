@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { base64urlEncode, utf8Encode } from "./encoding";
 import { decodeIntakeCard, encodeIntakeCard, INTAKE_CARD_PREFIX } from "./intake";
 

@@ -77,7 +77,7 @@ if [[ "$NODE_MAJOR" -lt 26 ]]; then
   exit 1
 fi
 
-if [[ ! -d "$REPO_ROOT/node_modules" || ! -x "$REPO_ROOT/apps/clinician-web/node_modules/.bin/vite" ]]; then
+if [[ ! -d "$REPO_ROOT/node_modules" || ! -x "$REPO_ROOT/apps/clinician-web/node_modules/.bin/vp" ]]; then
   echo "ERROR: Dependencies are not installed. Run 'mise exec -- pnpm install' first." >&2
   exit 1
 fi
@@ -329,7 +329,7 @@ wait_until() {
 (
   cd "$REPO_ROOT/services/core"
   exec env GLANIS_DEV=1 PORT="$CORE_PORT" GLANIS_NODE_ID="$NODE_ID" DATABASE_URL="pglite://$DATA_DIR/node" \
-    node --import tsx src/main.ts
+    node --import vite-plus/register src/main.ts
 ) </dev/null >"$LOG_DIR/core.log" 2>&1 &
 CORE_PID=$!
 CORE_START="$(get_pid_start_token "$CORE_PID")"
@@ -347,7 +347,7 @@ wait_until "core API" "$CORE_PID" "$LOG_DIR/core.log" 30 core_ready
   cd "$REPO_ROOT/apps/clinician-web"
   unset VITE_GLANIS_NODE_URL
   exec env GLANIS_NODE_URL="http://127.0.0.1:$CORE_PORT" \
-    ./node_modules/.bin/vite --host 127.0.0.1 --port "$CLINICIAN_PORT" --strictPort
+    ./node_modules/.bin/vp dev --host 127.0.0.1 --port "$CLINICIAN_PORT" --strictPort
 ) </dev/null >"$LOG_DIR/clinician.log" 2>&1 &
 CLINICIAN_PID=$!
 CLINICIAN_START="$(get_pid_start_token "$CLINICIAN_PID")"

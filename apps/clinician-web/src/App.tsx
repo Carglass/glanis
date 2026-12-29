@@ -4,8 +4,8 @@ import { useI18n } from "./i18n/context";
 import { createRetryableLazy, LazyChunk } from "./LazyBoundary";
 import { watchExpiry } from "./phi/expiring-store";
 import { LockScreen } from "./session/LockScreen";
-import { AuthCard, SignInPage } from "./session/SignInPage";
 import { onInitialSessionReady, SessionProvider, useSession } from "./session/session";
+import { AuthCard, SignInPage } from "./session/SignInPage";
 
 const signedInChunk = createRetryableLazy(() => import("./SignedIn"));
 onInitialSessionReady(signedInChunk.preload);

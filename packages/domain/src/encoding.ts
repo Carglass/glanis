@@ -176,7 +176,7 @@ export function utf8Decode(bytes: Uint8Array): string {
   const fail = (i: number): never => {
     throw new EncodingError("invalid-utf8", `utf8: invalid byte sequence at ${i}`);
   };
-  for (let i = 0; i < len; ) {
+  for (let i = 0; i < len;) {
     const b0 = bytes[i] as number;
     if (b0 < 0x80) {
       // Fast path for contiguous ASCII runs (JSON syntax, keys, base64url signatures/keys).

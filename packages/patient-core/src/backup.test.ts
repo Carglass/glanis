@@ -18,7 +18,7 @@ import {
 } from "@glanis/domain";
 import { frames, fastArgon2 as makeFastArgon2 } from "@glanis/domain/conformance";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
   commitPreparedRecovery,
   confirmedRecoveryMeta,

@@ -4,7 +4,7 @@ This guide covers building and operating the Glanis Provider Node in production.
 
 ## 1. Production Build & OCI Image
 
-Production runs the esbuild-bundled ESM artifact on **Node.js 26** without `tsx`:
+Production runs the esbuild-bundled ESM artifact on **Node.js 26** without a TypeScript loader:
 
 ```sh
 pnpm --filter @glanis/core build

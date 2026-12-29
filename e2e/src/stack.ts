@@ -28,7 +28,7 @@ export interface GlanisStack extends StackInfo {
 
 /** `time`: an ISO timestamp anchoring both server and browser clocks (e.g. midday UTC for scheduling). */
 export async function startStack(options: { readonly time?: string } = {}): Promise<GlanisStack> {
-  const args = ["--import", "tsx", RUNNER_PATH];
+  const args = ["--import", "vite-plus/register", RUNNER_PATH];
   if (options.time) args.push(options.time);
 
   const child: ChildProcessWithoutNullStreams = spawn(process.execPath, args, {

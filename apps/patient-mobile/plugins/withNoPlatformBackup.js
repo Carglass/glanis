@@ -78,12 +78,8 @@ function withNoPlatformBackup(initialConfig) {
         const methodEnd = cfg.modResults.contents.indexOf("\n  }", markerIndex);
         if (methodEnd !== -1) {
           const insertPos = methodEnd + "\n  }".length;
-          cfg.modResults.contents =
-            cfg.modResults.contents.slice(0, markerIndex) +
-            "excludeGlanisWalletFromBackup()\n    " +
-            cfg.modResults.contents.slice(markerIndex, insertPos) +
-            `\n${IOS_EXCLUDE_SWIFT}` +
-            cfg.modResults.contents.slice(insertPos);
+          const { contents } = cfg.modResults;
+          cfg.modResults.contents = `${contents.slice(0, markerIndex)}excludeGlanisWalletFromBackup()\n    ${contents.slice(markerIndex, insertPos)}\n${IOS_EXCLUDE_SWIFT}${contents.slice(insertPos)}`;
         }
       }
     }

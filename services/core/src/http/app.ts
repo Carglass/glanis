@@ -1,16 +1,15 @@
 import { GlanisApi } from "@glanis/api-contract";
 import type { Crypto } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerError from "effect/http/HttpServerError";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { OrgSigner } from "../crypto/org-signer";
 import type { NodeIdentity } from "../services/context";
 import type { TerminologyProvider } from "../terminology/search";
-
 import { corsMiddleware } from "./auth";
 import { authHandlers, authLayers } from "./auth-handlers";
 import { clinicianHandlers, practiceHandlers } from "./clinician";

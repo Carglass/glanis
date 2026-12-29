@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { base64urlDecode, base64urlEncode, isSignedBy, OrganizationId, verifyOrgKeyRotation } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { splitSqlStatements } from "../db/migrate";
 import { coreCrypto } from "./node";
 import { OrgSignerError } from "./org-signer";

@@ -89,7 +89,7 @@ export function RecordDetails({ category, content: c }: { category: CategoryId |
           {c.observations.map((o, i) => {
             const flag = interpretationOf(o);
             return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: observations are immutable signed content
+              // oxlint-disable-next-line react/no-array-index-key -- observations are immutable signed content
               <li key={i} className={flag && flag !== "normal" ? "flagged" : undefined}>
                 {describeObservation(o)}
               </li>

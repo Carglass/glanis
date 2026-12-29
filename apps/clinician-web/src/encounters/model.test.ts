@@ -2,7 +2,7 @@ import type { NoteTemplate, RoomingInput } from "@glanis/api-contract";
 import { computeBmi, MAX_NOTE_SECTIONS, MedicationReconciliationItem, signOffBlockers } from "@glanis/api-contract";
 import { RecordId, VersionId } from "@glanis/domain";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { put } from "../clinical/optional";
 import {
   addDiagnosis,

@@ -1,4 +1,3 @@
-// biome-ignore lint/suspicious/noDeprecatedImports: only its old positional overload is deprecated
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 

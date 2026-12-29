@@ -2,14 +2,14 @@ import { parseJson } from "@glanis/domain";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as HttpApi from "effect/http-api/HttpApi";
-import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { GlanisApi, SESSION_BINDING_HEADER } from "./api";
@@ -334,7 +334,7 @@ type DecodedRequest<Req> = Omit<Extract<Req, object>, "responseMode" | "sseOptio
 
 type Promised<T> = {
   readonly [G in keyof T]: {
-    readonly [E in keyof T[G]]: T[G][E] extends (request: infer Req) => Effect.Effect<infer A, infer _E, infer _R>
+    readonly [E in keyof T[G]]: T[G][E] extends (request: infer Req) => Effect.Effect<infer A, unknown, unknown>
       ? keyof DecodedRequest<Req> extends never
         ? () => Promise<Decoded<A>>
         : (request: DecodedRequest<Req>) => Promise<Decoded<A>>

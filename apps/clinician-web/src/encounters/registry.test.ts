@@ -1,6 +1,6 @@
 import type { Encounter } from "@glanis/api-contract";
 import { RecordId, Subject, VersionId } from "@glanis/domain";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DocAutosaver, type Snapshot } from "./doc-autosaver";
 import { EMPTY_DOCUMENTATION } from "./model";
 import { type DocFor, type DocKind, EncounterDocs, snapshotOf } from "./registry";

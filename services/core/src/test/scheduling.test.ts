@@ -1,7 +1,7 @@
 import type { Client } from "@glanis/api-contract";
 import { ClinicianId } from "@glanis/domain";
 import { checkInAvailability } from "@glanis/patient-core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
 import { freeSlots, localDate, zonedToInstant } from "../services/scheduling-slots";

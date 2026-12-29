@@ -1,5 +1,5 @@
 import type { PatientAppointment } from "@glanis/api-contract";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { canChange, checkInAvailability, dateLabelIn, dayIn, slotsByDay, sortAppointments, timeIn } from "./scheduling";
 
 const appt = (over: Partial<PatientAppointment>): PatientAppointment => ({

@@ -31,7 +31,8 @@ pnpm install --frozen-lockfile
 pnpm test            # unit, integration and end-to-end tests on in-process PGlite
 pnpm --filter @glanis/e2e exec playwright install --only-shell chromium  # once per machine
 pnpm test:e2e        # Playwright E2E tests across clinician-web and patient-mobile web
-pnpm lint && pnpm typecheck
+pnpm check           # formatting, lint and types (Vite+); `pnpm check:fix` applies the fixes
+pnpm typecheck       # types again, with tsc
 pnpm conformance:hermes   # bundles the golden-vector runner for a Hermes VM (CI runs it)
 ```
 

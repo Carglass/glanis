@@ -1,6 +1,6 @@
 import { OrganizationId, type Signature, Subject } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
 import { revokeDeviceToken } from "../repos/patients";
 import { orgRead, orgTransaction } from "../services/context";

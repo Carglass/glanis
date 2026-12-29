@@ -1,5 +1,5 @@
 import type { Appointment, EncounterStatus, TrackerRow } from "@glanis/api-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { ageOf, byStage, leftOpen, minutesSince, stageOf, tellApart, workingDay } from "./today";
 
 const appointment = (id: string, over: Partial<Appointment> = {}) =>

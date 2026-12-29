@@ -41,7 +41,7 @@ class ChunkErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: matches React.lazy's ComponentType<any> constraint
+// oxlint-disable-next-line typescript/no-explicit-any -- matches React.lazy's ComponentType<any> constraint
 type AnyComponent = ComponentType<any>;
 
 export interface RetryableLazy<T extends AnyComponent> {
@@ -106,6 +106,7 @@ export function LazyChunk<T extends AnyComponent>({
       }
     >
       <Suspense fallback={loading}>
+        {/* oxlint-disable-next-line react/static-components -- a new lazy component per retry is how a failed chunk is requested again */}
         <Loaded key={attempt} {...props} />
       </Suspense>
     </ChunkErrorBoundary>

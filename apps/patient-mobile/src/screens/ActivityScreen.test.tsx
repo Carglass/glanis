@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "vite-plus/test";
 import { ActivityScreen } from "./ActivityScreen";
 
 const env = vi.hoisted(() => ({ rejected: undefined as unknown }));

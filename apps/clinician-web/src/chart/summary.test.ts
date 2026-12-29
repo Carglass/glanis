@@ -1,5 +1,5 @@
 import type { Chart } from "@glanis/api-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { currentRecords, receivedByCategory, uncoveredCategories } from "./summary";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");

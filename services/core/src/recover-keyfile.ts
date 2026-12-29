@@ -27,7 +27,7 @@ function persistKekOutput(out: string, kek: Uint8Array): void {
   rmSync(partial, { force: true }); // left by an interrupted run
   const fd = openSync(partial, "wx", 0o600);
   try {
-    for (let off = 0; off < kek.length; ) off += writeSync(fd, kek, off, kek.length - off);
+    for (let off = 0; off < kek.length;) off += writeSync(fd, kek, off, kek.length - off);
     fsyncSync(fd);
   } finally {
     closeSync(fd);

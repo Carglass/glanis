@@ -2,7 +2,7 @@ import type { Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { devClinicianById, revokeSession } from "../repos/sessions";
 import { createDraft, editDraft, signOff } from "../services/clinical";
 import { orgTransaction, orgWrite } from "../services/context";

@@ -9,7 +9,7 @@ import {
   utf8Encode,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { makeAttachmentStore, memoryBlobStore } from "./attachments";
 import { makeMemoryWalletBackend } from "./memory";
 import { startSyncFiber } from "./sync-fiber";

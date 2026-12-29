@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
 import { type LockGateState, useWallet, WalletProvider } from "./WalletContext";
 import type { OpenedWalletSession, PickedBackupFile } from "./walletCustody";
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { frames } from "../conformance/backup-runner";
 import {
   BACKUP_CHUNK_SIZE,

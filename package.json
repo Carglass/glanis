@@ -8,28 +8,26 @@
   },
   "scripts": {
     "typecheck": "pnpm -r --parallel typecheck",
-    "test": "vitest run",
-    "test:changed": "vitest run --changed origin/main",
+    "test": "vp test run",
+    "test:changed": "vp test run --changed origin/main",
     "test:e2e": "pnpm --filter @glanis/e2e test",
-    "lint": "biome check .",
-    "format": "biome format --write .",
+    "check": "vp check",
+    "check:fix": "vp check --fix",
     "dev:core": "pnpm --filter @glanis/core dev",
     "dev:clinician": "pnpm --filter @glanis/clinician-web dev",
     "dev:patient": "pnpm --filter @glanis/patient-mobile web",
-    "test:postgres": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:glanis@localhost:55432/glanis} vitest run services/core",
+    "test:postgres": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:glanis@localhost:55432/glanis} vp test run services/core",
     "db:up": "podman run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 docker.io/library/postgres:19 || docker run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 postgres:19",
     "openapi": "pnpm --filter @glanis/api-contract openapi",
-    "db:backup-restore-check": "tsx services/core/src/ops/backup-restore-check.ts",
+    "db:backup-restore-check": "vpx services/core/src/ops/backup-restore-check.ts",
     "openapi:check": "pnpm --filter @glanis/api-contract openapi -- --check",
     "conformance:hermes": "esbuild packages/domain/conformance/hermes.ts --bundle --format=iife --target=es2022 --conditions=react-native,import --outfile=dist/hermes/conf.js"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
     "@types/node": "^26.6.11",
     "esbuild": "0.28.2",
-    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vite-plus": "catalog:"
   },
   "packageManager": "pnpm@12.25.1"
 }

@@ -1,6 +1,6 @@
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { NOW, ORG_A, ORG_B, RECORD_1, VERSION_1, world } from "../conformance/world";
 import {
   AES_256_GCM,

@@ -34,7 +34,7 @@ export const recordColumns = <T extends RowData>() => createColumnHelper<RecordF
 export interface DataTableProps<T extends RowData> {
   readonly label: string;
   readonly data: readonly T[];
-  // biome-ignore lint/suspicious/noExplicitAny: column value types differ per column
+  // oxlint-disable-next-line typescript/no-explicit-any -- column value types differ per column
   readonly columns: readonly ColumnDef<RecordFeatures, T, any>[];
   readonly getRowId: (row: T) => string;
   readonly sorting: SortingState;

@@ -9,13 +9,13 @@
   },
   "scripts": {
     "typecheck": "tsc -p . --singleThreaded",
-    "openapi": "tsx scripts/openapi.ts"
+    "openapi": "vpx scripts/openapi.ts"
   },
   "dependencies": {
     "@glanis/domain": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {
-    "vitest": "^5.1.2"
+    "vite-plus": "catalog:"
   }
 }

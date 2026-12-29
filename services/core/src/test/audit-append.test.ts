@@ -1,7 +1,7 @@
 import { type AuditEventInput, findChainBreak, OrganizationId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { coreCrypto } from "../crypto/node";
 import { appendAudit, listAudit } from "../repos/audit";
 import { CurrentAuditHead, orgRead, orgTransaction, orgWrite } from "../services/context";

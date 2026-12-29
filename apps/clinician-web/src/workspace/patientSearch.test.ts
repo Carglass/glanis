@@ -1,5 +1,5 @@
 import type { Patient } from "@glanis/api-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { patientMatcher } from "./patientSearch";
 
 const noor = {

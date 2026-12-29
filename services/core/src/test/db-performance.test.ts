@@ -11,7 +11,7 @@ import {
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { dueForExpiry, getGrant, insertGrant } from "../repos/consent";
 import { type ClinicianPrincipal, orgRead, orgTransaction } from "../services/context";
 import { checkInCode } from "../services/scheduling";

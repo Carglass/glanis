@@ -1,6 +1,6 @@
 import type { ActiveRecord } from "@glanis/api-contract";
 import { RecordId, Subject, VersionId } from "@glanis/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { expandAll, expandAt, insertAt, type SmartSource } from "./smart-text";
 
 const rec = (title: string, extra: Partial<ActiveRecord> = {}): ActiveRecord => ({

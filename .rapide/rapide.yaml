@@ -11,7 +11,7 @@
 version: 0
 
 sut:
-  command: [node_modules/.bin/tsx, "{{ project.root }}/services/core/src/main.ts"]
+  command: [node_modules/.bin/vpx, "{{ project.root }}/services/core/src/main.ts"]
   # Development mode keeps its database and signing keys under .data/ in the
   # working directory: an empty one gives every run a fresh node.
   workdir: fresh

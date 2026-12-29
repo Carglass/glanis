@@ -30,7 +30,7 @@ import {
   setupRecoveryCode,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 const crypto = makeCryptoNoble();
 const fastArgon2 = makeFastArgon2(crypto);

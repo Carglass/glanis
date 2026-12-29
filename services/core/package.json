@@ -6,10 +6,10 @@
   "scripts": {
     "typecheck": "tsc -p . --singleThreaded",
     "build": "node scripts/build.mjs",
-    "dev": "GLANIS_DEV=1 tsx watch src/main.ts",
+    "dev": "GLANIS_DEV=1 vpx --watch src/main.ts",
     "start": "node dist/main.mjs",
-    "vectors": "tsx src/crypto/generate-vectors.ts",
-    "vectors:backup": "tsx src/crypto/generate-backup-vectors.ts"
+    "vectors": "vpx src/crypto/generate-vectors.ts",
+    "vectors:backup": "vpx src/crypto/generate-backup-vectors.ts"
   },
   "dependencies": {
     "@effect/platform-node": "4.2.0",
@@ -21,9 +21,8 @@
     "effect": "4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.2.0",
     "@glanis/patient-core": "workspace:*",
     "esbuild": "0.28.2",
-    "vitest": "^5.1.2"
+    "vite-plus": "catalog:"
   }
 }

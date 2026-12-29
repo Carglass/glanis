@@ -1,6 +1,6 @@
 name: CI
 
-# No job reads Markdown: Biome excludes it, and no build or test loads it.
+# No job reads Markdown: the formatter excludes it, and no build or test loads it.
 on:
   pull_request:
     paths-ignore: ["**/*.md"]
@@ -21,7 +21,8 @@ jobs:
       # Node and pnpm come from mise.toml, so CI runs exactly the versions developers do.
       - uses: jdx/mise-action@v5
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      # Formatting, lint and types in one pass. `typecheck` repeats the types with the reference compiler.
+      - run: pnpm check
       - run: pnpm typecheck
       - name: OpenAPI 3.1 drift check
         run: |
@@ -50,7 +51,7 @@ jobs:
           pnpm exec expo export --platform android --output-dir /tmp/export-android
           pnpm exec expo export --platform ios --output-dir /tmp/export-ios
       # Effect barrels pull the whole library into Metro's bundle.
-      # Biome's noRestrictedImports stops them at the source, this catches the rest.
+      # Oxlint's no-restricted-imports stops them at the source, this catches the rest.
       - name: Patient app bundle size
         run: node scripts/check-bundle-size.mjs /tmp/export-android /tmp/export-ios
 

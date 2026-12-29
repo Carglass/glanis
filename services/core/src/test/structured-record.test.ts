@@ -1,5 +1,5 @@
 import { ClinicianId, CODE_SYSTEMS, OrganizationId, type Subject } from "@glanis/domain";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
 import { STARTER_CATALOG } from "../terminology/catalog";

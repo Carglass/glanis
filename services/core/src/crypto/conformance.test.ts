@@ -1,7 +1,7 @@
 import { argon2Sync } from "node:crypto";
 import { type Argon2idParams, CryptoError, HKDF_SHA_384, makeCryptoNoble, type Typed } from "@glanis/domain";
 import { runConformance } from "@glanis/domain/conformance";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { makeCryptoNode } from "./node";
 
 /** Argon2id on OpenSSL, to compare with `@noble/hashes`. */

@@ -136,8 +136,10 @@ export interface SetupRecoveryOptions {
   readonly discardEnvelope?: () => Promise<void>;
 }
 
-export interface CommitRecoveryOptions
-  extends Pick<SetupRecoveryOptions, "stageEnvelope" | "commitEnvelope" | "discardEnvelope"> {
+export interface CommitRecoveryOptions extends Pick<
+  SetupRecoveryOptions,
+  "stageEnvelope" | "commitEnvelope" | "discardEnvelope"
+> {
   /** True once the session locked: the commit stops before writing the vault or promoting the envelope. */
   readonly isCancelled?: () => boolean;
   /** Hands the decrypted previous recovery secret to the session lock, which wipes it immediately. */

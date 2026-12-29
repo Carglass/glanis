@@ -2,7 +2,7 @@ import type { FeedEntry } from "@glanis/api-contract";
 import { OrganizationId, type RecordId } from "@glanis/domain";
 import { makeMemoryWalletBackend, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { readFeed } from "../repos/feed";
 import { orgRead } from "../services/context";
 import { openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
@@ -59,7 +59,7 @@ describe("wrong-patient retractions in the device feed", () => {
 
     // Suppression happens before the page limit: one-entry pages walk the same sequence with no gaps or stalls.
     const walked: FeedEntry[] = [];
-    for (let after = 0; ; ) {
+    for (let after = 0; ;) {
       const page = await feedOf(subject, after, 1);
       if (page.length === 0) break;
       expect(page).toHaveLength(1);

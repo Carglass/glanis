@@ -15,11 +15,10 @@ import { asClinician, type HandlerError } from "./handler";
 const allowRoles =
   (...roles: StaffRole[]) =>
   <A, E extends HandlerError, R>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E, R>) =>
-    asClinician(
-      (p): Effect.Effect<A, E | Forbidden, R> =>
-        roles.some((role) => role === p.role)
-          ? f(p)
-          : Effect.fail(new Forbidden({ code: "forbidden", message: "This action is unavailable for your role" })),
+    asClinician((p): Effect.Effect<A, E | Forbidden, R> =>
+      roles.some((role) => role === p.role)
+        ? f(p)
+        : Effect.fail(new Forbidden({ code: "forbidden", message: "This action is unavailable for your role" })),
     );
 const admin = allowRoles("admin");
 const registry = allowRoles("physician", "receptionist");
