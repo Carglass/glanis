@@ -65,6 +65,7 @@ export default defineConfig({
       "react/rules-of-hooks": "error",
       "react/exhaustive-deps": "error",
       // Adds what `exhaustive-deps` leaves out: dependencies an effect does not read.
+      // Both report a missing effect dependency.
       "react/exhaustive-effect-dependencies": "error",
       "react/jsx-no-target-blank": "error",
       "react/no-array-index-key": "error",
@@ -190,6 +191,8 @@ export default defineConfig({
           ],
         },
       },
+      // Lets `no-eval` recognise `window.eval`.
+      { files: ["apps/**"], env: { browser: true } },
       { files: ["apps/patient-mobile/plugins/**"], rules: { "import/no-commonjs": "off" } },
     ],
   },
