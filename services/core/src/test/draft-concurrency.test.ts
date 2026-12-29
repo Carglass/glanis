@@ -94,14 +94,16 @@ pgDescribe("draft saves without the clinic lock (PostgreSQL)", () => {
       const draft = await create("waiting");
       const { principal } = await signIn();
       let saves: Promise<PromiseSettledResult<unknown>[]> | undefined;
-      const startSaves = Effect.suspend(() => {
-        saves = Promise.allSettled([
+      const save = () =>
+        Promise.allSettled([
           create("waiting"),
           nurse().updateDraft({
             params: { draftId: draft.id },
             payload: { ...fields("Late edit"), expectedRevision: draft.revision },
           }),
         ]);
+      const startSaves = Effect.suspend(() => {
+        saves = save();
         return waitForBlocked(2);
       });
       await t.node.runEffect(
@@ -137,6 +139,13 @@ pgDescribe("draft saves without the clinic lock (PostgreSQL)", () => {
     const { principal, info } = await signIn();
     const inSession = Effect.provideService(CurrentClinicianSession, info);
     const meanwhile: Effect.Effect<unknown, SqlError, SqlClient.SqlClient> = change(info.sessionId);
+    const save = () =>
+      Promise.allSettled([
+        t.node.runEffect(createDraft(principal, subject, { ...fields("New"), clientDraftId: "new" }).pipe(inSession)),
+        t.node.runEffect(
+          editDraft(principal, draft.id, { ...fields("Edited"), expectedRevision: draft.revision }).pipe(inSession),
+        ),
+      ]);
     let saves: Promise<PromiseSettledResult<unknown>[]> | undefined;
     await t.node.runEffect(
       orgWrite(
@@ -144,14 +153,7 @@ pgDescribe("draft saves without the clinic lock (PostgreSQL)", () => {
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`SELECT 1 FROM clinicians WHERE id = 'clin-brandt' FOR UPDATE`;
-          saves = Promise.allSettled([
-            t.node.runEffect(
-              createDraft(principal, subject, { ...fields("New"), clientDraftId: "new" }).pipe(inSession),
-            ),
-            t.node.runEffect(
-              editDraft(principal, draft.id, { ...fields("Edited"), expectedRevision: draft.revision }).pipe(inSession),
-            ),
-          ]);
+          saves = save();
           yield* waitForBlocked(2);
           yield* meanwhile;
         }),

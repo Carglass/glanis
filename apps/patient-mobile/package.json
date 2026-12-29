@@ -34,7 +34,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "typecheck": "tsc -p ."
+    "typecheck": "effect-tsgo tsc -p ."
   },
   "private": true
 }

@@ -1,9 +1,10 @@
-import type { ClinicianPrincipal, StaffAccount, StaffRole } from "@glanis/api-contract";
+import type { ClinicianPrincipal, StaffRole } from "@glanis/api-contract";
 import type { ClinicianId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { conflict, forbidden, notFound } from "../errors";
 import { appendAudit, listAudit } from "../repos/audit";
+import { staffRows } from "../repos/encounters";
 import { actorOf, nowIso, orgRead, orgTransaction } from "./context";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -12,7 +13,9 @@ export const staff = (p: ClinicianPrincipal) =>
     p.organizationId,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      return yield* sql<StaffAccount>`SELECT id,display_name AS "displayName",role,active FROM clinicians WHERE organization_id=${p.organizationId} ORDER BY display_name`;
+      return staffRows(
+        yield* sql`SELECT id,display_name AS "displayName",role,active FROM clinicians WHERE organization_id=${p.organizationId} ORDER BY display_name`,
+      );
     }),
   );
 
@@ -28,8 +31,9 @@ export const updateStaff = (
       if (p.role !== "admin") return yield* forbidden("Administrator access required.");
       yield* requireCurrentActor(p);
       const sql = yield* SqlClient.SqlClient;
-      const [before] =
-        yield* sql<StaffAccount>`SELECT id,display_name AS "displayName",role,active FROM clinicians WHERE organization_id=${p.organizationId} AND id=${id} FOR UPDATE`;
+      const [before] = staffRows(
+        yield* sql`SELECT id,display_name AS "displayName",role,active FROM clinicians WHERE organization_id=${p.organizationId} AND id=${id} FOR UPDATE`,
+      );
       if (!before) return yield* notFound("Staff account");
       if (before.role !== input.previousRole || before.active !== input.previousActive)
         return yield* conflict("Staff account changed. Refresh before editing.");

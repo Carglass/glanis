@@ -1,8 +1,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { rowsOf } from "../repos/rows";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("./migrations/", import.meta.url));
 
@@ -140,6 +142,8 @@ export function splitSqlStatements(script: string): string[] {
   return statements;
 }
 
+const migrateRows = rowsOf({ name: Schema.String });
+
 /**
  * Applies pending numbered SQL migrations in order, each in its own transaction,
  * using Effect `SqlClient` identically on both `@effect/sql-pg` and `@effect/sql-pglite`.
@@ -149,7 +153,7 @@ export const migrate: Effect.Effect<string[], SqlError, SqlClient.SqlClient> = E
   yield* sql.unsafe(
     "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())",
   ).unprepared;
-  const rows = yield* sql<{ name: string }>`SELECT name FROM schema_migrations`;
+  const rows = migrateRows(yield* sql`SELECT name FROM schema_migrations`);
   const applied = new Set(rows.map((r) => r.name));
   const files = yield* Effect.promise(async () =>
     (await readdir(MIGRATIONS_DIR)).filter((f) => /^\d{4}_.+\.sql$/.test(f)).sort(),

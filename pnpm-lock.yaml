@@ -198,6 +198,9 @@ importers:
 
   .:
     devDependencies:
+      '@effect/tsgo':
+        specifier: 0.80.0
+        version: 0.80.0
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -818,6 +821,45 @@ packages:
     resolution: {integrity: sha512-eiom/2vnlpUPazrCcjzPvJ5w8vyYegN2tQnQgHxddkK4IA/qd4S1dLiDIQrcSkrZrJ+n1i7kmQBP5oKXLZFFgg==}
     peerDependencies:
       effect: ^4.2.0
+
+  '@effect/tsgo-darwin-arm64@0.80.0':
+    resolution: {integrity: sha512-lMd3ZhtsMOOQ01pn9Nn1Sjzf0muKYaMK49oS3AivjMuuGII3KcMjH6TGDTKw7989ebbTXhZQXhKHBoRmpucajQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@effect/tsgo-darwin-x64@0.80.0':
+    resolution: {integrity: sha512-aJktY9RCx6kwK5AbGillpS2ytMcAvRgszqhKqQAnfFuIZ9MfwkWwJ5ywDhVmpbeM5nRXd2DYNuUJXM2F/lINZA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@effect/tsgo-linux-arm64@0.80.0':
+    resolution: {integrity: sha512-ii3pDdGxDJT9e06sD/VJ90Kzlr9yZD71LGX7x9AlxpUQSfrpfHNtKUw0TRqlx1wI7dwyUJH0MhqzeAbRF8jGRw==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@effect/tsgo-linux-arm@0.80.0':
+    resolution: {integrity: sha512-zVjA+Vj5W9hmPlEXGYNpeAAdQFnVQWGAVRZvFmrtL26I9Dhht/KRBMGDWalw/fk+IjPVgDYr8JnSQu9jMezFsQ==}
+    cpu: [arm]
+    os: [linux]
+
+  '@effect/tsgo-linux-x64@0.80.0':
+    resolution: {integrity: sha512-lTh06tQHK9COeS8RmDa+Jn5aOdVJQqDDo/GrLkpfcFgcyU2U2D407vepJyLOGXtwFw70LDAK8mdJ36bLHLpKBg==}
+    cpu: [x64]
+    os: [linux]
+
+  '@effect/tsgo-win32-arm64@0.80.0':
+    resolution: {integrity: sha512-0c1uqwx9vz8xzYF7y91Mi+i8vhooEYRMPKQZJU1Ho1jl2HJmZYfFglQgfssqPCAGjeYGwyDV+/0xX8bsAvPkGQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@effect/tsgo-win32-x64@0.80.0':
+    resolution: {integrity: sha512-e6Q3Z9QMoSAUvmrElbyd8hDG234G8KflPZup+p/rm/aJt3PvLWCioWVEr1yTHfZRD1IDgF5JYWRtDB6exNlszw==}
+    cpu: [x64]
+    os: [win32]
+
+  '@effect/tsgo@0.80.0':
+    resolution: {integrity: sha512-Daom5OUeRo1ShSkudDJF3kGiJnVqNcr1e13KpvIHkRcobXfLcSUVWpq/zdv/gUbXvG/U06H/Wk7fZaLUz8PtkQ==}
+    hasBin: true
 
   '@electric-sql/pglite@0.6.1':
     resolution: {integrity: sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw==}
@@ -5179,6 +5221,37 @@ snapshots:
     dependencies:
       '@electric-sql/pglite': 0.6.1
       effect: 4.2.0
+
+  '@effect/tsgo-darwin-arm64@0.80.0':
+    optional: true
+
+  '@effect/tsgo-darwin-x64@0.80.0':
+    optional: true
+
+  '@effect/tsgo-linux-arm64@0.80.0':
+    optional: true
+
+  '@effect/tsgo-linux-arm@0.80.0':
+    optional: true
+
+  '@effect/tsgo-linux-x64@0.80.0':
+    optional: true
+
+  '@effect/tsgo-win32-arm64@0.80.0':
+    optional: true
+
+  '@effect/tsgo-win32-x64@0.80.0':
+    optional: true
+
+  '@effect/tsgo@0.80.0':
+    optionalDependencies:
+      '@effect/tsgo-darwin-arm64': 0.80.0
+      '@effect/tsgo-darwin-x64': 0.80.0
+      '@effect/tsgo-linux-arm': 0.80.0
+      '@effect/tsgo-linux-arm64': 0.80.0
+      '@effect/tsgo-linux-x64': 0.80.0
+      '@effect/tsgo-win32-arm64': 0.80.0
+      '@effect/tsgo-win32-x64': 0.80.0
 
   '@electric-sql/pglite@0.6.1': {}
 

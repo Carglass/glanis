@@ -17,47 +17,60 @@ const fields = <const Code extends string>(...codes: readonly [Code, ...Code[]])
   details: Schema.optionalKey(Schema.Json),
 });
 
+/** Keeps an object that only looks like an error from being accepted as one. */
+interface Brand {
+  readonly brand: unique symbol;
+}
+
 /** The request is not I-JSON or does not match the contract. */
-export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", fields("bad_request"), {
+export class BadRequest extends Schema.TaggedError<BadRequest, Brand>()("BadRequest", fields("bad_request"), {
   httpApiStatus: 400,
 }) {}
 
 /** No credential, or one the node does not know. */
-export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", fields("unauthorized"), {
+export class Unauthorized extends Schema.TaggedError<Unauthorized, Brand>()("Unauthorized", fields("unauthorized"), {
   httpApiStatus: 401,
 }) {}
 
 /** The caller is known but may not do this. */
-export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", fields("forbidden"), {
+export class Forbidden extends Schema.TaggedError<Forbidden, Brand>()("Forbidden", fields("forbidden"), {
   httpApiStatus: 403,
 }) {}
 
 /** Nothing the caller may see exists here, or the link code is invalid or expired. */
-export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", fields("not_found", "invalid_link_code"), {
-  httpApiStatus: 404,
-}) {}
+export class NotFound extends Schema.TaggedError<NotFound, Brand>()(
+  "NotFound",
+  fields("not_found", "invalid_link_code"),
+  {
+    httpApiStatus: 404,
+  },
+) {}
 
 /** The request conflicts with the current state, such as an already-linked patient. */
-export class Conflict extends Schema.TaggedError<Conflict>()("Conflict", fields("conflict", "possible_duplicate"), {
-  httpApiStatus: 409,
-}) {}
+export class Conflict extends Schema.TaggedError<Conflict, Brand>()(
+  "Conflict",
+  fields("conflict", "possible_duplicate"),
+  {
+    httpApiStatus: 409,
+  },
+) {}
 
 /** The request body exceeds the endpoint's limit. */
-export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
+export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge, Brand>()(
   "PayloadTooLarge",
   fields("payload_too_large"),
   { httpApiStatus: 413 },
 ) {}
 
 /** The request's `Content-Type` is not `application/json`. */
-export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaType>()(
+export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaType, Brand>()(
   "UnsupportedMediaType",
   fields("unsupported_media_type"),
   { httpApiStatus: 415 },
 ) {}
 
 /** Well-formed but refused: a bad signature, a widened grant, an unknown taxonomy version. */
-export class Invalid extends Schema.TaggedError<Invalid>()("Invalid", fields("invalid"), {
+export class Invalid extends Schema.TaggedError<Invalid, Brand>()("Invalid", fields("invalid"), {
   httpApiStatus: 422,
 }) {}
 
@@ -90,4 +103,4 @@ const STATUS: Readonly<Record<ContractError["_tag"], number>> = {
 /** The HTTP status a contract error is sent with. */
 export const statusOf = (error: ContractError): number => STATUS[error._tag];
 
-export const isContractError = (u: unknown): u is ContractError => contractErrors.some((E) => u instanceof E);
+export const isContractError = Schema.is(Schema.Union(contractErrors));

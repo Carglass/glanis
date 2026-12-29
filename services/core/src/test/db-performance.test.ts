@@ -10,9 +10,11 @@ import {
   TAXONOMY_VERSION,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { dueForExpiry, getGrant, insertGrant } from "../repos/consent";
+import { DbBigint, rowsOf } from "../repos/rows";
 import { type ClinicianPrincipal, orgRead, orgTransaction } from "../services/context";
 import { checkInCode } from "../services/scheduling";
 import { openMemoryWallet, runAsSchemaOwner, startTestNode, type TestNode } from "./testing";
@@ -27,6 +29,8 @@ const harbor = () => t.clinician("dev-okafor");
 const northside = () => t.clinician("dev-brandt");
 const northsideAdmin = () => t.clinician("dev-admin");
 
+const planText = (rows: readonly { readonly "QUERY PLAN": unknown }[]) => JSON.stringify(rows[0]?.["QUERY PLAN"]);
+
 /** Runs `EXPLAIN (FORMAT JSON)` inside a read-only org transaction with `enable_seqscan = off` to verify indexability. */
 async function explainInOrg(orgId: string, query: string, params: readonly unknown[] = []): Promise<string> {
   return t.node.runEffect(
@@ -36,7 +40,7 @@ async function explainInOrg(orgId: string, query: string, params: readonly unkno
         const sql = yield* SqlClient.SqlClient;
         yield* sql.unsafe("SET LOCAL enable_seqscan = off").unprepared;
         const rows = yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`, params);
-        return JSON.stringify(rows[0]?.["QUERY PLAN"]);
+        return planText(rows);
       }),
     ),
   );
@@ -205,7 +209,7 @@ describe("database read and write performance invariants", () => {
                   yield* sql.unsafe("SET LOCAL ROLE glanis_lookup").unprepared;
                   yield* sql.unsafe("SET LOCAL enable_seqscan = off").unprepared;
                   const rows = yield* sql.unsafe<{ "QUERY PLAN": unknown }>(deviceSql).unprepared;
-                  return JSON.stringify(rows[0]?.["QUERY PLAN"]);
+                  return planText(rows);
                 }),
               ),
             ).pipe(Effect.provide((await import("../db/database")).makeSqlLayer(process.env.TEST_DATABASE_URL))),
@@ -217,7 +221,7 @@ describe("database read and write performance invariants", () => {
                 const sql = yield* SqlClient.SqlClient;
                 yield* sql.unsafe("SET LOCAL enable_seqscan = off").unprepared;
                 const rows = yield* sql.unsafe<{ "QUERY PLAN": unknown }>(deviceSql).unprepared;
-                return JSON.stringify(rows[0]?.["QUERY PLAN"]);
+                return planText(rows);
               }),
             ),
           );
@@ -311,16 +315,9 @@ describe("database read and write performance invariants", () => {
     const feedCheck = await t.node.runEffect(
       orgRead(
         "org-northside",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{
-              kind: string;
-              has_payload: boolean;
-              has_signed: boolean;
-              has_version: boolean;
-              has_audit: boolean;
-            }>`
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`
               SELECT kind,
                      payload IS NOT NULL AS has_payload,
                      signed_bytes IS NOT NULL AS has_signed,
@@ -329,6 +326,14 @@ describe("database read and write performance invariants", () => {
                 FROM feed_entries
                WHERE organization_id = 'org-northside' AND subject = ${pN.subject}
             `,
+            rowsOf({
+              kind: Schema.String,
+              has_payload: Schema.Boolean,
+              has_signed: Schema.Boolean,
+              has_version: Schema.Boolean,
+              has_audit: Schema.Boolean,
+            }),
+          ),
         ),
       ),
     );
@@ -376,9 +381,11 @@ describe("database read and write performance invariants", () => {
       t.node.runEffect(
         orgRead(
           OrganizationId.make("org-northside"),
-          Effect.flatMap(
-            SqlClient.SqlClient,
-            (sql) => sql<{ seq: number | bigint }>`SELECT seq FROM audit_heads WHERE organization_id = 'org-northside'`,
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            Effect.map(
+              sql`SELECT seq FROM audit_heads WHERE organization_id = 'org-northside'`,
+              rowsOf({ seq: DbBigint }),
+            ),
           ),
         ),
       );

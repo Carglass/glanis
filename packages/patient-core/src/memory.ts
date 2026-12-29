@@ -14,6 +14,14 @@ export interface MemoryWalletRepo extends WalletRepoShape {
   close(): void;
 }
 
+const parseTables = (tables: MemoryWalletRepo["tables"]): WalletRow[] => {
+  const rows: WalletRow[] = [];
+  for (const [table, rowsOfTable] of tables) {
+    for (const [key, json] of rowsOfTable) rows.push({ table, key, value: JSON.parse(json) });
+  }
+  return rows;
+};
+
 export function makeMemoryWalletRepo(): MemoryWalletRepo {
   const tables = new Map<WalletTable, Map<string, string>>();
   const stats = { commits: 0, writes: 0 };
@@ -27,11 +35,7 @@ export function makeMemoryWalletRepo(): MemoryWalletRepo {
     },
     load: Effect.suspend(() => {
       if (closed) return Effect.fail(closedError());
-      const rows: WalletRow[] = [];
-      for (const [table, rowsOfTable] of tables) {
-        for (const [key, json] of rowsOfTable) rows.push({ table, key, value: JSON.parse(json) });
-      }
-      return Effect.succeed(rows);
+      return Effect.succeed(parseTables(tables));
     }),
     commit: (changes) =>
       Effect.suspend(() => {

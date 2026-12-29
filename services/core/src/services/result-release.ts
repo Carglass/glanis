@@ -12,7 +12,7 @@ import { appendAuditBatch } from "../repos/audit";
 import { getClinicalSettings } from "../repos/clinical-settings";
 import { appendFeedBatch, recordsInFeed } from "../repos/feed";
 import { deleteResultHolds, insertResultHolds, listResultHolds, type ResultHold } from "../repos/result-holds";
-import { type ClinicianPrincipal, DAY_MS, nowIso, orgTransaction } from "./context";
+import { type ClinicianPrincipal, DAY_MS, isoAt, nowIso, orgTransaction } from "./context";
 import { actorOf, PHYSICIAN, requireRole } from "./encounters/context";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -49,9 +49,7 @@ export const feedOrHold = (
       const open = new Map((yield* listResultHolds(organizationId, { subject })).map((h) => [h.recordId, h.releaseAt]));
       const settings = yield* getClinicalSettings(organizationId);
       const releaseAt =
-        settings.resultRelease === "clinician-review"
-          ? new Date(Date.parse(at) + settings.resultHoldDays * DAY_MS).toISOString()
-          : null;
+        settings.resultRelease === "clinician-review" ? isoAt(Date.parse(at) + settings.resultHoldDays * DAY_MS) : null;
       // A correction whose record never reached the patient (its held versions were retracted) is new to them.
       const corrections = reviewed.filter((v) => v.previousVersionId !== null && !open.has(v.recordId));
       const fed =

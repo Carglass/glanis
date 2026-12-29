@@ -62,7 +62,7 @@ export async function runAsSchemaOwner(t: TestNode, statements: readonly string[
   if (t.schema && base) return runAdminPostgresSql(base, statements);
   await t.node.runEffect(
     Effect.flatMap(SqlClient.SqlClient, (sql) =>
-      Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { discard: true }),
+      Effect.forEach(statements, (stmt) => sql.unsafe(stmt).unprepared, { concurrency: 1, discard: true }),
     ),
   );
 }

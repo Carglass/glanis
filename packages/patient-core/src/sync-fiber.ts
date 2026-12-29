@@ -1,7 +1,11 @@
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+
+/** Carries whatever `sync` rejected with. */
+class SyncFailed extends Data.TaggedError("SyncFailed")<{ readonly cause: unknown }> {}
 
 export interface SyncFiberOptions {
   /** Runs one sync pass. Rejecting triggers exponential backoff. */
@@ -60,10 +64,10 @@ export function startSyncFiber(options: SyncFiberOptions): SyncFiberHandle {
       yield* Effect.sync(() => options.onStart?.());
       const outcome = yield* Effect.tryPromise({
         try: () => options.sync(),
-        catch: (e) => e,
+        catch: (cause) => new SyncFailed({ cause }),
       }).pipe(
         Effect.match({
-          onFailure: (error) => ({ ok: false as const, error }),
+          onFailure: ({ cause }) => ({ ok: false as const, error: cause }),
           onSuccess: () => ({ ok: true as const }),
         }),
       );

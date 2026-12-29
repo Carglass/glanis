@@ -134,6 +134,9 @@ export const DEV_LOGIN_STATE_COOKIE = "glanis_oidc_login";
  * other non-browser callers), then the web app's session cookie. A cookie-authenticated request
  * that changes state must carry an `Origin` the node trusts, or it is refused with 403 (CSRF
  * defense). Bearer requests are not ambient credentials and skip that check.
+ *
+ * Middleware reads the request being served, so these stay requirements of each call.
+ * @effect-expect-leaking HttpServerRequest ParsedSearchParams RouteContext
  */
 export class ClinicianAuth extends HttpApiMiddleware.Service<ClinicianAuth, { provides: CurrentClinician }>()(
   "@glanis/api-contract/ClinicianAuth",

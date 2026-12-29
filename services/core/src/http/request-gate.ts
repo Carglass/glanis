@@ -93,15 +93,16 @@ export const RequestGateLive = Layer.succeed(RequestGate, (httpEffect, { endpoin
       const contentEncoding = request.headers["content-encoding"];
       const plainBytes = yield* decompressRequestBody(new Uint8Array(rawBody), contentEncoding, limit);
       if (hasPayload) {
-        let parsed: unknown;
-        try {
-          parsed = parseJson(plainBytes);
-        } catch (error) {
-          if (!(error instanceof CanonicalizationError)) throw error;
-          return yield* badRequest("Request body is not I-JSON", [
-            { code: error.reason, path: error.path, message: error.message },
-          ]);
-        }
+        const parsed = yield* Effect.try({
+          try: () => parseJson(plainBytes),
+          catch: (error) => {
+            // Anything else is a bug in the parser: thrown again, it stays a defect.
+            if (!(error instanceof CanonicalizationError)) throw error;
+            return badRequest("Request body is not I-JSON", [
+              { code: error.reason, path: error.path, message: error.message },
+            ]);
+          },
+        });
         nextEffect = Effect.provideService(
           httpEffect,
           HttpServerRequest.HttpServerRequest,

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
-    "typecheck": "tsc -p . --singleThreaded"
+    "typecheck": "effect-tsgo tsc -p . --singleThreaded"
   },
   "dependencies": {
     "@glanis/api-contract": "workspace:*",

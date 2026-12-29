@@ -1,25 +1,30 @@
 import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
-import type { ResultRelease, TerminologyRegion, UnitSystem } from "@glanis/domain";
+import { ResultRelease, TerminologyRegion, UnitSystem } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { iso } from "./rows";
+import { DbTimestamp, iso, rowsOf } from "./rows";
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
+
+const getClinicalSettingsRows = rowsOf({
+  region: TerminologyRegion,
+  units: UnitSystem,
+  release: ResultRelease,
+  holdDays: Schema.Int,
+  updatedAt: DbTimestamp,
+});
 
 export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const [row] = yield* sql<{
-      region: TerminologyRegion;
-      units: UnitSystem;
-      release: ResultRelease;
-      holdDays: number;
-      updatedAt: Date | string;
-    }>`
+    const [row] = getClinicalSettingsRows(
+      yield* sql`
       SELECT terminology_region AS region, unit_system AS units, result_release AS release,
              result_hold_days AS "holdDays", updated_at AS "updatedAt"
-        FROM clinical_settings WHERE organization_id = ${organizationId}`;
+        FROM clinical_settings WHERE organization_id = ${organizationId}`,
+    );
     if (!row) return DEFAULT_CLINICAL_SETTINGS;
     return {
       terminologyRegion: row.region,

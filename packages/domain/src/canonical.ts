@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import { EncodingError, utf8Decode, utf8Encode } from "./encoding";
 
 /**
@@ -16,15 +17,14 @@ import { EncodingError, utf8Decode, utf8Encode } from "./encoding";
  * - non-finite numbers, and integers outside ±(2^53 − 1) (a Glanis rule);
  * - `undefined` inside an array, and any value that is not JSON (bigint, functions, symbols, class instances).
  */
-export class CanonicalizationError extends Error {
-  readonly _tag = "CanonicalizationError";
-  constructor(
-    /** Stable, language-neutral code, used by the conformance vectors. */
-    readonly reason: CanonicalizationFailure,
-    readonly path: string,
-    message: string,
-  ) {
-    super(`${message} at ${path}`);
+export class CanonicalizationError extends Data.TaggedError("CanonicalizationError")<{
+  /** Stable, language-neutral code, used by the conformance vectors. */
+  readonly reason: CanonicalizationFailure;
+  readonly path: string;
+  readonly message: string;
+}> {
+  constructor(reason: CanonicalizationFailure, path: string, message: string) {
+    super({ reason, path, message: `${message} at ${path}` });
   }
 }
 

@@ -4,14 +4,15 @@
  * (Node, browsers, Hermes) accepts and rejects exactly the same inputs.
  */
 
+import * as Data from "effect/Data";
+
 /** A value that is not a valid encoding. `reason` is a stable, language-neutral code used by the vectors. */
-export class EncodingError extends Error {
-  readonly _tag = "EncodingError";
-  constructor(
-    readonly reason: string,
-    message: string,
-  ) {
-    super(message);
+export class EncodingError extends Data.TaggedError("EncodingError")<{
+  readonly reason: string;
+  readonly message: string;
+}> {
+  constructor(reason: string, message: string) {
+    super({ reason, message });
   }
 }
 

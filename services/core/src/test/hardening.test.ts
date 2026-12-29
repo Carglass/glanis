@@ -15,6 +15,7 @@ import {
 import { bindingKey } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { coreCrypto } from "../crypto/node";
@@ -25,6 +26,7 @@ import { createNode, type GlanisNode } from "../node";
 import { listGrants } from "../repos/consent";
 import { listOrganizationKeyRotations, listOrganizationKeys } from "../repos/organizations";
 import { listRecordVersions, listVersions } from "../repos/records";
+import { rowsOf } from "../repos/rows";
 import { orgRead, orgWrite, setOrgContext } from "../services/context";
 import { ingestDelivery } from "../services/delivery";
 import { revokeOrganizationKey, rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";
@@ -150,10 +152,11 @@ describe("exact canonical signed bytes & immutability triggers", () => {
     const [storedGrant] = await t.node.runEffect(
       orgRead(
         "org-northside",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{ bytes: Uint8Array }>`SELECT grant_signed_bytes AS bytes FROM grants WHERE id = ${g0.grant.body.id}`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`SELECT grant_signed_bytes AS bytes FROM grants WHERE id = ${g0.grant.body.id}`,
+            rowsOf({ bytes: Schema.Uint8Array }),
+          ),
         ),
       ),
     );
@@ -209,7 +212,7 @@ describe("OrgSigner custody, rotation, retirement vs revocation, zero DB secrets
       const before = await activeCustodyKey(first, harbor);
       // The process stops after custody switched to the successor, before the database commit.
       const staged = await first.runEffect(first.orgSigner.rotate(harbor, before.keyId, "2026-06-01T09:00:00.000Z"));
-      await first.runEffect(staged.commit());
+      await first.runEffect(staged.commit);
       await first.close();
 
       const second = await open();
@@ -316,9 +319,8 @@ describe("OrgSigner custody, rotation, retirement vs revocation, zero DB secrets
     const versions = await node.runEffect(
       orgRead(
         "org-harbor",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ n: number }>`SELECT count(*)::int AS n FROM record_versions`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(sql`SELECT count(*)::int AS n FROM record_versions`, rowsOf({ n: Schema.Int })),
         ),
       ),
     );
@@ -381,13 +383,14 @@ describe("OrgSigner custody, rotation, retirement vs revocation, zero DB secrets
 
     // 1. PostgreSQL has NO secret_key column anywhere in the schema.
     const secretCols = await t.node.runEffect(
-      Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) =>
-          sql<{ column_name: string }>`
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.map(
+          sql`
             SELECT column_name FROM information_schema.columns
              WHERE table_schema = current_schema() AND column_name ILIKE '%secret%'
           `,
+          rowsOf({ column_name: Schema.String }),
+        ),
       ),
     );
     expect(secretCols).toEqual([]);
@@ -676,18 +679,20 @@ pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
       const resolved = await node.runEffect(authenticateSession(session.token, DEFAULT_SESSION_POLICY));
       expect(resolved.principal.organizationId).toBe("org-harbor");
 
-      const query = <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) => node.runEffect(effect);
-      const asRole = <A>(url: string, effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
+      const query = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) => node.runEffect(effect);
+      const asRole = <A, E>(url: string, effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
         Effect.runPromise(effect.pipe(Effect.provide(makeSqlLayer(url))));
 
       // 0. The node really serves as a non-superuser that owns nothing and cannot bypass RLS.
       const [who] = await query(
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ user: string; super: boolean; bypass: boolean; owns: number }>`
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`
             SELECT current_user AS user, r.rolsuper AS super, r.rolbypassrls AS bypass,
                    (SELECT count(*)::int FROM pg_tables t WHERE t.schemaname = current_schema() AND t.tableowner = current_user) AS owns
               FROM pg_roles r WHERE r.rolname = current_user`,
+            rowsOf({ user: Schema.String, super: Schema.Boolean, bypass: Schema.Boolean, owns: Schema.Int }),
+          ),
         ),
       );
       expect(who).toEqual({ user: appRole, super: false, bypass: false, owns: 0 });
@@ -695,9 +700,9 @@ pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
       // 1. Every organization-keyed table has RLS enabled and forced.
       const unforced = await asRole(
         roleUrl(base, ownerRole, schema, pw),
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ table: string }>`
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`
             SELECT c.relname AS table
               FROM pg_class c
               JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -705,6 +710,8 @@ pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
                AND (EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id')
                     OR c.relname = 'organizations')
                AND NOT (c.relrowsecurity AND c.relforcerowsecurity)`,
+            rowsOf({ table: Schema.String }),
+          ),
         ),
       );
       expect(unforced).toEqual([]);
@@ -712,11 +719,13 @@ pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
       // 2. Without an organization context, every tenant table reads as empty, to the app role and to
       //    the table owner alike (FORCE ROW LEVEL SECURITY; the owner's lookup membership does not inherit).
       const tenantTables = await query(
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ table: string }>`
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`
             SELECT c.relname AS table FROM pg_class c
              WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' AND c.relrowsecurity`,
+            rowsOf({ table: Schema.String }),
+          ),
         ),
       );
       expect(tenantTables.length).toBeGreaterThan(30);
@@ -757,10 +766,11 @@ pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
       const harborPatients = await query(
         orgRead(
           "org-harbor",
-          Effect.flatMap(
-            SqlClient.SqlClient,
-            (sql) =>
-              sql<{ display_name: string }>`SELECT display_name FROM patients WHERE organization_id = 'org-harbor'`,
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            Effect.map(
+              sql`SELECT display_name FROM patients WHERE organization_id = 'org-harbor'`,
+              rowsOf({ display_name: Schema.String }),
+            ),
           ),
         ),
       );
@@ -794,14 +804,22 @@ pgDescribe("PostgreSQL 19 Row-Level Security under non-superuser roles", () => {
       expect(unknownDevice).toEqual([]);
       const definers = await asRole(
         roleUrl(base, ownerRole, schema, pw),
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ name: string; owner: string; config: string[]; publicExec: boolean; appExec: boolean }>`
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`
             SELECT p.proname AS name, p.proowner::regrole::text AS owner, p.proconfig AS config,
                    EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS "publicExec",
                    has_function_privilege(${appRole}, p.oid, 'EXECUTE') AS "appExec"
               FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
              WHERE n.nspname = current_schema() AND p.prosecdef`,
+            rowsOf({
+              name: Schema.String,
+              owner: Schema.String,
+              config: Schema.Array(Schema.String),
+              publicExec: Schema.Boolean,
+              appExec: Schema.Boolean,
+            }),
+          ),
         ),
       );
       expect(definers.length).toBeGreaterThan(0);

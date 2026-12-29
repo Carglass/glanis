@@ -2,7 +2,7 @@ import {
   type AccessRequest,
   type DiscoveryManifest,
   type Grant,
-  type GrantId,
+  GrantId,
   type KeyId,
   type OrganizationId,
   type PublicKey,
@@ -11,10 +11,11 @@ import {
   signingInput,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Query, query } from "./query";
-import { fromSignedBytes, iso, isoOrNull, json } from "./rows";
+import { DbSignatures, fromSignedBytes, iso, isoOrNull, json, rowsOf } from "./rows";
 
 export type RequestStatus = "pending" | "declined" | "granted";
 export type GrantStatus = "active" | "revoked" | "expired" | "replaced";
@@ -40,14 +41,16 @@ export const upsertManifest = (m: Signed<DiscoveryManifest>): Effect.Effect<bool
     return rows.length > 0;
   });
 
+const getManifestRows = rowsOf({ signedBytes: Schema.Uint8Array, signatures: DbSignatures });
+
 export const getManifest = (organizationId: string, subject: string): Query<Signed<DiscoveryManifest> | undefined> =>
   query(
-    (sql) => sql<{ signedBytes: Uint8Array; signatures: Signed<DiscoveryManifest>["signatures"] }>`
+    (sql) => sql`
       SELECT manifest_signed_bytes AS "signedBytes", manifest_signatures AS signatures FROM discovery_manifests
        WHERE organization_id = ${organizationId} AND subject = ${subject}
     `,
     (rows) => {
-      const row = rows[0];
+      const row = getManifestRows(rows)[0];
       return row
         ? fromSignedBytes<DiscoveryManifest>(row.signedBytes, row.signatures, "discovery-manifest")
         : undefined;
@@ -170,7 +173,7 @@ export const insertGrant = (
     const signedBytes = signingInput(g.body);
     // Normalize the indexed expiry column to the domain's millisecond precision (Date.parse)
     // while keeping grant_signed_bytes untouched.
-    const expiresAtMs = new Date(Date.parse(g.body.expiresAt)).toISOString();
+    const expiresAtMs = iso(g.body.expiresAt);
     yield* sql`
       INSERT INTO grants
         (id, organization_id, subject, grant_signed_bytes, grant_signatures,
@@ -228,14 +231,16 @@ export const endGrant = (
     `;
   });
 
+const dueForExpiryRows = rowsOf({ id: GrantId });
+
 /** Active grants whose expiry time has passed: one organization's, or one patient's. */
 export const dueForExpiry = (organizationId: OrganizationId, now: string, subject?: string): Query<GrantId[]> =>
   query(
-    (sql) => sql<{ id: GrantId }>`
+    (sql) => sql`
       SELECT id FROM grants
        WHERE organization_id = ${organizationId} AND status = 'active' AND expires_at <= ${now}::timestamptz
          ${subject === undefined ? sql`` : sql`AND subject = ${subject}`}
        ORDER BY expires_at
     `,
-    (rows) => rows.map((r) => r.id),
+    (rows) => dueForExpiryRows(rows).map((r) => r.id),
   );

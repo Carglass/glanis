@@ -87,7 +87,7 @@ describe("OrgSignerMemory", () => {
 
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T00:00:00.000Z"));
     expect(verifyOrgKeyRotation(coreCrypto, staged.statement, k1.publicKey)).toBe(true);
-    await Effect.runPromise(staged.commit());
+    await Effect.runPromise(staged.commit);
 
     const keysAfterRotate = await Effect.runPromise(signer.keys(orgId));
     expect(keysAfterRotate.find((k) => k.keyId === k1.keyId)?.status).toBe("retired");
@@ -134,7 +134,7 @@ describe("OrgSignerSealedFile", () => {
 
     // Aborting a staged rotation leaves k1 active and removes staged key
     const aborted = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T00:00:00.000Z"));
-    await Effect.runPromise(aborted.abort());
+    await Effect.runPromise(aborted.abort);
     expect(
       (await Effect.runPromise(signer.keys(orgId))).filter((k) => k.status === "active").map((k) => k.keyId),
     ).toEqual([k1.keyId]);
@@ -142,7 +142,7 @@ describe("OrgSignerSealedFile", () => {
 
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T01:00:00.000Z"));
     expect(verifyOrgKeyRotation(coreCrypto, staged.statement, k1.publicKey)).toBe(true);
-    await Effect.runPromise(staged.commit());
+    await Effect.runPromise(staged.commit);
 
     const reloaded = await Effect.runPromise(
       makeOrgSignerSealedFile(coreCrypto, {
@@ -268,8 +268,8 @@ describe("Stale rotation callbacks", () => {
       const orgId = OrganizationId.make(`org-${tier}`);
       const k1 = await Effect.runPromise(signer.createKey(orgId, "2026-06-01T09:00:00.000Z"));
       const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T09:00:00.000Z"));
-      await Effect.runPromise(staged.commit());
-      await Effect.runPromise(staged.abort());
+      await Effect.runPromise(staged.commit);
+      await Effect.runPromise(staged.abort);
       const keys = await Effect.runPromise(signer.keys(orgId));
       expect(keys.find((k) => k.status === "active")?.keyId, tier).toBe(staged.newKey.keyId);
       const doc = await Effect.runPromise(signer.sign(orgId, { type: "test-doc", tier }));
@@ -291,14 +291,14 @@ describe("Stale rotation callbacks", () => {
     const status = async () => (await Effect.runPromise(signer.keys(orgId))).map((k) => [k.keyId, k.status] as const);
 
     const aborted = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T09:00:00.000Z"));
-    await Effect.runPromise(aborted.abort());
-    expect((await Effect.runPromiseExit(aborted.commit()))._tag).toBe("Failure");
+    await Effect.runPromise(aborted.abort);
+    expect((await Effect.runPromiseExit(aborted.commit))._tag).toBe("Failure");
     expect(await status()).toEqual([[k1.keyId, "active"]]);
 
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-03T09:00:00.000Z"));
-    await Effect.runPromise(staged.commit());
-    expect((await Effect.runPromiseExit(staged.commit()))._tag).toBe("Failure");
-    await Effect.runPromise(staged.abort());
+    await Effect.runPromise(staged.commit);
+    expect((await Effect.runPromiseExit(staged.commit))._tag).toBe("Failure");
+    await Effect.runPromise(staged.abort);
     expect(await status()).toEqual([
       [k1.keyId, "retired"],
       [staged.newKey.keyId, "active"],
@@ -328,7 +328,7 @@ describe("External KMS / PKCS#11 Signer seam", () => {
 
     const staged = await Effect.runPromise(signer.rotate(orgId, k1.keyId, "2026-06-02T00:00:00.000Z"));
     expect(verifyOrgKeyRotation(coreCrypto, staged.statement, k1.publicKey)).toBe(true);
-    await Effect.runPromise(staged.commit());
+    await Effect.runPromise(staged.commit);
 
     await Effect.runPromise(signer.revoke(orgId, staged.newKey.keyId, "2026-06-03T00:00:00.000Z"));
     const exit = await Effect.runPromiseExit(signer.sign(orgId, { type: "hospital-doc", v: 2 }));

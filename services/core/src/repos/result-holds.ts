@@ -1,8 +1,9 @@
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Query, query } from "./query";
-import { iso } from "./rows";
+import { DbTimestamp, iso, rowsOf } from "./rows";
 
 type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -26,6 +27,13 @@ export const insertResultHolds = (organizationId: string, holds: readonly Result
       VALUES ${sql.csv(values)}`;
   });
 
+const listResultHoldsRows = rowsOf({
+  versionId: Schema.String,
+  recordId: Schema.String,
+  subject: Schema.String,
+  releaseAt: DbTimestamp,
+});
+
 /**
  * Holds, in release order: one record's, or a patient's (optionally only those due by `dueBy`). Callers
  * hold the organization transaction, which serializes every hold change.
@@ -36,7 +44,7 @@ export const listResultHolds = (
 ): Query<ResultHold[]> =>
   query(
     (sql) =>
-      sql<{ versionId: string; recordId: string; subject: string; releaseAt: Date | string }>`
+      sql`
         SELECT h.version_id AS "versionId", h.record_id AS "recordId", h.subject, h.release_at AS "releaseAt"
           FROM result_holds h
          WHERE h.organization_id = ${organizationId}
@@ -44,7 +52,7 @@ export const listResultHolds = (
            ${"dueBy" in where && where.dueBy !== undefined ? sql`AND h.release_at <= ${where.dueBy}::timestamptz` : sql``}
          ORDER BY h.release_at, h.seq
       `,
-    (rows) => rows.map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
+    (rows) => listResultHoldsRows(rows).map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
   );
 
 /**

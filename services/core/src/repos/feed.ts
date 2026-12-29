@@ -10,10 +10,29 @@ import {
   type StatusAssertion,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { chunks, fromCanonicalBytes, fromSignedBytes, isoOrNull, json, toUint8Array } from "./rows";
+import {
+  chunks,
+  DbBigint,
+  DbSignatures,
+  DbTimestamp,
+  fromCanonicalBytes,
+  fromSignedBytes,
+  isoOrNull,
+  json,
+  rowsOf,
+  toUint8Array,
+} from "./rows";
 
+const FeedKind = Schema.Literals([
+  "record-version",
+  "access-request",
+  "consent-ack",
+  "audit-event",
+  "status-assertion",
+] satisfies FeedEntry["kind"][]);
 export type FeedKind = FeedEntry["kind"];
 
 export interface FeedCanonicalMeta {
@@ -50,6 +69,15 @@ export interface FeedPollState {
   readonly resultDue: boolean;
 }
 
+const getFeedPollStateRows = rowsOf({
+  deviceTokenHash: Schema.String,
+  recoveryTokenHashes: Schema.Array(Schema.String),
+  deviceRevokedAt: Schema.NullOr(DbTimestamp),
+  feedSeq: Schema.NullOr(DbBigint),
+  checkpointCurrent: Schema.Boolean,
+  resultDue: Schema.Boolean,
+});
+
 /**
  * Single-query fast-path check for conditional `GET /v1/feed` (`If-None-Match`):
  * checks device revocation/credential validity, current patient feed head, and the caller's checkpoint
@@ -63,14 +91,8 @@ export const getFeedPollState = (
 ): Effect.Effect<FeedPollState | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      deviceTokenHash: string;
-      recoveryTokenHashes: readonly string[];
-      deviceRevokedAt: Date | string | null;
-      feedSeq: number | bigint | null;
-      checkpointCurrent: boolean;
-      resultDue: boolean;
-    }>`
+    const rows = getFeedPollStateRows(
+      yield* sql`
       SELECT l.device_token_hash AS "deviceTokenHash",
              l.recovery_token_hashes AS "recoveryTokenHashes",
              l.device_revoked_at AS "deviceRevokedAt",
@@ -92,7 +114,8 @@ export const getFeedPollState = (
         FROM patient_links l
         LEFT JOIN feed_heads fh ON fh.organization_id = l.organization_id AND fh.subject = l.subject
        WHERE l.organization_id = ${organizationId} AND l.subject = ${subject}
-    `;
+    `,
+    );
     const r = rows[0];
     if (!r) return;
     return {
@@ -105,6 +128,8 @@ export const getFeedPollState = (
     };
   });
 
+const recordsInFeedRows = rowsOf({ recordId: Schema.String });
+
 /** Which of these records already have a version in the patient's feed. */
 export const recordsInFeed = (
   organizationId: string,
@@ -114,15 +139,19 @@ export const recordsInFeed = (
   Effect.gen(function* () {
     if (recordIds.length === 0) return new Set<string>();
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ recordId: string }>`
+    const rows = recordsInFeedRows(
+      yield* sql`
       SELECT DISTINCT v.record_id AS "recordId"
         FROM feed_entries f
         JOIN record_versions v ON v.organization_id = f.organization_id AND v.version_id = f.version_id
        WHERE f.organization_id = ${organizationId} AND f.subject = ${subject} AND f.kind = 'record-version'
          AND v.record_id = ANY(${[...recordIds]}::text[])
-    `;
+    `,
+    );
     return new Set(rows.map((r) => r.recordId));
   });
+
+const feedHeadRows = rowsOf({ seq: DbBigint });
 
 export const appendFeed = (
   organizationId: string,
@@ -133,11 +162,13 @@ export const appendFeed = (
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ seq: number | bigint }>`
+    const rows = feedHeadRows(
+      yield* sql`
       UPDATE feed_heads SET seq = seq + 1
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        RETURNING seq
-    `;
+    `,
+    );
     const head = rows[0];
     if (!head) return yield* Effect.die(new Error("no feed head for patient"));
     const seq = Number(head.seq);
@@ -170,11 +201,13 @@ export const appendFeedBatch = (
     }
     const sql = yield* SqlClient.SqlClient;
     const count = entries.length;
-    const rows = yield* sql<{ seq: number | bigint }>`
+    const rows = feedHeadRows(
+      yield* sql`
       UPDATE feed_heads SET seq = seq + ${count}::bigint
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        RETURNING seq
-    `;
+    `,
+    );
     const head = rows[0];
     if (!head) return yield* Effect.die(new Error("no feed head for patient"));
     const endSeq = Number(head.seq);
@@ -200,6 +233,19 @@ export const appendFeedBatch = (
     return seqs;
   });
 
+const readFeedRows = rowsOf({
+  seq: DbBigint,
+  kind: FeedKind,
+  payload: Schema.Unknown,
+  signed_bytes: Schema.NullOr(Schema.Uint8Array),
+  signatures: Schema.NullOr(DbSignatures),
+  header_signed_bytes: Schema.NullOr(Schema.Uint8Array),
+  header_signatures: Schema.NullOr(DbSignatures),
+  content_bytes: Schema.NullOr(Schema.Uint8Array),
+  preimage_bytes: Schema.NullOr(Schema.Uint8Array),
+  hash_bytes: Schema.NullOr(Schema.Uint8Array),
+});
+
 /**
  * Reads a patient's feed. Record versions and audit events are joined by primary key to their
  * immutable source tables (avoiding unindexed bytea joins, duplicate storage, and SHA-384
@@ -217,18 +263,8 @@ export const readFeed = (
 ): Effect.Effect<FeedEntry[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      seq: number | bigint;
-      kind: FeedKind;
-      payload: unknown;
-      signed_bytes: Uint8Array | null;
-      signatures: Signature[] | null;
-      header_signed_bytes: Uint8Array | null;
-      header_signatures: Signature[] | null;
-      content_bytes: Uint8Array | null;
-      preimage_bytes: Uint8Array | null;
-      hash_bytes: Uint8Array | null;
-    }>`
+    const rows = readFeedRows(
+      yield* sql`
       SELECT f.seq, f.kind, f.payload,
              f.signed_bytes, f.signatures,
              rv.header_signed_bytes, rv.header_signatures, rv.content_canonical_bytes AS content_bytes,
@@ -246,7 +282,8 @@ export const readFeed = (
          )
        ORDER BY f.seq
        LIMIT ${limit}
-    `;
+    `,
+    );
     return rows.map((r): FeedEntry => {
       const seq = Number(r.seq);
       const missing = () => {

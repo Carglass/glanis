@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 import { canonicalBytes } from "./canonical";
 import { type CryptoShape, isSignedBy, type Signed } from "./crypto";
@@ -51,13 +52,12 @@ export interface ChainedOrgKey {
   readonly rotation: Signed<OrgKeyRotation> | null;
 }
 
-export class OrgKeyChainError extends Error {
-  constructor(
-    readonly reason: "fork" | "wrong-organization",
-    message: string,
-  ) {
-    super(message);
-    this.name = "OrgKeyChainError";
+export class OrgKeyChainError extends Data.TaggedError("OrgKeyChainError")<{
+  readonly reason: "fork" | "wrong-organization";
+  readonly message: string;
+}> {
+  constructor(reason: "fork" | "wrong-organization", message: string) {
+    super({ reason, message });
   }
 }
 

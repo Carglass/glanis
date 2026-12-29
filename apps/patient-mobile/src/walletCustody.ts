@@ -1,14 +1,14 @@
 import type { PatientWallet } from "@glanis/patient-core";
+import * as Data from "effect/Data";
 
 /**
  * Thrown when an encrypted wallet exists on this device but the hardware-backed DMK in
  * `expo-secure-store` was invalidated (e.g. biometric enrollment changed).
  * The user recovers access on the same device using their recovery code and local DMK envelope.
  */
-export class DmkInvalidatedError extends Error {
+export class DmkInvalidatedError extends Data.TaggedError("DmkInvalidatedError")<{ readonly message: string }> {
   constructor(message = "Your device biometrics changed. Enter your recovery code to unlock your wallet.") {
-    super(message);
-    this.name = "DmkInvalidatedError";
+    super({ message });
   }
 }
 

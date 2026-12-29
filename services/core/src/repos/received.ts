@@ -1,30 +1,43 @@
 import {
-  type CategoryId,
+  CategoryId,
   type DeliveryBundle,
   type Digest,
   disclosureKeys,
   type KeyId,
   type LabelAssertion,
-  type OrganizationId,
+  OrganizationId,
   type PatientRestriction,
   type PublicKey,
   parseSignedBytesBody,
   type RecordContent,
-  type RecordId,
+  RecordId,
   type RecordVersion,
   type RecordVersionHeader,
   type Signed,
   type StatusAssertion,
-  type Subject,
+  Subject,
   signingInput,
   statusKey,
-  type VersionId,
+  VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Query, query } from "./query";
-import { chunks, fromCanonicalBytes, fromSignedBytes, iso, isoOrNull, json, toUint8Array } from "./rows";
+import {
+  chunks,
+  DbBigint,
+  DbSignatures,
+  DbTimestamp,
+  fromCanonicalBytes,
+  fromSignedBytes,
+  iso,
+  isoOrNull,
+  json,
+  rowsOf,
+  toUint8Array,
+} from "./rows";
 
 /**
  * Lightweight projection of a received version for metadata views and consent evaluation:
@@ -115,6 +128,19 @@ export const insertReceivedBatch = (
     }
   });
 
+const ReceivedState = Schema.Literals(["active", "sealed"]);
+
+const receivedForOpenRows = rowsOf({
+  recordId: RecordId,
+  subject: Subject,
+  sourceOrgId: OrganizationId,
+  category: CategoryId,
+  state: ReceivedState,
+  headerSignedBytes: Schema.Uint8Array,
+  headerSignatures: DbSignatures,
+  contentCanonicalBytes: Schema.Uint8Array,
+});
+
 /** One received version for clinical reading, locked `FOR UPDATE`. */
 export const getReceivedForOpen = (
   organizationId: string,
@@ -122,19 +148,15 @@ export const getReceivedForOpen = (
 ): Effect.Effect<ReceivedRecordOpen | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<
-      Omit<ReceivedRecordOpen, "version"> & {
-        headerSignedBytes: Uint8Array;
-        headerSignatures: DeliveryBundle["version"]["header"]["signatures"];
-        contentCanonicalBytes: Uint8Array;
-      }
-    >`
+    const rows = receivedForOpenRows(
+      yield* sql`
       SELECT record_id AS "recordId", subject, source_org_id AS "sourceOrgId", category, state,
              header_signed_bytes AS "headerSignedBytes", header_signatures AS "headerSignatures",
              content_canonical_bytes AS "contentCanonicalBytes"
         FROM received_versions
        WHERE organization_id = ${organizationId} AND version_id = ${versionId}
-       FOR UPDATE`;
+       FOR UPDATE`,
+    );
     if (!rows[0]) return;
     const { headerSignedBytes, headerSignatures, contentCanonicalBytes, ...rest } = rows[0];
     return {
@@ -146,6 +168,8 @@ export const getReceivedForOpen = (
     };
   });
 
+const getReceivedStatesRows = rowsOf({ version_id: Schema.String, subject: Schema.String, state: Schema.String });
+
 /** Batch lookup of received states for a delivery batch (avoids N+1 queries inside orgTransaction). */
 export const getReceivedStates = (
   organizationId: string,
@@ -155,21 +179,28 @@ export const getReceivedStates = (
     if (versionIds.length === 0) return new Map();
     const sql = yield* SqlClient.SqlClient;
     const unique = [...new Set(versionIds)];
-    const rows = yield* sql<{ version_id: string; subject: string; state: string }>`
+    const rows = getReceivedStatesRows(
+      yield* sql`
       SELECT version_id, subject, state FROM received_versions
-       WHERE organization_id = ${organizationId} AND version_id = ANY(${unique}::text[])`;
+       WHERE organization_id = ${organizationId} AND version_id = ANY(${unique}::text[])`,
+    );
     return new Map(rows.map((r) => [r.version_id, { subject: r.subject, state: r.state }]));
   });
 
+const receivedHeaderRows = rowsOf({
+  versionId: VersionId,
+  recordId: RecordId,
+  sourceOrgId: OrganizationId,
+  category: CategoryId,
+  headerSignedBytes: Schema.Uint8Array,
+  state: ReceivedState,
+  firstAccessedAt: Schema.NullOr(DbTimestamp),
+  receivedAt: DbTimestamp,
+});
+
 export const listReceivedHeaders = (organizationId: string, subject: string): Query<ReceivedHeader[]> =>
   query(
-    (sql) => sql<
-      Omit<ReceivedHeader, "headerBody" | "firstAccessedAt" | "receivedAt"> & {
-        headerSignedBytes: Uint8Array;
-        firstAccessedAt: Date | string | null;
-        receivedAt: Date | string;
-      }
-    >`
+    (sql) => sql`
       SELECT version_id AS "versionId", record_id AS "recordId", source_org_id AS "sourceOrgId", category,
              header_signed_bytes AS "headerSignedBytes",
              state, first_accessed_at AS "firstAccessedAt", received_at AS "receivedAt"
@@ -178,7 +209,7 @@ export const listReceivedHeaders = (organizationId: string, subject: string): Qu
        ORDER BY received_at DESC
     `,
     (rows) =>
-      rows.map(({ headerSignedBytes, firstAccessedAt, receivedAt, ...r }) => ({
+      receivedHeaderRows(rows).map(({ headerSignedBytes, firstAccessedAt, receivedAt, ...r }) => ({
         ...r,
         headerBody: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(headerSignedBytes), "record-version"),
         firstAccessedAt: isoOrNull(firstAccessedAt),
@@ -225,11 +256,15 @@ export const deleteReceivedBatch = (
         `),
       );
 
+const statusKeyRows = rowsOf({ status_key: Schema.String });
+
 export const receivedStatusKeys = (org: string, subject: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ status_key: string }>`SELECT status_key FROM received_status_notices
-      WHERE organization_id = ${org} AND subject = ${subject}`;
+    const rows = statusKeyRows(
+      yield* sql`SELECT status_key FROM received_status_notices
+      WHERE organization_id = ${org} AND subject = ${subject}`,
+    );
     return new Set(rows.map((r) => r.status_key));
   });
 
@@ -269,19 +304,22 @@ export const insertDisclosuresBatch = (
     }
   });
 
+const disclosureStatsRows = rowsOf({ grant_id: Schema.String, n: DbBigint, last: Schema.NullOr(DbTimestamp) });
+
 export const disclosureStats = (
   organizationId: string,
   subject: string,
 ): Query<Map<string, { count: number; last: string | null }>> =>
   query(
-    (sql) => sql<{ grant_id: string; n: number | bigint; last: Date | string | null }>`
+    (sql) => sql`
       SELECT d.grant_id, count(*)::int AS n, max(d.disclosed_at) AS last
         FROM disclosures d
         JOIN grants g ON g.organization_id = d.organization_id AND g.id = d.grant_id
        WHERE d.organization_id = ${organizationId} AND g.subject = ${subject}
        GROUP BY d.grant_id
     `,
-    (rows) => new Map(rows.map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }])),
+    (rows) =>
+      new Map(disclosureStatsRows(rows).map((r) => [r.grant_id, { count: Number(r.n), last: isoOrNull(r.last) }])),
   );
 
 /**
@@ -319,6 +357,11 @@ export const insertVerifiedAttachments = (
     return added;
   });
 
+const attachmentBodyRows = rowsOf({
+  kind: Schema.Literals(["label-assertion", "patient-restriction"]),
+  signed_bytes: Schema.Uint8Array,
+});
+
 /**
  * Lightweight attachment read for crypto-free consent evaluation: reads ONLY `kind` and `signed_bytes`
  * (skipping ~10 KB of ML-DSA-87 signatures and signer public keys per attachment).
@@ -329,11 +372,13 @@ export const listAttachmentBodies = (
 ): Effect.Effect<VerifiedAttachmentBodies, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ kind: PrecomputedAttachment["kind"]; signed_bytes: Uint8Array }>`
+    const rows = attachmentBodyRows(
+      yield* sql`
       SELECT kind, signed_bytes
         FROM received_attachments
        WHERE organization_id = ${organizationId} AND subject = ${subject}
-    `;
+    `,
+    );
     const labelAssertions: Signed<LabelAssertion>[] = [];
     const restrictions: Signed<PatientRestriction>[] = [];
     for (const r of rows) {

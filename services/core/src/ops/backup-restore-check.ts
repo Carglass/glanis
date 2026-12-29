@@ -26,11 +26,13 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@glanis/api-contract";
 import { ClinicianId, OrganizationId, type VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { OrgSignerSealedFileLive } from "../crypto/org-signer-sealed-file";
 import { makeSqlLayer } from "../db/database";
 import { migrate } from "../db/migrate";
 import { createNode, type GlanisNode } from "../node";
+import { rowsOf } from "../repos/rows";
 import { orgReadSnapshot, setOrgContext } from "../services/context";
 import { verifyStoredIntegrity } from "../services/org-keys";
 import { authenticateSession, createSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
@@ -59,8 +61,8 @@ const check = (ok: boolean, message: string) => {
   console.log(`  ✓ ${message}`);
 };
 
-const sqlAs = <A>(url: string, effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(makeSqlLayer(url))) as Effect.Effect<A>);
+const sqlAs = <A, E>(url: string, effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(makeSqlLayer(url))));
 const rows = <T extends object>(url: string, query: string) =>
   sqlAs(
     url,
@@ -387,10 +389,10 @@ async function main() {
         sql.withTransaction(
           Effect.gen(function* () {
             yield* setOrgContext("org-northside");
-            const own = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM patients`;
-            const harborRows = yield* sql<{
-              n: number;
-            }>`SELECT count(*)::int AS n FROM record_versions WHERE organization_id = 'org-harbor'`;
+            const own = rowsOf({ n: Schema.Int })(yield* sql`SELECT count(*)::int AS n FROM patients`);
+            const harborRows = rowsOf({ n: Schema.Int })(
+              yield* sql`SELECT count(*)::int AS n FROM record_versions WHERE organization_id = 'org-harbor'`,
+            );
             return { own: own[0]?.n, harbor: harborRows[0]?.n };
           }),
         ),

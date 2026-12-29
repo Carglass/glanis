@@ -17,6 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { makeOidcClient, sameSecret } from "../auth/oidc";
@@ -24,7 +25,7 @@ import { forbidden, notFound, unauthorized } from "../errors";
 import { getHostedOrganization } from "../repos/organizations";
 import { clinicianByOidcIdentity, consumeLoginState, devClinicianById, insertLoginState } from "../repos/sessions";
 import { authenticateClinician, authenticateDevice } from "../services/auth";
-import { type ClinicianPrincipal, CurrentDeviceTokenHash, nowMillis } from "../services/context";
+import { type ClinicianPrincipal, CurrentDeviceTokenHash, isoAt, nowMillis } from "../services/context";
 import {
   authenticateSession,
   CurrentClinicianSession,
@@ -50,10 +51,10 @@ import { type AppOptions, browserPolicy, sessionPolicy } from "./options";
 /** How long an OIDC authorization request may take, from start to callback. */
 const LOGIN_STATE_TTL_SECONDS = 600;
 
-const toAuth = <A, E extends Unauthorized | SqlError, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, Unauthorized, R> =>
-  Effect.catch(effect, (e) => (e instanceof Unauthorized ? Effect.fail(e) : Effect.die(e)));
+const isUnauthorized = Schema.is(Unauthorized);
+
+const toAuth = <A, R>(effect: Effect.Effect<A, Unauthorized | SqlError, R>): Effect.Effect<A, Unauthorized, R> =>
+  Effect.catchIf(effect, (e): e is SqlError => !isUnauthorized(e), Effect.die);
 
 const bearer = (credential: Redacted.Redacted<string>) => Redacted.value(credential) || undefined;
 
@@ -69,9 +70,10 @@ export const authLayers = (
         const services = yield* Effect.context<SqlClient.SqlClient | Crypto>();
         return {
           bearer: (httpEffect, { credential }) =>
-            Effect.flatMap(
+            Effect.provideServiceEffect(
+              httpEffect,
+              CurrentClinician,
               toAuth(authenticateClinician(bearer(credential))).pipe(Effect.provide(services)),
-              (principal) => Effect.provideService(httpEffect, CurrentClinician, principal),
             ),
           // Tried after the bearer token. The contract names the production cookie; a plain-HTTP
           // development node reads its unprefixed development cookie instead.
@@ -247,8 +249,8 @@ export const authHandlers = (options: AppOptions) => {
                   nonce,
                   codeVerifier,
                   previousSessionHash: previous ? hashSecret(crypto, previous) : null,
-                  createdAt: new Date(now).toISOString(),
-                  expiresAt: new Date(now + LOGIN_STATE_TTL_SECONDS * 1000).toISOString(),
+                  createdAt: isoAt(now),
+                  expiresAt: isoAt(now + LOGIN_STATE_TTL_SECONDS * 1000),
                 });
                 const response = yield* HttpServerResponse.setCookie(
                   HttpServerResponse.redirect(location, { status: 302 }),

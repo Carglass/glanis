@@ -7,6 +7,7 @@
     "node": ">=26"
   },
   "scripts": {
+    "prepare": "effect-tsgo patch --typescript --no-oxlint",
     "typecheck": "pnpm -r --parallel typecheck",
     "test": "vp test run",
     "test:changed": "vp test run --changed origin/main",
@@ -24,6 +25,7 @@
     "conformance:hermes": "esbuild packages/domain/conformance/hermes.ts --bundle --format=iife --target=es2022 --conditions=react-native,import --outfile=dist/hermes/conf.js"
   },
   "devDependencies": {
+    "@effect/tsgo": "0.80.0",
     "@types/node": "^26.6.11",
     "esbuild": "0.28.2",
     "typescript": "^7.0.2",

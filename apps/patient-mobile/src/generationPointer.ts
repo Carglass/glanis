@@ -1,3 +1,5 @@
+import * as Data from "effect/Data";
+
 export interface GenerationPointer {
   readonly seq: number;
   readonly generationId: string;
@@ -19,9 +21,11 @@ interface PointerStore {
 }
 
 /** The move may have committed. Neither generation can safely be discarded or used until a fresh unlock. */
-export class UncertainPublication extends Error {
+export class UncertainPublication extends Data.TaggedError("UncertainPublication")<{ readonly message: string }> {
   constructor() {
-    super("Could not verify which wallet is active. Both copies were preserved. Unlock again to check the wallet.");
+    super({
+      message: "Could not verify which wallet is active. Both copies were preserved. Unlock again to check the wallet.",
+    });
   }
 }
 

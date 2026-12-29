@@ -346,6 +346,8 @@ function toKeyInfo(r: SealedKeyRecord): OrgKeyInfo {
   };
 }
 
+const isoNow = () => new Date().toISOString();
+
 /**
  * Small-clinic production `OrgSigner` tier.
  *
@@ -410,7 +412,7 @@ export function makeOrgSignerSealedFile(
         const recoveryEnvelope = options.operatorRecoverySecret
           ? // The envelope records no KDF parameters: it always uses the fixed v1 parameters, whatever
             // protects the keyfile itself, so recovery needs only the envelope and R_op.
-            sealKekForRecovery(crypto, kek, options.operatorRecoverySecret, { createdAt: new Date().toISOString() })
+            sealKekForRecovery(crypto, kek, options.operatorRecoverySecret, { createdAt: isoNow() })
           : undefined;
         doc = { format: KEYFILE_FORMAT, kekProtection, ...(recoveryEnvelope ? { recoveryEnvelope } : {}), keys: [] };
         writeKeyfileAtomic(options.path, doc);
@@ -558,37 +560,35 @@ export function makeOrgSignerSealedFile(
             return {
               statement,
               newKey: newKeyInfo,
-              commit: () =>
-                runSync(() => {
-                  // A stale callback (after abort, or a second commit) never changes custody.
-                  if (!doc.keys.some((k) => k.keyId === successor.keyId && k.status === "staged")) {
-                    throw new OrgSignerError({
-                      reason: "key-not-found",
-                      message: `Rotation to ${successor.keyId} is no longer staged`,
-                    });
-                  }
-                  const current = findActive(organizationId);
-                  if (current.keyId !== expectedActiveKeyId) {
-                    commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
-                    throw new OrgSignerError({
-                      reason: "active-key-mismatch",
-                      message: `Active key changed before rotation commit (${current.keyId})`,
-                    });
-                  }
-                  commitDoc({
-                    ...doc,
-                    keys: doc.keys.map((k) => {
-                      if (k.keyId === current.keyId) return { ...k, status: "retired", retiredAt: validFrom };
-                      if (k.keyId === successor.keyId) return { ...k, status: "active" };
-                      return k;
-                    }),
+              commit: runSync(() => {
+                // A stale callback (after abort, or a second commit) never changes custody.
+                if (!doc.keys.some((k) => k.keyId === successor.keyId && k.status === "staged")) {
+                  throw new OrgSignerError({
+                    reason: "key-not-found",
+                    message: `Rotation to ${successor.keyId} is no longer staged`,
                   });
-                }),
-              abort: () =>
-                runSync(() => {
-                  if (!doc.keys.some((k) => k.keyId === successor.keyId && k.status === "staged")) return;
+                }
+                const current = findActive(organizationId);
+                if (current.keyId !== expectedActiveKeyId) {
                   commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
-                }),
+                  throw new OrgSignerError({
+                    reason: "active-key-mismatch",
+                    message: `Active key changed before rotation commit (${current.keyId})`,
+                  });
+                }
+                commitDoc({
+                  ...doc,
+                  keys: doc.keys.map((k) => {
+                    if (k.keyId === current.keyId) return { ...k, status: "retired", retiredAt: validFrom };
+                    if (k.keyId === successor.keyId) return { ...k, status: "active" };
+                    return k;
+                  }),
+                });
+              }),
+              abort: runSync(() => {
+                if (!doc.keys.some((k) => k.keyId === successor.keyId && k.status === "staged")) return;
+                commitDoc({ ...doc, keys: doc.keys.filter((k) => k.keyId !== successor.keyId) });
+              }),
             };
           }),
 
