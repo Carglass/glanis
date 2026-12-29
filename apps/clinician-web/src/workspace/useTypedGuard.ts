@@ -1,4 +1,3 @@
-// Only its old positional overload is deprecated
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 

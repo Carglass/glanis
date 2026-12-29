@@ -106,6 +106,7 @@ export function LazyChunk<T extends AnyComponent>({
       }
     >
       <Suspense fallback={loading}>
+        {/* oxlint-disable-next-line react/static-components -- a new lazy component per retry is how a failed chunk is requested again */}
         <Loaded key={attempt} {...props} />
       </Suspense>
     </ChunkErrorBoundary>

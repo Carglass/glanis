@@ -21,7 +21,7 @@ export default defineConfig({
     ignorePatterns: [
       "**/*.md",
       "**/*.html",
-      "**/*.{yml,yaml,toml}",
+      "**/*.toml",
       "assets",
       "packages/api-contract/openapi.json",
       "packages/domain/conformance/vectors",
@@ -29,7 +29,7 @@ export default defineConfig({
   },
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
-    plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "react", "jsx-a11y", "vitest"],
+    plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "react", "jsx-a11y", "promise", "vitest"],
     categories: { correctness: "error" },
     options: { typeAware: true, typeCheck: true, reportUnusedDisableDirectives: "error" },
     rules: {
@@ -40,14 +40,26 @@ export default defineConfig({
         "error",
         { args: "all", argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
       ],
-      "eslint/no-fallthrough": "error",
+      // No comment excuses a fall-through: use a disable directive.
+      "eslint/no-fallthrough": ["error", { commentPattern: "[^\\s\\S]" }],
       "eslint/no-prototype-builtins": "error",
       "eslint/no-case-declarations": "error",
       "eslint/no-constructor-return": "error",
       "eslint/no-inner-declarations": "error",
       "eslint/no-self-compare": "error",
-      "eslint/array-callback-return": "error",
+      "eslint/array-callback-return": ["error", { checkForEach: true }],
       "eslint/radix": "error",
+      "eslint/no-array-constructor": "error",
+      "eslint/no-new-wrappers": "error",
+      "eslint/no-regex-spaces": "error",
+      "eslint/no-template-curly-in-string": "error",
+      "eslint/no-label-var": "error",
+      "eslint/default-case-last": "error",
+      "oxc/misrefactored-assign-op": "error",
+      "promise/no-return-in-finally": "error",
+      "react/static-components": "error",
+      "react/jsx-no-comment-textnodes": "error",
+      "unicorn/no-document-cookie": "error",
       "eslint/eqeqeq": ["error", "always", { null: "ignore" }],
       "import/no-cycle": "error",
       "react/rules-of-hooks": "error",
@@ -71,6 +83,13 @@ export default defineConfig({
       "eslint/no-extra-label": "error",
       "eslint/no-lone-blocks": "error",
       "eslint/no-useless-constructor": "error",
+      "eslint/no-useless-computed-key": "error",
+      "eslint/no-unneeded-ternary": "error",
+      "eslint/prefer-numeric-literals": "error",
+      "react/jsx-no-useless-fragment": "error",
+      "typescript/no-empty-interface": "error",
+      "typescript/no-unnecessary-type-constraint": "error",
+      "unicorn/no-useless-switch-case": "error",
       "eslint/prefer-rest-params": "error",
       "eslint/prefer-arrow-callback": "error",
       "eslint/prefer-exponentiation-operator": "error",
@@ -95,6 +114,7 @@ export default defineConfig({
       "typescript/consistent-type-definitions": "error",
       "typescript/consistent-type-exports": "error",
       "typescript/consistent-type-imports": ["error", { disallowTypeAnnotations: false }],
+      "typescript/no-import-type-side-effects": "error",
       "typescript/no-inferrable-types": "error",
       "typescript/no-namespace": "error",
       "typescript/no-non-null-assertion": "error",
@@ -108,6 +128,7 @@ export default defineConfig({
       // Accessibility
       "jsx-a11y/label-has-associated-control": ["error", { controlComponents: ["DateInput"] }],
       "jsx-a11y/no-static-element-interactions": "error",
+      "jsx-a11y/anchor-ambiguous-text": "error",
 
       // In the correctness category, but not for this codebase.
       // The apps do not use the React Compiler, which these rules prepare code for.
@@ -116,9 +137,11 @@ export default defineConfig({
       "react/purity": "off",
       "react/refs": "off",
       "react/set-state-in-effect": "off",
-      "react/static-components": "off",
       // `[...set]` in a loop is a snapshot: the body may change the collection.
       "unicorn/no-useless-spread": "off",
+      // Both misread Effect's `catch(effect, handler)` or a plain `then(callback)`.
+      "promise/no-callback-in-promise": "off",
+      "promise/valid-params": "off",
       "jsx-a11y/control-has-associated-label": "off",
       "jsx-a11y/prefer-tag-over-role": "off",
       "typescript/no-base-to-string": "off",
@@ -152,6 +175,14 @@ export default defineConfig({
               patterns: [{ group: ["effect/*/index", "effect/**/internal/**"], message: effectBarrels }],
             },
           ],
+        },
+      },
+      // In .ts files the compiler reports early uses and unused imports, whatever their name.
+      {
+        files: ["**/*.{js,mjs}"],
+        rules: {
+          "eslint/no-unused-vars": ["error", { args: "all", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
+          "eslint/no-use-before-define": ["error", { functions: false }],
         },
       },
       { files: ["apps/patient-mobile/plugins/**"], rules: { "import/no-commonjs": "off" } },
