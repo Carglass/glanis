@@ -141,12 +141,11 @@ export function DeskCalendar({
   // the address has settled (the router scrolls to the top after each change of it).
   const panelRef = useRef<HTMLElement>(null);
   const reveal = useRef(false);
-  // Once per opening, not when the day changes under it
   useEffect(() => {
     reveal.current = true;
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per opening, not when the day changes under it
   }, [panel, opened]);
   const filled = panel !== null && (panel.kind !== "appointment" || selected !== undefined);
-  // Each opening, once its content is there
   useEffect(() => {
     if (appointment || !filled || !reveal.current) return;
     const frame = requestAnimationFrame(() => {
@@ -154,6 +153,7 @@ export function DeskCalendar({
       panelRef.current?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each opening, once its content is there
   }, [panel, opened, filled, appointment]);
 
   if (!CALENDAR_ROLES.includes(role)) return <p>The calendar is available to the front desk and the care team.</p>;

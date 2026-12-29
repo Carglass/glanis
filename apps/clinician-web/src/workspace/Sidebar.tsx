@@ -37,7 +37,7 @@ export function Sidebar({ onSignOut }: { onSignOut: () => void }) {
   // Only on narrow screens, where the list would push the page down; a wide one always shows it.
   const [open, setOpen] = useState(false);
   const location = useRouterState({ select: (s) => s.location.href });
-  // Going somewhere closes the list
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- going somewhere closes the list
   useEffect(() => setOpen(false), [location]);
   return (
     <aside className="sidebar">

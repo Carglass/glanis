@@ -462,7 +462,7 @@ function Loaded({
   const serverMissing = missingFrom(sign.error);
   // A refused sign's `missing` list holds until the next edit (then the local check takes over).
   const resetSign = sign.reset;
-  // Reset on any change to either part
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reset on any change to either part
   useEffect(() => resetSign(), [roomingState.doc, docState.doc, resetSign]);
 
   const header = (

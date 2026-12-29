@@ -38,7 +38,7 @@ export default defineConfig({
       // Correctness
       "eslint/no-unused-vars": [
         "error",
-        { args: "all", argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+        { args: "all", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true },
       ],
       // No comment excuses a fall-through: use a disable directive.
       "eslint/no-fallthrough": ["error", { commentPattern: "[^\\s\\S]" }],
@@ -64,11 +64,14 @@ export default defineConfig({
       "import/no-cycle": "error",
       "react/rules-of-hooks": "error",
       "react/exhaustive-deps": "error",
+      // Adds what `exhaustive-deps` leaves out: dependencies an effect does not read.
+      "react/exhaustive-effect-dependencies": "error",
       "react/jsx-no-target-blank": "error",
       "react/no-array-index-key": "error",
       "react/button-has-type": "error",
       "react/no-danger": "error",
       "typescript/switch-exhaustiveness-check": ["error", { considerDefaultExhaustiveForUnions: true }],
+      "typescript/no-floating-promises": ["error", { checkThenables: true }],
       "typescript/prefer-promise-reject-errors": "error",
       "typescript/no-explicit-any": "error",
       "typescript/no-empty-object-type": "error",
@@ -123,7 +126,7 @@ export default defineConfig({
       "unicorn/no-lonely-if": "error",
       "unicorn/prefer-at": "error",
       "unicorn/prefer-node-protocol": "error",
-      "unicorn/prefer-number-properties": "error",
+      "unicorn/prefer-number-properties": ["error", { checkInfinity: true }],
 
       // Accessibility
       "jsx-a11y/label-has-associated-control": ["error", { controlComponents: ["DateInput"] }],
@@ -177,12 +180,14 @@ export default defineConfig({
           ],
         },
       },
-      // In .ts files the compiler reports early uses and unused imports, whatever their name.
+      // In .ts files the compiler reports early uses.
       {
         files: ["**/*.{js,mjs}"],
         rules: {
-          "eslint/no-unused-vars": ["error", { args: "all", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
-          "eslint/no-use-before-define": ["error", { functions: false }],
+          "eslint/no-use-before-define": [
+            "error",
+            { functions: false, classes: false, variables: false, allowNamedExports: true },
+          ],
         },
       },
       { files: ["apps/patient-mobile/plugins/**"], rules: { "import/no-commonjs": "off" } },

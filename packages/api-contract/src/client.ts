@@ -334,7 +334,7 @@ type DecodedRequest<Req> = Omit<Extract<Req, object>, "responseMode" | "sseOptio
 
 type Promised<T> = {
   readonly [G in keyof T]: {
-    readonly [E in keyof T[G]]: T[G][E] extends (request: infer Req) => Effect.Effect<infer A, infer _E, infer _R>
+    readonly [E in keyof T[G]]: T[G][E] extends (request: infer Req) => Effect.Effect<infer A, unknown, unknown>
       ? keyof DecodedRequest<Req> extends never
         ? () => Promise<Decoded<A>>
         : (request: DecodedRequest<Req>) => Promise<Decoded<A>>
