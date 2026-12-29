@@ -2,11 +2,14 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { makeSqlLayer } from "../db/database";
 import { listPatients } from "../repos/patients";
 import { query } from "../repos/query";
+import { rowsOf } from "../repos/rows";
 import { orgQuery, orgRead, orgWrite } from "../services/context";
 import { startTestNode, type TestNode } from "./testing";
 
@@ -14,7 +17,7 @@ const NORTHSIDE = "org-northside";
 const HARBOR = "org-harbor";
 const base = process.env.TEST_DATABASE_URL;
 
-type Sql = Effect.Effect<unknown, unknown, SqlClient.SqlClient>;
+type Sql = Effect.Effect<unknown, SqlError, SqlClient.SqlClient>;
 
 const rename = query(
   (sql) => sql`UPDATE clinicians SET display_name = 'Renamed' RETURNING id`,
@@ -30,8 +33,8 @@ const sleeps = query(
 );
 /** No organization filter: only row-level security keeps the other clinic's rows out. */
 const visibleOrgs = query(
-  (sql) => sql<{ org: string }>`SELECT DISTINCT organization_id AS org FROM clinicians`,
-  (rows) => rows.map((r) => r.org),
+  (sql) => sql`SELECT DISTINCT organization_id AS org FROM clinicians`,
+  (rows) => rowsOf({ org: Schema.String })(rows).map((r) => r.org),
 );
 
 describe("orgQuery", () => {
@@ -80,11 +83,13 @@ describe.skipIf(!base).each([
   let t: TestNode;
   let pid: number;
 
-  const session = Effect.flatMap(
-    SqlClient.SqlClient,
-    (sql) => sql<{ pid: number; org: string | null; readOnly: string; rows: number }>`
+  const session = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(
+      sql`
       SELECT pg_backend_pid() AS pid, current_setting('glanis.organization_id', true) AS org,
              current_setting('transaction_read_only') AS "readOnly", (SELECT count(*)::int FROM clinicians) AS rows`,
+      rowsOf({ pid: Schema.Int, org: Schema.NullOr(Schema.String), readOnly: Schema.String, rows: Schema.Int }),
+    ),
   );
   /** The same backend session, with nothing left of the last organization read. */
   const expectClean = async () => {
@@ -115,7 +120,7 @@ describe.skipIf(!base).each([
   });
 
   it("leaves none after an interruption", async () => {
-    const admin = <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
+    const admin = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
       Effect.runPromise(effect.pipe(Effect.provide(makeSqlLayer(base))));
     const fiber = await t.node.runEffect(Effect.forkDetach(orgQuery(NORTHSIDE, sleeps)));
     const sleeping = Effect.flatMap(

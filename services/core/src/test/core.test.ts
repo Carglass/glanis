@@ -13,12 +13,14 @@ import {
 } from "@glanis/domain";
 import { bindingKey, PatientWallet } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { initAuditHead, listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
 import { batch, query } from "../repos/query";
+import { rowsOf } from "../repos/rows";
 import { DAY_MS, orgRead, orgTransaction, orgWrite, setOrgContext } from "../services/context";
 import { newRecord, publishBatch } from "../services/encounters/publication";
 import { hashSecret } from "../tokens";
@@ -261,9 +263,8 @@ describe("query batch", () => {
       const org = "org-northside";
       const doctor = node.clinician("dev-brandt").clinician;
       const { subject } = await doctor.registerPatient({ payload: { displayName: "Ada", birthDate: "1990-01-01" } });
-      const backend = Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) => sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`,
+      const backend = Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.map(sql`SELECT pg_backend_pid() AS pid`, rowsOf({ pid: Schema.Int })),
       );
       const before = await node.node.runEffect(backend);
       const rename = query(
@@ -586,10 +587,11 @@ describe("patient keys", () => {
     const [row] = await t.node.runEffect(
       orgRead(
         "org-harbor",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{ patient_key_id: string }>`SELECT patient_key_id FROM patient_links WHERE subject = ${p.subject}`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`SELECT patient_key_id FROM patient_links WHERE subject = ${p.subject}`,
+            rowsOf({ patient_key_id: Schema.String }),
+          ),
         ),
       ),
     );

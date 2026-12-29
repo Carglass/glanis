@@ -151,34 +151,32 @@ export function makeOrgSignerMemory(
         const stagedRotation: StagedOrgKeyRotation = {
           statement,
           newKey: successor.info,
-          commit: () =>
-            Effect.gen(function* () {
-              const current = yield* getActiveEntry(organizationId);
-              if (current.info.keyId !== expectedActiveKeyId) {
-                staged.delete(stageKey);
-                return yield* new OrgSignerError({
-                  reason: "active-key-mismatch",
-                  message: `Active key changed before rotation commit (${current.info.keyId})`,
-                });
-              }
-              const pending = staged.get(stageKey);
-              if (!pending) {
-                return yield* new OrgSignerError({
-                  reason: "key-not-found",
-                  message: `Staged successor key ${successor.info.keyId} no longer present`,
-                });
-              }
-              current.info = { ...current.info, status: "retired", retiredAt: validFrom };
-              const entries = byOrg.get(organizationId) ?? [];
-              entries.push(pending);
-              byOrg.set(organizationId, entries);
+          commit: Effect.gen(function* () {
+            const current = yield* getActiveEntry(organizationId);
+            if (current.info.keyId !== expectedActiveKeyId) {
               staged.delete(stageKey);
-            }),
+              return yield* new OrgSignerError({
+                reason: "active-key-mismatch",
+                message: `Active key changed before rotation commit (${current.info.keyId})`,
+              });
+            }
+            const pending = staged.get(stageKey);
+            if (!pending) {
+              return yield* new OrgSignerError({
+                reason: "key-not-found",
+                message: `Staged successor key ${successor.info.keyId} no longer present`,
+              });
+            }
+            current.info = { ...current.info, status: "retired", retiredAt: validFrom };
+            const entries = byOrg.get(organizationId) ?? [];
+            entries.push(pending);
+            byOrg.set(organizationId, entries);
+            staged.delete(stageKey);
+          }),
           // Before commit the successor exists only in `staged`; after commit abort does nothing (contract).
-          abort: () =>
-            Effect.sync(() => {
-              staged.delete(stageKey);
-            }),
+          abort: Effect.sync(() => {
+            staged.delete(stageKey);
+          }),
         };
         return stagedRotation;
       }),

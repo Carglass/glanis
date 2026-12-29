@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Data from "effect/Data";
@@ -108,6 +109,8 @@ const Discovery = Schema.Struct({
 });
 type Discovery = typeof Discovery.Type;
 
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const TokenResponse = Schema.Struct({ id_token: Schema.String, token_type: Schema.String });
 
 const IdTokenClaims = Schema.Struct({
@@ -116,7 +119,7 @@ const IdTokenClaims = Schema.Struct({
   aud: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
   nonce: Schema.String,
   azp: Schema.optionalKey(Schema.String),
-  auth_time: Schema.optionalKey(Schema.Number),
+  auth_time: Schema.optionalKey(Schema.Finite),
 });
 
 /** The PKCE `S256` challenge of a verifier (RFC 7636 §4.2). */
@@ -186,17 +189,17 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
         return yield* fail(reason, `Provider answered HTTP ${response.status}`);
       }
       const text = yield* readBoundedText(response, reason);
-      try {
-        return JSON.parse(text) as unknown;
-      } catch (cause) {
-        return yield* fail(reason, "Provider response is not JSON", cause);
-      }
+      return yield* decodeJson(text).pipe(
+        Effect.mapError((cause) => fail(reason, "Provider response is not JSON", cause)),
+      );
     }).pipe(
       Effect.timeoutOrElse({
         duration: REQUEST_TIMEOUT,
         orElse: () => Effect.fail(fail(reason, "Provider request timed out")),
       }),
       Effect.catchTag("HttpClientError", (cause) => Effect.fail(fail(reason, "Provider request failed", cause))),
+      // The client answers one HTTP request at a time from outside any layer graph; this layer holds no resources.
+      // @effect-diagnostics-next-line strictEffectProvide:off
       Effect.provide(httpLayer),
     );
 
@@ -232,7 +235,7 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
         Effect.mapError((cause) => fail("id_token", "Invalid JWKS document", cause)),
       );
       const jwks = yield* Jwks.makeLocal(keySet);
-      keys = { jwks, fetchedAt: Date.now() };
+      keys = { jwks, fetchedAt: yield* Clock.currentTimeMillis };
       return jwks;
     });
   const unavailable = (e: OidcError) =>
@@ -242,16 +245,14 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
     return {
       resolve: (selection) =>
         Effect.gen(function* () {
-          const current = keys && Date.now() - keys.fetchedAt < JWKS_TTL_MS ? keys.jwks : yield* load;
-          return yield* current
-            .resolve(selection)
-            .pipe(
-              Effect.catch((error) =>
-                keys && Date.now() - keys.fetchedAt >= JWKS_REFETCH_COOLDOWN_MS
-                  ? Effect.flatMap(load, (fresh) => fresh.resolve(selection))
-                  : Effect.fail(error),
-              ),
-            );
+          const now = yield* Clock.currentTimeMillis;
+          const current = keys && now - keys.fetchedAt < JWKS_TTL_MS ? keys.jwks : yield* load;
+          return yield* current.resolve(selection).pipe(
+            Effect.catchIf(
+              () => keys !== undefined && now - keys.fetchedAt >= JWKS_REFETCH_COOLDOWN_MS,
+              () => Effect.flatMap(load, (fresh) => fresh.resolve(selection)),
+            ),
+          );
         }),
     };
   };
@@ -304,6 +305,8 @@ export const makeOidcClient = (options: OidcOptions): OidcClient => {
           maxTokenAge: Duration.minutes(10),
         }).pipe(
           Effect.provideService(Jwks.Jwks, jwksService(doc.jwks_uri)),
+          // Web Crypto bindings, without resources.
+          // @effect-diagnostics-next-line strictEffectProvide:off
           Effect.provide(cryptoLayer),
           Effect.mapError((cause) => fail("id_token", "ID token verification failed", cause)),
         );

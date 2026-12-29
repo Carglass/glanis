@@ -522,7 +522,7 @@ describe("audit chain", () => {
 
 describe("shared schemas", () => {
   it("accept only real instants as date-times", () => {
-    const ok = (t: string) => Exit.isSuccess(Schema.decodeUnknownExit(IsoDateTime)(t));
+    const ok = (t: string) => Exit.isSuccess(Schema.decodeExit(IsoDateTime)(t));
     expect(ok("2028-02-29T23:59:59.999Z")).toBe(true);
     expect(ok("2026-06-01T09:00:00+02:00")).toBe(true);
     for (const bad of [
@@ -549,7 +549,7 @@ describe("shared schemas", () => {
   });
 
   it("accept only calendar dates that exist", () => {
-    const ok = (t: string) => Exit.isSuccess(Schema.decodeUnknownExit(IsoDate)(t));
+    const ok = (t: string) => Exit.isSuccess(Schema.decodeExit(IsoDate)(t));
     expect(ok("2028-02-29")).toBe(true);
     for (const bad of ["2026-02-29", "2026-04-31", "0000-01-01", "2026-1-01", "2026-01-01T00:00:00Z", ""]) {
       expect(ok(bad)).toBe(false);
@@ -569,7 +569,7 @@ describe("shared schemas", () => {
 
   it("parse a long-spelled number by its value, and allow any fractional-second precision", () => {
     expect(parseJson(`{"days":1.${"0".repeat(399)}}`)).toEqual({ days: 1 });
-    expect(Exit.isSuccess(Schema.decodeUnknownExit(IsoDateTime)("2027-01-01T00:00:00.1230000000Z"))).toBe(true);
+    expect(Exit.isSuccess(Schema.decodeExit(IsoDateTime)("2027-01-01T00:00:00.1230000000Z"))).toBe(true);
   });
 
   it("refuse to sign with more keys than the wire allows", () => {

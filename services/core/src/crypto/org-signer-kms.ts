@@ -240,49 +240,47 @@ export function makeExternalOrgSigner(
         const msg = signingInput(body);
         // Until the staged rotation is returned, nobody else can release the provisioned successor.
         const disableSuccessor = backend.disableKey ? backend.disableKey(handle) : Effect.void;
-        const [oldSig, newSig] = yield* Effect.all([signWithEntry(active, msg), signWithEntry(successor, msg)]).pipe(
-          Effect.onError(() => disableSuccessor.pipe(Effect.catch(() => Effect.void))),
-        );
+        const [oldSig, newSig] = yield* Effect.all([signWithEntry(active, msg), signWithEntry(successor, msg)], {
+          concurrency: 1,
+        }).pipe(Effect.onError(() => Effect.ignore(disableSuccessor)));
         const statement: Signed<OrgKeyRotation> = { body, signatures: [oldSig, newSig] };
         let state: "staged" | "committed" | "aborting" | "aborted" = "staged";
 
         const staged: StagedOrgKeyRotation = {
           statement,
           newKey: successor.info,
-          commit: () =>
-            Effect.gen(function* () {
-              // A stale callback (after abort, or a second commit) never changes custody.
-              if (state !== "staged") {
-                return yield* new OrgSignerError({
-                  reason: "key-not-found",
-                  message: `Rotation to ${newKeyId} is no longer staged`,
-                });
-              }
-              const current = yield* getActive(organizationId);
-              if (current.info.keyId !== expectedActiveKeyId) {
-                return yield* new OrgSignerError({
-                  reason: "active-key-mismatch",
-                  message: `Active key changed before rotation commit (${current.info.keyId})`,
-                });
-              }
-              current.info = { ...current.info, status: "retired", retiredAt: validFrom };
-              const list = byOrg.get(organizationId) ?? [];
-              list.push(successor);
-              byOrg.set(organizationId, list);
-              state = "committed";
-            }),
-          abort: () =>
-            Effect.gen(function* () {
-              // Once abort starts, commit is refused; a failed external cleanup is retried by the next abort.
-              if (state === "committed" || state === "aborted") return;
-              state = "aborting";
-              byOrg.set(
-                organizationId,
-                (byOrg.get(organizationId) ?? []).filter((e) => e.info.keyId !== successor.info.keyId),
-              );
-              yield* disableSuccessor;
-              state = "aborted";
-            }),
+          commit: Effect.gen(function* () {
+            // A stale callback (after abort, or a second commit) never changes custody.
+            if (state !== "staged") {
+              return yield* new OrgSignerError({
+                reason: "key-not-found",
+                message: `Rotation to ${newKeyId} is no longer staged`,
+              });
+            }
+            const current = yield* getActive(organizationId);
+            if (current.info.keyId !== expectedActiveKeyId) {
+              return yield* new OrgSignerError({
+                reason: "active-key-mismatch",
+                message: `Active key changed before rotation commit (${current.info.keyId})`,
+              });
+            }
+            current.info = { ...current.info, status: "retired", retiredAt: validFrom };
+            const list = byOrg.get(organizationId) ?? [];
+            list.push(successor);
+            byOrg.set(organizationId, list);
+            state = "committed";
+          }),
+          abort: Effect.gen(function* () {
+            // Once abort starts, commit is refused; a failed external cleanup is retried by the next abort.
+            if (state === "committed" || state === "aborted") return;
+            state = "aborting";
+            byOrg.set(
+              organizationId,
+              (byOrg.get(organizationId) ?? []).filter((e) => e.info.keyId !== successor.info.keyId),
+            );
+            yield* disableSuccessor;
+            state = "aborted";
+          }),
         };
         return staged;
       }),

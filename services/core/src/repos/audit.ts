@@ -6,19 +6,20 @@ import {
   base64urlDecode,
   base64urlEncode,
   Crypto,
-  type Digest,
+  Digest,
   GENESIS_HASH,
   type OrganizationId,
   PATIENT_VISIBLE_EVENTS,
   type Subject,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { CurrentAuditHead } from "../services/context";
 import { appendFeedBatch, type FeedAppendInput } from "./feed";
-import { chunks, fromCanonicalBytes, toUint8Array } from "./rows";
+import { chunks, DbBigint, fromCanonicalBytes, rowsOf, toUint8Array } from "./rows";
 
 export const initAuditHead = (organizationId: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -26,6 +27,10 @@ export const initAuditHead = (organizationId: string): Effect.Effect<void, SqlEr
       sql`INSERT INTO audit_heads (organization_id, seq, head) VALUES (${organizationId}, 0, ${GENESIS_HASH})`,
     ),
   );
+
+const auditHeadRows = rowsOf({ seq: DbBigint, head: Digest });
+
+const appendedRows = rowsOf({ entries: Schema.Int });
 
 /**
  * Appends one event to the organization's hash-chained log.
@@ -51,9 +56,11 @@ export const appendAudit = (
       seqNum = cached.seq;
       headHash = cached.head;
     } else {
-      const rows = yield* sql<{ seq: number | bigint; head: Digest }>`
+      const rows = auditHeadRows(
+        yield* sql`
         SELECT seq, head FROM audit_heads WHERE organization_id = ${organizationId} FOR UPDATE
-      `;
+      `,
+      );
       const head = rows[0];
       if (!head) return yield* Effect.die(new Error(`no audit head for organization ${organizationId}`));
       seqNum = Number(head.seq);
@@ -76,7 +83,8 @@ export const appendAudit = (
         SELECT organization_id, subject, seq, 'audit-event', audit_seq, ${input.at}::timestamptz FROM feed_head
         RETURNING seq
       )`;
-    const heads = yield* sql<{ entries: number }>`
+    const heads = appendedRows(
+      yield* sql`
       WITH event AS (
         INSERT INTO audit_events (organization_id, seq, subject, hash, preimage_bytes, hash_bytes)
         VALUES (${organizationId}, ${event.seq}::bigint, ${event.subject},
@@ -86,7 +94,8 @@ export const appendAudit = (
       UPDATE audit_heads h SET seq = event.seq, head = event.hash
         FROM event WHERE h.organization_id = event.organization_id
       RETURNING ${visible ? sql`(SELECT count(*) FROM entry)::int` : sql`0`} AS entries
-    `;
+    `,
+    );
     if (heads.length !== 1) return yield* Effect.die(new Error(`no audit head for organization ${organizationId}`));
     if (visible && heads[0]?.entries !== 1) return yield* Effect.die(new Error("no feed head for patient"));
     if (cached && cached.organizationId === organizationId) {
@@ -116,9 +125,11 @@ export const appendAuditBatch = (
       seqNum = cached.seq;
       headHash = cached.head;
     } else {
-      const rows = yield* sql<{ seq: number | bigint; head: Digest }>`
+      const rows = auditHeadRows(
+        yield* sql`
         SELECT seq, head FROM audit_heads WHERE organization_id = ${organizationId} FOR UPDATE
-      `;
+      `,
+      );
       const head = rows[0];
       if (!head) return yield* Effect.die(new Error(`no audit head for organization ${organizationId}`));
       seqNum = Number(head.seq);
@@ -168,16 +179,20 @@ export const appendAuditBatch = (
     return events;
   });
 
+const listAuditRows = rowsOf({ preimage_bytes: Schema.Uint8Array, hash_bytes: Schema.Uint8Array });
+
 /** Returns audit events reconstructed from exact stored `preimage_bytes` and `hash_bytes`. */
 export const listAudit = (organizationId: string): Effect.Effect<AuditEvent[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ preimage_bytes: Uint8Array; hash_bytes: Uint8Array }>`
+    const rows = listAuditRows(
+      yield* sql`
       SELECT preimage_bytes, hash_bytes
         FROM audit_events
        WHERE organization_id = ${organizationId}
        ORDER BY seq
-    `;
+    `,
+    );
     return rows.map((r) => ({
       ...fromCanonicalBytes<Omit<AuditEvent, "hash">>(r.preimage_bytes),
       hash: base64urlEncode(toUint8Array(r.hash_bytes)) as Digest,

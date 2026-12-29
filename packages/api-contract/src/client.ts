@@ -1,5 +1,6 @@
 import { parseJson } from "@glanis/domain";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -12,6 +13,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as Schema from "effect/Schema";
 import { GlanisApi, SESSION_BINDING_HEADER } from "./api";
 import { type ContractError, isContractError, statusOf } from "./errors";
 
@@ -83,6 +85,9 @@ export interface ClientOptions {
 
 /** The generated client: one Effect-returning method per endpoint, grouped as in the API. */
 export type GlanisClient = HttpApiClient.ForApi<typeof GlanisApi>;
+
+/** Every way a generated method fails: the node refused, the request did not complete, or a value broke the contract. */
+type CallError = ContractError | HttpClientError.HttpClientError | Schema.SchemaError;
 
 /**
  * The client decodes with the contract's strictness on both sides: a member the contract does not
@@ -252,11 +257,11 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
     const rawHttpClient = yield* HttpClient.HttpClient;
     const services = yield* Effect.context<never>();
     const httpClient = transformClient(rawHttpClient);
-    const client: Record<string, Record<string, (request?: unknown) => Effect.Effect<unknown, unknown>>> = {};
+    const client: Record<string, Record<string, (request?: unknown) => Effect.Effect<unknown, CallError>>> = {};
     for (const [groupId, endpoints] of endpointIds) {
-      const groupObj: Record<string, (request?: unknown) => Effect.Effect<unknown, unknown>> = {};
+      const groupObj: Record<string, (request?: unknown) => Effect.Effect<unknown, CallError>> = {};
       for (const endpointId of endpoints) {
-        let compiled: ((request?: unknown) => Effect.Effect<unknown, unknown>) | undefined;
+        let compiled: ((request?: unknown) => Effect.Effect<unknown, CallError>) | undefined;
         groupObj[endpointId] = (request?: unknown) =>
           Effect.suspend(() => {
             if (compiled !== undefined) return compiled(request);
@@ -268,7 +273,7 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
             }).pipe(
               Effect.provideContext(services),
               Effect.flatMap((fn) => {
-                compiled = fn as (request?: unknown) => Effect.Effect<unknown, unknown>;
+                compiled = fn as (request?: unknown) => Effect.Effect<unknown, CallError>;
                 return compiled(request);
               }),
             );
@@ -277,6 +282,8 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
       client[groupId] = groupObj;
     }
     return client as unknown as GlanisClient;
+    // The client is its own entry point: callers outside Effect have no layer to compose this one into.
+    // @effect-diagnostics-next-line strictEffectProvide:off
   }).pipe(Effect.provide(httpLayer(options))) as Effect.Effect<GlanisClient>;
 };
 
@@ -286,15 +293,14 @@ export const makeClient = (options: ClientOptions): Effect.Effect<GlanisClient> 
  * page, a body that is not the contract's) is a 502 `invalid_response` or a 503 `unreachable`, so a
  * caller never mistakes it for the node refusing: the patient wallet treats 4xx as final.
  */
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly details?: unknown,
-  ) {
-    super(message);
-    this.name = "ApiError";
+export class ApiError extends Data.TaggedError("ApiError")<{
+  readonly status: number;
+  readonly code: string;
+  readonly message: string;
+  readonly details?: unknown;
+}> {
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super({ status, code, message, details });
   }
 
   static fromContractError(error: ContractError): ApiError {
@@ -317,7 +323,7 @@ export function toApiError(cause: Cause.Cause<unknown>): unknown {
 }
 
 /** Runs a client effect as a promise that rejects with an `ApiError`. */
-export async function runCall<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
+export async function runCall<A, E>(effect: Effect.Effect<A, E>): Promise<A> {
   const exit = await Effect.runPromiseExit(effect);
   if (Exit.isSuccess(exit)) return exit.value;
   throw toApiError(exit.cause);
@@ -356,7 +362,7 @@ export type Request<G extends keyof Client, E extends keyof Client[G]> = Client[
 export function createClient(options: ClientOptions): Client {
   const client = Effect.runSync(makeClient(options)) as unknown as Record<
     string,
-    Record<string, (...args: unknown[]) => Effect.Effect<unknown, unknown>>
+    Record<string, (...args: unknown[]) => Effect.Effect<unknown, CallError>>
   >;
   const wrapped: Record<string, Record<string, (...args: unknown[]) => Promise<unknown>>> = {};
   for (const [group, endpoints] of Object.entries(client)) {

@@ -59,6 +59,7 @@ import { hashSecret, randomLinkCode, randomToken } from "../tokens";
 import {
   actorOf,
   type ClinicianPrincipal,
+  isoAt,
   NodeIdentity,
   nowIso,
   nowMillis,
@@ -92,8 +93,8 @@ export const issueLinkCode = (
       if (patient.linked) return yield* conflict("Patient is already linked");
       const code = randomLinkCode(crypto);
       const nowMs = yield* nowMillis;
-      const at = new Date(nowMs).toISOString();
-      const expiresAt = new Date(nowMs + LINK_CODE_TTL_MS).toISOString();
+      const at = isoAt(nowMs);
+      const expiresAt = isoAt(nowMs + LINK_CODE_TTL_MS);
       // The code is the only identity proof, so who issued it is audited.
       yield* insertLinkCode({
         codeHash: hashSecret(crypto, code),
@@ -144,12 +145,12 @@ export const linkDevice = (input: {
         const code = yield* lockLinkCode(codeRef.organizationId, codeHash);
         const nowMs = yield* nowMillis;
         // One error for unknown, used, expired and re-link codes: no oracle for guessing.
-        if (code?.purpose !== "link" || code.used_at || new Date(code.expires_at).getTime() <= nowMs) {
+        if (code?.purpose !== "link" || code.used_at || Date.parse(code.expires_at) <= nowMs) {
           return yield* invalidLinkCode();
         }
         const organizationId = code.organization_id;
         const subject = code.subject;
-        const at = new Date(nowMs).toISOString();
+        const at = isoAt(nowMs);
         if (yield* hasLink(organizationId, subject)) return yield* conflict("Patient is already linked");
         yield* lockPatientKey(patientKeyId);
         if (yield* patientKeyInUse(patientKeyId)) {
@@ -219,8 +220,8 @@ export const issueRelinkCode = (
       if (!activeKey) return yield* conflict("The clinic has no active signing key: create one first");
       const code = relinkCodeFor(crypto, randomLinkCode(crypto), clinician.organizationId, activeKey.publicKey);
       const nowMs = yield* nowMillis;
-      const at = new Date(nowMs).toISOString();
-      const expiresAt = new Date(nowMs + LINK_CODE_TTL_MS).toISOString();
+      const at = isoAt(nowMs);
+      const expiresAt = isoAt(nowMs + LINK_CODE_TTL_MS);
       yield* insertLinkCode({
         codeHash: hashSecret(crypto, code),
         organizationId: clinician.organizationId,
@@ -254,7 +255,7 @@ const usableRelinkCode = (
     if (
       code?.purpose !== "relink" ||
       code.used_at ||
-      new Date(code.expires_at).getTime() <= nowMs ||
+      Date.parse(code.expires_at) <= nowMs ||
       !link ||
       link.subject !== code.subject ||
       code.link_generation !== link.linkGeneration
@@ -290,7 +291,7 @@ export const redeemRelinkCode = (
           subject: current.subject,
           linkGeneration: current.linkGeneration,
           oldKeyId: current.patientKeyId,
-          expiresAt: new Date(code.expires_at).toISOString(),
+          expiresAt: code.expires_at,
         };
       }),
     );
@@ -377,7 +378,7 @@ export const relinkDevice = (input: {
         if (
           rawCode?.purpose === "relink" &&
           rawCode.used_at !== null &&
-          new Date(rawCode.expires_at).getTime() > nowMs &&
+          Date.parse(rawCode.expires_at) > nowMs &&
           link &&
           link.subject === rawCode.subject &&
           rawCode.link_generation !== null &&
@@ -408,7 +409,7 @@ export const relinkDevice = (input: {
         if (
           rawCode?.purpose !== "relink" ||
           rawCode.used_at ||
-          new Date(rawCode.expires_at).getTime() <= nowMs ||
+          Date.parse(rawCode.expires_at) <= nowMs ||
           !link ||
           link.subject !== rawCode.subject ||
           rawCode.link_generation !== link.linkGeneration
@@ -416,7 +417,7 @@ export const relinkDevice = (input: {
           return yield* invalidLinkCode();
         }
         const current = link;
-        const at = new Date(nowMs).toISOString();
+        const at = isoAt(nowMs);
         if (r.organizationId !== current.organizationId || r.subject !== current.subject) {
           return yield* invalid("The key rotation is for another link");
         }
@@ -570,7 +571,10 @@ export const organizationKeys = (
     const id = OrganizationId.make(organizationId);
     const { keys, rotations } = yield* orgReadSnapshot(
       id,
-      Effect.all({ keys: listOrganizationKeysForOrgs([id]), rotations: listOrganizationKeyRotations(id) }),
+      Effect.all(
+        { keys: listOrganizationKeysForOrgs([id]), rotations: listOrganizationKeyRotations(id) },
+        { concurrency: 1 },
+      ),
     );
     return {
       keys: keys.map((k) => ({

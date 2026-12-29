@@ -12,7 +12,7 @@ import { listAudit } from "../repos/audit";
 import { createClinician } from "../repos/organizations";
 import { revokeSession } from "../repos/sessions";
 import { createDraft } from "../services/clinical";
-import { orgRead, orgTransaction, orgWrite } from "../services/context";
+import { isoAt, orgRead, orgTransaction, orgWrite } from "../services/context";
 import { authenticateSession, CurrentClinicianSession, DEFAULT_SESSION_POLICY } from "../services/sessions";
 import { requireCurrentActor } from "../services/staff-authority";
 import { startTestNode, type TestNode } from "./testing";
@@ -146,7 +146,7 @@ pgDescribe("staff check while it waits on the clinician row (PostgreSQL)", () =>
     const expire = Effect.gen(function* () {
       t.clock.advance(DEFAULT_SESSION_POLICY[limit]);
       if (limit === "idleMs") return;
-      const seen = new Date(t.clock.now().getTime() - 1).toISOString();
+      const seen = isoAt(t.clock.now().getTime() - 1);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE clinician_sessions SET last_seen_at = ${seen}::timestamptz WHERE id = ${info.sessionId}`;
     });

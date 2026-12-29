@@ -8,7 +8,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p . --singleThreaded"
+    "typecheck": "effect-tsgo tsc -p . --singleThreaded"
   },
   "dependencies": {
     "@glanis/api-contract": "workspace:*",

@@ -1,10 +1,11 @@
-import type { ClinicianId, OrganizationId } from "@glanis/domain";
+import { ClinicianId, OrganizationId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { type Clinician, type ClinicianRow, toClinician } from "./organizations";
+import { type Clinician, clinicianRows, toClinician } from "./organizations";
 import { type Query, query } from "./query";
-import { iso } from "./rows";
+import { DbTimestamp, iso, rowsOf } from "./rows";
 
 export type SessionMethod = "oidc" | "dev";
 
@@ -29,6 +30,18 @@ export interface LoginState {
   readonly expiresAt: string;
 }
 
+const sessionByTokenHashRows = rowsOf({
+  session_id: Schema.String,
+  organization_id: OrganizationId,
+  clinician_id: ClinicianId,
+  display_name: Schema.String,
+  role: Schema.String,
+  method: Schema.Literals(["oidc", "dev"]),
+  created_at: DbTimestamp,
+  last_seen_at: DbTimestamp,
+  expires_at: DbTimestamp,
+});
+
 /** A live session by its token hash, through the SECURITY DEFINER lookup. Expired or revoked: none. */
 export const sessionByTokenHash = (
   tokenHash: string,
@@ -36,17 +49,9 @@ export const sessionByTokenHash = (
 ): Effect.Effect<SessionRow | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      session_id: string;
-      organization_id: OrganizationId;
-      clinician_id: ClinicianId;
-      display_name: string;
-      role: string;
-      method: SessionMethod;
-      created_at: Date | string;
-      last_seen_at: Date | string;
-      expires_at: Date | string;
-    }>`SELECT * FROM glanis_lookup_clinician_session(${tokenHash}, ${now}::timestamptz)`;
+    const rows = sessionByTokenHashRows(
+      yield* sql`SELECT * FROM glanis_lookup_clinician_session(${tokenHash}, ${now}::timestamptz)`,
+    );
     const r = rows[0];
     return r
       ? {
@@ -70,8 +75,8 @@ export const clinicianByOidcIdentity = (
 ): Effect.Effect<Clinician | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<ClinicianRow>`SELECT id, organization_id, display_name, role FROM glanis_lookup_clinician_oidc(${issuer}, ${subject})`,
-      (rows) => (rows[0] ? toClinician(rows[0]) : undefined),
+      sql`SELECT id, organization_id, display_name, role FROM glanis_lookup_clinician_oidc(${issuer}, ${subject})`,
+      (rows) => clinicianRows(rows).map(toClinician)[0],
     ),
   );
 
@@ -81,8 +86,8 @@ export const devClinicianById = (
 ): Effect.Effect<Clinician | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<ClinicianRow>`SELECT id, organization_id, display_name, role FROM glanis_lookup_dev_clinician(${clinicianId})`,
-      (rows) => (rows[0] ? toClinician(rows[0]) : undefined),
+      sql`SELECT id, organization_id, display_name, role FROM glanis_lookup_dev_clinician(${clinicianId})`,
+      (rows) => clinicianRows(rows).map(toClinician)[0],
     ),
   );
 
@@ -104,6 +109,8 @@ export const insertSession = (s: {
     `),
   );
 
+const lockSessionRows = rowsOf({ expires_at: DbTimestamp, last_seen_at: DbTimestamp });
+
 /** Locks an unrevoked session FOR SHARE until the transaction ends. The caller checks both times. */
 export const lockSession = (
   organizationId: string,
@@ -111,12 +118,12 @@ export const lockSession = (
   id: string,
 ): Query<{ readonly expiresAt: string; readonly lastSeenAt: string } | undefined> =>
   query(
-    (sql) => sql<{ expires_at: Date | string; last_seen_at: Date | string }>`
+    (sql) => sql`
       SELECT expires_at, last_seen_at FROM clinician_sessions
        WHERE organization_id = ${organizationId} AND clinician_id = ${clinicianId} AND id = ${id}
          AND revoked_at IS NULL
        FOR SHARE`,
-    ([r]) => r && { expiresAt: iso(r.expires_at), lastSeenAt: iso(r.last_seen_at) },
+    (rows) => lockSessionRows(rows).map((r) => ({ expiresAt: iso(r.expires_at), lastSeenAt: iso(r.last_seen_at) }))[0],
   );
 
 export const touchSession = (sessionId: string, at: string): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
@@ -166,22 +173,24 @@ export const insertLoginState = (
     `),
   );
 
+const consumeLoginStateRows = rowsOf({
+  state: Schema.String,
+  nonce: Schema.String,
+  code_verifier: Schema.String,
+  previous_session_hash: Schema.NullOr(Schema.String),
+  created_at: DbTimestamp,
+  expires_at: DbTimestamp,
+});
+
 /** Removes and returns a login state: each one is used at most once, whatever the outcome. */
 export const consumeLoginState = (
   refHash: string,
 ): Effect.Effect<LoginState | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{
-        state: string;
-        nonce: string;
-        code_verifier: string;
-        previous_session_hash: string | null;
-        created_at: Date | string;
-        expires_at: Date | string;
-      }>`DELETE FROM oidc_login_states WHERE ref_hash = ${refHash} RETURNING state, nonce, code_verifier, previous_session_hash, created_at, expires_at`,
+      sql`DELETE FROM oidc_login_states WHERE ref_hash = ${refHash} RETURNING state, nonce, code_verifier, previous_session_hash, created_at, expires_at`,
       (rows) => {
-        const r = rows[0];
+        const r = consumeLoginStateRows(rows)[0];
         return r
           ? {
               state: r.state,

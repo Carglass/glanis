@@ -1,25 +1,26 @@
-import type {
+import {
   AppointmentStatus,
   AppointmentStatusEvent,
   AppointmentType,
-  AppointmentTypeInput,
+  type AppointmentTypeInput,
   CheckInSource,
   EncounterStatus,
-  ScheduleTemplate,
-  ScheduleTemplateInput,
-  SchedulingSettings,
-  VisitProgress,
+  type ScheduleTemplate,
+  type ScheduleTemplateInput,
+  type SchedulingSettings,
+  type VisitProgress,
 } from "@glanis/api-contract";
 import { ClinicianId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { formatLocalTime, parseLocalTime } from "../services/scheduling-slots";
 import type { StaffRow } from "./encounters";
-import { misfiledNote } from "./encounters";
+import { misfiledNote, staffRows } from "./encounters";
 import { type Query, query } from "./query";
-import { iso, isoOrNull } from "./rows";
+import { DbBigint, DbTimestamp, iso, isoOrNull, rowsOf } from "./rows";
 
 /**
  * Scheduling persistence. Every function runs inside an organization transaction or read
@@ -37,21 +38,24 @@ const DEFAULT_SETTINGS: SchedulingSettings = {
   patientBookingHorizonDays: 60,
 };
 
+const getSettingsRows = rowsOf({
+  timeZone: Schema.String,
+  requiresCode: Schema.Boolean,
+  opens: Schema.Int,
+  closes: Schema.Int,
+  cutoff: Schema.Int,
+  horizon: Schema.Int,
+});
+
 export const getSettings = (organizationId: string): Query<SchedulingSettings> =>
   query(
-    (sql) => sql<{
-      timeZone: string;
-      requiresCode: boolean;
-      opens: number;
-      closes: number;
-      cutoff: number;
-      horizon: number;
-    }>`
+    (sql) => sql`
       SELECT time_zone AS "timeZone", self_check_in_requires_code AS "requiresCode",
              self_check_in_opens_minutes AS opens, self_check_in_closes_minutes AS closes,
              patient_cancel_cutoff_hours AS cutoff, patient_booking_horizon_days AS horizon
         FROM scheduling_settings WHERE organization_id = ${organizationId}`,
-    ([row]) => {
+    (rows) => {
+      const [row] = getSettingsRows(rows);
       if (!row) return DEFAULT_SETTINGS;
       return {
         timeZone: row.timeZone,
@@ -85,24 +89,26 @@ export const putSettings = (organizationId: string, s: SchedulingSettings, at: s
 export const listStaff = (organizationId: string): Query<StaffRow[]> =>
   query(
     (sql) =>
-      sql<{ id: string; displayName: string; role: string; active: boolean }>`
+      sql`
         SELECT id, display_name AS "displayName", role, active
           FROM clinicians WHERE organization_id = ${organizationId} ORDER BY display_name, id`,
-    (rows) => rows.map((r) => ({ ...r, id: ClinicianId.make(r.id) })),
+    (rows) => [...staffRows(rows)],
   );
 
-const templateRow = (r: {
-  id: string;
-  clinicianId: string;
-  weekday: number;
-  startMinute: number;
-  endMinute: number;
-  slotMinutes: number;
-  effectiveFrom: string;
-  effectiveTo: string | null;
-}): ScheduleTemplate => ({
+const templateRows = rowsOf({
+  id: Schema.String,
+  clinicianId: ClinicianId,
+  weekday: Schema.Int,
+  startMinute: Schema.Int,
+  endMinute: Schema.Int,
+  slotMinutes: Schema.Int,
+  effectiveFrom: Schema.String,
+  effectiveTo: Schema.NullOr(Schema.String),
+});
+
+const templateRow = (r: ReturnType<typeof templateRows>[number]): ScheduleTemplate => ({
   id: r.id,
-  clinicianId: ClinicianId.make(r.clinicianId),
+  clinicianId: r.clinicianId,
   weekday: r.weekday,
   startTime: formatLocalTime(r.startMinute),
   endTime: formatLocalTime(r.endMinute % 1440),
@@ -114,14 +120,14 @@ const templateRow = (r: {
 export const listTemplates = (organizationId: string, clinicianId?: string): Query<ScheduleTemplate[]> =>
   query(
     (sql) =>
-      sql<Parameters<typeof templateRow>[0]>`
+      sql`
         SELECT id, clinician_id AS "clinicianId", weekday, start_minute AS "startMinute", end_minute AS "endMinute",
                slot_minutes AS "slotMinutes", effective_from::text AS "effectiveFrom", effective_to::text AS "effectiveTo"
           FROM schedule_templates
          WHERE organization_id = ${organizationId}
            ${clinicianId === undefined ? sql`` : sql`AND clinician_id = ${clinicianId}`}
          ORDER BY clinician_id, weekday, start_minute`,
-    (rows) => rows.map(templateRow),
+    (rows) => templateRows(rows).map(templateRow),
   );
 
 export const insertTemplate = (organizationId: string, id: string, t: ScheduleTemplateInput, at: string): Q<void> =>
@@ -153,7 +159,9 @@ export const deleteTemplate = (organizationId: string, id: string): Q<boolean> =
     ),
   );
 
-const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: string) => sql<AppointmentType>`
+const appointmentTypeRows = rowsOf(AppointmentType.fields);
+
+const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: string) => sql`
   SELECT id, name, duration_minutes AS "durationMinutes", patient_bookable AS "patientBookable", active,
          note_template_id AS "noteTemplateId"
     FROM appointment_types
@@ -163,11 +171,13 @@ const selectTypes = (sql: SqlClient.SqlClient, organizationId: string, id?: stri
 export const listAppointmentTypes = (organizationId: string): Query<AppointmentType[]> =>
   query(
     (sql) => selectTypes(sql, organizationId),
-    (r) => [...r],
+    (rows) => [...appointmentTypeRows(rows)],
   );
 
 export const appointmentTypeById = (organizationId: string, id: string): Q<AppointmentType | undefined> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.map(selectTypes(sql, organizationId, id), (r) => r[0]));
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(selectTypes(sql, organizationId, id), (rows) => appointmentTypeRows(rows)[0]),
+  );
 
 export const insertAppointmentType = (
   organizationId: string,
@@ -219,22 +229,42 @@ export interface AppointmentRow {
   readonly revision: number;
 }
 
-type RawAppointment = Omit<AppointmentRow, "start" | "end" | "checkedInAt" | "subject" | "clinicianId" | "visit"> & {
-  subject: string;
-  clinicianId: string;
-  visitStatus: EncounterStatus | null;
-  roomingStarted: boolean | null;
-  roomedAt: unknown;
-  misfiled: boolean | null;
-  start: unknown;
-  end: unknown;
-  checkedInAt: unknown;
-};
+const appointmentRows = rowsOf({
+  id: Schema.String,
+  subject: Subject,
+  patientName: Schema.String,
+  birthDate: Schema.String,
+  mrn: Schema.String,
+  clinicianId: ClinicianId,
+  clinicianName: Schema.String,
+  appointmentTypeId: Schema.String,
+  appointmentTypeName: Schema.String,
+  noteTemplateId: Schema.NullOr(Schema.String),
+  start: DbTimestamp,
+  end: DbTimestamp,
+  status: AppointmentStatus,
+  walkIn: Schema.Boolean,
+  bookedBy: Schema.Literals(["staff", "patient"]),
+  reasonForVisit: Schema.NullOr(Schema.String),
+  encounterId: Schema.NullOr(Schema.String),
+  checkedInAt: Schema.NullOr(DbTimestamp),
+  checkInSource: Schema.NullOr(CheckInSource),
+  cancelReason: Schema.NullOr(Schema.String),
+  revision: Schema.Int,
+  visitStatus: Schema.NullOr(EncounterStatus),
+  roomingStarted: Schema.NullOr(Schema.Boolean),
+  roomedAt: Schema.NullOr(DbTimestamp),
+  misfiled: Schema.NullOr(Schema.Boolean),
+});
 
-const appointmentRow = ({ visitStatus, roomingStarted, roomedAt, misfiled, ...r }: RawAppointment): AppointmentRow => ({
+const appointmentRow = ({
+  visitStatus,
+  roomingStarted,
+  roomedAt,
+  misfiled,
+  ...r
+}: ReturnType<typeof appointmentRows>[number]): AppointmentRow => ({
   ...r,
-  subject: Subject.make(r.subject),
-  clinicianId: ClinicianId.make(r.clinicianId),
   start: iso(r.start),
   end: iso(r.end),
   checkedInAt: isoOrNull(r.checkedInAt),
@@ -251,7 +281,7 @@ const selectAppointments = (
   organizationId: string,
   where: Statement.Fragment,
   forUpdate = false,
-) => sql<RawAppointment>`
+) => sql`
   SELECT a.id, a.subject, p.display_name AS "patientName", p.birth_date::text AS "birthDate", p.mrn,
          a.clinician_id AS "clinicianId",
          c.display_name AS "clinicianName", a.appointment_type_id AS "appointmentTypeId",
@@ -272,9 +302,10 @@ const selectAppointments = (
 
 export const appointmentById = (organizationId: string, id: string, forUpdate = false): Q<AppointmentRow | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(selectAppointments(sql, organizationId, sql`a.id = ${id}`, forUpdate), (r) =>
-      r[0] ? appointmentRow(r[0]) : undefined,
-    ),
+    Effect.map(selectAppointments(sql, organizationId, sql`a.id = ${id}`, forUpdate), (rows) => {
+      const [row] = appointmentRows(rows);
+      return row && appointmentRow(row);
+    }),
   );
 
 /** Appointments starting in `[from, to)`, optionally one provider's. */
@@ -293,28 +324,37 @@ export const appointmentsBetween = (
           ? sql`a.start_at >= ${from} AND a.start_at < ${to}`
           : sql`a.start_at >= ${from} AND a.start_at < ${to} AND a.clinician_id = ${clinicianId}`,
       ),
-    (r) => r.map(appointmentRow),
+    (rows) => appointmentRows(rows).map(appointmentRow),
   );
 
 export const appointmentsForPatient = (organizationId: string, subject: string, since: string): Q<AppointmentRow[]> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.map(selectAppointments(sql, organizationId, sql`a.subject = ${subject} AND a.end_at >= ${since}`), (r) =>
-      r.map(appointmentRow),
+    Effect.map(selectAppointments(sql, organizationId, sql`a.subject = ${subject} AND a.end_at >= ${since}`), (rows) =>
+      appointmentRows(rows).map(appointmentRow),
     ),
   );
+
+const countUpcomingScheduledRows = rowsOf({ n: Schema.Int });
 
 /** Fast count of upcoming scheduled appointments for one patient (avoids 4-table JOIN). */
 export const countUpcomingScheduled = (organizationId: string, subject: string, since: string): Q<number> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{ n: number }>`
+      sql`
         SELECT count(*)::int AS n
           FROM appointments
          WHERE organization_id = ${organizationId} AND subject = ${subject}
            AND status = 'scheduled' AND end_at >= ${since}::timestamptz`,
-      (rows) => rows[0]?.n ?? 0,
+      (rows) => countUpcomingScheduledRows(rows)[0]?.n ?? 0,
     ),
   );
+
+const activeOverlappingRows = rowsOf({
+  id: Schema.String,
+  clinicianId: Schema.String,
+  start: DbTimestamp,
+  end: DbTimestamp,
+});
 
 /** Active (scheduled or checked-in) appointments overlapping `[from, to)`, for availability. */
 export const activeOverlapping = (
@@ -325,14 +365,14 @@ export const activeOverlapping = (
 ): Q<{ id: string; clinicianId: string; startMs: number; endMs: number }[]> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{ id: string; clinicianId: string; start: unknown; end: unknown }>`
+      sql`
         SELECT id, clinician_id AS "clinicianId", start_at AS start, end_at AS "end"
           FROM appointments
          WHERE organization_id = ${organizationId} AND status IN ('scheduled', 'checked_in')
            AND start_at < ${to} AND end_at > ${from}
            ${clinicianId === undefined ? sql`` : sql`AND clinician_id = ${clinicianId}`}`,
       (rows) =>
-        rows.map((r) => ({
+        activeOverlappingRows(rows).map((r) => ({
           id: r.id,
           clinicianId: r.clinicianId,
           startMs: Date.parse(iso(r.start)),
@@ -429,25 +469,27 @@ export const appendStatusEvent = (organizationId: string, e: StatusEventInput): 
         ${e.clinicianId}, ${e.previousStart}, ${e.previousClinicianId}, ${e.at})`),
   );
 
+const statusHistoryRows = rowsOf({
+  seq: DbBigint,
+  appointmentId: Schema.String,
+  action: AppointmentStatusEvent.fields.action,
+  fromStatus: Schema.NullOr(AppointmentStatus),
+  toStatus: AppointmentStatus,
+  actorKind: Schema.Literals(["staff", "patient"]),
+  actorClinicianId: Schema.NullOr(ClinicianId),
+  actorDisplayName: Schema.String,
+  reason: Schema.NullOr(Schema.String),
+  start: DbTimestamp,
+  clinicianId: ClinicianId,
+  previousStart: Schema.NullOr(DbTimestamp),
+  previousClinicianId: Schema.NullOr(ClinicianId),
+  at: DbTimestamp,
+});
+
 export const statusHistory = (organizationId: string, appointmentId: string): Q<AppointmentStatusEvent[]> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{
-        seq: number | bigint;
-        appointmentId: string;
-        action: AppointmentStatusEvent["action"];
-        fromStatus: AppointmentStatus | null;
-        toStatus: AppointmentStatus;
-        actorKind: "staff" | "patient";
-        actorClinicianId: string | null;
-        actorDisplayName: string;
-        reason: string | null;
-        start: unknown;
-        clinicianId: string;
-        previousStart: unknown;
-        previousClinicianId: string | null;
-        at: unknown;
-      }>`
+      sql`
         SELECT seq, appointment_id AS "appointmentId", action, from_status AS "fromStatus", to_status AS "toStatus",
                actor_kind AS "actorKind", actor_clinician_id AS "actorClinicianId",
                actor_display_name AS "actorDisplayName", reason, start_at AS start, clinician_id AS "clinicianId",
@@ -456,7 +498,7 @@ export const statusHistory = (organizationId: string, appointmentId: string): Q<
          WHERE organization_id = ${organizationId} AND appointment_id = ${appointmentId}
          ORDER BY seq`,
       (rows) =>
-        rows.map((r) => ({
+        statusHistoryRows(rows).map((r) => ({
           seq: Number(r.seq),
           appointmentId: r.appointmentId,
           action: r.action,
@@ -464,26 +506,26 @@ export const statusHistory = (organizationId: string, appointmentId: string): Q<
           toStatus: r.toStatus,
           actor: {
             kind: r.actorKind,
-            clinicianId: r.actorClinicianId === null ? null : ClinicianId.make(r.actorClinicianId),
+            clinicianId: r.actorClinicianId,
             displayName: r.actorDisplayName,
           },
           reason: r.reason,
           start: iso(r.start),
-          clinicianId: ClinicianId.make(r.clinicianId),
+          clinicianId: r.clinicianId,
           previousStart: isoOrNull(r.previousStart),
-          previousClinicianId: r.previousClinicianId === null ? null : ClinicianId.make(r.previousClinicianId),
+          previousClinicianId: r.previousClinicianId,
           at: iso(r.at),
         })),
     ),
   );
 
+const checkInCodeRows = rowsOf({ code: Schema.String });
+
 export const checkInCodeFor = (organizationId: string, day: string): Q<string | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<{
-        code: string;
-      }>`SELECT code FROM check_in_codes WHERE organization_id = ${organizationId} AND day = ${day}::date`,
-      (rows) => rows[0]?.code,
+      sql`SELECT code FROM check_in_codes WHERE organization_id = ${organizationId} AND day = ${day}::date`,
+      (rows) => checkInCodeRows(rows)[0]?.code,
     ),
   );
 
@@ -495,12 +537,14 @@ export const checkInCodeFor = (organizationId: string, day: string): Q<string | 
 export const ensureCheckInCode = (organizationId: string, day: string, code: string): Q<string> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.gen(function* () {
-      const inserted = yield* sql<{ code: string }>`
+      const inserted = checkInCodeRows(
+        yield* sql`
         INSERT INTO check_in_codes (organization_id, day, code)
         VALUES (${organizationId}, ${day}::date, ${code})
         ON CONFLICT (organization_id, day) DO NOTHING
         RETURNING code
-      `;
+      `,
+      );
       if (inserted[0]) return inserted[0].code;
       const existing = yield* checkInCodeFor(organizationId, day);
       if (existing === undefined) {
@@ -521,13 +565,22 @@ interface PatientContact {
   readonly revision: number;
 }
 
+const patientContactRows = rowsOf({
+  displayName: Schema.String,
+  birthDate: Schema.String,
+  mrn: Schema.String,
+  phone: Schema.String,
+  email: Schema.String,
+  revision: Schema.Int,
+});
+
 export const patientContact = (organizationId: string, subject: string): Q<PatientContact | undefined> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
-      sql<PatientContact>`
+      sql`
         SELECT display_name AS "displayName", birth_date::text AS "birthDate", mrn, phone, email, revision FROM patients
          WHERE organization_id = ${organizationId} AND subject = ${subject}`,
-      (rows) => rows[0],
+      (rows) => patientContactRows(rows)[0],
     ),
   );
 

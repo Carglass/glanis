@@ -1,6 +1,8 @@
 import * as PgClient from "@effect/sql-pg/PgClient";
+import { base64urlEncode } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Reactivity from "effect/reactivity/Reactivity";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { Connection } from "effect/sql/SqlConnection";
 import { SqlError, UnknownError } from "effect/sql/SqlError";
@@ -8,6 +10,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { CryptoNodeLive } from "../crypto/node";
+import { rowsOf } from "../repos/rows";
 import { insertLoginState, insertSession, revokeSession } from "../repos/sessions";
 import { orgRead, orgWrite } from "../services/context";
 import { sweepEndedSessions, sweepLoginStates } from "../services/sessions";
@@ -48,9 +51,11 @@ describe("auth state sweeps", () => {
     const rows = await t.node.runEffect(
       orgRead(
         org,
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) => sql<{ id: string }>`SELECT id FROM clinician_sessions WHERE organization_id = ${org} ORDER BY id`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`SELECT id FROM clinician_sessions WHERE organization_id = ${org} ORDER BY id`,
+            rowsOf({ id: Schema.String }),
+          ),
         ),
       ),
     );
@@ -70,9 +75,8 @@ describe("auth state sweeps", () => {
     );
   const loginStates = async () => {
     const rows = await t.node.runEffect(
-      Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) => sql<{ ref_hash: string }>`SELECT ref_hash FROM oidc_login_states ORDER BY ref_hash`,
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.map(sql`SELECT ref_hash FROM oidc_login_states ORDER BY ref_hash`, rowsOf({ ref_hash: Schema.String })),
       ),
     );
     return rows.map((r) => r.ref_hash);
@@ -113,6 +117,7 @@ describe("auth state sweeps", () => {
 
 describe("sweep cadence", () => {
   const INTERVAL = 30_000;
+  const PUBLIC_KEY = base64urlEncode(new Uint8Array(2592));
   const GRANTS = "FROM grants";
   const LOGIN_STATES = "DELETE FROM oidc_login_states";
   const SESSIONS = "DELETE FROM clinician_sessions";
@@ -139,7 +144,7 @@ describe("sweep cadence", () => {
           }
           return Effect.succeed(
             sql.includes("glanis_list_organizations")
-              ? [{ id: "org-1", name: "One", public_key: "key", hosted: true }]
+              ? [{ id: "org-1", name: "One", public_key: PUBLIC_KEY, hosted: true }]
               : [],
           );
         });

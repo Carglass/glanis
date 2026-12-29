@@ -19,9 +19,9 @@ const Claims = Schema.Struct({
   sub: Schema.String,
   aud: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
   nonce: Schema.String,
-  iat: Schema.Number,
-  exp: Schema.Number,
-  auth_time: Schema.optionalKey(Schema.Number),
+  iat: Schema.Finite,
+  exp: Schema.Finite,
+  auth_time: Schema.optionalKey(Schema.Finite),
 });
 
 interface PendingCode {

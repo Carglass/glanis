@@ -12,7 +12,7 @@
     "./conformance/world": "./conformance/world.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p . --singleThreaded"
+    "typecheck": "effect-tsgo tsc -p . --singleThreaded"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

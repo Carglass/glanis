@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p . --singleThreaded",
+    "typecheck": "effect-tsgo tsc -p . --singleThreaded",
     "test": "playwright test"
   },
   "devDependencies": {

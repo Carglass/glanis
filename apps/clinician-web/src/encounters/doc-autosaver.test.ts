@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { FailureKind } from "../api/failure";
 import { DocAutosaver, type Snapshot } from "./doc-autosaver";
@@ -6,11 +7,7 @@ interface Doc {
   readonly text: string;
 }
 
-class Fail extends Error {
-  constructor(readonly kind: FailureKind) {
-    super(kind);
-  }
-}
+class Fail extends Data.TaggedError("Fail")<{ readonly kind: FailureKind }> {}
 
 function setup(initial: Snapshot<Doc> = { revision: 1, doc: { text: "" }, closed: false }) {
   const calls: { doc: Doc; expected: number }[] = [];
@@ -81,7 +78,7 @@ describe("DocAutosaver", () => {
     const { saver, calls, settle } = setup();
     saver.update(() => ({ text: "first" }));
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Fail("offline"));
+    await settle(new Fail({ kind: "offline" }));
     expect(saver.getState().status).toBe("offline");
     saver.update(() => ({ text: "second" }));
     await vi.advanceTimersByTimeAsync(500);
@@ -94,7 +91,7 @@ describe("DocAutosaver", () => {
     const { saver, calls, settle } = setup();
     saver.update(() => ({ text: "note" }));
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Fail("unauthenticated"));
+    await settle(new Fail({ kind: "unauthenticated" }));
     expect(saver.getState().status).toBe("held");
     saver.pause();
     saver.update(() => ({ text: "note more" }));
@@ -124,7 +121,7 @@ describe("DocAutosaver", () => {
     await vi.advanceTimersByTimeAsync(500);
     // A nurse saved rooming meanwhile: revision 2, this part unchanged.
     setServer(snap(2, ""));
-    await settle(new Fail("conflict"));
+    await settle(new Fail({ kind: "conflict" }));
     expect(refetch).toHaveBeenCalledOnce();
     expect(calls[1]).toEqual({ doc: { text: "mine" }, expected: 2 });
     await settle(snap(3, "mine"));
@@ -135,7 +132,7 @@ describe("DocAutosaver", () => {
     saver.update(() => ({ text: "mine" }));
     await vi.advanceTimersByTimeAsync(500);
     setServer(snap(2, "theirs"));
-    await settle(new Fail("conflict"));
+    await settle(new Fail({ kind: "conflict" }));
     expect(saver.getState()).toMatchObject({ status: "conflict", theirs: { revision: 2, doc: { text: "theirs" } } });
     expect(await saver.flush()).toBe(false);
     saver.keepMine();
@@ -148,7 +145,7 @@ describe("DocAutosaver", () => {
     saver.update(() => ({ text: "mine" }));
     await vi.advanceTimersByTimeAsync(500);
     setServer(snap(2, "theirs"));
-    await settle(new Fail("conflict"));
+    await settle(new Fail({ kind: "conflict" }));
     saver.takeTheirs();
     expect(saver.getState()).toMatchObject({ status: "saved", doc: { text: "theirs" }, revision: 2 });
     expect(saver.hasUnsavedChanges).toBe(false);
@@ -158,10 +155,10 @@ describe("DocAutosaver", () => {
     const { saver, settle, setServer } = setup();
     saver.update(() => ({ text: "landed" }));
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Fail("offline"));
+    await settle(new Fail({ kind: "offline" }));
     setServer(snap(2, "landed"));
     await vi.advanceTimersByTimeAsync(2_000);
-    await settle(new Fail("conflict"));
+    await settle(new Fail({ kind: "conflict" }));
     expect(saver.getState()).toMatchObject({ status: "saved", revision: 2 });
   });
 
@@ -170,7 +167,7 @@ describe("DocAutosaver", () => {
     saver.update(() => ({ text: "late edit" }));
     await vi.advanceTimersByTimeAsync(500);
     setServer(snap(5, "", true));
-    await settle(new Fail("conflict"));
+    await settle(new Fail({ kind: "conflict" }));
     expect(saver.getState()).toMatchObject({ status: "closed", doc: { text: "late edit" } });
     saver.update(() => ({ text: "ignored" }));
     expect(saver.getState().doc).toEqual({ text: "late edit" });
@@ -206,8 +203,8 @@ describe("DocAutosaver", () => {
     const { saver, calls, settle, refetch } = setup();
     saver.update(() => ({ text: "mine" }));
     await vi.advanceTimersByTimeAsync(500);
-    refetch.mockRejectedValueOnce(new Fail("offline"));
-    await settle(new Fail("conflict"));
+    refetch.mockRejectedValueOnce(new Fail({ kind: "offline" }));
+    await settle(new Fail({ kind: "conflict" }));
     expect(saver.getState().status).toBe("offline");
     expect(saver.getState().retryAt).not.toBeNull();
     await vi.advanceTimersByTimeAsync(2_000);

@@ -1,10 +1,11 @@
 import { Digest } from "@glanis/domain";
+import * as Data from "effect/Data";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DraftAutosaver, type DraftFields } from "./autosaver";
 
 const revision = Digest.make("A".repeat(64));
-class Offline extends Error {}
-class Refused extends Error {}
+class Offline extends Data.TaggedError("Offline")<{ readonly message: string }> {}
+class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
 
 function setup() {
   const calls: { target: unknown; fields: DraftFields }[] = [];
@@ -69,7 +70,7 @@ describe("DraftAutosaver", () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "Note" });
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Offline("node unreachable"));
+    await settle(new Offline({ message: "node unreachable" }));
     expect(autosaver.getState()).toMatchObject({ status: "offline", error: "node unreachable" });
     expect(autosaver.getState().fields.title).toBe("Note");
     expect(autosaver.hasUnsavedChanges).toBe(true);
@@ -77,7 +78,7 @@ describe("DraftAutosaver", () => {
     expect(calls).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(calls).toHaveLength(2);
-    await settle(new Offline("still down"));
+    await settle(new Offline({ message: "still down" }));
     // Backoff grows: the next retry is 4 s away.
     await vi.advanceTimersByTimeAsync(3_999);
     expect(calls).toHaveLength(2);
@@ -94,7 +95,7 @@ describe("DraftAutosaver", () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "Original" });
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Offline("response lost"));
+    await settle(new Offline({ message: "response lost" }));
     autosaver.update({ title: "Edited offline" });
     await vi.advanceTimersByTimeAsync(500);
     expect(calls[1]).toEqual(calls[0]);
@@ -113,14 +114,14 @@ describe("DraftAutosaver", () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "Note" });
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Refused("invalid"));
+    await settle(new Refused({ message: "invalid" }));
     expect(autosaver.getState().status).toBe("error");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(calls).toHaveLength(1);
     autosaver.retryNow();
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toHaveLength(2);
-    await settle(new Refused("invalid"));
+    await settle(new Refused({ message: "invalid" }));
     autosaver.update({ title: "Shorter note" });
     await vi.advanceTimersByTimeAsync(500);
     expect(calls).toHaveLength(3);
@@ -147,7 +148,7 @@ describe("DraftAutosaver", () => {
     autosaver.update({ title: "Changed" });
     const failed = autosaver.flush();
     await vi.advanceTimersByTimeAsync(0);
-    pending.shift()?.reject(new Offline("down"));
+    pending.shift()?.reject(new Offline({ message: "down" }));
     expect(await failed).toBe(false);
   });
 
@@ -184,10 +185,10 @@ describe("DraftAutosaver", () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "Original" });
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Offline("lost response"));
+    await settle(new Offline({ message: "lost response" }));
     autosaver.update({ title: "Keep this" });
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Refused("already signed"));
+    await settle(new Refused({ message: "already signed" }));
     expect(autosaver.getState()).toMatchObject({ status: "error", saved: null });
     autosaver.saveCopy();
     await vi.advanceTimersByTimeAsync(500);
@@ -210,7 +211,7 @@ describe("DraftAutosaver", () => {
     const { autosaver, calls, settle } = setup();
     autosaver.update({ title: "Note" });
     await vi.advanceTimersByTimeAsync(500);
-    await settle(new Offline("node unreachable"));
+    await settle(new Offline({ message: "node unreachable" }));
     autosaver.pause();
     // Neither the backoff timer, the online event's retry nor a new debounce sends anything.
     await vi.advanceTimersByTimeAsync(60_000);

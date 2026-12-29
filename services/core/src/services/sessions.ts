@@ -97,9 +97,7 @@ const liveSession = (
   token: string,
   policy: SessionPolicy,
 ): Effect.Effect<{ row: SessionRow; now: number } | undefined, SqlError, SqlClient.SqlClient | Crypto> =>
-  token
-    ? Effect.flatMap(sessionTokenHash(token), (hash) => liveSessionByHash(hash, policy))
-    : Effect.succeed(undefined);
+  token ? Effect.flatMap(sessionTokenHash(token), (hash) => liveSessionByHash(hash, policy)) : Effect.undefined;
 
 const liveSessionByHash = (
   tokenHash: string,

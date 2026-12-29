@@ -8,22 +8,23 @@ import type {
   TemplateSection,
 } from "@glanis/api-contract";
 import {
-  type ClinicianId,
-  type OrganizationId,
-  type RecordId,
+  ClinicianId,
+  OrganizationId,
+  RecordId,
   type Signature,
   type Signed,
   type StatusAssertion,
-  type Subject,
+  Subject,
   signingInput,
-  type VersionId,
+  VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Patient } from "./patients";
 import { type Query, query } from "./query";
-import { fromSignedBytes, iso, isoOrNull, json } from "./rows";
+import { DbTimestamp, fromSignedBytes, iso, isoOrNull, json, rowsOf } from "./rows";
 
 export interface EncounterRow {
   readonly organizationId: OrganizationId;
@@ -264,15 +265,22 @@ export interface StaffRow {
   readonly active: boolean;
 }
 
+export const staffRows = rowsOf({
+  id: ClinicianId,
+  displayName: Schema.String,
+  role: Schema.String,
+  active: Schema.Boolean,
+});
+
 /** Locks one staff row FOR SHARE until the transaction ends. */
 export const lockStaff = (organizationId: string, id: string): Query<StaffRow | undefined> =>
   query(
-    (sql) => sql<StaffRow>`
+    (sql) => sql`
       SELECT id, display_name AS "displayName", role, active
         FROM clinicians
        WHERE organization_id = ${organizationId} AND id = ${id}
        FOR SHARE`,
-    (rows) => rows[0],
+    (rows) => staffRows(rows)[0],
   );
 
 export const getStaff = (
@@ -283,11 +291,13 @@ export const getStaff = (
     if (ids.length === 0) return new Map();
     const sql = yield* SqlClient.SqlClient;
     const unique = [...new Set(ids)];
-    const rows = yield* sql<StaffRow>`
+    const rows = staffRows(
+      yield* sql`
       SELECT id, display_name AS "displayName", role, active
         FROM clinicians
        WHERE organization_id = ${organizationId} AND id = ANY(${unique}::text[])
-    `;
+    `,
+    );
     return new Map(rows.map((r) => [r.id, r]));
   });
 
@@ -315,13 +325,27 @@ export const insertAddendum = (a: AddendumRow): Effect.Effect<void, SqlError, Sq
     `),
   );
 
+const addendumRows = rowsOf({
+  organizationId: OrganizationId,
+  id: Schema.String,
+  encounterId: Schema.String,
+  subject: Subject,
+  authorId: ClinicianId,
+  authorRole: Schema.String,
+  text: Schema.String,
+  recordId: RecordId,
+  versionId: VersionId,
+  createdAt: DbTimestamp,
+});
+
 export const listAddenda = (
   organizationId: string,
   filter: { encounterId: string } | { id: string },
 ): Effect.Effect<AddendumRow[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<Omit<AddendumRow, "createdAt"> & { createdAt: unknown }>`
+    const rows = addendumRows(
+      yield* sql`
       SELECT organization_id AS "organizationId", id, encounter_id AS "encounterId", subject,
              author_id AS "authorId", author_role AS "authorRole", text, record_id AS "recordId",
              version_id AS "versionId", created_at AS "createdAt"
@@ -334,7 +358,8 @@ export const listAddenda = (
               AND (s.status='retracted-wrong-patient' OR (s.status='entered-in-error' AND s.version_id=a.version_id))
          )
        ORDER BY created_at, id
-    `;
+    `,
+    );
     return rows.map((r) => ({ ...r, createdAt: iso(r.createdAt) }));
   });
 

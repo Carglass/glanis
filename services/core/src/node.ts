@@ -6,6 +6,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { CryptoNodeLive } from "./crypto/node";
@@ -16,6 +17,7 @@ import { migrate } from "./db/migrate";
 import { type CoreServices, createAppRoutes } from "./http/app";
 import type { AppOptions } from "./http/options";
 import { activeOrganizationKeyId, listOrganizations } from "./repos/organizations";
+import { rowsOf } from "./repos/rows";
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";
 import { NodeIdentity, nowIso, orgRead } from "./services/context";
@@ -91,6 +93,8 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
     Effect.gen(function* () {
       if (!config.skipMigrations) {
         if (config.migrationDatabaseUrl) {
+          // The owner connection closes as soon as the migrations have run: the serving layers never hold it.
+          // @effect-diagnostics-next-line strictEffectProvide:off
           yield* migrate.pipe(Effect.provide(makeSqlLayer(config.migrationDatabaseUrl)));
         } else {
           yield* migrate;
@@ -144,21 +148,24 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
   return config.clock ? Layer.provide(full, Layer.succeed(Clock.Clock, config.clock)) : full;
 }
 
+const runtimeRoleRows = rowsOf({
+  name: Schema.String,
+  superuser: Schema.Boolean,
+  bypassrls: Schema.Boolean,
+  resolved: Schema.Boolean,
+  owned: Schema.Int,
+  lookup: Schema.Boolean,
+  unprotected: Schema.NullOr(Schema.String),
+});
+
 /** Fails unless the runtime PostgreSQL role is held to the row-level security policies. */
 const assertIsolatedRuntimeRole = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   if (driverOf(sql) !== "postgres") return;
   // Ownership is checked in the schema the Glanis tables actually resolve to, and covers roles whose
   // privileges the runtime role inherits.
-  const [role] = yield* sql<{
-    name: string;
-    superuser: boolean;
-    bypassrls: boolean;
-    resolved: boolean;
-    owned: number;
-    lookup: boolean;
-    unprotected: string | null;
-  }>`
+  const [role] = runtimeRoleRows(
+    yield* sql`
     SELECT r.rolname AS name, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
            to_regclass('organizations') IS NOT NULL AS resolved,
            (SELECT count(*)::int FROM pg_class c
@@ -174,7 +181,8 @@ const assertIsolatedRuntimeRole = Effect.gen(function* () {
              LIMIT 1) AS unprotected,
            EXISTS (SELECT 1 FROM pg_roles l
                     WHERE l.rolname = 'glanis_lookup' AND pg_has_role(current_user, l.oid, 'MEMBER')) AS lookup
-      FROM pg_roles r WHERE r.rolname = current_user`;
+      FROM pg_roles r WHERE r.rolname = current_user`,
+  );
   if (role?.unprotected) {
     return yield* Effect.die(
       new Error(`Tenant table ${role.unprotected} requires ENABLE and FORCE ROW LEVEL SECURITY`),

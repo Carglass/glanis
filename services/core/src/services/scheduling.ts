@@ -35,6 +35,7 @@ import {
   type ClinicianPrincipal,
   DAY_MS,
   type DevicePrincipal,
+  isoAt,
   nowMillis,
   orgQuery,
   orgRead,
@@ -63,8 +64,6 @@ const requireRole = (p: ClinicianPrincipal, roles: readonly string[], action: st
 const MAX_RANGE_DAYS = 31;
 /** Most future appointments a patient may hold from the app at once. */
 const MAX_PATIENT_UPCOMING = 10;
-
-const isoAt = (ms: number) => new Date(ms).toISOString();
 
 const parseRange = (from: string, to: string) => {
   const fromMs = Date.parse(from);
@@ -805,6 +804,11 @@ export const checkIn = (p: ClinicianPrincipal, id: string, input: CheckInInput) 
     return { appointment: toAppointment(row, p.role), encounterId } satisfies CheckInResult;
   });
 
+const walkInId = (clinicianId: string, submissionId: string) =>
+  createHash("sha256")
+    .update(JSON.stringify([clinicianId, submissionId]))
+    .digest("hex");
+
 export const walkIn = (p: ClinicianPrincipal, input: WalkInInput) =>
   Effect.gen(function* () {
     yield* requireRole(p, DESK, "check in walk-ins");
@@ -812,9 +816,7 @@ export const walkIn = (p: ClinicianPrincipal, input: WalkInInput) =>
     const startMs = now - (now % MINUTE_MS);
     const at = isoAt(now);
     // Scope retries to the submitting staff member. A visible appointment ID cannot be replayed to guess its reason.
-    const id = createHash("sha256")
-      .update(JSON.stringify([p.clinicianId, input.submissionId]))
-      .digest("hex");
+    const id = walkInId(p.clinicianId, input.submissionId);
     const { row, encounterId } = yield* orgTransaction(
       p.organizationId,
       Effect.gen(function* () {

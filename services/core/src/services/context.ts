@@ -1,5 +1,5 @@
 import type { ClinicianPrincipal } from "@glanis/api-contract";
-import type { AuditActor, Digest, NodeId } from "@glanis/domain";
+import { type AuditActor, Digest, type NodeId } from "@glanis/domain";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,6 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { driverOf } from "../db/database";
 import { batch, type Query, query } from "../repos/query";
+import { DbBigint, rowsOf } from "../repos/rows";
 
 export type { ClinicianPrincipal, DevicePrincipal } from "@glanis/api-contract";
 
@@ -43,7 +44,10 @@ export const CurrentAuditHead = Context.Reference<LockedAuditHead | undefined>("
 
 export const nowMillis: Effect.Effect<number> = Clock.currentTimeMillis;
 
-export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
+/** Epoch milliseconds as the ISO instant stored and sent on the wire. */
+export const isoAt = (ms: number): string => new Date(ms).toISOString();
+
+export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis, isoAt);
 
 /**
  * Sets PostgreSQL's transaction-local RLS tenant context (`SET LOCAL glanis.organization_id`).
@@ -143,6 +147,8 @@ export const providerScheduleTransaction = <A, E, R>(
     ),
   );
 
+const auditHeadRows = rowsOf({ seq: DbBigint, head: Digest });
+
 /**
  * Runs `effect` inside a transaction that sets the organization's RLS context and locks
  * the organization's audit head first (`FOR UPDATE`) in a single SQL round-trip, caching the
@@ -163,13 +169,15 @@ export const orgTransaction = <A, E, R>(
       Effect.gen(function* () {
         // OFFSET 0 acts as an optimization fence so `set_config` always executes before the
         // LATERAL scan evaluates `audit_heads`'s RLS policy.
-        const rows = yield* sql<{ seq: number | bigint; head: Digest }>`
+        const rows = auditHeadRows(
+          yield* sql`
           SELECT a.seq, a.head
             FROM (SELECT set_config('glanis.organization_id', ${organizationId}, true) AS org_id OFFSET 0) ctx
             JOIN LATERAL (
               SELECT seq, head FROM audit_heads WHERE organization_id = ctx.org_id FOR UPDATE
             ) a ON true
-        `;
+        `,
+        );
         const row = rows[0];
         if (!row) return yield* effect;
         if (outer && outer.organizationId === organizationId) {

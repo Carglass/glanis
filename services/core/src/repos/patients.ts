@@ -1,18 +1,19 @@
 import {
-  type KeyId,
+  KeyId,
   type LinkStatement,
-  type OrganizationId,
-  type PublicKey,
+  OrganizationId,
+  PublicKey,
   type Signed,
-  type Subject,
+  Subject,
   signingInput,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { initFeedHead } from "./feed";
 import { type Query, query } from "./query";
-import { fromSignedBytes, isoOrNull, json } from "./rows";
+import { DbSignatures, DbTimestamp, fromSignedBytes, iso, isoOrNull, json, rowsOf } from "./rows";
 
 export interface Patient {
   readonly subject: Subject;
@@ -59,6 +60,8 @@ interface PatientDetails {
   readonly email: string;
 }
 
+const findPatientMatchRows = rowsOf({ sameMrn: Schema.Boolean, mrn: Schema.String });
+
 /**
  * Index-backed duplicate patient check: uses SQL `lower()` on bind parameters so case-folding
  * matches the stored normalized columns identically across PostgreSQL and PGlite, and orders
@@ -104,9 +107,11 @@ export const findPatientMatch = (
       );
     }
     const union = branches.reduce((acc, branch) => sql`${acc} UNION ALL ${branch}`);
-    const matches = yield* sql<{ sameMrn: boolean; mrn: string }>`
+    const matches = findPatientMatchRows(
+      yield* sql`
       SELECT "sameMrn", mrn FROM (${union}) AS m ORDER BY "sameMrn" DESC LIMIT 1
-    `;
+    `,
+    );
     return matches[0];
   });
 
@@ -172,15 +177,19 @@ export const insertLinkCode = (c: {
     `),
   );
 
+const lookupLinkCodeOrgRows = rowsOf({ organization_id: OrganizationId, subject: Subject });
+
 /** Pre-organization link code lookup via SECURITY DEFINER (returns only org + subject). */
 export const lookupLinkCodeOrg = (
   codeHash: string,
 ): Effect.Effect<{ organizationId: OrganizationId; subject: Subject } | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ organization_id: OrganizationId; subject: Subject }>`
+    const rows = lookupLinkCodeOrgRows(
+      yield* sql`
       SELECT organization_id, subject FROM glanis_lookup_link_code(${codeHash})
-    `;
+    `,
+    );
     const r = rows[0];
     return r ? { organizationId: r.organization_id, subject: r.subject } : undefined;
   });
@@ -188,11 +197,20 @@ export const lookupLinkCodeOrg = (
 export interface LinkCodeRow {
   organization_id: OrganizationId;
   subject: Subject;
-  expires_at: Date | string;
-  used_at: Date | string | null;
+  expires_at: string;
+  used_at: string | null;
   purpose: LinkCodePurpose;
   link_generation: number | null;
 }
+
+const linkCodeRows = rowsOf({
+  organization_id: OrganizationId,
+  subject: Subject,
+  expires_at: DbTimestamp,
+  used_at: Schema.NullOr(DbTimestamp),
+  purpose: Schema.Literals(["link", "relink"]),
+  link_generation: Schema.NullOr(Schema.Int),
+});
 
 /** Returns a link code inside its organization's RLS transaction, locked `FOR UPDATE` unless `lock` is false. */
 export const lockLinkCode = (
@@ -202,13 +220,14 @@ export const lockLinkCode = (
 ): Effect.Effect<LinkCodeRow | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql.unsafe<LinkCodeRow>(
+    const rows = yield* sql.unsafe(
       `SELECT organization_id, subject, expires_at, used_at, purpose, link_generation
          FROM link_codes
         WHERE organization_id = $1 AND code_hash = $2${lock ? " FOR UPDATE" : ""}`,
       [organizationId, codeHash],
     );
-    return rows[0];
+    const [row] = linkCodeRows(rows);
+    return row && { ...row, expires_at: iso(row.expires_at), used_at: isoOrNull(row.used_at) };
   });
 
 export const markLinkCodeUsed = (
@@ -458,6 +477,13 @@ export interface PatientKeyHistoryEntry {
   readonly linkStatement: Signed<LinkStatement>;
 }
 
+const listPatientKeyHistoryRows = rowsOf({
+  linkGeneration: Schema.Int,
+  patientKeyId: KeyId,
+  linkStatementSignedBytes: Schema.Uint8Array,
+  linkStatementSignatures: DbSignatures,
+});
+
 /** Ordered historical link bindings for one patient inside the organization's RLS context. */
 export const listPatientKeyHistory = (
   organizationId: string,
@@ -465,12 +491,8 @@ export const listPatientKeyHistory = (
 ): Effect.Effect<PatientKeyHistoryEntry[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      linkGeneration: number;
-      patientKeyId: KeyId;
-      linkStatementSignedBytes: Uint8Array;
-      linkStatementSignatures: Signed<LinkStatement>["signatures"];
-    }>`
+    const rows = listPatientKeyHistoryRows(
+      yield* sql`
       SELECT link_generation AS "linkGeneration",
              patient_key_id AS "patientKeyId",
              link_statement_signed_bytes AS "linkStatementSignedBytes",
@@ -478,7 +500,8 @@ export const listPatientKeyHistory = (
         FROM patient_key_history
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY link_generation
-    `;
+    `,
+    );
     return rows.map((r) => ({
       linkGeneration: r.linkGeneration,
       patientKeyId: r.patientKeyId,
@@ -504,6 +527,8 @@ export const lockPatientKey = (patientKeyId: KeyId): Effect.Effect<void, SqlErro
     `),
   );
 
+const linkByDeviceTokenHashRows = rowsOf({ organizationId: OrganizationId, subject: Subject, patientKey: PublicKey });
+
 /** Pre-organization device credential lookup via SECURITY DEFINER. */
 export const linkByDeviceTokenHash = (
   tokenHash: string,
@@ -514,17 +539,21 @@ export const linkByDeviceTokenHash = (
 > =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ organizationId: OrganizationId; subject: Subject; patientKey: PublicKey }>`
+    const rows = linkByDeviceTokenHashRows(
+      yield* sql`
       SELECT organization_id AS "organizationId", subject, patient_key AS "patientKey"
         FROM glanis_lookup_device(${tokenHash})
-    `;
+    `,
+    );
     return rows[0];
   });
+
+const patientKeyInUseRows = rowsOf({ in_use: Schema.Boolean });
 
 /** Cross-organization key-reuse check via SECURITY DEFINER. */
 export const patientKeyInUse = (patientKeyId: KeyId): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ in_use: boolean }>`SELECT glanis_patient_key_in_use(${patientKeyId}) AS in_use`;
+    const rows = patientKeyInUseRows(yield* sql`SELECT glanis_patient_key_in_use(${patientKeyId}) AS in_use`);
     return rows[0]?.in_use === true;
   });

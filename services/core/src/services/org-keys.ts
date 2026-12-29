@@ -10,7 +10,7 @@ import {
   type KeyId,
   type LabelAssertion,
   type LinkStatement,
-  type OrganizationId,
+  OrganizationId,
   type OrgKeyRotation,
   type PatientKeyRotation,
   type PublicKey,
@@ -27,6 +27,7 @@ import {
   verifySignedBytesWithKeys,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type OrgKeyInfo, OrgSigner, OrgSignerError } from "../crypto/org-signer";
@@ -44,7 +45,7 @@ import {
   updateOrganizationPublicKey,
   verifiableOrganizationKeys,
 } from "../repos/organizations";
-import { fromCanonicalBytes, toUint8Array } from "../repos/rows";
+import { fromCanonicalBytes, rowsOf, toUint8Array } from "../repos/rows";
 import { nowIso, orgReadSnapshot, orgTransaction } from "./context";
 
 /**
@@ -119,7 +120,7 @@ export const rotateOrganizationKey = (
 
     // Sanity check dual-signed statement before committing to DB.
     if (!verifyOrgKeyRotation(crypto, staged.statement, active.publicKey)) {
-      yield* staged.abort().pipe(Effect.catch(() => Effect.void));
+      yield* Effect.ignore(staged.abort);
       return yield* Effect.die(new Error("OrgSigner produced an invalid dual-signed rotation statement"));
     }
 
@@ -144,7 +145,7 @@ export const rotateOrganizationKey = (
         });
         // Custody switches while the organization lock is held. Every organization signature is made
         // under that lock, so none is made with a key the committed database state does not name.
-        yield* staged.commit();
+        yield* staged.commit;
         committed = true;
         return { statement: staged.statement, oldKeyId: locked.keyId, newKey: staged.newKey };
       }),
@@ -152,7 +153,7 @@ export const rotateOrganizationKey = (
       // Before the custody switch the transaction cannot have committed, so the successor is discarded.
       // After it, a COMMIT error does not tell whether PostgreSQL committed: custody keeps both keys, and
       // the next signing under the organization lock (or the next start-up) follows the committed key.
-      Effect.onError(() => (committed ? Effect.void : staged.abort().pipe(Effect.catch(() => Effect.void)))),
+      Effect.onError(() => (committed ? Effect.void : Effect.ignore(staged.abort))),
     );
   });
 
@@ -267,6 +268,61 @@ const decoded = <A>(fn: () => A): A | undefined => {
 const headerOf = (bytes: Uint8Array) => parseSignedBytesBody<RecordVersionHeader>(bytes, "record-version");
 
 /**
+ * Stored keys and signatures as they are, valid or not: `verifyStoredIntegrity` reports the malformed ones, so
+ * reading them must not fail.
+ */
+const StoredKey = Schema.String.pipe(Schema.brand("PublicKey"));
+const StoredSignatures = Schema.Unknown;
+
+const preimageRows = rowsOf({ p: Schema.Uint8Array, h: Schema.Uint8Array });
+
+const versionRows = rowsOf({ id: Schema.String, h: Schema.Uint8Array, sigs: StoredSignatures, c: Schema.Uint8Array });
+
+const linkRows = rowsOf({
+  b: Schema.Uint8Array,
+  sigs: StoredSignatures,
+  key: StoredKey,
+  keyId: Schema.String,
+  gen: Schema.Int,
+});
+
+const historyRows = rowsOf({
+  gen: Schema.Int,
+  key: StoredKey,
+  keyId: Schema.String,
+  lb: Schema.Uint8Array,
+  ls: StoredSignatures,
+  rb: Schema.Uint8Array,
+  rs: StoredSignatures,
+});
+
+const grantRows = rowsOf({
+  id: Schema.String,
+  g: Schema.Uint8Array,
+  gs: StoredSignatures,
+  r: Schema.NullOr(Schema.Uint8Array),
+  rs: StoredSignatures,
+  key: StoredKey,
+  gen: Schema.Int,
+});
+
+const receivedRows = rowsOf({
+  id: Schema.String,
+  source: OrganizationId,
+  h: Schema.Uint8Array,
+  hs: StoredSignatures,
+  c: Schema.Uint8Array,
+  sl: Schema.Uint8Array,
+  sls: StoredSignatures,
+  b: Schema.Uint8Array,
+  bs: StoredSignatures,
+});
+
+const noticeRows = rowsOf({ status_key: Schema.String, signed_bytes: Schema.Uint8Array, signatures: StoredSignatures });
+
+const attachmentRows = rowsOf({ kind: Schema.String, b: Schema.Uint8Array, sigs: StoredSignatures, key: StoredKey });
+
+/**
  * Verifies stored audit chain and signed objects for an organization (and optional patient)
  * strictly against the exact stored `BYTEA` columns (`preimage_bytes`, `hash_bytes`, `*_signed_bytes`,
  * `content_canonical_bytes`) — never re-serializing `jsonb`.
@@ -281,10 +337,10 @@ export const verifyStoredIntegrity = (
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     // Signatures come from jsonb columns: a malformed value marks its row invalid instead of aborting the report.
-    const signedBy = (bytes: Uint8Array, signatures: readonly Signature[], keys: readonly PublicKey[]) =>
-      decoded(() => verifySignedBytesWithKeys(crypto, bytes, signatures, keys)) !== undefined;
-    const signedByKey = (bytes: Uint8Array, signatures: readonly Signature[], key: PublicKey) =>
-      decoded(() => verifySignedBytes(crypto, bytes, signatures, key)) === true;
+    const signedBy = (bytes: Uint8Array, signatures: unknown, keys: readonly PublicKey[]) =>
+      decoded(() => verifySignedBytesWithKeys(crypto, bytes, signatures as readonly Signature[], keys)) !== undefined;
+    const signedByKey = (bytes: Uint8Array, signatures: unknown, key: PublicKey) =>
+      decoded(() => verifySignedBytes(crypto, bytes, signatures as readonly Signature[], key)) === true;
     const bytes = toUint8Array;
 
     return yield* orgReadSnapshot(
@@ -294,9 +350,11 @@ export const verifyStoredIntegrity = (
         const orgKeys = yield* verifiableOrganizationKeys;
         const keysFor = (orgId: OrganizationId): readonly PublicKey[] => orgKeys.get(orgId) ?? [];
         // Each preimage is decoded on its own: the first one that does not decode breaks the chain there.
-        const auditRows = yield* sql<{ p: Uint8Array; h: Uint8Array }>`
+        const auditRows = preimageRows(
+          yield* sql`
           SELECT preimage_bytes AS p, hash_bytes AS h FROM audit_events
-           WHERE organization_id = ${organizationId} ORDER BY seq`;
+           WHERE organization_id = ${organizationId} ORDER BY seq`,
+        );
         const storedAudit: StoredAuditRow[] = [];
         for (const r of auditRows) {
           const preimageBytes = bytes(r.p);
@@ -322,9 +380,11 @@ export const verifyStoredIntegrity = (
         let invalidAttachments = 0;
 
         if (subject) {
-          const versions = yield* sql<{ id: string; h: Uint8Array; sigs: Signature[]; c: Uint8Array }>`
+          const versions = versionRows(
+            yield* sql`
             SELECT version_id AS id, header_signed_bytes AS h, header_signatures AS sigs, content_canonical_bytes AS c
-              FROM record_versions WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+              FROM record_versions WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+          );
           for (const v of versions) {
             const header = decoded(() => headerOf(bytes(v.h)));
             const ok =
@@ -334,31 +394,21 @@ export const verifyStoredIntegrity = (
             if (!ok) invalidRecordVersions.push(v.id);
           }
 
-          const [link] = yield* sql<{
-            b: Uint8Array;
-            sigs: Signature[];
-            key: PublicKey;
-            keyId: KeyId;
-            gen: number;
-          }>`
+          const [link] = linkRows(
+            yield* sql`
             SELECT link_statement_signed_bytes AS b, link_statement_signatures AS sigs,
                    patient_key AS key, patient_key_id AS "keyId", link_generation AS gen
-              FROM patient_links WHERE organization_id = ${organizationId} AND subject = ${subject}`;
-          const history = yield* sql<{
-            gen: number;
-            key: PublicKey;
-            keyId: KeyId;
-            lb: Uint8Array;
-            ls: Signature[];
-            rb: Uint8Array;
-            rs: Signature[];
-          }>`
+              FROM patient_links WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+          );
+          const history = historyRows(
+            yield* sql`
             SELECT link_generation AS gen, patient_key AS key, patient_key_id AS "keyId",
                    link_statement_signed_bytes AS lb, link_statement_signatures AS ls,
                    rotation_signed_bytes AS rb, rotation_signatures AS rs
               FROM patient_key_history
              WHERE organization_id = ${organizationId} AND subject = ${subject}
-             ORDER BY link_generation`;
+             ORDER BY link_generation`,
+          );
 
           if (link) {
             const statement = decoded(() => parseSignedBytesBody<LinkStatement>(bytes(link.b), "link-statement"));
@@ -439,18 +489,12 @@ export const verifyStoredIntegrity = (
           }
           invalidKeyHistory.push(...[...invalidKeyHistorySet].sort((a, b) => a - b));
 
-          const grants = yield* sql<{
-            id: string;
-            g: Uint8Array;
-            gs: Signature[];
-            r: Uint8Array | null;
-            rs: Signature[] | null;
-            key: PublicKey;
-            gen: number;
-          }>`
+          const grants = grantRows(
+            yield* sql`
             SELECT id, grant_signed_bytes AS g, grant_signatures AS gs, revocation_signed_bytes AS r,
                    revocation_signatures AS rs, accepted_signer_key AS key, accepted_link_generation AS gen
-              FROM grants WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+              FROM grants WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+          );
           for (const g of grants) {
             if (!signedByKey(bytes(g.g), g.gs, g.key)) invalidGrants.push(g.id);
             // Revocation bytes without valid signatures (missing, null or malformed) are an invalid revocation.
@@ -466,21 +510,13 @@ export const verifyStoredIntegrity = (
             }
           }
 
-          const received = yield* sql<{
-            id: string;
-            source: OrganizationId;
-            h: Uint8Array;
-            hs: Signature[];
-            c: Uint8Array;
-            sl: Uint8Array;
-            sls: Signature[];
-            b: Uint8Array;
-            bs: Signature[];
-          }>`
+          const received = receivedRows(
+            yield* sql`
             SELECT version_id AS id, source_org_id AS source, header_signed_bytes AS h, header_signatures AS hs,
                    content_canonical_bytes AS c, source_link_signed_bytes AS sl, source_link_signatures AS sls,
                    binding_signed_bytes AS b, binding_signatures AS bs
-              FROM received_versions WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+              FROM received_versions WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+          );
           for (const r of received) {
             const sourceKeys = keysFor(r.source);
             const header = decoded(() => headerOf(bytes(r.h)));
@@ -498,9 +534,11 @@ export const verifyStoredIntegrity = (
             if (!ok) invalidReceivedVersions.push(r.id);
           }
 
-          const notices = yield* sql<{ status_key: string; signed_bytes: Uint8Array; signatures: Signature[] }>`
+          const notices = noticeRows(
+            yield* sql`
             SELECT status_key, signed_bytes, signatures FROM received_status_notices
-            WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+            WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+          );
           for (const notice of notices) {
             const signed = bytes(notice.signed_bytes);
             const body = decoded(() => parseSignedBytesBody<StatusAssertion>(signed, "status"));
@@ -512,9 +550,11 @@ export const verifyStoredIntegrity = (
               invalidAttachments++;
           }
 
-          const attachments = yield* sql<{ kind: string; b: Uint8Array; sigs: Signature[]; key: PublicKey }>`
+          const attachments = attachmentRows(
+            yield* sql`
             SELECT kind, signed_bytes AS b, signatures AS sigs, accepted_signer_key AS key
-              FROM received_attachments WHERE organization_id = ${organizationId} AND subject = ${subject}`;
+              FROM received_attachments WHERE organization_id = ${organizationId} AND subject = ${subject}`,
+          );
           for (const a of attachments) {
             const ok =
               a.kind === "label-assertion"

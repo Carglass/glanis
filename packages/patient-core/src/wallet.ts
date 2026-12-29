@@ -61,6 +61,7 @@ import {
   type WithheldWarning,
   withheldWarnings,
 } from "@glanis/domain";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { filterDeliveryBatch, packDeliveryBatches } from "./delivery-batches";
@@ -168,10 +169,9 @@ function isRejection(e: unknown): boolean {
 }
 
 /** The wallet was locked: its storage is closed and its keys are gone until the next unlock. */
-export class WalletLockedError extends Error {
+export class WalletLockedError extends Data.TaggedError("WalletLockedError")<{ readonly message: string }> {
   constructor() {
-    super("The wallet is locked");
-    this.name = "WalletLockedError";
+    super({ message: "The wallet is locked" });
   }
 }
 

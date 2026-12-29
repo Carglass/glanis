@@ -19,9 +19,11 @@ import {
   setupRecoveryCode,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
+import { rowsOf } from "../repos/rows";
 import { orgRead } from "../services/context";
 import { rotateOrganizationKey, verifyStoredIntegrity } from "../services/org-keys";
 import {
@@ -174,11 +176,16 @@ describe("re-link after device loss", () => {
     const history = await t.node.runEffect(
       orgRead(
         "org-northside",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{ link_generation: number; patient_key_id: string; rotation_signatures: unknown[] }>`
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`
             SELECT link_generation, patient_key_id, rotation_signatures FROM patient_key_history`,
+            rowsOf({
+              link_generation: Schema.Int,
+              patient_key_id: Schema.String,
+              rotation_signatures: Schema.Array(Schema.Unknown),
+            }),
+          ),
         ),
       ),
     );
@@ -205,10 +212,11 @@ describe("re-link after device loss", () => {
     const history = await t.node.runEffect(
       orgRead(
         "org-northside",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{ rotation_signatures: { keyId: string }[] }>`SELECT rotation_signatures FROM patient_key_history`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`SELECT rotation_signatures FROM patient_key_history`,
+            rowsOf({ rotation_signatures: Schema.Array(Schema.Struct({ keyId: Schema.String })) }),
+          ),
         ),
       ),
     );
@@ -378,10 +386,11 @@ describe("re-link after device loss", () => {
     const generation = await t.node.runEffect(
       orgRead(
         "org-northside",
-        Effect.flatMap(
-          SqlClient.SqlClient,
-          (sql) =>
-            sql<{ link_generation: number }>`SELECT link_generation FROM patient_links WHERE subject = ${b.subject}`,
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          Effect.map(
+            sql`SELECT link_generation FROM patient_links WHERE subject = ${b.subject}`,
+            rowsOf({ link_generation: Schema.Int }),
+          ),
         ),
       ),
     );

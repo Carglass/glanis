@@ -1,9 +1,11 @@
 import { type AuditEventInput, findChainBreak, OrganizationId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { coreCrypto } from "../crypto/node";
 import { appendAudit, listAudit } from "../repos/audit";
+import { rowsOf } from "../repos/rows";
 import { CurrentAuditHead, orgRead, orgTransaction, orgWrite } from "../services/context";
 import { startTestNode, type TestNode } from "./testing";
 
@@ -36,15 +38,18 @@ const stored = () =>
       org,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const feed = yield* sql<{ subject: string; seq: number; auditSeq: number | null }>`
+        const feed = rowsOf({ subject: Schema.String, seq: Schema.Int, auditSeq: Schema.NullOr(Schema.Int) })(
+          yield* sql`
           SELECT subject, seq::int AS seq, audit_seq::int AS "auditSeq" FROM feed_entries
-           WHERE organization_id = ${org} ORDER BY subject, seq`;
-        const feedHeads = yield* sql<{ subject: string; seq: number }>`
-          SELECT subject, seq::int AS seq FROM feed_heads WHERE organization_id = ${org} ORDER BY subject`;
-        const [head = { seq: 0, head: "" }] = yield* sql<{
-          seq: number;
-          head: string;
-        }>`SELECT seq::int AS seq, head FROM audit_heads WHERE organization_id = ${org}`;
+           WHERE organization_id = ${org} ORDER BY subject, seq`,
+        );
+        const feedHeads = rowsOf({ subject: Schema.String, seq: Schema.Int })(
+          yield* sql`
+          SELECT subject, seq::int AS seq FROM feed_heads WHERE organization_id = ${org} ORDER BY subject`,
+        );
+        const [head = { seq: 0, head: "" }] = rowsOf({ seq: Schema.Int, head: Schema.String })(
+          yield* sql`SELECT seq::int AS seq, head FROM audit_heads WHERE organization_id = ${org}`,
+        );
         return { events: yield* listAudit(org), head: head, feed, feedHeads };
       }),
     ),
@@ -56,11 +61,14 @@ describe("single-event audit append", () => {
     const [a, b, c] = await t.node.runEffect(
       orgTransaction(
         org,
-        Effect.all([
-          appendAudit(org, input("chart-viewed")),
-          appendAudit(org, input("feed-pulled")),
-          appendAudit(org, input("chart-viewed")),
-        ]),
+        Effect.all(
+          [
+            appendAudit(org, input("chart-viewed")),
+            appendAudit(org, input("feed-pulled")),
+            appendAudit(org, input("chart-viewed")),
+          ],
+          { concurrency: 1 },
+        ),
       ),
     );
     // Without the head cached by `orgTransaction`, the append locks and reads it itself.

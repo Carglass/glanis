@@ -1,23 +1,34 @@
 import {
-  type CategoryId,
-  type ClinicianId,
-  type ClinicianLabel,
+  CategoryId,
+  ClinicianId,
+  ClinicianLabel,
   canonicalBytes,
-  type OrganizationId,
+  OrganizationId,
   parseSignedBytesBody,
-  type RecordContent,
-  type RecordId,
+  RecordContent,
+  RecordId,
   type RecordVersion,
   type RecordVersionHeader,
-  type Subject,
+  Subject,
   signingInput,
   type VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Query, query } from "./query";
-import { chunks, fromCanonicalBytes, fromSignedBytes, iso, json, toUint8Array } from "./rows";
+import {
+  chunks,
+  DbSignatures,
+  DbTimestamp,
+  fromCanonicalBytes,
+  fromSignedBytes,
+  iso,
+  json,
+  rowsOf,
+  toUint8Array,
+} from "./rows";
 
 export interface Draft {
   /** A draft's ID becomes its record's ID at sign-off. */
@@ -38,9 +49,19 @@ export interface UnsignedRecordVersion {
   readonly content: RecordContent;
 }
 
-type DraftRow = Omit<Draft, "createdAt" | "updatedAt"> & { createdAt: Date | string; updatedAt: Date | string };
+const draftRows = rowsOf({
+  id: RecordId,
+  organizationId: OrganizationId,
+  subject: Subject,
+  authorId: ClinicianId,
+  category: CategoryId,
+  labels: Schema.Array(ClinicianLabel),
+  content: Schema.toType(RecordContent),
+  createdAt: DbTimestamp,
+  updatedAt: DbTimestamp,
+});
 
-const toDraft = (r: DraftRow): Draft => ({
+const toDraft = (r: ReturnType<typeof draftRows>[number]): Draft => ({
   ...r,
   createdAt: iso(r.createdAt),
   updatedAt: iso(r.updatedAt),
@@ -80,12 +101,14 @@ export const getDraft = (
 ): Effect.Effect<Draft | undefined, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<DraftRow>`
+    const rows = draftRows(
+      yield* sql`
       SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
              created_at AS "createdAt", updated_at AS "updatedAt"
         FROM drafts
        WHERE organization_id = ${organizationId} AND id = ${id}
-       FOR UPDATE`;
+       FOR UPDATE`,
+    );
     return rows[0] ? toDraft(rows[0]) : undefined;
   });
 
@@ -108,14 +131,14 @@ export const deleteDraft = (organizationId: string, id: string): Effect.Effect<v
 
 export const listDrafts = (organizationId: string, subject: string): Query<Draft[]> =>
   query(
-    (sql) => sql<DraftRow>`
+    (sql) => sql`
       SELECT id, organization_id AS "organizationId", subject, author_id AS "authorId", category, labels, content,
              created_at AS "createdAt", updated_at AS "updatedAt"
         FROM drafts
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY updated_at DESC
     `,
-    (rows) => rows.map(toDraft),
+    (rows) => draftRows(rows).map(toDraft),
   );
 
 export const insertVersion = (v: RecordVersion): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
@@ -159,23 +182,27 @@ export const insertVersionsBatch = (
     }
   });
 
+const listVersionsRows = rowsOf({ header_signed_bytes: Schema.Uint8Array, content_canonical_bytes: Schema.Uint8Array });
+
 /** Returns record versions reconstructed from exact stored canonical BYTEA bytes, leaving their signatures in the database. */
 export const listVersions = (organizationId: string, subject: string): Query<UnsignedRecordVersion[]> =>
   query(
-    (sql) => sql<{ header_signed_bytes: Uint8Array; content_canonical_bytes: Uint8Array }>`
+    (sql) => sql`
       SELECT header_signed_bytes, content_canonical_bytes
         FROM record_versions
        WHERE organization_id = ${organizationId} AND subject = ${subject}
        ORDER BY signed_off_at DESC
     `,
     (rows) =>
-      rows.map((r) => ({
+      listVersionsRows(rows).map((r) => ({
         header: {
           body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
         },
         content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
       })),
   );
+
+const listVersionHeadersRows = rowsOf({ header_signed_bytes: Schema.Uint8Array });
 
 /** Headers of the named versions of one patient. Unknown versions and another patient's are absent. */
 export const listVersionHeaders = (
@@ -184,18 +211,24 @@ export const listVersionHeaders = (
   versionIds: readonly VersionId[],
 ): Query<Pick<UnsignedRecordVersion, "header">[]> =>
   query(
-    (sql) => sql<{ header_signed_bytes: Uint8Array }>`
+    (sql) => sql`
       SELECT header_signed_bytes
         FROM record_versions
        WHERE organization_id = ${organizationId} AND subject = ${subject} AND version_id = ANY(${versionIds}::text[])
     `,
     (rows) =>
-      rows.map((r) => ({
+      listVersionHeadersRows(rows).map((r) => ({
         header: {
           body: parseSignedBytesBody<RecordVersionHeader>(toUint8Array(r.header_signed_bytes), "record-version"),
         },
       })),
   );
+
+const listRecordVersionsRows = rowsOf({
+  header_signed_bytes: Schema.Uint8Array,
+  header_signatures: DbSignatures,
+  content_canonical_bytes: Schema.Uint8Array,
+});
 
 /** Every stored version of one record, reconstructed from exact stored bytes. */
 export const listRecordVersions = (
@@ -204,16 +237,14 @@ export const listRecordVersions = (
 ): Effect.Effect<RecordVersion[], SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{
-      header_signed_bytes: Uint8Array;
-      header_signatures: RecordVersion["header"]["signatures"];
-      content_canonical_bytes: Uint8Array;
-    }>`
+    const rows = listRecordVersionsRows(
+      yield* sql`
       SELECT header_signed_bytes, header_signatures, content_canonical_bytes
         FROM record_versions
        WHERE organization_id = ${organizationId} AND record_id = ${recordId}
        ORDER BY signed_off_at, version_id
-    `;
+    `,
+    );
     return rows.map((r) => ({
       header: fromSignedBytes<RecordVersionHeader>(r.header_signed_bytes, r.header_signatures, "record-version"),
       content: fromCanonicalBytes<RecordContent>(r.content_canonical_bytes),
