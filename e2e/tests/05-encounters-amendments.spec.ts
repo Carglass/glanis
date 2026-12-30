@@ -81,7 +81,7 @@ test("encounters and signed amendments: rooming, documentation, signing, addendu
       await dialog.dismiss();
     });
     await cPage.getByRole("button", { name: "Complete rooming" }).click();
-    expect(dialogMessage).toContain("Rooming is incomplete");
+    await expect.poll(() => dialogMessage).toContain("Rooming is incomplete");
     await expect(cPage.getByRole("button", { name: "Complete rooming" })).toBeVisible();
 
     // Enter vitals & No Known Allergies -> BMI 25 -> Complete rooming
