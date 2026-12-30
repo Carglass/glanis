@@ -267,11 +267,13 @@ describe("a local interpretation", () => {
       params: { draftId: draft.id },
       payload: { expectedRevision: draft.revision },
     });
+    await interpret(about);
     await physician().encounters.retractRecord({
       params: { recordId: about.recordId },
       payload: { status: "retracted-wrong-patient", reason: "Another patient's report" },
     });
-    expect((await chart()).records).toEqual([]);
+    const { records, drafts } = await chart();
+    expect({ records, drafts }).toEqual({ records: [], drafts: [] });
   });
 });
 

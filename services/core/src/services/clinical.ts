@@ -278,7 +278,10 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
         patient,
         records,
         recordStatuses,
-        drafts: drafts.map((d) => draftView(crypto, d)),
+        // An interpretation of a report about someone else goes with the report.
+        drafts: drafts
+          .filter(({ content: { interprets } }) => !interprets || !wrongPatient.has(interprets.recordId))
+          .map((d) => draftView(crypto, d)),
         received: readable.map((r) => ({
           versionId: r.versionId,
           recordId: r.recordId,
