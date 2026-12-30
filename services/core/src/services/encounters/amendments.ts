@@ -163,7 +163,8 @@ export const correctRecord = (
         if (h.category === "encounters") return yield* conflict("Signed notes are amended with an addendum");
         if (isExternalAuthor(h.author))
           return yield* conflict("An outside report keeps its author's content. Sign an interpretation instead.");
-        if (head.content.interprets?.versionId !== input.content.interprets?.versionId)
+        const [was, is] = [head.content.interprets, input.content.interprets];
+        if (was?.recordId !== is?.recordId || was?.versionId !== is?.versionId)
           return yield* conflict("A correction cannot change which report an interpretation is about.");
         const issues = contentIssues(h.category, input.content);
         if (issues.length > 0) return yield* invalid("The corrected content is inconsistent", { issues });

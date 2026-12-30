@@ -46,7 +46,7 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
       }),
       col.accessor((r) => r.signedOffAt, {
         id: "signedOff",
-        header: () => t("table.col.signedOff"),
+        header: () => t("table.col.recorded"),
         sortFn: "basic",
         cell: (info) => <time dateTime={info.getValue()}>{i18n.dateTime(info.getValue())}</time>,
       }),

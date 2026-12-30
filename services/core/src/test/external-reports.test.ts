@@ -8,10 +8,12 @@ import {
   verifyRecordVersion,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
 import { listOrganizations } from "../repos/organizations";
+import { rowsOf } from "../repos/rows";
 import { orgRead } from "../services/context";
 import { conn, openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
 
@@ -178,7 +180,8 @@ describe("a report of uncertain provenance", () => {
   });
 
   it("keeps every report exactly as received", async () => {
-    await deliver(report({ author: { organization: "Other Lab" } }));
+    const payload = report({ author: { organization: "Other Lab" } });
+    await deliver(payload);
     const change = (statement: string) =>
       t.node.runEffect(
         orgRead(
@@ -186,12 +189,23 @@ describe("a report of uncertain provenance", () => {
           Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(statement)),
         ),
       );
-    expect(await change("SELECT report_bytes FROM external_reports")).toHaveLength(1);
+    const stored = rowsOf({ report: Schema.String })(
+      await change("SELECT convert_from(report_bytes, 'UTF8') AS report FROM external_reports"),
+    );
+    expect(stored.map((row) => JSON.parse(row.report))).toEqual([payload]);
     await expect(change("DELETE FROM external_reports")).rejects.toThrow();
   });
 });
 
 describe("report sources", () => {
+  it("may report for two laboratories that use the same report id", async () => {
+    const both = await admin().reports.addSource({ payload: { name: "Network", authors: [LAB, "Second Lab"] } });
+    await deliver(report(), both.token);
+    await deliver(report({ author: { organization: "Second Lab" } }), both.token);
+    expect(await held()).toEqual([]);
+    expect((await chart()).records).toHaveLength(2);
+  });
+
   it("refuses unknown and revoked credentials, and staff ones", async () => {
     await expect(deliver(report(), "nobody")).rejects.toMatchObject({ status: 401 });
     await expect(deliver(report(), "dev-brandt")).rejects.toMatchObject({ status: 401 });

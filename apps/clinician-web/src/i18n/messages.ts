@@ -168,6 +168,7 @@ const en = {
   "table.col.title": "Entry",
   "table.col.labels": "Labels",
   "table.col.signedOff": "Signed off",
+  "table.col.recorded": "Recorded",
   "table.col.source": "From",
   "table.col.content": "Content",
   "table.empty": "No entries.",
@@ -200,7 +201,7 @@ const en = {
   "summary.shared": "Shared by the patient from other organizations",
   "summary.available": "Other clinics hold {categories} for this patient, not covered by an active grant.",
   "summary.requestAccess": "Request access",
-  "summary.provenance": "From {source} · signed {signed} · synced {synced}",
+  "summary.provenance": "From {source} · recorded {signed} · synced {synced}",
 
   "received.notice": "Shared data reflects what the patient consented to and may be incomplete.",
   "received.heading": "Received records",

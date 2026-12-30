@@ -69,7 +69,7 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
       if (issues.length > 0) return yield* invalid("The report's content is inconsistent", { issues });
 
       const hash = hashCanonical(crypto, report);
-      const earlier = yield* listDeliveries(p.organizationId, source.id, report.reportId);
+      const earlier = yield* listDeliveries(p.organizationId, source.id, report.author.organization, report.reportId);
       const repeated = earlier.find((r) => r.reportHash === hash);
       if (repeated) return { id: repeated.id, receivedAt: repeated.receivedAt };
 

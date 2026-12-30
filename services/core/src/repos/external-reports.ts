@@ -80,12 +80,18 @@ export const matchPatient = (
 
 const deliveredRows = rowsOf({ id: Schema.String, reportHash: Digest, receivedAt: DbTimestamp });
 
-/** Everything a source delivered under one report id. */
-export const listDeliveries = (organizationId: string, sourceId: string, reportId: string) =>
+/** Everything a source delivered under one laboratory's report id. Two laboratories may use the same id. */
+export const listDeliveries = (
+  organizationId: string,
+  sourceId: string,
+  authorOrganization: string,
+  reportId: string,
+) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
       sql`SELECT id, report_hash AS "reportHash", received_at AS "receivedAt" FROM external_reports
-           WHERE organization_id = ${organizationId} AND source_id = ${sourceId} AND report_id = ${reportId}`,
+           WHERE organization_id = ${organizationId} AND source_id = ${sourceId}
+             AND author_organization = ${authorOrganization} AND report_id = ${reportId}`,
       (rows) => deliveredRows(rows).map((r) => ({ ...r, receivedAt: iso(r.receivedAt) })),
     ),
   );

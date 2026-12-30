@@ -46,7 +46,7 @@ export const ReportHoldReason = Schema.Literals([
   "sensitivity-not-stated",
   /** The report's codes suggest a sensitivity label the source did not state. */
   "sensitivity-disputed",
-  /** The source already delivered other content under this report id. */
+  /** The source already delivered other content under this laboratory's report id. */
   "report-changed",
 ]);
 export type ReportHoldReason = typeof ReportHoldReason.Type;

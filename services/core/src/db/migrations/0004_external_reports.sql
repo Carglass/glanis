@@ -32,7 +32,7 @@ CREATE TABLE external_reports (
   FOREIGN KEY (organization_id, version_id) REFERENCES record_versions(organization_id, version_id),
   CHECK ((version_id IS NULL) = (jsonb_array_length(hold_reasons) > 0))
 );
-CREATE INDEX external_reports_report ON external_reports (organization_id, source_id, report_id);
+CREATE INDEX external_reports_report ON external_reports (organization_id, source_id, author_organization, report_id);
 CREATE INDEX external_reports_held ON external_reports (organization_id, received_at) WHERE version_id IS NULL;
 
 CREATE TRIGGER external_reports_append_only BEFORE UPDATE OR DELETE ON external_reports
