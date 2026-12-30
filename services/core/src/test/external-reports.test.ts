@@ -260,6 +260,21 @@ describe("a local interpretation", () => {
     }
   });
 
+  it("stays tied to its report while it is a draft", async () => {
+    const draft = await interpret(await filed());
+    await expect(
+      nurse().clinician.updateDraft({
+        params: { draftId: draft.id },
+        payload: {
+          expectedRevision: draft.revision,
+          category: "encounters",
+          labels: [],
+          content: { title: "Interpretation", text: "Repeat today." },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
   it("is withdrawn with a report filed on the wrong patient", async () => {
     const about = await filed();
     const draft = await interpret(about);

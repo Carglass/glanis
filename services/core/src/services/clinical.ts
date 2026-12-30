@@ -51,7 +51,7 @@ import {
 import { listResultHolds } from "../repos/result-holds";
 import { accessRequestView } from "./consent";
 import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
-import { heldUntil, recordState, stateOf, summarize } from "./encounters/chart";
+import { heldUntil, recordState, sameInterpretation, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { readableReceived } from "./received-access";
@@ -154,6 +154,9 @@ export const editDraft = (
       // A lost response to an already committed PUT is safe to acknowledge.
       if (revision(crypto, updated) === current) return draftView(crypto, draft);
       if (expectedRevision !== current) return yield* staleDraft();
+      // Without the reference, the text would lose the report's labels and outlive its withdrawal.
+      if (draft.content.interprets && !sameInterpretation(draft.content, updated.content))
+        return yield* conflict("This note interprets an outside report. Start a new note for anything else.");
       yield* updateDraft(updated);
       return draftView(crypto, updated);
     }),

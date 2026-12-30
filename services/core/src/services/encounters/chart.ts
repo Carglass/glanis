@@ -13,6 +13,7 @@ import {
   isExternalAuthor,
   isNkaContent,
   type ObservationComponent,
+  type RecordContent,
   type RecordId,
   type Subject,
   type VersionId,
@@ -71,6 +72,10 @@ export const recordState = (org: string, subject: string) =>
   Effect.map(batch([listVersions(org, subject), listStatusAssertions(org, subject)]), ([versions, assertions]) =>
     stateOf(versions, assertions),
   );
+
+/** Whether two contents interpret the same report version, or neither interprets one. */
+export const sameInterpretation = (a: RecordContent, b: RecordContent) =>
+  a.interprets?.recordId === b.interprets?.recordId && a.interprets?.versionId === b.interprets?.versionId;
 
 export const isNka = (v: UnsignedRecordVersion) => isNkaContent(v.content);
 

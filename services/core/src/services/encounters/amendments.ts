@@ -44,7 +44,7 @@ import { deleteResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { signAsOrganization } from "../org-keys";
 import { requireCurrentActor } from "../staff-authority";
-import { retractionView, validVitalCorrection } from "./chart";
+import { retractionView, sameInterpretation, validVitalCorrection } from "./chart";
 import { actorOf, isOpen, PHYSICIAN, requireRole, type SigningServices } from "./context";
 import { newRecord, publish } from "./publication";
 import { chartReferences, withoutWrongPatientUpdates } from "./sources";
@@ -163,8 +163,7 @@ export const correctRecord = (
         if (h.category === "encounters") return yield* conflict("Signed notes are amended with an addendum");
         if (isExternalAuthor(h.author))
           return yield* conflict("An outside report keeps its author's content. Sign an interpretation instead.");
-        const [was, is] = [head.content.interprets, input.content.interprets];
-        if (was?.recordId !== is?.recordId || was?.versionId !== is?.versionId)
+        if (!sameInterpretation(head.content, input.content))
           return yield* conflict("A correction cannot change which report an interpretation is about.");
         const issues = contentIssues(h.category, input.content);
         if (issues.length > 0) return yield* invalid("The corrected content is inconsistent", { issues });
