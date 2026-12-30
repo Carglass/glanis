@@ -12,7 +12,7 @@ import { CurrentClinicianSession } from "../services/sessions";
 import { sessionView } from "./auth-handlers";
 import { asClinician, type HandlerError } from "./handler";
 
-const allowRoles =
+export const allowRoles =
   (...roles: StaffRole[]) =>
   <A, E extends HandlerError, R>(f: (p: ClinicianPrincipal) => Effect.Effect<A, E, R>) =>
     asClinician((p): Effect.Effect<A, E | Forbidden, R> =>

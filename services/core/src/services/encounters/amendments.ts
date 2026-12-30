@@ -12,6 +12,7 @@ import { withoutWrongPatientItems } from "@glanis/api-contract";
 import {
   type CategoryId,
   contentIssues,
+  isExternalAuthor,
   newId,
   type RecordId,
   type RecordVersion,
@@ -160,6 +161,10 @@ export const correctRecord = (
             "Corrected measurements must be unique, in range and consistent with the calculated BMI.",
           );
         if (h.category === "encounters") return yield* conflict("Signed notes are amended with an addendum");
+        if (isExternalAuthor(h.author))
+          return yield* conflict("An outside report keeps its author's content. Sign an interpretation instead.");
+        if (head.content.interprets?.versionId !== input.content.interprets?.versionId)
+          return yield* conflict("A correction cannot change which report an interpretation is about.");
         const issues = contentIssues(h.category, input.content);
         if (issues.length > 0) return yield* invalid("The corrected content is inconsistent", { issues });
         if (assertions.some((a) => a.assertion.body.status === "retracted-wrong-patient")) {
@@ -337,6 +342,7 @@ const containMisfiledSources = (
     const primaryByVisit = new Map(visits.map((e) => [e.id, e.publishedVersionIds[0]]));
     for (const v of versions) {
       const h = v.header.body;
+      if (v.content.interprets) edge(v.content.interprets.recordId, h.recordId);
       if (h.category !== "encounters" || !v.content.encounterId) continue;
       const primary = primaryByVisit.get(v.content.encounterId);
       const note = primary && byVersion.get(primary);

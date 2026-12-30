@@ -1,5 +1,6 @@
 import type { ChartRecord, Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
 import {
+  type ClinicianLabel,
   Crypto,
   type CryptoShape,
   canReadVerified,
@@ -8,6 +9,7 @@ import {
   type Digest,
   type GrantId,
   hashCanonical,
+  isExternalAuthor,
   labelsAtSignOff,
   newId,
   type OrganizationId,
@@ -49,7 +51,7 @@ import {
 import { listResultHolds } from "../repos/result-holds";
 import { accessRequestView } from "./consent";
 import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
-import { heldUntil, stateOf, summarize } from "./encounters/chart";
+import { heldUntil, recordState, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { readableReceived } from "./received-access";
@@ -181,6 +183,16 @@ export const signOff = (
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const issues = contentIssues(draft.category, draft.content);
       if (issues.length > 0) return yield* invalid("This note's structured fields do not fit its category", { issues });
+      const { interprets } = draft.content;
+      const reported: ClinicianLabel[] = [];
+      if (interprets) {
+        const { active } = yield* recordState(c.organizationId, draft.subject);
+        const report = active.get(interprets.recordId)?.header.body;
+        if (!report || !isExternalAuthor(report.author) || report.versionId !== interprets.versionId)
+          return yield* conflict("The report this interprets is not current. Review the chart before signing.");
+        // The interpretation repeats what the report says, so it is as sensitive.
+        reported.push(...report.labels);
+      }
       const at = yield* nowIso;
       const headerBody: RecordVersionHeader = {
         type: "record-version",
@@ -194,7 +206,7 @@ export const signOff = (
         authoredAt: draft.createdAt,
         signedOffAt: at,
         category: draft.category,
-        labels: labelsAtSignOff(draft.category, draft.labels),
+        labels: labelsAtSignOff(draft.category, [...draft.labels, ...reported]),
         taxonomyVersion: TAXONOMY_VERSION,
         contentHash: contentHash(crypto, draft.content),
       };

@@ -3,9 +3,11 @@ import {
   ClinicianAuth,
   CurrentClinician,
   CurrentDevice,
+  CurrentReportSource,
   DeviceAuth,
   GlanisApi,
   NotFound,
+  ReportSourceAuth,
   SESSION_BINDING_HEADER,
   Unauthorized,
 } from "@glanis/api-contract";
@@ -26,6 +28,7 @@ import { getHostedOrganization } from "../repos/organizations";
 import { clinicianByOidcIdentity, consumeLoginState, devClinicianById, insertLoginState } from "../repos/sessions";
 import { authenticateClinician, authenticateDevice } from "../services/auth";
 import { type ClinicianPrincipal, CurrentDeviceTokenHash, isoAt, nowMillis } from "../services/context";
+import { authenticateReportSource } from "../services/external-reports";
 import {
   authenticateSession,
   CurrentClinicianSession,
@@ -60,7 +63,7 @@ const bearer = (credential: Redacted.Redacted<string>) => Redacted.value(credent
 
 export const authLayers = (
   options: AppOptions,
-): Layer.Layer<ClinicianAuth | DeviceAuth, never, SqlClient.SqlClient | Crypto> => {
+): Layer.Layer<ClinicianAuth | DeviceAuth | ReportSourceAuth, never, SqlClient.SqlClient | Crypto> => {
   const policy = browserPolicy(options);
   const lifetimes = sessionPolicy(options);
   return Layer.mergeAll(
@@ -126,6 +129,20 @@ export const authLayers = (
                   Effect.provideService(CurrentDevice, principal),
                   Effect.provideService(CurrentDeviceTokenHash, tokenHash),
                 ),
+            ),
+        };
+      }),
+    ),
+    Layer.effect(
+      ReportSourceAuth,
+      Effect.gen(function* () {
+        const services = yield* Effect.context<SqlClient.SqlClient | Crypto>();
+        return {
+          bearer: (httpEffect, { credential }) =>
+            Effect.provideServiceEffect(
+              httpEffect,
+              CurrentReportSource,
+              toAuth(authenticateReportSource(bearer(credential))).pipe(Effect.provide(services)),
             ),
         };
       }),

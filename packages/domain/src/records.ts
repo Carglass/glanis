@@ -4,6 +4,7 @@ import {
   ClinicalDate,
   ClinicianId,
   Digest,
+  Identifier,
   IsoDateTime,
   NodeId,
   OrganizationId,
@@ -152,6 +153,11 @@ export const RecordContent = Schema.Struct({
   components: Schema.optionalKey(Schema.Array(ObservationComponent).check(Schema.isMaxLength(50))),
   /** For `results`: the observations of one report or panel. */
   observations: Schema.optionalKey(Schema.Array(LabObservation).check(Schema.isMaxLength(100))),
+  /**
+   * For `results`: the external report version this entry interprets. The report keeps its own author; the
+   * interpretation is a separate record, signed by the clinician who wrote it.
+   */
+  interprets: Schema.optionalKey(Schema.Struct({ recordId: RecordId, versionId: VersionId })),
   /** For `imaging`. */
   imaging: Schema.optionalKey(ImagingStudy),
   /** The encounter this record was signed in, for records published at encounter sign-off. */
@@ -165,6 +171,30 @@ export const ClinicianRef = Schema.Struct({
 });
 export type ClinicianRef = typeof ClinicianRef.Type;
 
+/**
+ * The author of a report the organization received and filed as it came. The organization's signature on such
+ * a version vouches for where the report came from. Nobody at the organization wrote, reviewed or signed it.
+ */
+export const ExternalAuthor = Schema.Struct({
+  kind: Schema.Literal("external"),
+  /** The laboratory that issued the report. */
+  organization: Text(200),
+  /** The person the laboratory names as responsible for it. */
+  responsible: Schema.optionalKey(Text(200)),
+  /** The registered, authenticated connection that delivered it. */
+  source: Schema.Struct({ id: Identifier, name: Text(200) }),
+  /** The laboratory's own id for the report. */
+  reportId: Text(200),
+  /** SHA-384 of the canonical report as received, which the organization keeps. */
+  reportHash: Digest,
+});
+export type ExternalAuthor = typeof ExternalAuthor.Type;
+
+export const RecordAuthor = Schema.Union([ClinicianRef, ExternalAuthor]);
+export type RecordAuthor = typeof RecordAuthor.Type;
+
+export const isExternalAuthor = (author: RecordAuthor): author is ExternalAuthor => "kind" in author;
+
 /** Provenance of one signed-off record version. */
 export const RecordVersionHeader = Schema.Struct({
   type: Schema.Literal("record-version"),
@@ -174,8 +204,9 @@ export const RecordVersionHeader = Schema.Struct({
   organizationId: OrganizationId,
   nodeId: NodeId,
   subject: Subject,
-  author: ClinicianRef,
+  author: RecordAuthor,
   authoredAt: IsoDateTime,
+  /** When a clinician signed the version off or, for an external author, when the organization filed it. */
   signedOffAt: IsoDateTime,
   category: CategoryId,
   labels: Schema.Array(ClinicianLabel),

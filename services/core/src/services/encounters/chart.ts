@@ -10,6 +10,7 @@ import {
 import {
   type CategoryId,
   isAbnormal,
+  isExternalAuthor,
   isNkaContent,
   type ObservationComponent,
   type RecordId,
@@ -94,6 +95,7 @@ const activeRecord = (v: UnsignedRecordVersion, releaseAt?: string): ActiveRecor
     ...(releaseAt ? { releaseAt } : {}),
     labels: v.header.body.labels,
     signedOffAt: v.header.body.signedOffAt,
+    ...(isExternalAuthor(v.header.body.author) ? { reportedBy: v.header.body.author } : {}),
   };
 };
 

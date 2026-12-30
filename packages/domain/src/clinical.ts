@@ -52,6 +52,7 @@ export function contentIssues(category: CategoryId, content: RecordContent): str
   only("allergy", "allergies");
   only("medication", "medications");
   only("observations", "results");
+  only("interprets", "results");
   only("imaging", "imaging");
   only("components", "vitals");
   only("performer", "procedures");

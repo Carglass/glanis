@@ -172,6 +172,9 @@ const en = {
   "table.col.content": "Content",
   "table.empty": "No entries.",
 
+  "record.unreviewed": "No review recorded",
+  "record.reportedBy": "Reported by {author}, received through {source}",
+  "record.filed": "Filed {time}",
   "record.none": "No signed-off entries.",
   "record.history": "Show history",
   "record.historyHint": "Previous versions and entries marked in error",

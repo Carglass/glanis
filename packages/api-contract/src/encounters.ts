@@ -18,6 +18,7 @@ import {
   Subject,
   type UnitSystem,
   VersionId,
+  ExternalAuthor,
   VisitOrder,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -447,6 +448,8 @@ export const ActiveRecord = Schema.Struct({
   releaseAt: Schema.optionalKey(IsoDateTime),
   labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,
+  /** Who reported it, when that was not this clinic. No clinician here has reviewed or signed it. */
+  reportedBy: Schema.optionalKey(ExternalAuthor),
 });
 export type ActiveRecord = typeof ActiveRecord.Type;
 

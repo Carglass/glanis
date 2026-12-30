@@ -1,4 +1,4 @@
-import type { ClinicianId, RecordContent, Subject } from "@glanis/domain";
+import type { ClinicianId, RecordAuthor, RecordContent, Subject } from "@glanis/domain";
 import type { DraftAutosaver } from "../drafts/autosaver";
 import type { EncounterDocs } from "../encounters/registry";
 import { ExpiringStore } from "../phi/expiring-store";
@@ -18,7 +18,7 @@ export class WorkspaceStore {
   private tabs: readonly Subject[] = [];
   private readonly drafts = new Map<Subject, { autosaver: DraftAutosaver; unsubscribe: () => void }>();
   /** Opened received content, keyed by `subject/versionId`. */
-  readonly opened = new ExpiringStore<string, RecordContent>();
+  readonly opened = new ExpiringStore<string, { readonly content: RecordContent; readonly author: RecordAuthor }>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
   /** Bumped whenever all opened content goes (lock, sign-out, another clinician), and per patient. */

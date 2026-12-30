@@ -20,6 +20,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Chart, EncountersApi } from "./encounters";
 import { BadRequest, DomainErrors, Forbidden, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
 import { PracticeApi } from "./practice";
+import { ReportIntakeApi, ReportsApi } from "./reports";
 import { PatientSchedulingApi, SchedulingApi } from "./scheduling";
 import {
   AccessRequestInput,
@@ -67,7 +68,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "8.0.0";
+export const CONTRACT_VERSION = "9.0.0";
 
 /** The authenticated caller of a clinician endpoint. */
 export interface ClinicianPrincipal {
@@ -85,6 +86,16 @@ export interface DevicePrincipal {
   readonly subject: Subject;
   readonly patientKey: PublicKey;
 }
+
+/** The authenticated caller of the report intake: one registered report source of one organization. */
+export interface ReportSourcePrincipal {
+  readonly organizationId: OrganizationId;
+  readonly sourceId: string;
+}
+
+export class CurrentReportSource extends Context.Service<CurrentReportSource, ReportSourcePrincipal>()(
+  "@glanis/api-contract/CurrentReportSource",
+) {}
 
 export class CurrentClinician extends Context.Service<CurrentClinician, ClinicianPrincipal>()(
   "@glanis/api-contract/CurrentClinician",
@@ -152,6 +163,12 @@ export class ClinicianAuth extends HttpApiMiddleware.Service<ClinicianAuth, { pr
 /** A linked patient device's bearer token, issued at link time. */
 export class DeviceAuth extends HttpApiMiddleware.Service<DeviceAuth, { provides: CurrentDevice }>()(
   "@glanis/api-contract/DeviceAuth",
+  { security: { bearer: HttpApiSecurity.bearer }, error: Unauthorized },
+) {}
+
+/** A report source's bearer token, issued when an administrator registers it. */
+export class ReportSourceAuth extends HttpApiMiddleware.Service<ReportSourceAuth, { provides: CurrentReportSource }>()(
+  "@glanis/api-contract/ReportSourceAuth",
   { security: { bearer: HttpApiSecurity.bearer }, error: Unauthorized },
 ) {}
 
@@ -422,6 +439,8 @@ export class GlanisApi extends HttpApi.make("glanis")
   .add(EncountersApi.middleware(ClinicianAuth))
   .add(SchedulingApi.middleware(ClinicianAuth))
   .add(TerminologyApi.middleware(ClinicianAuth))
+  .add(ReportsApi.middleware(ClinicianAuth))
+  .add(ReportIntakeApi.middleware(ReportSourceAuth))
   .add(PatientSchedulingApi.middleware(DeviceAuth))
   .add(DeviceApi)
   .prefix("/v1")

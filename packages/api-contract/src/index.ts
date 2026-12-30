@@ -3,6 +3,7 @@ export * from "./client";
 export * from "./encounters";
 export * from "./errors";
 export * from "./practice";
+export * from "./reports";
 export * from "./scheduling";
 export * from "./schemas";
 export * from "./terminology";
