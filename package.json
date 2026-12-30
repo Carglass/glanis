@@ -18,6 +18,7 @@
     "dev:clinician": "pnpm --filter @glanis/clinician-web dev",
     "dev:patient": "pnpm --filter @glanis/patient-mobile web",
     "test:postgres": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://postgres:glanis@localhost:55432/glanis} vp test run services/core",
+    "clinic:replay": "vpx services/core/src/test/replay/run.ts",
     "db:up": "podman run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 docker.io/library/postgres:19 || docker run -d --rm --name glanis-pg -e POSTGRES_PASSWORD=glanis -e POSTGRES_DB=glanis -p 55432:5432 postgres:19",
     "openapi": "pnpm --filter @glanis/api-contract openapi",
     "db:backup-restore-check": "vpx services/core/src/ops/backup-restore-check.ts",

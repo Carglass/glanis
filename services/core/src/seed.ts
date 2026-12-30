@@ -21,6 +21,8 @@ const DEV_ORGANIZATIONS = [
       { id: "clin-okafor", displayName: "Dr. Amara Okafor", role: "physician", token: "dev-okafor" },
       // Without an admin nobody at Harbor could set up appointment types or bookable hours.
       { id: "clin-harbor-admin", displayName: "Jordan Reyes", role: "admin", token: "dev-harbor-admin" },
+      { id: "clin-harbor-desk", displayName: "Priya Nair", role: "receptionist", token: "dev-harbor-desk" },
+      { id: "clin-harbor-nurse", displayName: "Tomas Silva", role: "nurse", token: "dev-harbor-nurse" },
     ],
   },
   {

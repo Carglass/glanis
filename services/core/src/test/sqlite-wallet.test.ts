@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
   base64urlEncode,
   bytesEqual,
@@ -24,38 +23,15 @@ import {
   openSqliteWalletDatabase,
   PatientWallet,
   restoreBackup,
-  type SqlDriver,
-  type SqlParam,
   type StagedWalletTarget,
   setupRecoveryCode,
 } from "@glanis/patient-core";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { makeNodeSqliteDriver } from "./testing";
 
 const crypto = makeCryptoNoble();
 const fastArgon2 = makeFastArgon2(crypto);
-
-function makeNodeSqliteDriver(path: string, log: string[] = []): { driver: SqlDriver; raw: DatabaseSync } {
-  const raw = new DatabaseSync(path);
-  const driver: SqlDriver = {
-    exec: async (sql) => {
-      log.push(sql.trim());
-      raw.exec(sql);
-    },
-    run: async (sql, params = []) => {
-      log.push(sql.trim());
-      raw.prepare(sql).run(...params);
-    },
-    getAll: async <T extends Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) => {
-      log.push(sql.trim());
-      return raw.prepare(sql).all(...params) as unknown as T[];
-    },
-    close: async () => {
-      raw.close();
-    },
-  };
-  return { driver, raw };
-}
 
 describe("SQLCipher / SQLite wallet adapter", () => {
   const tempDirs: string[] = [];

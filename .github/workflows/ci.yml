@@ -164,6 +164,20 @@ jobs:
             !.rapide/out/latest
           retention-days: 7
 
+  clinic-replay:
+    name: Clinic replay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: pnpm install --frozen-lockfile
+      # What it plays: services/core/src/test/replay/harbor-day.ts. A failure prints how to repeat it.
+      - name: Replay a clinic day and the next morning, twice
+        run: pnpm clinic:replay
+      # The build refuses to bundle anything under src/test/, where the simulation controls live.
+      - name: Build Core without simulation controls
+        run: pnpm --filter @glanis/core build
+
   backup-restore:
     name: PostgreSQL backup & restore
     runs-on: ubuntu-latest

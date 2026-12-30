@@ -44,6 +44,15 @@ pnpm dev:clinician   # clinician workspace on http://localhost:5173
 pnpm dev:patient     # patient app (Expo web)
 ```
 
+Replay a day at the fictional Harbor Family Clinic and the next morning. It covers a booked visit, a walk-in left unsigned overnight, a cancellation, a no-show and a patient who links the app after the visit. Every run starts from an empty clinic on disposable stores, with fictional patients and no network access:
+
+```sh
+pnpm clinic:replay            # plays it twice and fails if the outcomes differ
+pnpm clinic:replay --seed 7   # other patients; a failure prints the seed to repeat
+```
+
+The scenario is [`harbor-day.ts`](services/core/src/test/replay/harbor-day.ts). It drives the API and the patient wallet, not the app screens.
+
 To run the persistence and end-to-end tests against a real PostgreSQL as well (CI does both):
 
 ```sh

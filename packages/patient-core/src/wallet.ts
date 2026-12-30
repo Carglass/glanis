@@ -959,7 +959,7 @@ export class PatientWallet {
                 this.state.orgKeys[org.id] = baseChain.map((k) =>
                   mergedAcceptedRevoked.has(k.keyId) ? { ...k, status: "revoked" as const } : k,
                 );
-                if (existing && orgTrust) this.orgKeysCheckedAt.set(org.id, Date.now());
+                if (existing && orgTrust) this.orgKeysCheckedAt.set(org.id, Date.parse(this.now()));
                 if (!existing && freshChain) {
                   this.state.cursors[org.id] = draft.cursors[org.id] ?? { cursor: 0, lastNewsSeq: null };
                 }
@@ -1380,10 +1380,10 @@ export class PatientWallet {
   /** Re-reads the organization's key directory and follows its rotations from the pinned key. */
   private async refreshOrgKeys(conn: Connection, force = false): Promise<void> {
     const last = this.orgKeysCheckedAt.get(conn.organizationId) ?? 0;
-    if (!force && Date.now() - last < ORG_KEYS_REFRESH_MS) return;
+    if (!force && Date.parse(this.now()) - last < ORG_KEYS_REFRESH_MS) return;
     const ifNoneMatch = force ? undefined : conn.orgKeysEtag;
     const fetched = await this.fetchOrganizationKeysConditional(conn.nodeUrl, conn.organizationId, ifNoneMatch);
-    this.orgKeysCheckedAt.set(conn.organizationId, Date.now());
+    this.orgKeysCheckedAt.set(conn.organizationId, Date.parse(this.now()));
     if (fetched.notModified) return;
     const { directory } = fetched;
     if (fetched.etag && fetched.etag !== conn.orgKeysEtag) {

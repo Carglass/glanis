@@ -216,6 +216,23 @@ describe("idle feed polls", () => {
     await wallet.close();
   });
 
+  it("re-reads the clinic's key directory after an hour on the phone's clock", async () => {
+    const { wallet } = await linkedPatient("Ada Directory");
+    let reads = 0;
+    const { fetch } = t;
+    t.fetch = (input, init) => {
+      if (new Request(input, init).url.endsWith("/keys")) reads++;
+      return fetch(input, init);
+    };
+    t.clock.advance(HOUR_MS - 1);
+    await wallet.sync();
+    expect(reads).toBe(0);
+    t.clock.advance(1);
+    await wallet.sync();
+    expect(reads).toBe(1);
+    await wallet.close();
+  });
+
   it("reuses the stored checkpoint after a reopen until it is an hour old", async () => {
     const { wallet, reopen, polls } = await linkedPatient("Ada Reopen");
     await wallet.close();
