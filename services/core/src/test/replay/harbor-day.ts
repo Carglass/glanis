@@ -171,10 +171,17 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
   const { appointments } = await desk.scheduling.listAppointments({
     query: { from: local(TODAY, "00:00").toISOString(), to: local(TOMORROW, "23:59").toISOString() },
   });
+  const patients = patientsOf(seed);
+  const statusOf = (role: Role) => appointments.find((a) => a.mrn === patients[role].mrn)?.status;
+  assert.deepEqual(
+    ROLES.map(statusOf),
+    ["checked_in", "checked_in", "cancelled", "no_show", "checked_in"],
+    "The desk should see how each appointment ended",
+  );
   const unsigned = (await admin.encounters.tracker()).encounters;
   const subjects = await subjectsOf(doctor, seed);
   const charts: Record<string, unknown> = {};
-  for (const [role, { name }] of Object.entries(patientsOf(seed)) as [Role, DemoPatient][]) {
+  for (const [role, { name }] of Object.entries(patients) as [Role, DemoPatient][]) {
     const { records } = await doctor.clinician.chart({ params: { subject: subjects[role] } });
     const replaced = new Set(records.map((r) => r.header.body.previousVersionId));
     const wallet = wallets[role];
