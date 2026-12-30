@@ -1,9 +1,16 @@
+import { DatabaseSync } from "node:sqlite";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
 import { PGlite } from "@electric-sql/pglite";
 import { type Client, createClient, type DraftInput } from "@glanis/api-contract";
 import { ClinicianId, OrganizationId, type Subject } from "@glanis/domain";
-import { makeMemoryWalletBackend, PatientWallet, type WalletOptions } from "@glanis/patient-core";
+import {
+  makeMemoryWalletBackend,
+  PatientWallet,
+  type SqlDriver,
+  type SqlParam,
+  type WalletOptions,
+} from "@glanis/patient-core";
 import type * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -256,6 +263,29 @@ export async function signRecord(
 /** A wallet on fresh in-memory services, for tests. */
 export async function openMemoryWallet(options: WalletOptions = {}): Promise<PatientWallet> {
   return PatientWallet.open(makeMemoryWalletBackend({ crypto: options.crypto }), options);
+}
+
+/** The wallet's SQL driver over a file, on `node:sqlite` (which ignores the SQLCipher key). */
+export function makeNodeSqliteDriver(path: string, log: string[] = []): { driver: SqlDriver; raw: DatabaseSync } {
+  const raw = new DatabaseSync(path);
+  const driver: SqlDriver = {
+    exec: async (sql) => {
+      log.push(sql.trim());
+      raw.exec(sql);
+    },
+    run: async (sql, params = []) => {
+      log.push(sql.trim());
+      raw.prepare(sql).run(...params);
+    },
+    getAll: async <T extends Record<string, unknown>>(sql: string, params: readonly SqlParam[] = []) => {
+      log.push(sql.trim());
+      return raw.prepare(sql).all(...params) as unknown as T[];
+    },
+    close: async () => {
+      raw.close();
+    },
+  };
+  return { driver, raw };
 }
 
 export const conn = (wallet: PatientWallet, orgId: string) => {
