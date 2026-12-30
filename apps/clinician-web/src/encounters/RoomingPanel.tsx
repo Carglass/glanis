@@ -357,7 +357,7 @@ function AllergiesCard({
                 onRemove={() =>
                   onChange({
                     ...review,
-                    state: "not-reviewed",
+                    state: nka ? "not-reviewed" : review.state,
                     items: review.items.filter((x) => x.recordId !== i.recordId),
                   })
                 }
