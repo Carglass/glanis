@@ -140,7 +140,10 @@ export const NewAllergy = Schema.Struct({
 export type NewAllergy = typeof NewAllergy.Type;
 
 export const AllergyReview = Schema.Struct({
-  /** `no-known-allergies` is an explicit, recorded statement, not the absence of data. */
+  /**
+   * `no-known-allergies` is an explicit, recorded statement, not the absence of data. `reviewed` means
+   * the review was started: it is done once `items` answers every allergy on the chart.
+   */
   state: Schema.Literals(["not-reviewed", "reviewed", "no-known-allergies"]),
   items: defaultEmpty(
     Schema.Struct({

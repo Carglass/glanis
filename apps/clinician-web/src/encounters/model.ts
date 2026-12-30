@@ -239,12 +239,14 @@ export const BLOCKING_GAPS: readonly RoomingGap[] = ["chiefComplaint", "vitalsIn
 
 /**
  * What rooming still lacks. Missing vitals, unreconciled medications and an unreviewed allergy list
- * are warnings (a patient may decline vitals), confirmed before completing. No medication ids at
- * all means the chart could not be read.
+ * are warnings (a patient may decline vitals), confirmed before completing. No chart means it could
+ * not be read.
  */
 export function roomingGaps(
   doc: RoomingInput,
-  activeMedicationIds: readonly string[] | undefined,
+  chart:
+    | { readonly medications: readonly Pick<ActiveRecord, "recordId">[]; readonly allergies: ChartAllergies }
+    | undefined,
 ): readonly RoomingGap[] {
   const gaps: RoomingGap[] = [];
   if (!doc.chiefComplaint.trim()) gaps.push("chiefComplaint");
@@ -253,10 +255,24 @@ export function roomingGaps(
   if (v.systolicMmHg === undefined || v.diastolicMmHg === undefined || v.heartRateBpm === undefined)
     gaps.push("vitalsMissing");
   const reviewed = new Set<string>(doc.medicationReconciliation.map((m) => m.recordId));
-  if (!activeMedicationIds) gaps.push("chart");
-  else if (activeMedicationIds.some((id) => !reviewed.has(id))) gaps.push("medications");
-  if (!allergyReviewConsistent(doc.allergyReview) || doc.allergyReview.state === "not-reviewed") gaps.push("allergies");
+  if (!chart) gaps.push("chart");
+  else if (chart.medications.some((m) => !reviewed.has(m.recordId))) gaps.push("medications");
+  // Without the chart, only the review's own items can be judged; the `chart` gap covers the rest.
+  if (!allergyReviewDone(doc.allergyReview, chart?.allergies ?? doc.allergyReview.items)) gaps.push("allergies");
   return gaps;
+}
+
+type ChartAllergies = readonly Pick<ActiveRecord, "recordId" | "versionId">[];
+
+/**
+ * The whole allergy list was reviewed: every allergy on the chart has an answer for its current
+ * version. `state` alone does not say so: it is `reviewed` from the first answer on, and the chart can
+ * change afterwards. An empty list needs No Known Allergies or a new allergy.
+ */
+export function allergyReviewDone(review: AllergyReview, chart: ChartAllergies): boolean {
+  if (review.state === "not-reviewed" || !allergyReviewConsistent(review)) return false;
+  if (review.state === "reviewed" && chart.length + review.added.length === 0) return false;
+  return chart.every((a) => review.items.some((i) => i.recordId === a.recordId && i.versionId === a.versionId));
 }
 
 /** No Known Allergies excludes any confirmed or newly added allergy. */
@@ -297,7 +313,7 @@ export const addedAllergy = ({
   allergy: { type: "allergy", category: "medication", ...details },
 });
 
-/** Marks one chart allergy confirmed or resolved; the review becomes `reviewed`. */
+/** Marks one chart allergy confirmed or resolved; the others keep theirs, or none. */
 export function reviewAllergy(
   review: AllergyReview,
   chart: Pick<ActiveRecord, "recordId" | "versionId" | "title">,

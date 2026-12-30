@@ -333,10 +333,10 @@ function Loaded({
     mutationKey: actionKey,
     mutationFn: async () => {
       if (unparsed) throw new Error(et("vital.unparsed"));
+      // The chart may have changed since rooming opened: judge the answers against it as it is now.
+      const chart = await summary.refetch();
       const doc = rooming.getState().doc;
-      const gaps = doc
-        ? roomingGaps(doc, summary.isError ? undefined : summary.data?.medications.map((m) => m.recordId))
-        : [];
+      const gaps = doc ? roomingGaps(doc, chart.isError ? undefined : chart.data) : [];
       if (gaps.some((g) => BLOCKING_GAPS.includes(g))) throw new Error(gaps.map((g) => et(`room.gap.${g}`)).join(" "));
       if (
         gaps.length > 0 &&
