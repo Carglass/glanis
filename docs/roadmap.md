@@ -22,7 +22,7 @@ After step 5, run two efforts independently. Prioritize the live pilot when a cl
 
 ## What to keep
 
-At revision `77bbfba`, the [app journeys](../e2e/tests/) and [clinic-day test](../services/core/src/test/clinic-day.e2e.test.ts) cover registration, scheduling, walk-ins, app check-in, rooming, structured notes, signing, amendments and wallet sync. [Sharing tests](../services/core/src/test/foundation.e2e.test.ts) exercise discovery, consent, delivery, revocation, sealing and patient audit across two organizations on one node.
+At revision `043621c`, the [app journeys](../e2e/tests/) and [clinic-day test](../services/core/src/test/clinic-day.e2e.test.ts) cover registration, scheduling, walk-ins, app check-in, rooming, structured notes, signing, amendments and wallet sync. [Sharing tests](../services/core/src/test/foundation.e2e.test.ts) exercise discovery, consent, delivery, revocation, sealing and patient audit across two organizations on one node.
 
 The [order editor](../apps/clinician-web/src/encounters/DocumentationPanel.tsx) captures lab, imaging, referral and prescription entries. [Signing](../services/core/src/services/encounters/sign-off-plan.ts) publishes them as care-plan or medication records. [Result release](../services/core/src/test/result-release.test.ts) supports holds on signed records. **Signing does not establish delivery. Release does not establish review.** Use synthetic patients through rehearsal, including for today’s prescription entries that can create active medications without interaction checks.
 
