@@ -148,6 +148,8 @@ export function NotesSection({ subject, drafts }: { subject: Subject; drafts: Ch
               {t("compose.category")}
               <select
                 value={f.category}
+                // An interpretation stays tied to its report, which a new category would drop.
+                disabled={f.structured?.interprets !== undefined}
                 // Structured fields belong to one category: a new category starts without them.
                 onChange={(e) => draft.update({ category: e.target.value as CategoryId, structured: {} })}
               >
