@@ -96,7 +96,7 @@ export function OverviewPanel({
             ))}
           </ul>
         )}
-        {state === "not-reviewed" && (
+        {(state === "not-reviewed" || (state === "reviewed" && summary && allergies.length === 0)) && (
           <p>
             <span className="badge warn">{et("overview.notReviewed")}</span>
           </p>

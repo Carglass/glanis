@@ -135,7 +135,7 @@ describe("rooming", () => {
     expect(encode(reconciliationItem(item, item.status, ""))).toEqual({ ...med, status: "stopped" });
   });
   it("lists gaps: chief complaint, vitals, unreconciled medications, allergy review", () => {
-    expect(roomingGaps(rooming, [])).toEqual([]);
+    expect(roomingGaps(rooming, { medications: [], allergies: [] })).toEqual([]);
     const bare: RoomingInput = {
       chiefComplaint: " ",
       vitals: { systolicMmHg: 80, diastolicMmHg: 90 },
@@ -144,7 +144,8 @@ describe("rooming", () => {
       ],
       allergyReview: { state: "not-reviewed", items: [], added: [] },
     };
-    expect(roomingGaps(bare, ["m1", "m2"])).toEqual([
+    const medications = [{ recordId: rid("m1") }, { recordId: rid("m2") }];
+    expect(roomingGaps(bare, { medications, allergies: [] })).toEqual([
       "chiefComplaint",
       "vitalsInvalid",
       "vitalsMissing",
@@ -166,6 +167,45 @@ describe("rooming", () => {
     const confirmed = reviewAllergy(nka, chart[0] as (typeof chart)[0], "confirmed");
     expect(confirmed.state).toBe("reviewed");
     expect(setNoKnownAllergies(nka, false, chart).items[0]?.status).toBe("confirmed");
+  });
+});
+
+describe("allergy review", () => {
+  const chart = {
+    medications: [],
+    allergies: [
+      { recordId: rid("a1"), versionId: VersionId.make("v1"), title: "Penicillin" },
+      { recordId: rid("a2"), versionId: VersionId.make("v2"), title: "Latex" },
+    ],
+  };
+  const [penicillin, latex] = chart.allergies as [(typeof chart.allergies)[number], (typeof chart.allergies)[number]];
+  const gaps = (allergyReview: RoomingInput["allergyReview"], on = chart) =>
+    roomingGaps({ ...rooming, allergyReview }, on);
+  const none = { state: "not-reviewed", items: [], added: [] } as const;
+
+  it("is done only once every chart allergy has an answer", () => {
+    const one = reviewAllergy(none, penicillin, "confirmed");
+    expect(one.items.map((i) => i.recordId)).toEqual(["a1"]);
+    expect(gaps(one)).toEqual(["allergies"]);
+    expect(gaps({ ...none, state: "reviewed", added: [{ title: "Peanut" }] })).toEqual(["allergies"]);
+    expect(gaps(reviewAllergy(one, latex, "resolved"))).toEqual([]);
+    expect(gaps(setNoKnownAllergies(none, true, chart.allergies))).toEqual([]);
+  });
+
+  it("asks again for an allergy amended or added since its review", () => {
+    const amended = { ...chart, allergies: [penicillin, { ...latex, versionId: VersionId.make("v3") }] };
+    const all = reviewAllergy(reviewAllergy(none, penicillin, "confirmed"), latex, "confirmed");
+    expect(gaps(all, amended)).toEqual(["allergies"]);
+    expect(gaps(setNoKnownAllergies(none, true, [penicillin]))).toEqual(["allergies"]);
+  });
+
+  it("needs No Known Allergies or a new allergy when the chart lists none", () => {
+    const empty = { medications: [], allergies: [] };
+    const nka = setNoKnownAllergies(none, true, []);
+    expect(gaps(none, empty)).toEqual(["allergies"]);
+    expect(gaps(nka, empty)).toEqual([]);
+    expect(gaps(setNoKnownAllergies(nka, false, []), empty)).toEqual(["allergies"]);
+    expect(gaps({ ...none, state: "reviewed", added: [{ title: "Peanut" }] }, empty)).toEqual([]);
   });
 });
 

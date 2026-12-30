@@ -12,7 +12,7 @@ import type { DocAutosaver } from "./doc-autosaver";
 import { useEncounterText } from "./messages";
 import {
   addedAllergy,
-  allergyReviewConsistent,
+  allergyReviewDone,
   bpInverted,
   reconciliationItem,
   reviewAllergy,
@@ -322,9 +322,7 @@ function AllergiesCard({
     <section className="card">
       <div className="card-head">
         <h3>{et("room.allergies")}</h3>
-        {review.state !== "not-reviewed" && allergyReviewConsistent(review) && (
-          <span className="badge ok">{et("allergy.reviewed")}</span>
-        )}
+        {!unread && allergyReviewDone(review, chart) && <span className="badge ok">{et("allergy.reviewed")}</span>}
       </div>
       <label className={nka ? "chip on enc-nka" : "chip enc-nka"}>
         <input

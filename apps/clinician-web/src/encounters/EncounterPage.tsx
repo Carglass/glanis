@@ -334,9 +334,7 @@ function Loaded({
     mutationFn: async () => {
       if (unparsed) throw new Error(et("vital.unparsed"));
       const doc = rooming.getState().doc;
-      const gaps = doc
-        ? roomingGaps(doc, summary.isError ? undefined : summary.data?.medications.map((m) => m.recordId))
-        : [];
+      const gaps = doc ? roomingGaps(doc, summary.isError ? undefined : summary.data) : [];
       if (gaps.some((g) => BLOCKING_GAPS.includes(g))) throw new Error(gaps.map((g) => et(`room.gap.${g}`)).join(" "));
       if (
         gaps.length > 0 &&
