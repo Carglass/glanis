@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { Coding } from "./terminology";
 
 /**
  * Health data category taxonomy and sensitivity labels.
@@ -100,3 +101,50 @@ export const LABEL_DISPLAY_NAMES: Readonly<Record<SensitivityLabel, string>> = {
   "violence-abuse": "Violence / abuse",
   "patient-restricted": "Restricted by you",
 };
+
+const ACT_CODE = "http://terminology.hl7.org/CodeSystem/v3-ActCode";
+const CONFIDENTIALITY = "http://terminology.hl7.org/CodeSystem/v3-Confidentiality";
+
+/**
+ * The HL7 sensitivity codes for each label, from the InformationSensitivityPolicy codes FHIR uses in
+ * `meta.security`. Checked against ActCode 11.0.0: https://terminology.hl7.org/CodeSystem-v3-ActCode.html
+ */
+export const LABEL_SECURITY_CODINGS: Readonly<Record<SensitivityLabel, readonly Coding[]>> = {
+  "mental-health": [{ system: ACT_CODE, code: "MH", display: "mental health information sensitivity" }],
+  "sexual-reproductive-health": [
+    { system: ACT_CODE, code: "SEX", display: "sexuality and reproductive health information sensitivity" },
+  ],
+  // Never HIV from the label alone: on another infection's record it would wrongly signal HIV.
+  // TODO: add HIV when the record's own code is HIV-specific; label suggestions don't tell HIV from other STIs.
+  "hiv-sti": [{ system: ACT_CODE, code: "STD", display: "sexually transmitted disease information sensitivity" }],
+  "substance-use": [{ system: ACT_CODE, code: "SUD", display: "substance use disorder information sensitivity" }],
+  // Narrower than the label: HL7 defines it for genetic disease, not carrier status or ancestry.
+  genetic: [{ system: ACT_CODE, code: "GDIS", display: "genetic disease information sensitivity" }],
+  "violence-abuse": [
+    {
+      system: ACT_CODE,
+      code: "SDV",
+      display: "sexual assault, abuse, or domestic violence information sensitivity",
+    },
+  ],
+  // Internal and audit use only: a restriction must not be visible to healthcare providers (EHDS Article 8).
+  "patient-restricted": [{ system: ACT_CODE, code: "PRS", display: "patient requested information sensitivity" }],
+};
+
+/**
+ * FHIR `meta.security` codings for a record's labels: one confidentiality level, then the sensitivity
+ * codes in label order. Any label makes the record restricted (R); otherwise it is normal (N). Very
+ * restricted (V) is a case-by-case decision that labels cannot make.
+ * Levels: https://terminology.hl7.org/CodeSystem-v3-Confidentiality.html
+ *
+ * An export to providers must withhold a `patient-restricted` record, not send it with these codings.
+ */
+export function securityCodings(labels: Iterable<SensitivityLabel>): Coding[] {
+  const present = new Set(labels);
+  return [
+    present.size > 0
+      ? { system: CONFIDENTIALITY, code: "R", display: "restricted" }
+      : { system: CONFIDENTIALITY, code: "N", display: "normal" },
+    ...SENSITIVITY_LABELS.filter((label) => present.has(label)).flatMap((label) => LABEL_SECURITY_CODINGS[label]),
+  ];
+}

@@ -23,6 +23,23 @@ Every clinical fact lands in its proper longitudinal category rather than being 
 | **Clinical notes** | Templated encounter narratives (e.g., SOAP) that remain separate from structured facts so patients can share core safety data (allergies, meds, problems) without exposing free-text notes by default. |
 | **Sensitivity tagging** | Clinicians assess each record and apply sensitivity labels (e.g., mental health, sexual/reproductive health, substance use, genetic) at sign-off, assisted by code-based suggestions, before the record is shared. Labels added later are corrections and cannot retroactively protect records already shared. |
 
+### Sensitivity labels as HL7 security labels
+
+So labels keep their meaning outside Glanis, each one maps to a standard HL7 code that FHIR carries in `meta.security`. The mapping and its helper, `securityCodings`, sit beside the label definitions in [taxonomy.ts](../../packages/domain/src/taxonomy.ts). There is no FHIR export yet.
+
+| Glanis label | [HL7 ActCode](https://terminology.hl7.org/CodeSystem-v3-ActCode.html) | Fit |
+| --- | --- | --- |
+| `mental-health` | `MH` | Direct. |
+| `sexual-reproductive-health` | `SEX` | Direct. |
+| `hiv-sti` | `STD` | Never `HIV` from the label alone, because that would wrongly signal HIV on another infection's record. Adding `HIV` when the record's own code is HIV-specific is still to do. |
+| `substance-use` | `SUD` | HL7 defines it for alcohol and drug use disorders. Laws such as 42 CFR Part 2 are not inferred. |
+| `genetic` | `GDIS` | Narrower than the label: HL7 defines it for genetic disease and does not mention carrier status or ancestry. |
+| `violence-abuse` | `SDV` | Centres on sexual and domestic violence. |
+| `patient-restricted` | `PRS` | Internal and audit use only. |
+
+- **Confidentiality:** each record also gets one [HL7 confidentiality level](https://terminology.hl7.org/CodeSystem-v3-Confidentiality.html): `R` (restricted) with any label, otherwise `N` (normal). `V` (very restricted) is never derived. HL7 names abuse and patient-requested restriction among its examples, but the [FHIR security labeling guide](https://hl7.org/fhir/uv/security-label-ds4p/security_labeling_conceptual_structure.html) treats it as a case-by-case decision.
+- **Patient restrictions stay hidden:** under [Article 8 of the EU health data space regulation](https://eur-lex.europa.eu/eli/reg/2025/327/oj), healthcare providers must not see that a patient restricted access. An export must withhold the restricted record, not send it labelled `PRS`.
+
 ---
 
 ## Borderless Terminology Strategy (US & EU Ready)
