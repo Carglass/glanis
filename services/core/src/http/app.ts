@@ -18,6 +18,7 @@ import { deviceHandlers } from "./device";
 import { encounterHandlers } from "./encounters";
 import { etagMiddleware } from "./etag";
 import { reportHandlers, reportIntakeHandlers } from "./external-reports";
+import { labOrderHandlers } from "./lab-orders";
 import { type AppOptions, browserPolicy } from "./options";
 import { publicHandlers } from "./public";
 import { RequestGateLive } from "./request-gate";
@@ -30,6 +31,7 @@ const handlers = (options: AppOptions) =>
   Layer.mergeAll(
     encounterHandlers,
     terminologyHandlers,
+    labOrderHandlers,
     reportHandlers,
     reportIntakeHandlers,
     schedulingHandlers,

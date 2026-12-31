@@ -244,6 +244,7 @@ const en = {
   "review.missing.documentation": "Visit started (the note saved at least once)",
   "review.missing.allergy-review": "A consistent allergy review (No Known Allergies with an active allergy)",
   "review.missing.order": "A title and instructions for every order",
+  "review.missing.lab-order-draft": "Authorize or cancel the drafted laboratory orders",
   "review.missing.note-too-long": "A shorter note (over 50,000 characters)",
   "review.missing.duplicate-record-update": "One change per chart entry (the same entry is changed twice)",
   "review.missing.invalid-record": "Entries the record format accepts (a value or date is too long or malformed)",

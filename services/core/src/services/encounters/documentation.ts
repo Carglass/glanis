@@ -19,7 +19,9 @@ import { conflict, forbidden, invalid, notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import { getClinicalSettings } from "../../repos/clinical-settings";
 import { type EncounterRow, getEncounter, updateEncounter } from "../../repos/encounters";
+import { flagVisitLabOrders } from "../../repos/lab-orders";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
+import { auditFlagged } from "../lab-orders";
 import { requireCurrentActor } from "../staff-authority";
 import { heldResults, recordState, summarize } from "./chart";
 import { actorOf, CLINICAL, isOpen, PHYSICIAN, requireRole, type Services, stale } from "./context";
@@ -325,6 +327,14 @@ export const cancelEncounter = (
           subject: row.subject,
           details: { encounterId: row.id, reason: input.reason, previousStatus: row.status },
         });
+        // An order can outlive its visit: only a person decides what happens to it.
+        yield* auditFlagged(
+          c,
+          row.subject,
+          yield* flagVisitLabOrders(c.organizationId, row.id, at),
+          "visit-cancelled",
+          at,
+        );
         return yield* encounterView(next);
       }),
     );

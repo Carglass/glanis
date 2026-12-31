@@ -144,6 +144,7 @@ const TENANT_TABLES = [
   "clinical_settings",
   "report_sources",
   "external_reports",
+  "lab_orders",
 ];
 
 /** Row counts and content digests of every tenant table, per organization, read under RLS. */

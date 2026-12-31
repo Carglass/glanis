@@ -7,6 +7,7 @@ import { conflict, invalid, notFound } from "../../errors";
 import { appendAudit } from "../../repos/audit";
 import { getClinicalSettings } from "../../repos/clinical-settings";
 import { type EncounterRow, getEncounter, isMisfiled, updateEncounter } from "../../repos/encounters";
+import { listVisitLabOrders, updateLabOrder } from "../../repos/lab-orders";
 import { chartRecord } from "../clinical";
 import { type ClinicianPrincipal, nowIso, orgRead, orgTransaction } from "../context";
 import { requireCurrentActor } from "../staff-authority";
@@ -42,7 +43,11 @@ export const validateEncounter = (
         const state = yield* recordState(row.organizationId, row.subject);
         if (inspectSources(row, state).blocked) return { ok: false, missing: ["withdrawn-source"] };
         const units = (yield* getClinicalSettings(c.organizationId)).unitSystem;
-        const { missing } = planSignOff(row, yield* resolveTemplate(row), state, { units, signer: c.displayName });
+        const { missing } = planSignOff(row, yield* resolveTemplate(row), state, {
+          units,
+          signer: c.displayName,
+          labOrders: yield* listVisitLabOrders(c.organizationId, row.id),
+        });
         for (const ref of changedReferences(row, state)) missing.push(`chart:${ref.recordId}`);
         return { ok: missing.length === 0, missing };
       }),
@@ -80,9 +85,11 @@ export const signEncounter = (
         if (changedReferences(row, state).length)
           return yield* conflict("Chart entry changed. Refresh and review the visit before signing.");
         const units = (yield* getClinicalSettings(c.organizationId)).unitSystem;
+        const labOrders = yield* listVisitLabOrders(c.organizationId, row.id);
         const { missing, pubs } = planSignOff(row, yield* resolveTemplate(row), state, {
           units,
           signer: c.displayName,
+          labOrders,
         });
         if (missing.length > 0) return yield* invalid("This encounter is not ready to sign", { missing });
         const at = yield* nowIso;
@@ -90,6 +97,10 @@ export const signEncounter = (
         if (chartReferences(row).some((r) => !reviewed.has(r.versionId)))
           return yield* conflict("Review the current chart entries before signing.");
         const published = yield* publishBatch(c, row.subject, pubs, row.startedAt ?? row.arrivedAt, at);
+        for (const order of labOrders) {
+          const signed = published.find((v) => v.content.order?.id === order.id)?.header.body;
+          if (signed) yield* updateLabOrder({ ...order, versionId: signed.versionId, labels: signed.labels });
+        }
         const next: EncounterRow = {
           ...row,
           status: "signed",

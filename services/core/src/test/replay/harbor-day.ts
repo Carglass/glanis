@@ -5,15 +5,18 @@
  *   links, one appointment is cancelled in the app and one is missed. A late walk-in is left unsigned.
  * - A simulated laboratory reports a result, which reaches the chart and the app under its own name. Reports
  *   of uncertain origin are held. The physician signs an interpretation as a separate entry.
+ * - The physician orders two tests from that laboratory. One order needs several attempts, across the restart,
+ *   and still reaches the laboratory once. The other waits for its result overnight.
  * - The practice closes, and its process ends.
  * - Wednesday: the walk-in's physician signs in again, finds the visit and signs it.
+ *   Yesterday's orders are still waiting. A cancelled and a retracted visit leave theirs flagged.
  */
 import assert from "node:assert/strict";
 import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
 import { ClinicianId, isExternalAuthor, OrganizationId, type Subject } from "@glanis/domain";
 import type { PatientWallet } from "@glanis/patient-core";
 import { zonedToInstant } from "../../services/scheduling-slots";
-import { EXCHANGE, kidneyPanel, LABORATORY } from "./lab";
+import { EXCHANGE, kidneyPanel, LABORATORY, type SimulatedLab } from "./lab";
 import type { Practice } from "./practice";
 
 const HARBOR = OrganizationId.make("org-harbor");
@@ -196,6 +199,58 @@ async function receiveReports(
   await practice.act("physician", "signs the interpretation", () => doctor.clinician.signOffDraft(signature));
 }
 
+const panel = { system: "http://loinc.org", code: "24320-4", display: "Basic metabolic panel" };
+
+/** The nurse drafts an order for the visit's diagnosis, owned by the physician, who authorizes it. */
+async function order(
+  practice: Practice,
+  encounterId: string,
+  patient: DemoPatient,
+  diagnosisCode: string,
+  expectedBy: string,
+): Promise<string> {
+  const { nurse, doctor } = staffOf(practice);
+  const { id } = await practice.act("nurse", `drafts a laboratory order for ${patient.name}`, () =>
+    nurse.labOrders.draft({
+      params: { encounterId },
+      payload: {
+        submissionId: crypto.randomUUID(),
+        title: "Basic metabolic panel",
+        code: panel,
+        instructions: "Fasting sample",
+        diagnoses: [diagnosis("", diagnosisCode, false).code],
+        ownerId: OKAFOR,
+        expectedBy,
+      },
+    }),
+  );
+  const params = { orderId: id };
+  await practice.fails("nurse", "tries to authorize the order", "refused 403", () =>
+    nurse.labOrders.authorize({ params }),
+  );
+  const placed = await practice.act("physician", "authorizes the order", () => doctor.labOrders.authorize({ params }));
+  assert.equal(placed.status, "placed");
+  assert.equal(placed.delivery, null, "Authorizing an order should not claim that the laboratory has it");
+  return id;
+}
+
+/** The physician sends an order while the laboratory treats it as `answer` says. */
+const send = (practice: Practice, orderId: string, answer: SimulatedLab["answer"], expected: string) =>
+  practice.act("physician", `sends an order; the laboratory ${answer}`, async () => {
+    practice.lab.answer = answer;
+    const sent = await staffOf(practice).doctor.labOrders.send({ params: { orderId } });
+    assert.deepEqual([sent.status, sent.delivery?.status], ["placed", expected]);
+  });
+
+/** The orders that still need someone, without random ids. */
+const outstanding = async (doctor: Client) =>
+  (await doctor.labOrders.outstanding()).orders.map(({ id: _, encounterId: _visit, patient, owner, flag, ...o }) => ({
+    ...o,
+    patient: patient?.displayName ?? null,
+    owner: owner.displayName,
+    flag: flag?.reason ?? null,
+  }));
+
 async function document(
   practice: Practice,
   doctor: Client,
@@ -267,7 +322,7 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
     charts[name] = {
       linked: wallet !== undefined,
       records: records
-        .map(({ header: { body }, content: { encounterId: _, interprets, ...content } }) =>
+        .map(({ header: { body }, content: { encounterId: _, interprets, order: signedOrder, ...content } }) =>
           JSON.stringify({
             category: body.category,
             author: isExternalAuthor(body.author)
@@ -276,6 +331,7 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
             interprets: records.find((r) => r.header.body.versionId === interprets?.versionId)?.content.title,
             signedOffAt: body.signedOffAt,
             replaced: replaced.has(body.versionId),
+            order: signedOrder && { ...signedOrder, id: undefined, tracked: signedOrder.id !== undefined },
             content,
           }),
         )
@@ -285,6 +341,13 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
   }
   const { reports: held } = await doctor.reports.held();
   practice.observe({
+    outstandingOrders: await outstanding(doctor),
+    // What the laboratory itself holds, to compare with what the clinic believes.
+    laboratory: practice.lab.orders().map(({ order: received, ...rest }) => {
+      assert(received);
+      const { orderId: _, ...message } = received;
+      return { ...rest, ...message };
+    }),
     held: held.map(({ id: _, ...report }) => report),
     schedule: appointments.map((a) => ({
       patient: a.patientName,
@@ -453,7 +516,18 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
     carePlan: "Recheck in six weeks.",
   });
   const recordsBefore = wallets.booked?.records().length ?? 0;
+  const contested = await order(practice, arrived.id, patients.booked, "I10", "2026-06-04");
+  await send(practice, contested, "is unreachable", "failed");
+  assert.equal(practice.lab.receipts.length, 0);
   await sign(practice, doctor, arrived.id, patients.booked);
+  await practice.fails("physician", "signs the same visit again", "refused 409", () =>
+    doctor.encounters.sign({ params: { encounterId: arrived.id }, payload: { expectedRevision: 1 } }),
+  );
+  const signedOrders = (await doctor.clinician.chart({ params: { subject: subjects.booked } })).records.filter(
+    (r) => r.content.order?.id === contested,
+  );
+  assert.equal(signedOrders.length, 1, "The signed visit should refer to its order exactly once");
+  await send(practice, contested, "accepts, but its answer is lost", "failed");
 
   await practice.advanceTo(local(TODAY, "11:00"));
   assert((wallets.booked?.records().length ?? 0) > recordsBefore, "The signed visit should reach the linked wallet");
@@ -470,6 +544,8 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
     diagnoses: [diagnosis("Type 2 diabetes mellitus", "E11.9", false)],
     carePlan: "Continue metformin. Review in three months.",
   });
+  const waiting = await order(practice, encounterId, patients.linksToday, "E11.9", "2026-06-05");
+  await send(practice, waiting, "accepts", "acknowledged");
   await sign(practice, doctor, encounterId, patients.linksToday);
   wallets.linksToday = await link("linksToday");
   const visits = wallets.linksToday.records().filter((r) => r.version.header.body.category === "encounters");
@@ -552,6 +628,93 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
       ["TW-1003", "patient-not-matched"],
     ],
     "Yesterday's uncertain reports should still be held",
+  );
+
+  // Yesterday's orders came through the restart, and the one that seemed to fail is sent again.
+  const before = (await doctor.labOrders.outstanding()).orders;
+  assert.deepEqual(
+    before.map((o) => [o.patient?.mrn, o.owner.clinicianId, o.delivery?.status, o.delivery?.attempts]),
+    [
+      [patients.booked.mrn, OKAFOR, "failed", 2],
+      [patients.linksToday.mrn, OKAFOR, "acknowledged", 1],
+    ],
+    "Yesterday's orders should still be waiting, each with its owner",
+  );
+  const [contested, kept] = before;
+  assert(contested && kept);
+  await send(practice, contested.id, "accepts", "acknowledged");
+  await send(practice, contested.id, "accepts", "acknowledged");
+  assert.deepEqual(
+    practice.lab.orders().map((o) => [o.order?.patient.mrn, o.timesReceived]),
+    [
+      [patients.booked.mrn, 2],
+      [patients.linksToday.mrn, 1],
+    ],
+    "The laboratory should hold each order once, whatever it received",
+  );
+
+  // A visit is cancelled after its order went out. Only the physician then cancels the order at the laboratory.
+  const subjects = await subjectsOf(doctor, seed);
+  const { appointmentTypes } = await admin.scheduling.listAppointmentTypes();
+  const [visitType] = appointmentTypes;
+  assert(visitType);
+  const { encounterId: abandoned } = await practice.act("desk", `checks in ${patients.misses.name}, a walk-in`, () =>
+    desk.scheduling.walkIn({
+      payload: {
+        submissionId: crypto.randomUUID(),
+        subject: subjects.misses,
+        clinicianId: OKAFOR,
+        appointmentTypeId: visitType.id,
+        reasonForVisit: "Thirsty since yesterday",
+      },
+    }),
+  );
+  await room(practice, nurse, abandoned, patients.misses);
+  await document(practice, doctor, abandoned, patients.misses, {
+    assessment: "Possible diabetes.",
+    diagnoses: [diagnosis("Polydipsia", "R63.1", false)],
+    carePlan: "Blood test first.",
+  });
+  const orphan = await order(practice, abandoned, patients.misses, "R63.1", "2026-06-08");
+  await send(practice, orphan, "accepts", "acknowledged");
+  await practice.act("physician", `cancels the visit of ${patients.misses.name}`, async () => {
+    const at = { encounterId: abandoned };
+    const visit = await doctor.encounters.get({ params: at });
+    await doctor.encounters.cancel({
+      params: at,
+      payload: { expectedRevision: visit.revision, reason: "Left without being seen" },
+    });
+  });
+  const flagged = (await doctor.labOrders.outstanding()).orders.find((o) => o.id === orphan);
+  assert.deepEqual([flagged?.status, flagged?.flag?.reason], ["placed", "visit-cancelled"]);
+  const cancelOrder = { params: { orderId: orphan }, payload: { reason: "Patient left" } };
+  await practice.fails("nurse", "tries to cancel the order", "refused 403", () => nurse.labOrders.cancel(cancelOrder));
+  await practice.act("physician", "cancels the order", () => doctor.labOrders.cancel(cancelOrder));
+  await practice.act("physician", "sends the cancellation; its answer is lost", async () => {
+    practice.lab.answer = "accepts, but its answer is lost";
+    const { status, cancellation } = await doctor.labOrders.send({ params: { orderId: orphan } });
+    assert.deepEqual([status, cancellation?.status], ["cancelled", "pending"], "The test might still be run");
+  });
+
+  // Yesterday's diabetes review turns out to be another patient's.
+  await practice.act("physician", `retracts yesterday's visit of ${patients.linksToday.name}`, async () => {
+    const { encounters: visits } = await doctor.encounters.listForPatient({ params: { subject: subjects.linksToday } });
+    assert(visits[0]);
+    const { publishedVersionIds } = await doctor.encounters.get({ params: { encounterId: visits[0].id } });
+    const { records } = await doctor.clinician.chart({ params: { subject: subjects.linksToday } });
+    const note = records.find((r) => r.header.body.versionId === publishedVersionIds[0]);
+    assert(note);
+    await doctor.encounters.retractRecord({
+      params: { recordId: note.header.body.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Written on the wrong chart" },
+    });
+  });
+  const misfiled = (await doctor.labOrders.outstanding()).orders.find((o) => o.id === kept.id);
+  assert(misfiled);
+  assert.deepEqual(
+    [misfiled.status, misfiled.flag?.reason, misfiled.patient, misfiled.encounterId],
+    ["placed", "retracted-wrong-patient", null, null],
+    "A misfiled order should wait for a decision without naming the wrong patient",
   );
 
   await practice.advanceTo(local(TOMORROW, "08:15"));

@@ -118,6 +118,8 @@ export type ImagingStudy = typeof ImagingStudy.Type;
 
 /** Local order signed with a visit. Delivery and results belong to the orders workflow. */
 export const VisitOrder = Schema.Struct({
+  /** The tracked laboratory order this refers to; absent for an order written only in the visit note. */
+  id: Schema.optionalKey(Identifier),
   kind: Schema.Literals(["lab", "imaging", "referral", "prescription"]),
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
   /** The ordered test (LOINC), imaging study or referral (SNOMED CT) or medication; absent for an uncoded order. */

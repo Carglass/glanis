@@ -35,7 +35,11 @@ import { actorOf, CLINICAL, isOpen, requireRole, type Services, TRACKER } from "
 import { checkDraftSources, inspectSources, type SourceState, withoutWrongPatientUpdates } from "./sources";
 import { emptyDocumentation, resolveTemplate } from "./templates";
 
-const staffRef = (staff: Map<string, StaffRow>, id: ClinicianId | null, role?: string | null): StaffRef | null => {
+export const staffRef = (
+  staff: Map<string, StaffRow>,
+  id: ClinicianId | null,
+  role?: string | null,
+): StaffRef | null => {
   if (id === null) return null;
   const s = staff.get(id);
   return { clinicianId: id, displayName: s?.displayName ?? id, role: role ?? s?.role ?? "" };

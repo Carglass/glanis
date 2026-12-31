@@ -186,6 +186,8 @@ export const signOff = (
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const issues = contentIssues(draft.category, draft.content);
       if (issues.length > 0) return yield* invalid("This note's structured fields do not fit its category", { issues });
+      if (draft.content.order?.id !== undefined)
+        return yield* invalid("Only a signed visit refers to a tracked laboratory order", { issues: ["order-id"] });
       const { interprets } = draft.content;
       const reported: ClinicianLabel[] = [];
       if (interprets) {

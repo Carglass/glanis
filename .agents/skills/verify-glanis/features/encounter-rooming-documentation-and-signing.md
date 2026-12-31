@@ -17,6 +17,7 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 - `documentation` covers the template switch, section text, `Insert…` smart text, coded diagnoses picked by terminology search (`Find a diagnosis`; `Enter a code by hand` is the manual fallback) with `Add to problem list` and onset, coded medication starts with dose, route, frequency and PRN, coded procedures with date and performer, per-entry sensitivity labels with code-based suggestions, orders and prescriptions, visit-wide sensitivity labels and the care plan.
 - `review` shows `Everything required is documented.` and the list of records `SIGNING PUBLISHES TO THE PATIENT’S RECORD`.
 - `sign` locks the note (`Signed note`, `Signed by …`) and publishes records to the chart and wallet.
+- `lab-order` (API only) drafts a coded laboratory order on a visit in progress. A physician authorizes it and signing refers to it once. Cancelling or retracting the visit flags it. The dev node has no laboratory connected, so sending answers `409`; the clinic replay covers delivery, retries and cancellation at a simulated laboratory.
 - `role-boundaries` gives the desk and admin `403` on the encounter, and the nurse `403` on sign.
 
 ## How to get to it (user POV)
@@ -47,6 +48,24 @@ Preconditions:
 - **Verify the chart over the API.** `curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer dev-brandt" "http://127.0.0.1:$CORE_PORT/v1/patients/<subject>/chart"` returns `200` with 6 `records` (categories `encounters`, `vitals`, `conditions`, `allergies` and 2× `care-plan`).
 - **Proof.** Save `rooming.png` + `.aria.txt`, `review.png` + `.aria.txt`, `signed.png` + `.aria.txt`, `wallet-records.png` + `.aria.txt`, and `api.txt` under `.verify-artifacts/encounter-rooming-documentation-and-signing/<run-id>/`.
 
+- **Laboratory order (API).** In a visit `In progress` with at least one saved diagnosis, set `ENCOUNTER_ID` from its URL:
+
+  ```bash
+  base="http://127.0.0.1:$CORE_PORT/v1"
+  as() { local who=$1; shift; curl -sS -H "Authorization: Bearer $who" -H 'Content-Type: application/json' "$@"; }
+  dx=$(as dev-brandt "$base/encounters/$ENCOUNTER_ID" | jq -c '.documentation.diagnoses[0].code')
+  order=$(as dev-moreau "$base/encounters/$ENCOUNTER_ID/lab-orders" -d "$(jq -nc --argjson dx "$dx" --arg id "$(node -p 'crypto.randomUUID()')" \
+    --arg by "$(date -u -d '+3 days' +%F)" '{submissionId:$id,title:"Potassium",code:{system:"http://loinc.org",code:"2823-3"},
+    instructions:"Fasting",diagnoses:[$dx],ownerId:"clin-brandt",expectedBy:$by}')" | jq -er .id)
+  as dev-moreau -X POST "$base/lab-orders/$order/authorize" | jq -c .code
+  as dev-brandt -X POST "$base/lab-orders/$order/authorize" | jq -c '[.status, .delivery]'
+  as dev-brandt -X POST "$base/lab-orders/$order/send" | jq -c '[.code, .message]'
+  revision=$(as dev-brandt "$base/encounters/$ENCOUNTER_ID" | jq .revision)
+  as dev-brandt "$base/encounters/$ENCOUNTER_ID/cancel" -d "{\"expectedRevision\":$revision,\"reason\":\"Left\"}" | jq -c .status
+  as dev-brandt "$base/lab-orders/outstanding" | jq -c '.orders[] | [.status, .flag.reason, .owner.displayName]'
+  ```
+
+  Prints `"forbidden"`, `["placed",null]`, `["conflict","No laboratory is connected to this clinic."]`, `"cancelled"` and `["placed","visit-cancelled","Dr. Lucas Brandt"]`. To check signing instead, skip the cancellation: the chart then holds one `care-plan` record whose `content.order.id` is the order's id.
 - **Blocked draft.** In a separate run stop before signing, after saving the diagnosis, order and plan. Set `ENCOUNTER_ID` from the visit URL. Create an independent Northside source and cite it only in the plan. These commands use Bash and jq.
 
   ```bash

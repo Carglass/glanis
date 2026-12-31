@@ -2,6 +2,7 @@ export * from "./api";
 export * from "./client";
 export * from "./encounters";
 export * from "./errors";
+export * from "./lab-orders";
 export * from "./practice";
 export * from "./reports";
 export * from "./scheduling";

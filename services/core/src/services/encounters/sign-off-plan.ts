@@ -9,9 +9,12 @@ import {
   NKA_CODE,
   RecordContent,
   type UnitSystem,
+  type VisitOrder,
 } from "@glanis/domain";
 import * as Schema from "effect/Schema";
 import type { EncounterRow } from "../../repos/encounters";
+import type { LabOrderRow } from "../../repos/lab-orders";
+import { labOrderLabels } from "../lab-orders";
 import { isActiveStatus, isNka, type RecordState, vitalsComponents } from "./chart";
 import { newRecord, type Publication } from "./publication";
 import { inspectSources } from "./sources";
@@ -21,9 +24,16 @@ export interface SignOffContext {
   readonly units: UnitSystem;
   /** The signing clinician's name: the default performer of a procedure done in the visit. */
   readonly signer: string;
+  /** The visit's laboratory orders. Sign-off refers to each placed one. */
+  readonly labOrders: readonly LabOrderRow[];
 }
 
-const renderNote = (row: EncounterRow, state: RecordState, units: UnitSystem): string => {
+const renderNote = (
+  row: EncounterRow,
+  state: RecordState,
+  units: UnitSystem,
+  orders: readonly VisitOrder[],
+): string => {
   const d = row.documentation;
   const r = row.rooming;
   const parts: string[] = [];
@@ -57,7 +67,7 @@ const renderNote = (row: EncounterRow, state: RecordState, units: UnitSystem): s
         .join("\n")}`,
     );
   }
-  for (const o of d.orders ?? []) parts.push(`${o.kind}: ${o.title} — ${o.instructions}`);
+  for (const o of orders) parts.push(`${o.kind}: ${o.title} — ${o.instructions}`);
   if (d.carePlan.trim()) parts.push(`## Care plan\n${d.carePlan.trim()}`);
   return parts.join("\n\n");
 };
@@ -117,15 +127,36 @@ export const planSignOff = (
     ...d.diagnoses.flatMap((x) => x.labels ?? []),
     ...d.medicationChanges.flatMap((m) => (m.action === "start" ? (m.labels ?? []) : [])),
     ...d.procedures.flatMap((p) => p.labels ?? []),
-    ...(d.orders ?? []).flatMap((o) => o.labels ?? []),
     ...(r.allergyReview.state === "no-known-allergies" ? [] : r.allergyReview.added.flatMap((a) => a.labels ?? [])),
   ];
-  const note = renderNote(row, state, ctx.units);
+  // Once the visit is closed nobody can authorize a draft, so it is settled first.
+  if (ctx.labOrders.some((o) => o.status === "draft")) missing.push("lab-order-draft");
+  const orders = [
+    ...(d.orders ?? []),
+    ...ctx.labOrders
+      .filter((o) => o.status === "placed")
+      .map(({ id, title, code, instructions, ...o }) => ({
+        kind: "lab" as const,
+        id,
+        title,
+        code,
+        instructions,
+        labels: labOrderLabels(o, d),
+      })),
+  ];
+  const note = renderNote(row, state, ctx.units, orders);
   if (note.length > 50_000) missing.push("note-too-long");
   pubs.push(
     newRecord(
       "encounters",
-      [...labels, ...sources.labels, ...(d.sourceLabels ?? []), ...medicationLabels, ...itemLabels],
+      [
+        ...labels,
+        ...sources.labels,
+        ...(d.sourceLabels ?? []),
+        ...medicationLabels,
+        ...itemLabels,
+        ...orders.flatMap((o) => o.labels ?? []),
+      ],
       {
         title: row.visitType ? `Visit note — ${row.visitType}` : "Visit note",
         text: note,
@@ -328,7 +359,7 @@ export const planSignOff = (
     }
   }
 
-  for (const { labels: orderLabels, ...order } of d.orders ?? []) {
+  for (const { labels: orderLabels, ...order } of orders) {
     if (!order.title.trim() || !order.instructions.trim()) missing.push("order");
     const prescription = order.kind === "prescription";
     pubs.push(
