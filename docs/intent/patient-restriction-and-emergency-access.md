@@ -51,7 +51,7 @@ The last sentence matters. Hiding a medication does not hide a visit note that n
 
 The clinician's view must match the view of a patient for whom the record was never there. That rules out placeholders, counts, "restricted" badges and distinct errors. These places need care:
 
-- **Delivery details.** The chart shows how many records each grant delivered and when the last one arrived. Neither would change when a record is hidden.
+- **Delivery details.** Today the chart shows how many records each grant delivered and when the last one arrived, and neither changes when a record is hidden. Both must count only records the clinician can see.
 - **Data beside the record.** Result holds, corrections, retractions and signed visits also name or repeat records. Signed text that restates a hidden record needs an explicit policy (question 17).
 - **Discovery.** The categories a clinic is told exist elsewhere must ignore restricted records.
 - **Actions on a hidden record.** Opening, correcting or citing it must answer as if it did not exist.
@@ -89,7 +89,7 @@ The values below are starting points for review.
 | **Who** | An active physician signed in at the clinic, who confirms their identity again. Never desk staff, admins or AI agents. |
 | **Where** | The same action on every chart, whether or not anything is hidden. A button that appeared only when needed would reveal the restriction. |
 | **Reason** | A coded reason (for example, the patient cannot consent and faces serious harm) and a written explanation. Both are required. The patient will read them, and the form says so. |
-| **Scope** | One clinician, one patient. It lists records hidden *by a restriction*. Each is opened separately. It overrides only the restriction. Every other rule is checked again at each opening: an active grant for this clinician, category and labels where the record came from another clinic, and no retraction. If nothing is hidden, it says nothing more is available. That use is still logged and disclosed. |
+| **Scope** | One clinician, one patient. It lists records hidden *by a restriction*. Each is opened separately. It overrides only the restriction. Every other rule is checked before a record is listed and again when it is opened: an active grant for this clinician, category and labels where the record came from another clinic, and no retraction. If nothing is hidden, it says nothing more is available. That use is still logged and disclosed. |
 | **Duration** | One hour, then it closes by itself. Extending needs a new reason. |
 | **Limits** | No bulk opening, export, or sharing with another clinic or colleague. The restriction stays in force for everyone else and resumes afterward. |
 | **Afterward** | A note written from hidden information is a new record and can repeat it. The app points the patient to it so they can restrict it too. |
@@ -122,14 +122,14 @@ Medico-legal review of sealed records is a separate, non-emergency route. It is 
 
 ## Proposed Increments
 
-Each is one PR, in this order. Each updates its tests and verification recipe.
+Each is one PR, in this order, except that 9 comes before 7 if option E is chosen. Each updates its tests and verification recipe.
 
 | # | Increment | Accepted when |
 | --- | --- | --- |
 | 1 | **Clinics honor restriction and lift on received records.** The node accepts both at any time, not only with a delivery. No app flow yet. | Restricting an opened copy seals it, and an unopened copy is deleted. Lifting restores the sealed copy. Duplicate and out-of-order statements give the same result. The chart, including delivery count and date, matches that of a patient who never shared the record. With the same earlier history, the admin export does not identify a restriction. |
 | 2 | **Emergency access to restricted records at the clinic.** Switched off until 3 ships. | A physician with a reason can open a restricted sealed copy for the allowed time. Missing reason, wrong role, expiry, a second clinician, a withdrawn record and a record outside the grant are refused and logged. The patient sees who, when, why and what. A use that finds nothing is also disclosed. |
 | 3 | **Clinic review and patient contact.** Emergency access can now be switched on. | Every use enters the queue and closes only with a recorded outcome. The reviewer sees no clinical content. An unreachable patient produces a contact task. |
-| 4 | **Patients restrict one record from other clinics.** Set, view and lift in the app, with the clinically reviewed warning. Every chart carries the same "may be incomplete" notice. | A restricted record is never sent or announced through discovery. Offline choices apply on the device at once and reach clinics later. Lifting sends deleted copies again. Sharing stays paused after a stale backup, or a relink without one, until the patient confirms. The patient's view, backup and export are unchanged. |
+| 4 | **Patients restrict one record from other clinics.** Needs 2 and 3 working and switched on at the clinic. Set, view and lift in the app, with the clinically reviewed warning. Every chart carries the same "may be incomplete" notice. | A restricted record is never sent or announced through discovery. Offline choices apply on the device at once and reach clinics later. Lifting sends deleted copies again. Sharing stays paused after a stale backup, or a relink without one, until the patient confirms. The patient's view, backup and export are unchanged. |
 | 5 | **Category, label and everything rules, for all clinics or one.** | A matching record signed while the phone is offline is covered once the clinic has the rule. Overlapping rules keep a record hidden until the last is lifted. Changing a rule never exposes a record midway. |
 | 6 | **One visibility check for a clinic's own records.** Chart, summary, visits, addenda, result holds, retractions, smart text, drafts, corrections and sign-off all use it. No visible change. | Existing tests pass unchanged. A test fails if a clinician route returns a record, or a reference to one, without the check. |
 | 7 | **Restriction inside the authoring clinic.** Needs the safety decision and the policy on signed text. If option E is chosen, 9 ships first. | For two matching patients, one with a hidden record and one who never had it, routine clinician views and errors are the same, apart from what the chosen safety option deliberately shows. That option and the "no known allergies" rule work. Emergency access reaches the record. |
@@ -150,7 +150,7 @@ A proposal only. The [roadmap](../roadmap.md) is unchanged and its order stays t
 
 ## Regulatory Context
 
-- **EU, [Regulation (EU) 2025/327](http://data.europa.eu/eli/reg/2025/327) (EHDS).** Article 8 lets patients restrict health professionals' access to all or part of their data. Patients must be told of the risks, and providers must not see that a restriction exists. Article 11 allows access to restricted data where vital interests require it, with a log the patient can easily consult. Article 9 requires information about each access to stay available for at least three years. Under Article 105 the regulation applies generally from March 26, 2027. Articles 3 to 15 apply from **March 26, 2029** for patient summaries, e-prescriptions and dispensations, and from **March 26, 2031** for imaging, lab results and discharge reports. Member States set the detailed rules and safeguards, so emergency rules will differ by country and must be configurable.
+- **EU, [Regulation (EU) 2025/327](http://data.europa.eu/eli/reg/2025/327) (EHDS).** Article 8 lets patients restrict health professionals' access to all or part of their data. Patients must be told of the risks, and providers must not see that a restriction exists. Article 11 allows access to restricted data where vital interests require it, with a log the patient can easily consult. Article 9 requires information about each access to reach the patient without delay and stay available to them for at least three years. Under Article 105 the regulation applies generally from March 26, 2027. Articles 3 to 15 apply from **March 26, 2029** for patient summaries, e-prescriptions and dispensations, and from **March 26, 2031** for imaging, lab results and discharge reports. Member States set the detailed rules and safeguards, so emergency rules will differ by country and must be configurable.
 - **US, information blocking.** A patient's request not to share can fit the [Privacy exception](https://www.law.cornell.edu/cfr/text/45/171.202) (45 CFR 171.202(e)), which has its own conditions, including documenting the request. It must never limit the patient's own access.
 - **US, 42 CFR Part 2.** Substance use disorder records covered by Part 2 generally need consent and a notice when disclosed, with exceptions such as medical emergencies. Enforcement began February 16, 2026, according to secondary sources. The `substance-use` label does not establish that a record is covered.
 
@@ -167,7 +167,7 @@ A proposal only. The [roadmap](../roadmap.md) is unchanged and its order stays t
 3. Does "not visible to healthcare providers" also cover practice admins, privacy officers and the people who run the clinic's node? May an audit export show that something was left out?
 4. Is a safety floor (option C) or a warning based on hidden data (options D and F) lawful under Article 8?
 5. May the patient notice be delayed or shortened, for example to protect a clinician or another person? Who decides, and for how long?
-6. How long must restriction, emergency access and review logs be kept in each region, beyond the three years in EHDS Article 9? Is a notice at the next sync prompt enough?
+6. How long must restriction, emergency access and review logs be kept in each region? Separately, does a notice at the next sync meet the "without delay" rule in EHDS Article 9?
 7. Which records are covered by 42 CFR Part 2, what notice must go with them, and what does its medical emergency exception require us to record?
 8. How do restrictions affect required uses such as billing, public health reporting, court orders and claims against the clinic?
 9. Must a clinic accept a restriction from a patient who does not use the app, and may staff record it? Who may restrict for a child or a person who lacks capacity?
