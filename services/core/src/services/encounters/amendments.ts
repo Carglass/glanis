@@ -11,6 +11,8 @@ import type {
 import { withoutWrongPatientItems } from "@glanis/api-contract";
 import {
   type CategoryId,
+  Crypto,
+  contentHash,
   contentIssues,
   isExternalAuthor,
   newId,
@@ -39,9 +41,11 @@ import {
   updateEncounter,
 } from "../../repos/encounters";
 import { appendFeed } from "../../repos/feed";
+import { flagRetractedLabOrders } from "../../repos/lab-orders";
 import { chainHeads, listRecordVersions, listVersions } from "../../repos/records";
 import { deleteResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
+import { auditFlagged } from "../lab-orders";
 import { signAsOrganization } from "../org-keys";
 import { requireCurrentActor } from "../staff-authority";
 import { retractionView, sameInterpretation, validVitalCorrection } from "./chart";
@@ -165,6 +169,12 @@ export const correctRecord = (
           return yield* conflict("An outside report keeps its author's content. Sign an interpretation instead.");
         if (!sameInterpretation(head.content, input.content))
           return yield* conflict("A correction cannot change which report an interpretation is about.");
+        // The signed reference and the tracked order must keep saying the same. Labels may still change.
+        if (
+          (head.content.order?.id ?? input.content.order?.id) !== undefined &&
+          contentHash(yield* Crypto, input.content) !== h.contentHash
+        )
+          return yield* conflict("A tracked laboratory order cannot be corrected. Cancel it and place another.");
         const issues = contentIssues(h.category, input.content);
         if (issues.length > 0) return yield* invalid("The corrected content is inconsistent", { issues });
         if (assertions.some((a) => a.assertion.body.status === "retracted-wrong-patient")) {
@@ -294,6 +304,8 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
         versionId: body.status === "entered-in-error" ? body.versionId : null,
       },
     });
+    const flagged = yield* flagRetractedLabOrders(body.organizationId, body.recordId, body.status, at);
+    yield* auditFlagged(c, subject, flagged, body.status, at);
     return retractionView({ id, assertion, reason });
   });
 

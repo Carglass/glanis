@@ -20,6 +20,7 @@ import { OrgSignerSealedFileLive } from "../../crypto/org-signer-sealed-file";
 import { createNode, type GlanisNode } from "../../node";
 import { sweepEndedSessions, sweepLoginStates } from "../../services/sessions";
 import { ManualEffectClock, makeNodeSqliteDriver } from "../testing";
+import { SimulatedLab } from "./lab";
 
 const URL_OF_CLINIC = "https://harbor.test";
 
@@ -59,6 +60,8 @@ export class Practice {
   private node: GlanisNode | undefined;
   private readonly crypto = makeCryptoNoble();
   private readonly clock: ManualEffectClock;
+  /** The laboratory that takes the clinic's orders. */
+  readonly lab: SimulatedLab;
   private readonly wallets = new Map<string, { wallet: PatientWallet; close: () => Promise<void> }>();
 
   constructor(
@@ -68,6 +71,7 @@ export class Practice {
     const last = readJournal(dir).at(-1);
     if (last && start < new Date(last.at)) throw new Error(`The replay cannot go back before ${last.at}`);
     this.clock = new ManualEffectClock(start);
+    this.lab = new SimulatedLab(join(dir, "lab.jsonl"));
   }
 
   private record(entry: JournalEntry): void {
@@ -107,6 +111,7 @@ export class Practice {
       databaseUrl: `pglite://${join(this.dir, "db")}`,
       clock: this.clock,
       seed: true,
+      labGateway: this.lab,
       orgSignerLayer: OrgSignerSealedFileLive({
         path: join(this.dir, "org-keys.sealed.json"),
         kekSource: { mode: "raw-kek", kek: new Uint8Array(32).fill(7) },

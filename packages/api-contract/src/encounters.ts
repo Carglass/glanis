@@ -244,8 +244,12 @@ export const Procedure = Schema.Struct({
 });
 export type Procedure = typeof Procedure.Type;
 
-/** An order with its own sensitivity labels; the signed record stores the order without them. */
-export const DocumentationOrder = Schema.Struct({ ...VisitOrder.fields, labels: ItemLabels });
+const { id: _trackedOrderId, ...writtenOrder } = VisitOrder.fields;
+/**
+ * An order written in the note, with its own sensitivity labels; the signed record stores the order without them.
+ * Tracked laboratory orders are placed separately and join the signed visit by themselves.
+ */
+export const DocumentationOrder = Schema.Struct({ ...writtenOrder, labels: ItemLabels });
 
 export const DocumentationInput = Schema.Struct({
   /** Complete set of sources for this plan. Omission keeps the stored sources, even when the text

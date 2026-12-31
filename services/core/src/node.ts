@@ -21,6 +21,7 @@ import { rowsOf } from "./repos/rows";
 import { seedDevelopmentData } from "./seed";
 import { sweepExpiredGrants } from "./services/consent";
 import { NodeIdentity, nowIso, orgRead } from "./services/context";
+import { LabGateway, type LabGatewayShape } from "./services/lab-gateway";
 import { StarterTerminology, type TerminologyProvider } from "./terminology/search";
 
 export interface NodeConfig {
@@ -53,6 +54,8 @@ export interface NodeConfig {
   readonly orgSignerLayer?: Layer.Layer<OrgSigner, OrgSignerError, Crypto>;
   /** Coded-concept search; defaults to the bundled starter catalog. */
   readonly terminologyLayer?: Layer.Layer<TerminologyProvider>;
+  /** The connected laboratory. Without one, orders are placed and tracked but nothing is sent. */
+  readonly labGateway?: LabGatewayShape;
   readonly seed?: boolean;
   readonly app?: Partial<AppOptions>;
 }
@@ -87,7 +90,8 @@ export function makeCoreLayer(config: NodeConfig): Layer.Layer<CoreServices, Sql
   const identityLayer = Layer.succeed(NodeIdentity, { nodeId: NodeId.make(config.nodeId) });
 
   const terminologyLayer = config.terminologyLayer ?? StarterTerminology;
-  const baseLayer = Layer.mergeAll(sqlLayer, cryptoLayer, signerLayer, identityLayer, terminologyLayer);
+  const labLayer = Layer.succeed(LabGateway, config.labGateway);
+  const baseLayer = Layer.mergeAll(sqlLayer, cryptoLayer, signerLayer, identityLayer, terminologyLayer, labLayer);
 
   const bootstrap = Layer.effectDiscard(
     Effect.gen(function* () {

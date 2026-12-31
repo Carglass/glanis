@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Chart, EncountersApi } from "./encounters";
 import { BadRequest, DomainErrors, Forbidden, PayloadTooLarge, Unauthorized, UnsupportedMediaType } from "./errors";
+import { LabOrdersApi } from "./lab-orders";
 import { PracticeApi } from "./practice";
 import { ReportIntakeApi, ReportsApi } from "./reports";
 import { PatientSchedulingApi, SchedulingApi } from "./scheduling";
@@ -68,7 +69,7 @@ import { TerminologyApi } from "./terminology";
  * Bump `CONTRACT_VERSION` with every change to the generated document: CI compares it with the
  * base branch and fails a contract change that keeps the old version.
  */
-export const CONTRACT_VERSION = "9.0.0";
+export const CONTRACT_VERSION = "10.0.0";
 
 /** The authenticated caller of a clinician endpoint. */
 export interface ClinicianPrincipal {
@@ -439,6 +440,7 @@ export class GlanisApi extends HttpApi.make("glanis")
   .add(EncountersApi.middleware(ClinicianAuth))
   .add(SchedulingApi.middleware(ClinicianAuth))
   .add(TerminologyApi.middleware(ClinicianAuth))
+  .add(LabOrdersApi.middleware(ClinicianAuth))
   .add(ReportsApi.middleware(ClinicianAuth))
   .add(ReportIntakeApi.middleware(ReportSourceAuth))
   .add(PatientSchedulingApi.middleware(DeviceAuth))

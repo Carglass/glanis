@@ -12,6 +12,7 @@ const SIMPLE = [
   "documentation",
   "allergy-review",
   "order",
+  "lab-order-draft",
   "note-too-long",
   "duplicate-record-update",
   "invalid-record",
