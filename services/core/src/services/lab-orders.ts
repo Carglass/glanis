@@ -328,7 +328,7 @@ export const authorizeLabOrder = (c: ClinicianPrincipal, orderId: string) =>
           authorizedAt: at,
         };
         yield* updateLabOrder(next);
-        yield* auditOrder(c, "lab-order-placed", next, at, { encounterId: order.encounterId });
+        yield* auditOrder(c, "lab-order-placed", next, at);
         return yield* orderView(next);
       }),
     );

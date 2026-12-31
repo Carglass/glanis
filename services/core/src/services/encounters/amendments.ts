@@ -41,7 +41,7 @@ import {
   updateEncounter,
 } from "../../repos/encounters";
 import { appendFeed } from "../../repos/feed";
-import { flagRetractedLabOrders } from "../../repos/lab-orders";
+import { flagRetractedLabOrders, getLabOrder, updateLabOrder } from "../../repos/lab-orders";
 import { chainHeads, listRecordVersions, listVersions } from "../../repos/records";
 import { deleteResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
@@ -197,6 +197,10 @@ export const correctRecord = (
           at,
           at,
         );
+        // The order goes to the laboratory with the labels of its signed record.
+        const orderId = head.content.order?.id;
+        const order = orderId === undefined ? undefined : yield* getLabOrder(c.organizationId, orderId);
+        if (order) yield* updateLabOrder({ ...order, labels: version.header.body.labels });
         const correction = {
           at,
           actor: actorOf(c),

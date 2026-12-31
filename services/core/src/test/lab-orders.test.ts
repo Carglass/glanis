@@ -192,6 +192,8 @@ describe("signing", () => {
       });
     await expect(correct({ ...signed.content, title: "Sodium" })).rejects.toMatchObject({ status: 409 });
     expect((await correct(signed.content)).header.body.labels).toEqual(["genetic", "hiv-sti"]);
+    await send(id);
+    expect(lab.orders()[0]?.order?.sensitivity).toEqual(["genetic", "hiv-sti"]);
   });
 });
 
