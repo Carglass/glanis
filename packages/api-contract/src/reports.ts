@@ -41,7 +41,7 @@ export type ExternalReport = typeof ExternalReport.Type;
 export const ReportHoldReason = Schema.Literals([
   /** The source is not registered to report for this laboratory. */
   "unknown-author",
-  /** No patient has this record number, birth date and name. */
+  /** No patient has this record number and birth date. */
   "patient-not-matched",
   "sensitivity-not-stated",
   /** The report's codes suggest a sensitivity label the source did not state. */

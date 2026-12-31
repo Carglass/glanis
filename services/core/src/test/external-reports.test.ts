@@ -128,6 +128,12 @@ describe("a matched, verified report", () => {
     expect(events.find((e) => e.type === "report-filed")?.actor).toEqual({ kind: "system", id: sourceId });
   });
 
+  it("is filed when only the spelling of the name differs", async () => {
+    await deliver(report({ patient: { ...PATIENT, displayName: "Reported, Léna" } }));
+    expect(await held()).toEqual([]);
+    expect((await chart()).records).toHaveLength(1);
+  });
+
   it("is filed once however often it is delivered", async () => {
     const first = await deliver(report());
     t.clock.advance(60_000);
@@ -153,7 +159,6 @@ describe("a report of uncertain provenance", () => {
   it.each<[string, ExternalReport, string[]]>([
     ["an unregistered laboratory", report({ author: { organization: "Other Lab" } }), ["unknown-author"]],
     ["another birth date", report({ patient: { ...PATIENT, birthDate: "1980-04-03" } }), ["patient-not-matched"]],
-    ["another name", report({ patient: { ...PATIENT, displayName: "Lena Other" } }), ["patient-not-matched"]],
     ["another record number", report({ patient: { ...PATIENT, mrn: "DEMO-8" } }), ["patient-not-matched"]],
     ["no stated sensitivity", unstated, ["sensitivity-not-stated"]],
     [

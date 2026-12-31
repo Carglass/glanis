@@ -64,16 +64,13 @@ export const reportSourceByTokenHash = (tokenHash: string) =>
 
 const subjectRows = rowsOf({ subject: Subject });
 
-/** The patient whose record number, birth date and name all agree with the report's. */
-export const matchPatient = (
-  organizationId: string,
-  p: { readonly mrn: string; readonly displayName: string; readonly birthDate: string },
-) =>
+/** The patient with the report's record number and birth date. Names are spelled too variably to decide a match. */
+export const matchPatient = (organizationId: string, p: { readonly mrn: string; readonly birthDate: string }) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
       sql`SELECT subject FROM patients
            WHERE organization_id = ${organizationId} AND mrn_norm = lower(${p.mrn.trim()})
-             AND birth_date = ${p.birthDate}::date AND lower(display_name) = lower(${p.displayName.trim()})`,
+             AND birth_date = ${p.birthDate}::date`,
       (rows) => subjectRows(rows)[0]?.subject,
     ),
   );
