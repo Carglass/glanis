@@ -18,7 +18,7 @@ CREATE TABLE lab_orders (
   drafted_at            timestamptz NOT NULL,
   authorized_by         text        REFERENCES clinicians(id),
   authorized_at         timestamptz,
-  -- What was authorized, as every attempt sends it.
+  -- Fixed by the first attempt, so that every repeat says the same.
   message               jsonb,
   cancelled_by          text        REFERENCES clinicians(id),
   cancelled_at          timestamptz,
@@ -39,9 +39,9 @@ CREATE TABLE lab_orders (
   PRIMARY KEY (organization_id, id),
   FOREIGN KEY (organization_id, encounter_id) REFERENCES encounters(organization_id, id),
   FOREIGN KEY (organization_id, version_id) REFERENCES record_versions(organization_id, version_id),
-  CHECK (status IN ('draft', 'cancelled') OR (authorized_by IS NOT NULL AND authorized_at IS NOT NULL AND message IS NOT NULL)),
+  CHECK (status IN ('draft', 'cancelled') OR (authorized_by IS NOT NULL AND authorized_at IS NOT NULL)),
   CHECK ((status = 'cancelled') = (cancelled_by IS NOT NULL AND cancelled_at IS NOT NULL AND cancel_reason IS NOT NULL)),
-  CHECK (delivery_status IS NULL OR (authorized_at IS NOT NULL AND destination IS NOT NULL)),
+  CHECK (delivery_status IS NULL OR (authorized_at IS NOT NULL AND destination IS NOT NULL AND message IS NOT NULL)),
   CHECK (cancellation_status IS NULL OR (status = 'cancelled' AND delivery_status IS NOT NULL)),
   CHECK ((flag IS NULL) = (flagged_at IS NULL))
 );

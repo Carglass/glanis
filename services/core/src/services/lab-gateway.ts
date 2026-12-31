@@ -23,9 +23,10 @@ export type LabOrderMessage = typeof LabOrderMessage.Type;
 export class LabGatewayError extends Data.TaggedError("LabGatewayError")<{ readonly message: string }> {}
 
 /**
- * The connection to an outside laboratory. Success means the laboratory acknowledged the message. Every order keeps
- * one `orderId`: the laboratory must treat a repeat as the same order, and must never run an order whose cancellation
- * it acknowledged, even if the order arrives later. An implementation bounds its own waiting time.
+ * The connection to an outside laboratory. Success means the laboratory acknowledged the message. A clinic's id and
+ * its `orderId` together identify an order: two clinics may use the same `orderId`. The laboratory must treat a repeat
+ * as the same order, and must never run an order whose cancellation it acknowledged, even if the order arrives later.
+ * An implementation bounds its own waiting time.
  */
 export interface LabGatewayShape {
   /** The laboratory's name, as shown to staff. */

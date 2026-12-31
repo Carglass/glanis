@@ -44,7 +44,10 @@ export const labOrderLabels = (
 
 const patientRef = ({ subject, displayName, birthDate, mrn }: Patient) => ({ subject, displayName, birthDate, mrn });
 
-/** Shows an order whose visit was retracted as another patient's without the patient or the visit. */
+/**
+ * Shows an order whose visit was retracted as another patient's without the patient or the visit. The laboratory's own
+ * words go too, since they may name the test.
+ */
 const trackingView = (o: LabOrderRow, patient: Patient, owner: StaffRef): LabOrderTracking => {
   const misfiled = o.flag === "retracted-wrong-patient";
   return {
@@ -60,13 +63,13 @@ const trackingView = (o: LabOrderRow, patient: Patient, owner: StaffRef): LabOrd
       status: o.deliveryStatus,
       attempts: o.deliveryAttempts,
       at: o.deliveryAt,
-      error: o.deliveryError,
+      error: misfiled ? null : o.deliveryError,
     },
     cancellation: o.cancellationStatus && {
       status: o.cancellationStatus,
       attempts: o.cancellationAttempts,
       at: o.cancellationAt,
-      error: o.cancellationError,
+      error: misfiled ? null : o.cancellationError,
     },
     flag: o.flag && o.flaggedAt ? { reason: o.flag, since: o.flaggedAt } : null,
   };
@@ -240,6 +243,7 @@ export const draftLabOrder = (c: ClinicianPrincipal, encounterId: string, input:
           const repeated =
             existing.encounterId === encounterId &&
             existing.draftedBy === c.clinicianId &&
+            (input.labels ?? []).every((label) => existing.labels.includes(label)) &&
             asked(
               existing,
               existing.diagnoses.map((d) => d.code),
@@ -315,29 +319,13 @@ export const authorizeLabOrder = (c: ClinicianPrincipal, orderId: string) =>
         yield* requireActiveOwner(c.organizationId, order.ownerId);
         if (!order.diagnoses.every((d) => visit.documentation.diagnoses.some((x) => sameCode(d.code)(x.code))))
           return yield* conflict("A diagnosis of this order is no longer on the visit. Cancel it and draft another.");
-        const patient = yield* getPatient(c.organizationId, order.subject);
-        const clinic = yield* getOrganizationPublic(c.organizationId);
-        if (!patient || !clinic) return yield* Effect.die(new Error("a laboratory order has no patient or clinic"));
         const at = yield* nowIso;
-        const labels = labOrderLabels(order, visit.documentation);
-        const message: LabOrderMessage = {
-          orderId: order.id,
-          clinic: { id: clinic.id, name: clinic.name },
-          patient: { mrn: patient.mrn, displayName: patient.displayName, birthDate: patient.birthDate },
-          test: { title: order.title, code: order.code },
-          instructions: order.instructions,
-          diagnoses: order.diagnoses,
-          sensitivity: labels,
-          authorizedBy: c.displayName,
-          authorizedAt: at,
-        };
         const next: LabOrderRow = {
           ...order,
           status: "placed",
-          labels,
+          labels: labOrderLabels(order, visit.documentation),
           authorizedBy: c.clinicianId,
           authorizedAt: at,
-          message,
         };
         yield* updateLabOrder(next);
         yield* auditOrder(c, "lab-order-placed", next, at, { encounterId: order.encounterId });
@@ -375,6 +363,30 @@ export const cancelLabOrder = (c: ClinicianPrincipal, orderId: string, reason: s
     );
   });
 
+/** What the laboratory is told, with the patient's details and the labels as they stand now. */
+const orderMessage = (order: LabOrderRow) =>
+  Effect.gen(function* () {
+    const org = order.organizationId;
+    const patient = yield* getPatient(org, order.subject);
+    const clinic = yield* getOrganizationPublic(org);
+    const visit = yield* getEncounter(org, order.encounterId);
+    const { authorizedBy, authorizedAt } = order;
+    if (!patient || !clinic || !visit || authorizedBy === null || authorizedAt === null)
+      return yield* Effect.die(new Error("a placed laboratory order is incomplete"));
+    const message: LabOrderMessage = {
+      orderId: order.id,
+      clinic: { id: clinic.id, name: clinic.name },
+      patient: { mrn: patient.mrn, displayName: patient.displayName, birthDate: patient.birthDate },
+      test: { title: order.title, code: order.code },
+      instructions: order.instructions,
+      diagnoses: order.diagnoses,
+      sensitivity: labOrderLabels(order, visit.documentation),
+      authorizedBy: (yield* getStaff(org, [authorizedBy])).get(authorizedBy)?.displayName ?? authorizedBy,
+      authorizedAt,
+    };
+    return message;
+  });
+
 /**
  * Sends the order, or the cancellation of a cancelled one. The attempt is committed before the laboratory is
  * called and its answer afterwards, so an interrupted send stays `sent` without an answer and can be repeated.
@@ -401,7 +413,7 @@ export const sendLabOrder = (c: ClinicianPrincipal, orderId: string) =>
         // Another laboratory would not recognise the order and could run it a second time.
         if (order.destination !== null && order.destination !== gateway.destination)
           return yield* conflict(`This order was already sent to ${order.destination}.`);
-        if (order.message === null) return yield* Effect.die(new Error("a placed laboratory order has no message"));
+        const message = order.message ?? (yield* orderMessage(order));
         const at = yield* nowIso;
         const next: LabOrderRow = cancelling
           ? {
@@ -412,6 +424,8 @@ export const sendLabOrder = (c: ClinicianPrincipal, orderId: string) =>
             }
           : {
               ...order,
+              message,
+              labels: message.sensitivity,
               destination: gateway.destination,
               deliveryStatus: "sent",
               deliveryAttempts: order.deliveryAttempts + 1,
@@ -422,9 +436,7 @@ export const sendLabOrder = (c: ClinicianPrincipal, orderId: string) =>
         yield* auditOrder(c, "lab-order-sent", next, at, { destination: gateway.destination, cancelling });
         return {
           cancelling,
-          call: cancelling
-            ? gateway.cancel({ orderId: order.id, clinicId: c.organizationId })
-            : gateway.place(order.message),
+          call: cancelling ? gateway.cancel({ orderId: order.id, clinicId: c.organizationId }) : gateway.place(message),
         };
       }),
     );

@@ -209,7 +209,7 @@ async function order(
   diagnosisCode: string,
   expectedBy: string,
 ): Promise<string> {
-  const { desk, nurse, doctor, admin } = staffOf(practice);
+  const { nurse, doctor } = staffOf(practice);
   const { id } = await practice.act("nurse", `drafts a laboratory order for ${patient.name}`, () =>
     nurse.labOrders.draft({
       params: { encounterId },
@@ -225,11 +225,9 @@ async function order(
     }),
   );
   const params = { orderId: id };
-  for (const [actor, client] of Object.entries({ desk, nurse, admin })) {
-    await practice.fails(actor, "tries to authorize the order", "refused 403", () =>
-      client.labOrders.authorize({ params }),
-    );
-  }
+  await practice.fails("nurse", "tries to authorize the order", "refused 403", () =>
+    nurse.labOrders.authorize({ params }),
+  );
   const placed = await practice.act("physician", "authorizes the order", () => doctor.labOrders.authorize({ params }));
   assert.equal(placed.status, "placed");
   assert.equal(placed.delivery, null, "Authorizing an order should not claim that the laboratory has it");

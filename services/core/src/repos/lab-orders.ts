@@ -143,7 +143,7 @@ export const flagVisitLabOrders = (organizationId: string, encounterId: string, 
 
 /**
  * Flags the unsettled orders that a retracted record leaves behind: the order's own signed record, or the note of
- * its visit. "Wrong patient" replaces a milder flag, because it also withholds the patient.
+ * its visit. "Wrong patient" also marks settled orders and replaces a milder flag, because it withholds the patient.
  */
 export const flagRetractedLabOrders = (
   organizationId: string,
@@ -155,8 +155,8 @@ export const flagRetractedLabOrders = (
     Effect.map(
       sql.unsafe(
         `UPDATE lab_orders o SET flag = $3, flagged_at = $4::timestamptz
-          WHERE organization_id = $1 AND ${UNSETTLED}
-            AND (flag IS NULL OR ($3 = 'retracted-wrong-patient' AND flag <> $3))
+          WHERE organization_id = $1
+            AND (($3 = 'retracted-wrong-patient' AND flag IS DISTINCT FROM $3) OR (flag IS NULL AND ${UNSETTLED}))
             AND EXISTS (SELECT 1 FROM encounters e JOIN record_versions v ON v.organization_id = e.organization_id
                          WHERE e.organization_id = o.organization_id AND e.id = o.encounter_id AND v.record_id = $2
                            AND v.version_id IN (o.version_id, e.published_version_ids ->> 0))

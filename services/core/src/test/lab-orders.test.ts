@@ -129,7 +129,8 @@ describe("placing", () => {
     const submissionId = crypto.randomUUID();
     const first = await draft({ submissionId });
     expect(await draft({ submissionId })).toEqual(first);
-    await expect(draft({ submissionId, title: "Sodium" })).rejects.toMatchObject({ status: 409 });
+    for (const change of [{ title: "Sodium" }, { labels: ["hiv-sti" as const] }])
+      await expect(draft({ submissionId, ...change })).rejects.toMatchObject({ status: 409 });
     expect(await visitOrders()).toHaveLength(1);
   });
 
@@ -195,6 +196,14 @@ describe("signing", () => {
 });
 
 describe("sending", () => {
+  it("tells the laboratory the labels and patient details as of the first send", async () => {
+    const id = await place();
+    await document({ labels: ["mental-health"] });
+    await send(id);
+    expect(lab.orders()[0]?.order?.sensitivity).toEqual(["genetic", "mental-health"]);
+    expect((await visitOrders())[0]?.labels).toEqual(["genetic", "mental-health"]);
+  });
+
   it("retries until acknowledged and never becomes a second order at the laboratory", async () => {
     const id = await place();
     lab.answer = "is unreachable";
@@ -292,7 +301,10 @@ describe("a visit that is cancelled or retracted", () => {
   });
 
   it("withholds the patient, visit and test of a misfiled order, and still lets it be cancelled at the laboratory", async () => {
+    const settled = await place();
+    await cancel(settled);
     const id = await place();
+    lab.answer = "is unreachable";
     await send(id);
     const [note] = (await sign()).published;
     if (!note) throw new Error("the visit should have a note");
@@ -315,12 +327,17 @@ describe("a visit that is cancelled or retracted", () => {
     expect(JSON.stringify(misfiled)).not.toMatch(/Lena|DEMO-7|Potassium|I10/);
     await expect(visitOrders()).rejects.toMatchObject({ status: 404 });
     await expect(authorize(id)).rejects.toMatchObject({ status: 404 });
+    expect(misfiled?.delivery).toMatchObject({ status: "failed", error: null });
+    expect(await cancel(settled)).toMatchObject({ patient: null, encounterId: null });
+    lab.answer = "accepts";
     await cancel(id);
     expect(await send(id)).toMatchObject({ patient: null, cancellation: { status: "acknowledged" } });
+    expect(await outstanding()).toEqual([]);
     const events = await t.node.runEffect(
       orgRead(OrganizationId.make("org-northside"), listAudit(OrganizationId.make("org-northside"))),
     );
-    expect(events.filter((e) => e.type.startsWith("lab-order")).map((e) => e.type)).toEqual([
+    const ofOrder = events.filter((e) => [e.details.orderId, e.details.orderIds].flat().includes(id));
+    expect(ofOrder.map((e) => e.type)).toEqual([
       "lab-order-placed",
       "lab-order-sent",
       "lab-order-answered",

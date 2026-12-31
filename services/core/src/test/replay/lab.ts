@@ -48,7 +48,7 @@ export const kidneyPanel = (
 });
 
 type Answer = "accepts" | "is unreachable" | "accepts, but its answer is lost";
-type Receipt = { readonly orderId: string } & (
+type Receipt = { readonly clinicId: string; readonly orderId: string } & (
   | { readonly kind: "order"; readonly order: LabOrderMessage }
   | { readonly kind: "cancellation" }
 );
@@ -73,8 +73,9 @@ export class SimulatedLab implements LabGatewayShape {
 
   /** One entry per order it would run or was told not to run, however often it was sent. */
   orders() {
-    return [...new Set(this.receipts.map((r) => r.orderId))].map((orderId) => {
-      const own = this.receipts.filter((r) => r.orderId === orderId);
+    const keyOf = (r: Receipt) => `${r.clinicId}/${r.orderId}`;
+    return [...new Set(this.receipts.map(keyOf))].map((key) => {
+      const own = this.receipts.filter((r) => keyOf(r) === key);
       const placed = own.flatMap((r) => (r.kind === "order" ? [r.order] : []));
       return { order: placed[0], timesReceived: placed.length, cancelled: placed.length < own.length };
     });
@@ -95,6 +96,8 @@ export class SimulatedLab implements LabGatewayShape {
         : Effect.fail(new LabGatewayError({ message: "The laboratory did not answer in time" }));
     });
 
-  readonly place = (order: LabOrderMessage) => this.receive({ kind: "order", orderId: order.orderId, order });
-  readonly cancel = ({ orderId }: { readonly orderId: string }) => this.receive({ kind: "cancellation", orderId });
+  readonly place = (order: LabOrderMessage) =>
+    this.receive({ kind: "order", clinicId: order.clinic.id, orderId: order.orderId, order });
+  readonly cancel = (order: { readonly orderId: string; readonly clinicId: string }) =>
+    this.receive({ kind: "cancellation", clinicId: order.clinicId, orderId: order.orderId });
 }
