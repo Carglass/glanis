@@ -121,7 +121,7 @@ const fileReport = (
     const { nodeId } = yield* NodeIdentity;
     // Laboratories often state no sensitivity, so the codes add what they suggest. A stated label always stays.
     const codings = [content.code, ...report.result.observations.flatMap((o) => [o.code, o.valueCode])];
-    const labels = new Set([...(report.sensitivity ?? []), ...suggestLabels(codings).map((s) => s.label)]);
+    const labels = [...(report.sensitivity ?? []), ...suggestLabels(codings).map((s) => s.label)];
     const body: RecordVersionHeader = {
       type: "record-version",
       recordId: RecordId.make(newId()),
@@ -140,7 +140,7 @@ const fileReport = (
       authoredAt: report.issuedAt,
       signedOffAt: at,
       category: "results",
-      labels: labelsAtSignOff("results", [...labels]),
+      labels: labelsAtSignOff("results", labels),
       taxonomyVersion: TAXONOMY_VERSION,
       contentHash: contentHash(crypto, content),
     };

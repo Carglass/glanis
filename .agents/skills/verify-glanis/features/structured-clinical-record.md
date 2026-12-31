@@ -84,15 +84,17 @@ Preconditions:
   token=$(as dev-admin "$base/report-sources" -d '{"name":"Demo Exchange","authors":["Demo Laboratory"]}' | jq -er .token)
   mrn=$(as dev-desk "$base/patients" | jq -er --arg s "$subject" '.patients[] | select(.subject == $s) | .mrn')
   report() { jq -nc --arg id "$1" --arg lab "$2" --arg mrn "$mrn" '{reportId:$id,status:"final",author:{organization:$lab},
-    patient:{mrn:$mrn,displayName:"Rosa Mendes",birthDate:"1969-07-02"},issuedAt:"2026-06-01T08:00:00Z",sensitivity:[],
-    result:{title:"Potassium",code:{system:"http://loinc.org",code:"2823-3"},
-    observations:[{name:"Potassium",value:6.1,unit:"mmol/L",interpretation:"high"}]}}'; }
+    patient:{mrn:$mrn,displayName:"MENDES, Rosa",birthDate:"1969-07-02"},issuedAt:"2026-06-01T08:00:00Z",sensitivity:[],
+    result:{title:"HIV screening",code:{system:"http://loinc.org",code:"75622-1"},
+    observations:[{name:"HIV 1 and 2",valueText:"Nonreactive"}]}}'; }
   as "$token" "$base/report-deliveries" -d "$(report R-1 "Demo Laboratory")"
   as "$token" "$base/report-deliveries" -d "$(report R-2 "Unknown Laboratory")"
   as dev-moreau "$base/reports/held" | jq -c '.reports[] | [.reportId, .reasons]'
+  as dev-brandt "$base/patients/$subject/chart" |
+    jq -c '.records[].header.body | select(.author.kind == "external") | [.author.reportId, .labels]'
   ```
 
-  Prints two receipts, then `["R-2",["unknown-author"]]`. After `Refresh`, `Recent results` shows `Potassium` once, with `No review recorded` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Reported by Demo Laboratory. No review by your clinic is recorded.`
+  Prints two receipts, then `["R-2",["unknown-author"]]` and `["R-1",["hiv-sti"]]`: the name's spelling does not hold R-1, and its code adds the label. After `Refresh`, `Recent results` shows `HIV screening` once, with `No review recorded` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Reported by Demo Laboratory. No review by your clinic is recorded.`
 - **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
   - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;

@@ -140,7 +140,7 @@ export const MODALITIES: readonly Coding[] = [
   choice(CODE_SYSTEMS.dicom, "ECG", "Electrocardiography"),
 ];
 
-/** A sensitivity label a coded entry suggests. The clinician decides; suggestions never apply themselves. */
+/** A sensitivity label a coded entry suggests. A clinician decides on their own entries; outside reports get it when filed. */
 export interface LabelSuggestion {
   readonly label: ClinicianLabel;
   readonly coding: Coding;
@@ -261,7 +261,10 @@ function labelFor(coding: Coding): ClinicianLabel | undefined {
       (r) => r.prefixes.some((p) => code.startsWith(p)) && !r.exclude?.some((p) => code.startsWith(p)),
     )?.label;
   }
-  return CONCEPT_RULES[coding.system]?.[coding.code.trim()];
+  // Systems and codes come from outside: "constructor" must not find an inherited property.
+  const own = <T>(rules: Readonly<Record<string, T>> | undefined, key: string) =>
+    rules && Object.hasOwn(rules, key) ? rules[key] : undefined;
+  return own(own(CONCEPT_RULES, coding.system), coding.code.trim());
 }
 
 /** Sensitivity labels suggested by codes, one per label and coding, in input order. */
