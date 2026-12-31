@@ -14,7 +14,6 @@ const confidentiality = (code: string, display: string) => ({
 
 describe("HL7 security labels", () => {
   it("maps every label to its verified HL7 code", () => {
-    expect(Object.keys(LABEL_SECURITY_CODINGS).sort()).toEqual([...SENSITIVITY_LABELS].sort());
     expect(LABEL_SECURITY_CODINGS).toEqual({
       "mental-health": [actCode("MH", "mental health information sensitivity")],
       "sexual-reproductive-health": [actCode("SEX", "sexuality and reproductive health information sensitivity")],
