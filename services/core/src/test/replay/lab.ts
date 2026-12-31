@@ -80,12 +80,16 @@ export class SimulatedLab implements LabGatewayShape {
     });
   }
 
+  private keep(receipt: Receipt): void {
+    this.receipts.push(receipt);
+    if (this.file) appendFileSync(this.file, `${JSON.stringify(receipt)}\n`);
+  }
+
   private readonly receive = (receipt: Receipt) =>
     Effect.suspend(() => {
       if (this.answer === "is unreachable")
         return Effect.fail(new LabGatewayError({ message: "The laboratory is unreachable" }));
-      this.receipts.push(receipt);
-      if (this.file) appendFileSync(this.file, `${JSON.stringify(receipt)}\n`);
+      this.keep(receipt);
       return this.answer === "accepts"
         ? Effect.void
         : Effect.fail(new LabGatewayError({ message: "The laboratory did not answer in time" }));
