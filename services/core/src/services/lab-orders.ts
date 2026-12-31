@@ -425,7 +425,8 @@ export const sendLabOrder = (c: ClinicianPrincipal, orderId: string) =>
           : {
               ...order,
               message,
-              labels: message.sensitivity,
+              // A retry repeats the first message, but a label corrected since then stays on the order.
+              labels: order.message ? order.labels : message.sensitivity,
               destination: gateway.destination,
               deliveryStatus: "sent",
               deliveryAttempts: order.deliveryAttempts + 1,

@@ -195,6 +195,22 @@ describe("signing", () => {
     await send(id);
     expect(lab.orders()[0]?.order?.sensitivity).toEqual(["genetic", "hiv-sti"]);
   });
+
+  it("keeps a corrected label when a failed send is repeated", async () => {
+    const id = await place();
+    lab.answer = "is unreachable";
+    await send(id);
+    const signed = (await sign()).published.find((r) => r.content.order);
+    if (!signed) throw new Error("the visit should refer to its order");
+    const { recordId, versionId } = signed.header.body;
+    await doctor().encounters.correctRecord({
+      params: { recordId },
+      payload: { expectedVersionId: versionId, content: signed.content, labels: ["hiv-sti"], reason: "Label" },
+    });
+    lab.answer = "accepts";
+    await send(id);
+    expect((await visitOrders())[0]?.labels).toEqual(["genetic", "hiv-sti"]);
+  });
 });
 
 describe("sending", () => {
