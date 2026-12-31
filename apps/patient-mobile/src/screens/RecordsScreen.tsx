@@ -6,6 +6,7 @@ import {
   describeObservation,
   formatMeasurement,
   interpretationOf,
+  isExternalAuthor,
   LABEL_DISPLAY_NAMES,
   medicationStatus,
   type RecordContent,
@@ -52,6 +53,9 @@ export function RecordsScreen() {
                 <RecordFacts category={h.category} content={r.version.content} units={units} />
                 {r.version.content.text ? <Text style={s.body}>{r.version.content.text}</Text> : null}
                 {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}
+                {isExternalAuthor(h.author) && (
+                  <Text style={s.body}>Reported by {h.author.organization}. No review by your clinic is recorded.</Text>
+                )}
                 <Muted>
                   {orgName[h.organizationId] ?? h.organizationId} · {formatDate(h.signedOffAt)}
                 </Muted>

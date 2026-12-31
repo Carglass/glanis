@@ -17,6 +17,7 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
 - `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
+- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels its codes suggest, and holds one whose origin or patient is uncertain.
 
 ## How to get to it (user POV)
 
@@ -77,6 +78,23 @@ Preconditions:
   - `click` `"Release now"`. The badge disappears, and `GET $base/patients/$subject/chart` returns `"resultHolds":[]`.
   - `click` `"Sync now"` in the Patient App. `Records` lists the result, and `Activity` shows `A result your clinic held for review was released to you`.
   - `release dev-brandt` prints `404` (no longer held).
+- **External report (API, then both apps).** With results released immediately and the wallet linked, an admin registers the source, and the source delivers with its own token:
+
+  ```bash
+  token=$(as dev-admin "$base/report-sources" -d '{"name":"Demo Exchange","authors":["Demo Laboratory"]}' | jq -er .token)
+  mrn=$(as dev-desk "$base/patients" | jq -er --arg s "$subject" '.patients[] | select(.subject == $s) | .mrn')
+  report() { jq -nc --arg id "$1" --arg lab "$2" --arg mrn "$mrn" '{reportId:$id,status:"final",author:{organization:$lab},
+    patient:{mrn:$mrn,displayName:"MENDES, Rosa",birthDate:"1969-07-02"},issuedAt:"2026-06-01T08:00:00Z",sensitivity:[],
+    result:{title:"HIV screening",code:{system:"http://loinc.org",code:"75622-1"},
+    observations:[{name:"HIV 1 and 2",valueText:"Nonreactive"}]}}'; }
+  as "$token" "$base/report-deliveries" -d "$(report R-1 "Demo Laboratory")"
+  as "$token" "$base/report-deliveries" -d "$(report R-2 "Unknown Laboratory")"
+  as dev-moreau "$base/reports/held" | jq -c '.reports[] | [.reportId, .reasons]'
+  as dev-brandt "$base/patients/$subject/chart" |
+    jq -c '.records[].header.body | select(.author.kind == "external") | [.author.reportId, .labels]'
+  ```
+
+  Prints two receipts, then `["R-2",["unknown-author"]]` and `["R-1",["hiv-sti"]]`: the name's spelling does not hold R-1, and its code adds the label. After `Refresh`, `Recent results` shows `HIV screening` once, with `No review recorded` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Reported by Demo Laboratory. No review by your clinic is recorded.`
 - **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
   - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;
@@ -89,7 +107,7 @@ Preconditions:
 - The bundled terminology catalog is a small development starter set. Search for one of its concepts (`anxiety`, `peanut`, `sertra`, `metabolic`, `glucose`, `chest`, `tension`); anything else offers only `Record “<text>” as Uncoded`, which shows an `Uncoded` badge.
 - The `eu` region lists WHO ICD-10, SNOMED CT and ATC; `us` lists ICD-10-CM, SNOMED CT and RxNorm. Option names include the system, so regex locators should not pin the region unless the run set it.
 - Two `+ Mental health suggested` buttons exist once both the diagnosis and the medication are added: use `>> nth=0` or a fresh snapshot.
-- Suggestions never apply themselves. A visit-wide label (`Sensitivity labels for visit records`) applies to every output; an item label applies to its record and the visit note.
+- Suggestions never apply themselves to what a clinician signs; an outside report gets them when it is filed. A visit-wide label (`Sensitivity labels for visit records`) applies to every output; an item label applies to its record and the visit note.
 - Clinical date inputs cap the year at four digits and keep their last valid date if a browser still produces a longer year (`Enter a date with a four-digit year.`). Core refuses non-ISO dates with `400`.
 - The visit note's text keeps the units the clinic used when signing. A `Vital signs` record has no signed text, only measurements, shown in the viewer's unit setting, so one card never mixes °F and °C.
 - `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.

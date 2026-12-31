@@ -137,6 +137,11 @@ export class Practice {
   private readonly fetch: typeof globalThis.fetch = (input, init) =>
     this.node ? this.node.fetch(new Request(input, init)) : Promise.reject(new TypeError("The clinic is closed"));
 
+  /** A partner's connection, by the token the clinic gave it. */
+  partner(token: string): Client["reportIntake"] {
+    return createClient({ baseUrl: URL_OF_CLINIC, token, fetch: this.fetch }).reportIntake;
+  }
+
   /** A member of staff, by development token. */
   staff(token: string): Client {
     return createClient({ baseUrl: URL_OF_CLINIC, token, fetch: this.fetch });

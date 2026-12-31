@@ -1,9 +1,9 @@
 import type { Chart, ReceivedSummary } from "@glanis/api-contract";
-import type { CategoryId, Subject, VersionId } from "@glanis/domain";
+import { type CategoryId, isExternalAuthor, type Subject, type VersionId } from "@glanis/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useState, useSyncExternalStore } from "react";
 import { call, classify } from "../api/runtime";
-import { RecordDetails } from "../clinical/RecordDetails";
+import { RecordDetails, ReportedBy } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { chartKey } from "../workspace/queries";
@@ -46,7 +46,7 @@ export function SharedSection({ subject, chart }: { subject: Subject; chart: Cha
       }),
       col.accessor((r) => r.signedOffAt, {
         id: "signedOff",
-        header: () => t("table.col.signedOff"),
+        header: () => t("table.col.recorded"),
         sortFn: "basic",
         cell: (info) => <time dateTime={info.getValue()}>{i18n.dateTime(info.getValue())}</time>,
       }),
@@ -100,23 +100,28 @@ export function ReceivedContent({
   const qc = useQueryClient();
   const key = `${subject}/${versionId}`;
   useSyncExternalStore(workspace.opened.subscribe, workspace.opened.snapshot);
-  const content = workspace.opened.get(key);
+  const received = workspace.opened.get(key);
   const expiresAt = workspace.opened.expiresAt(key);
   const open = useMutation({
     mutationFn: async (): Promise<void> => {
       const current = workspace.openGuard(subject);
       const opened = await call((api) => api.clinician.openReceived({ params: { versionId } }));
       // Switched patient, locked or signed out meanwhile: the content is not kept.
-      if (current()) workspace.opened.set(key, opened.version.content, OPENED_TTL_MS);
+      if (current()) {
+        const { header, content } = opened.version;
+        workspace.opened.set(key, { content, author: header.body.author }, OPENED_TTL_MS);
+      }
     },
     // An open may find the grant revoked or expired: show the chart's current state.
     onSettled: () => qc.invalidateQueries({ queryKey: chartKey(subject) }),
   });
 
-  if (content) {
+  if (received) {
+    const { content, author } = received;
     return (
       <div className="entry opened">
         <strong>{content.title}</strong>
+        {isExternalAuthor(author) && <ReportedBy author={author} />}
         <RecordDetails category={category} content={content} />
         {content.text && <p className="muted">{content.text}</p>}
         {content.stopReason && <p>{content.stopReason}</p>}

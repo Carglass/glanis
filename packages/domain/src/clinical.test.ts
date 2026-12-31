@@ -41,6 +41,11 @@ describe("sensitivity label suggestions", () => {
   it("does not treat tobacco, ordinary conditions or unknown systems as sensitive", () => {
     expect(suggestLabels([icd("F17.210"), icd("I10"), { system: CODE_SYSTEMS.atc, code: "N07BA01" }])).toEqual([]);
     expect(suggestLabels([{ system: "urn:local", code: "F32" }, undefined])).toEqual([]);
+    const inherited = [
+      { system: CODE_SYSTEMS.loinc, code: "constructor" },
+      { system: "constructor", code: "name" },
+    ];
+    expect(suggestLabels(inherited)).toEqual([]);
   });
 
   it("drops suggestions the clinician already chose", () => {

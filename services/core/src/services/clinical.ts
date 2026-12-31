@@ -1,5 +1,6 @@
 import type { ChartRecord, Conflict, DraftInput, Forbidden, Invalid, NotFound } from "@glanis/api-contract";
 import {
+  type ClinicianLabel,
   Crypto,
   type CryptoShape,
   canReadVerified,
@@ -8,6 +9,7 @@ import {
   type Digest,
   type GrantId,
   hashCanonical,
+  isExternalAuthor,
   labelsAtSignOff,
   newId,
   type OrganizationId,
@@ -49,7 +51,7 @@ import {
 import { listResultHolds } from "../repos/result-holds";
 import { accessRequestView } from "./consent";
 import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
-import { heldUntil, stateOf, summarize } from "./encounters/chart";
+import { heldUntil, recordState, sameInterpretation, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { readableReceived } from "./received-access";
@@ -152,6 +154,9 @@ export const editDraft = (
       // A lost response to an already committed PUT is safe to acknowledge.
       if (revision(crypto, updated) === current) return draftView(crypto, draft);
       if (expectedRevision !== current) return yield* staleDraft();
+      // Without the reference, the text would lose the report's labels and outlive its withdrawal.
+      if (draft.content.interprets && !sameInterpretation(draft.content, updated.content))
+        return yield* conflict("This note interprets an outside report. Start a new note for anything else.");
       yield* updateDraft(updated);
       return draftView(crypto, updated);
     }),
@@ -181,6 +186,16 @@ export const signOff = (
       if (revision(crypto, draft) !== expectedRevision) return yield* staleDraft();
       const issues = contentIssues(draft.category, draft.content);
       if (issues.length > 0) return yield* invalid("This note's structured fields do not fit its category", { issues });
+      const { interprets } = draft.content;
+      const reported: ClinicianLabel[] = [];
+      if (interprets) {
+        const { active } = yield* recordState(c.organizationId, draft.subject);
+        const report = active.get(interprets.recordId)?.header.body;
+        if (!report || !isExternalAuthor(report.author) || report.versionId !== interprets.versionId)
+          return yield* conflict("The report this interprets is not current. Review the chart before signing.");
+        // The interpretation repeats what the report says, so it is as sensitive.
+        reported.push(...report.labels);
+      }
       const at = yield* nowIso;
       const headerBody: RecordVersionHeader = {
         type: "record-version",
@@ -194,7 +209,7 @@ export const signOff = (
         authoredAt: draft.createdAt,
         signedOffAt: at,
         category: draft.category,
-        labels: labelsAtSignOff(draft.category, draft.labels),
+        labels: labelsAtSignOff(draft.category, [...draft.labels, ...reported]),
         taxonomyVersion: TAXONOMY_VERSION,
         contentHash: contentHash(crypto, draft.content),
       };
@@ -266,7 +281,10 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
         patient,
         records,
         recordStatuses,
-        drafts: drafts.map((d) => draftView(crypto, d)),
+        // An interpretation of a report about someone else goes with the report.
+        drafts: drafts
+          .filter(({ content: { interprets } }) => !interprets || !wrongPatient.has(interprets.recordId))
+          .map((d) => draftView(crypto, d)),
         received: readable.map((r) => ({
           versionId: r.versionId,
           recordId: r.recordId,

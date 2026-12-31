@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "8.0.0",
+    "version": "9.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -4692,6 +4692,26 @@
                           },
                           "maxItems": 100
                         },
+                        "interprets": {
+                          "type": "object",
+                          "properties": {
+                            "recordId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "versionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "recordId",
+                            "versionId"
+                          ],
+                          "additionalProperties": false
+                        },
                         "imaging": {
                           "type": "object",
                           "properties": {
@@ -5309,6 +5329,26 @@
                           "additionalProperties": false
                         },
                         "maxItems": 100
+                      },
+                      "interprets": {
+                        "type": "object",
+                        "properties": {
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "versionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "recordId",
+                          "versionId"
+                        ],
+                        "additionalProperties": false
                       },
                       "imaging": {
                         "type": "object",
@@ -5884,6 +5924,26 @@
                           },
                           "maxItems": 100
                         },
+                        "interprets": {
+                          "type": "object",
+                          "properties": {
+                            "recordId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "versionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "recordId",
+                            "versionId"
+                          ],
+                          "additionalProperties": false
+                        },
                         "imaging": {
                           "type": "object",
                           "properties": {
@@ -6502,6 +6562,26 @@
                         },
                         "maxItems": 100
                       },
+                      "interprets": {
+                        "type": "object",
+                        "properties": {
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "versionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "recordId",
+                          "versionId"
+                        ],
+                        "additionalProperties": false
+                      },
                       "imaging": {
                         "type": "object",
                         "properties": {
@@ -6662,23 +6742,83 @@
                               "maxLength": 200
                             },
                             "author": {
-                              "type": "object",
-                              "properties": {
-                                "clinicianId": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 200
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "clinicianId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "role": {
+                                      "type": "string",
+                                      "maxLength": 100
+                                    }
+                                  },
+                                  "required": [
+                                    "clinicianId",
+                                    "role"
+                                  ],
+                                  "additionalProperties": false
                                 },
-                                "role": {
-                                  "type": "string",
-                                  "maxLength": 100
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "external"
+                                      ]
+                                    },
+                                    "organization": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "responsible": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "source": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "name": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "reportId": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "reportHash": {
+                                      "type": "string",
+                                      "minLength": 64,
+                                      "maxLength": 64,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "organization",
+                                    "source",
+                                    "reportId",
+                                    "reportHash"
+                                  ],
+                                  "additionalProperties": false
                                 }
-                              },
-                              "required": [
-                                "clinicianId",
-                                "role"
-                              ],
-                              "additionalProperties": false
+                              ]
                             },
                             "authoredAt": {
                               "type": "string",
@@ -7215,6 +7355,26 @@
                           },
                           "maxItems": 100
                         },
+                        "interprets": {
+                          "type": "object",
+                          "properties": {
+                            "recordId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "versionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "recordId",
+                            "versionId"
+                          ],
+                          "additionalProperties": false
+                        },
                         "imaging": {
                           "type": "object",
                           "properties": {
@@ -7559,23 +7719,83 @@
                                     "maxLength": 200
                                   },
                                   "author": {
-                                    "type": "object",
-                                    "properties": {
-                                      "clinicianId": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 200
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "clinicianId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          }
+                                        },
+                                        "required": [
+                                          "clinicianId",
+                                          "role"
+                                        ],
+                                        "additionalProperties": false
                                       },
-                                      "role": {
-                                        "type": "string",
-                                        "maxLength": 100
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "external"
+                                            ]
+                                          },
+                                          "organization": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "responsible": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "source": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "name": {
+                                                "type": "string",
+                                                "maxLength": 200
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "name"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "reportId": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "reportHash": {
+                                            "type": "string",
+                                            "minLength": 64,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]*$"
+                                          }
+                                        },
+                                        "required": [
+                                          "kind",
+                                          "organization",
+                                          "source",
+                                          "reportId",
+                                          "reportHash"
+                                        ],
+                                        "additionalProperties": false
                                       }
-                                    },
-                                    "required": [
-                                      "clinicianId",
-                                      "role"
-                                    ],
-                                    "additionalProperties": false
+                                    ]
                                   },
                                   "authoredAt": {
                                     "type": "string",
@@ -8076,6 +8296,26 @@
                                   "additionalProperties": false
                                 },
                                 "maxItems": 100
+                              },
+                              "interprets": {
+                                "type": "object",
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "recordId",
+                                  "versionId"
+                                ],
+                                "additionalProperties": false
                               },
                               "imaging": {
                                 "type": "object",
@@ -8705,6 +8945,26 @@
                                   "additionalProperties": false
                                 },
                                 "maxItems": 100
+                              },
+                              "interprets": {
+                                "type": "object",
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "recordId",
+                                  "versionId"
+                                ],
+                                "additionalProperties": false
                               },
                               "imaging": {
                                 "type": "object",
@@ -9593,6 +9853,62 @@
                                 "type": "string",
                                 "format": "date-time",
                                 "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "reportedBy": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "external"
+                                    ]
+                                  },
+                                  "organization": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "responsible": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "source": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "name": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reportId": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "reportHash": {
+                                    "type": "string",
+                                    "minLength": 64,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "organization",
+                                  "source",
+                                  "reportId",
+                                  "reportHash"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -10019,6 +10335,62 @@
                                 "type": "string",
                                 "format": "date-time",
                                 "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "reportedBy": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "external"
+                                    ]
+                                  },
+                                  "organization": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "responsible": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "source": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "name": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reportId": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "reportHash": {
+                                    "type": "string",
+                                    "minLength": 64,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "organization",
+                                  "source",
+                                  "reportId",
+                                  "reportHash"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -10445,6 +10817,62 @@
                                 "type": "string",
                                 "format": "date-time",
                                 "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "reportedBy": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "external"
+                                    ]
+                                  },
+                                  "organization": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "responsible": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "source": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "name": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reportId": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "reportHash": {
+                                    "type": "string",
+                                    "minLength": 64,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "organization",
+                                  "source",
+                                  "reportId",
+                                  "reportHash"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -10958,6 +11386,62 @@
                                 "type": "string",
                                 "format": "date-time",
                                 "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              "reportedBy": {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "external"
+                                    ]
+                                  },
+                                  "organization": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "responsible": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "source": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "name": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reportId": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "reportHash": {
+                                    "type": "string",
+                                    "minLength": 64,
+                                    "maxLength": 64,
+                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "organization",
+                                  "source",
+                                  "reportId",
+                                  "reportHash"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -11539,23 +12023,83 @@
                                   "maxLength": 200
                                 },
                                 "author": {
-                                  "type": "object",
-                                  "properties": {
-                                    "clinicianId": {
-                                      "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 200
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "clinicianId": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "role": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        }
+                                      },
+                                      "required": [
+                                        "clinicianId",
+                                        "role"
+                                      ],
+                                      "additionalProperties": false
                                     },
-                                    "role": {
-                                      "type": "string",
-                                      "maxLength": 100
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "external"
+                                          ]
+                                        },
+                                        "organization": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "responsible": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "source": {
+                                          "type": "object",
+                                          "properties": {
+                                            "id": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            },
+                                            "name": {
+                                              "type": "string",
+                                              "maxLength": 200
+                                            }
+                                          },
+                                          "required": [
+                                            "id",
+                                            "name"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "reportId": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        },
+                                        "reportHash": {
+                                          "type": "string",
+                                          "minLength": 64,
+                                          "maxLength": 64,
+                                          "pattern": "^[A-Za-z0-9_-]*$"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "organization",
+                                        "source",
+                                        "reportId",
+                                        "reportHash"
+                                      ],
+                                      "additionalProperties": false
                                     }
-                                  },
-                                  "required": [
-                                    "clinicianId",
-                                    "role"
-                                  ],
-                                  "additionalProperties": false
+                                  ]
                                 },
                                 "authoredAt": {
                                   "type": "string",
@@ -12091,6 +12635,26 @@
                                 "additionalProperties": false
                               },
                               "maxItems": 100
+                            },
+                            "interprets": {
+                              "type": "object",
+                              "properties": {
+                                "recordId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "versionId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": [
+                                "recordId",
+                                "versionId"
+                              ],
+                              "additionalProperties": false
                             },
                             "imaging": {
                               "type": "object",
@@ -12691,7 +13255,11 @@
                           "record-retracted",
                           "note-template-updated",
                           "clinical-settings-updated",
-                          "result-released"
+                          "result-released",
+                          "report-source-added",
+                          "report-source-revoked",
+                          "report-filed",
+                          "report-held"
                         ]
                       }
                     },
@@ -21694,23 +22262,83 @@
                                     "maxLength": 200
                                   },
                                   "author": {
-                                    "type": "object",
-                                    "properties": {
-                                      "clinicianId": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 200
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "clinicianId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "maxLength": 100
+                                          }
+                                        },
+                                        "required": [
+                                          "clinicianId",
+                                          "role"
+                                        ],
+                                        "additionalProperties": false
                                       },
-                                      "role": {
-                                        "type": "string",
-                                        "maxLength": 100
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "external"
+                                            ]
+                                          },
+                                          "organization": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "responsible": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "source": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "name": {
+                                                "type": "string",
+                                                "maxLength": 200
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "name"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "reportId": {
+                                            "type": "string",
+                                            "maxLength": 200
+                                          },
+                                          "reportHash": {
+                                            "type": "string",
+                                            "minLength": 64,
+                                            "maxLength": 64,
+                                            "pattern": "^[A-Za-z0-9_-]*$"
+                                          }
+                                        },
+                                        "required": [
+                                          "kind",
+                                          "organization",
+                                          "source",
+                                          "reportId",
+                                          "reportHash"
+                                        ],
+                                        "additionalProperties": false
                                       }
-                                    },
-                                    "required": [
-                                      "clinicianId",
-                                      "role"
-                                    ],
-                                    "additionalProperties": false
+                                    ]
                                   },
                                   "authoredAt": {
                                     "type": "string",
@@ -22211,6 +22839,26 @@
                                   "additionalProperties": false
                                 },
                                 "maxItems": 100
+                              },
+                              "interprets": {
+                                "type": "object",
+                                "properties": {
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "versionId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "recordId",
+                                  "versionId"
+                                ],
+                                "additionalProperties": false
                               },
                               "imaging": {
                                 "type": "object",
@@ -24358,6 +25006,62 @@
                             "type": "string",
                             "format": "date-time",
                             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "reportedBy": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "external"
+                                ]
+                              },
+                              "organization": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "responsible": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "source": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "reportId": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reportHash": {
+                                "type": "string",
+                                "minLength": 64,
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9_-]*$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "organization",
+                              "source",
+                              "reportId",
+                              "reportHash"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -24784,6 +25488,62 @@
                             "type": "string",
                             "format": "date-time",
                             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "reportedBy": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "external"
+                                ]
+                              },
+                              "organization": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "responsible": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "source": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "reportId": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reportHash": {
+                                "type": "string",
+                                "minLength": 64,
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9_-]*$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "organization",
+                              "source",
+                              "reportId",
+                              "reportHash"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -25210,6 +25970,62 @@
                             "type": "string",
                             "format": "date-time",
                             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "reportedBy": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "external"
+                                ]
+                              },
+                              "organization": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "responsible": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "source": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "reportId": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reportHash": {
+                                "type": "string",
+                                "minLength": 64,
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9_-]*$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "organization",
+                              "source",
+                              "reportId",
+                              "reportHash"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -25723,6 +26539,62 @@
                             "type": "string",
                             "format": "date-time",
                             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "reportedBy": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "external"
+                                ]
+                              },
+                              "organization": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "responsible": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "source": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "reportId": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reportHash": {
+                                "type": "string",
+                                "minLength": 64,
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9_-]*$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "organization",
+                              "source",
+                              "reportId",
+                              "reportHash"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -26498,23 +27370,83 @@
                               "maxLength": 200
                             },
                             "author": {
-                              "type": "object",
-                              "properties": {
-                                "clinicianId": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 200
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "clinicianId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "role": {
+                                      "type": "string",
+                                      "maxLength": 100
+                                    }
+                                  },
+                                  "required": [
+                                    "clinicianId",
+                                    "role"
+                                  ],
+                                  "additionalProperties": false
                                 },
-                                "role": {
-                                  "type": "string",
-                                  "maxLength": 100
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "external"
+                                      ]
+                                    },
+                                    "organization": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "responsible": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "source": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "name": {
+                                          "type": "string",
+                                          "maxLength": 200
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "reportId": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    },
+                                    "reportHash": {
+                                      "type": "string",
+                                      "minLength": 64,
+                                      "maxLength": 64,
+                                      "pattern": "^[A-Za-z0-9_-]*$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "organization",
+                                    "source",
+                                    "reportId",
+                                    "reportHash"
+                                  ],
+                                  "additionalProperties": false
                                 }
-                              },
-                              "required": [
-                                "clinicianId",
-                                "role"
-                              ],
-                              "additionalProperties": false
+                              ]
                             },
                             "authoredAt": {
                               "type": "string",
@@ -27050,6 +27982,26 @@
                             "additionalProperties": false
                           },
                           "maxItems": 100
+                        },
+                        "interprets": {
+                          "type": "object",
+                          "properties": {
+                            "recordId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "versionId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "recordId",
+                            "versionId"
+                          ],
+                          "additionalProperties": false
                         },
                         "imaging": {
                           "type": "object",
@@ -27630,6 +28582,26 @@
                           "additionalProperties": false
                         },
                         "maxItems": 100
+                      },
+                      "interprets": {
+                        "type": "object",
+                        "properties": {
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "versionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "recordId",
+                          "versionId"
+                        ],
+                        "additionalProperties": false
                       },
                       "imaging": {
                         "type": "object",
@@ -33572,6 +34544,1050 @@
         }
       }
     },
+    "/v1/reports/held": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.held",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reports": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "sourceName": {
+                            "type": "string"
+                          },
+                          "authorOrganization": {
+                            "type": "string"
+                          },
+                          "reportId": {
+                            "type": "string"
+                          },
+                          "receivedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          },
+                          "reasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "unknown-author",
+                                "patient-not-matched",
+                                "report-changed"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "sourceName",
+                          "authorOrganization",
+                          "reportId",
+                          "receivedAt",
+                          "reasons"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "reports"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/report-sources": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.sources",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "authors": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "minItems": 1,
+                            "maxItems": 50
+                          },
+                          "revokedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "authors",
+                          "revokedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "sources"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.addSource",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "authors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "minItems": 1,
+                          "maxItems": 50
+                        },
+                        "revokedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "authors",
+                        "revokedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "token"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "authors": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                },
+                "required": [
+                  "name",
+                  "authors"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/report-sources/{sourceId}/revoke": {
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.revokeSource",
+        "parameters": [
+          {
+            "name": "sourceId",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "authors": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "minItems": 1,
+                      "maxItems": 50
+                    },
+                    "revokedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "authors",
+                    "revokedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/report-deliveries": {
+      "post": {
+        "tags": [
+          "reportIntake"
+        ],
+        "operationId": "reportIntake.deliver",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "receivedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "receivedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reportId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "final"
+                    ]
+                  },
+                  "author": {
+                    "type": "object",
+                    "properties": {
+                      "organization": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "responsible": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "organization"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "patient": {
+                    "type": "object",
+                    "properties": {
+                      "mrn": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "displayName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "birthDate": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    },
+                    "required": [
+                      "mrn",
+                      "displayName",
+                      "birthDate"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "issuedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                  },
+                  "sensitivity": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "mental-health",
+                        "sexual-reproductive-health",
+                        "hiv-sti",
+                        "substance-use",
+                        "genetic",
+                        "violence-abuse"
+                      ]
+                    },
+                    "maxItems": 10
+                  },
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "code": {
+                        "type": "object",
+                        "properties": {
+                          "system": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "code": {
+                            "type": "string",
+                            "maxLength": 100
+                          },
+                          "display": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "system",
+                          "code"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "effectiveAt": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                      },
+                      "observations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "value": {
+                              "type": "number"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "maxLength": 50
+                            },
+                            "valueCode": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "valueText": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "referenceRange": {
+                              "type": "object",
+                              "properties": {
+                                "low": {
+                                  "type": "number"
+                                },
+                                "high": {
+                                  "type": "number"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "interpretation": {
+                              "type": "string",
+                              "enum": [
+                                "normal",
+                                "abnormal",
+                                "low",
+                                "high",
+                                "critical-low",
+                                "critical-high"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 100
+                      },
+                      "text": {
+                        "type": "string",
+                        "maxLength": 50000
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "code",
+                      "observations"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "reportId",
+                  "status",
+                  "author",
+                  "patient",
+                  "issuedAt",
+                  "result"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/v1/patient-scheduling/overview": {
       "get": {
         "tags": [
@@ -35488,23 +37504,83 @@
                                             "maxLength": 200
                                           },
                                           "author": {
-                                            "type": "object",
-                                            "properties": {
-                                              "clinicianId": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 200
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "clinicianId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "role": {
+                                                    "type": "string",
+                                                    "maxLength": 100
+                                                  }
+                                                },
+                                                "required": [
+                                                  "clinicianId",
+                                                  "role"
+                                                ],
+                                                "additionalProperties": false
                                               },
-                                              "role": {
-                                                "type": "string",
-                                                "maxLength": 100
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "external"
+                                                    ]
+                                                  },
+                                                  "organization": {
+                                                    "type": "string",
+                                                    "maxLength": 200
+                                                  },
+                                                  "responsible": {
+                                                    "type": "string",
+                                                    "maxLength": 200
+                                                  },
+                                                  "source": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      },
+                                                      "name": {
+                                                        "type": "string",
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "id",
+                                                      "name"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  "reportId": {
+                                                    "type": "string",
+                                                    "maxLength": 200
+                                                  },
+                                                  "reportHash": {
+                                                    "type": "string",
+                                                    "minLength": 64,
+                                                    "maxLength": 64,
+                                                    "pattern": "^[A-Za-z0-9_-]*$"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "kind",
+                                                  "organization",
+                                                  "source",
+                                                  "reportId",
+                                                  "reportHash"
+                                                ],
+                                                "additionalProperties": false
                                               }
-                                            },
-                                            "required": [
-                                              "clinicianId",
-                                              "role"
-                                            ],
-                                            "additionalProperties": false
+                                            ]
                                           },
                                           "authoredAt": {
                                             "type": "string",
@@ -36041,6 +38117,26 @@
                                         },
                                         "maxItems": 100
                                       },
+                                      "interprets": {
+                                        "type": "object",
+                                        "properties": {
+                                          "recordId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "versionId": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": [
+                                          "recordId",
+                                          "versionId"
+                                        ],
+                                        "additionalProperties": false
+                                      },
                                       "imaging": {
                                         "type": "object",
                                         "properties": {
@@ -36429,7 +38525,11 @@
                                       "record-retracted",
                                       "note-template-updated",
                                       "clinical-settings-updated",
-                                      "result-released"
+                                      "result-released",
+                                      "report-source-added",
+                                      "report-source-revoked",
+                                      "report-filed",
+                                      "report-held"
                                     ]
                                   },
                                   "at": {
@@ -38535,23 +40635,83 @@
                                       "maxLength": 200
                                     },
                                     "author": {
-                                      "type": "object",
-                                      "properties": {
-                                        "clinicianId": {
-                                          "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 200
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "clinicianId": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            },
+                                            "role": {
+                                              "type": "string",
+                                              "maxLength": 100
+                                            }
+                                          },
+                                          "required": [
+                                            "clinicianId",
+                                            "role"
+                                          ],
+                                          "additionalProperties": false
                                         },
-                                        "role": {
-                                          "type": "string",
-                                          "maxLength": 100
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "external"
+                                              ]
+                                            },
+                                            "organization": {
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "responsible": {
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "source": {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "name": {
+                                                  "type": "string",
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "name"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            "reportId": {
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "reportHash": {
+                                              "type": "string",
+                                              "minLength": 64,
+                                              "maxLength": 64,
+                                              "pattern": "^[A-Za-z0-9_-]*$"
+                                            }
+                                          },
+                                          "required": [
+                                            "kind",
+                                            "organization",
+                                            "source",
+                                            "reportId",
+                                            "reportHash"
+                                          ],
+                                          "additionalProperties": false
                                         }
-                                      },
-                                      "required": [
-                                        "clinicianId",
-                                        "role"
-                                      ],
-                                      "additionalProperties": false
+                                      ]
                                     },
                                     "authoredAt": {
                                       "type": "string",
@@ -39087,6 +41247,26 @@
                                     "additionalProperties": false
                                   },
                                   "maxItems": 100
+                                },
+                                "interprets": {
+                                  "type": "object",
+                                  "properties": {
+                                    "recordId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "versionId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    }
+                                  },
+                                  "required": [
+                                    "recordId",
+                                    "versionId"
+                                  ],
+                                  "additionalProperties": false
                                 },
                                 "imaging": {
                                   "type": "object",
@@ -39672,6 +41852,12 @@
     },
     {
       "name": "terminology"
+    },
+    {
+      "name": "reports"
+    },
+    {
+      "name": "reportIntake"
     },
     {
       "name": "patientScheduling"

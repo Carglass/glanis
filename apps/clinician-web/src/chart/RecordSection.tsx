@@ -1,7 +1,7 @@
 import type { Chart } from "@glanis/api-contract";
-import type { Subject } from "@glanis/domain";
+import { isExternalAuthor, type Subject } from "@glanis/domain";
 import { useDeferredValue, useMemo, useState } from "react";
-import { RecordDetails } from "../clinical/RecordDetails";
+import { RecordDetails, ReportedBy } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { AmendRecord, isCorrectable } from "./AmendRecord";
@@ -67,6 +67,7 @@ export function RecordSection({
               {historical && <span className="badge">Previous version</span>}
               <strong>{r.content.title}</strong>
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
+              {isExternalAuthor(r.header.body.author) && <ReportedBy author={r.header.body.author} />}
               <RecordDetails category={r.header.body.category} content={r.content} />
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
@@ -105,7 +106,12 @@ export function RecordSection({
         id: "signedOff",
         header: () => t("table.col.signedOff"),
         sortFn: "basic",
-        cell: (info) => <time dateTime={info.getValue()}>{i18n.dateTime(info.getValue())}</time>,
+        cell: (info) => {
+          const time = i18n.dateTime(info.getValue());
+          // The clinic only filed an outside report: no clinician signed it off.
+          const filed = isExternalAuthor(info.row.original.header.body.author);
+          return <time dateTime={info.getValue()}>{filed ? t("record.filed", { time }) : time}</time>;
+        },
       }),
     ],
     [i18n, t, previous, errorVersions, session.clinician.role, isEditing, held, subject],

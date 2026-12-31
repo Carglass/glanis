@@ -5,6 +5,7 @@ import {
   describeAllergy,
   describeDosage,
   describeObservation,
+  type ExternalAuthor,
   formatMeasurement,
   interpretationOf,
   isUncoded,
@@ -27,6 +28,20 @@ export function CodeTag({ code }: { code: Coding | undefined }) {
     <code className="code-tag" title={code.system}>
       {codeSystemName(code.system)} {code.code}
     </code>
+  );
+}
+
+/** Who reported an entry that nobody at the clinic wrote or signed. */
+export function ReportedBy({ author }: { author: ExternalAuthor }) {
+  const { t } = useI18n();
+  return (
+    <p className="small-text">
+      <span className="badge">{t("record.unreviewed")}</span>{" "}
+      {t("record.reportedBy", {
+        author: [author.organization, author.responsible].filter(Boolean).join(", "),
+        source: author.source.name,
+      })}
+    </p>
   );
 }
 

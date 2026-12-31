@@ -50,6 +50,11 @@ export const AUDIT_EVENT_TYPES = [
   "note-template-updated",
   "clinical-settings-updated",
   "result-released",
+  // External reports.
+  "report-source-added",
+  "report-source-revoked",
+  "report-filed",
+  "report-held",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;
@@ -69,7 +74,10 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "org-key-revoked" &&
       t !== "org-key-replaced" &&
       t !== "note-template-updated" &&
-      t !== "clinical-settings-updated",
+      t !== "clinical-settings-updated" &&
+      t !== "report-source-added" &&
+      t !== "report-source-revoked" &&
+      t !== "report-held",
   ),
 );
 

@@ -3,7 +3,7 @@ import type { Subject } from "@glanis/domain";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { type ReactNode, useMemo } from "react";
 import { classify } from "../api/runtime";
-import { RecordDetails } from "../clinical/RecordDetails";
+import { RecordDetails, ReportedBy } from "../clinical/RecordDetails";
 import { useUnits } from "../clinical/settings";
 import { usePatientEncounters } from "../encounters/client";
 import { StatusBadge } from "../encounters/shared";
@@ -123,6 +123,7 @@ function Entries({ records, subject }: { records: readonly ActiveRecord[]; subje
         <li key={r.recordId} className={r.abnormal ? "flagged" : undefined}>
           <strong>{r.title}</strong>
           {r.abnormal && <span className="badge warn">Abnormal</span>}
+          {r.reportedBy && <ReportedBy author={r.reportedBy} />}
           <RecordDetails category={r.category} content={r} />
           {subject && r.releaseAt && (
             <HeldResult subject={subject} recordId={r.recordId} versionId={r.versionId} releaseAt={r.releaseAt} />

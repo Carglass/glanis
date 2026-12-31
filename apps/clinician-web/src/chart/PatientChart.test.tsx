@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { ActiveRecord, Chart, ClinicalSummary } from "@glanis/api-contract";
-import type { Subject } from "@glanis/domain";
+import type { ExternalAuthor, RecordContent, Subject } from "@glanis/domain";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -43,6 +43,7 @@ interface Entry {
   readonly category: "conditions" | "results";
   readonly title: string;
   readonly releaseAt?: string;
+  readonly reportedBy?: ExternalAuthor;
 }
 
 /** The clinic's record of one patient, answering as Core does: the chart and its summary come from the same rows. */
@@ -53,7 +54,7 @@ function clinic() {
   ];
   let drafts = [
     { id: "draft-1", revision: "r1", subject: maya, category: "conditions", labels: [], updatedAt: AT },
-  ].map((d) => ({ ...d, content: { title: "Migraine" } }));
+  ].map((d) => ({ ...d, content: { title: "Migraine" } as RecordContent }));
   const active = (category: Entry["category"]) =>
     entries
       .filter((e) => e.category === category)
@@ -80,7 +81,15 @@ function clinic() {
       },
       records: entries.map((e) => ({
         header: {
-          body: { recordId: e.id, versionId: e.id, subject: maya, category: e.category, labels: [], signedOffAt: AT },
+          body: {
+            recordId: e.id,
+            versionId: e.id,
+            subject: maya,
+            category: e.category,
+            labels: [],
+            author: e.reportedBy ?? { clinicianId: "clin-brandt", role: "physician" },
+            signedOffAt: AT,
+          },
         },
         content: { title: e.title },
       })),
@@ -99,6 +108,14 @@ function clinic() {
     /** What another clinician signs meanwhile. */
     add: (e: Entry) => {
       entries = [...entries, e];
+    },
+    /** The saved draft, now an interpretation of an outside report. */
+    interpret: (interprets: RecordContent["interprets"]) => {
+      drafts = drafts.map((d) => ({
+        ...d,
+        category: "results",
+        content: { ...d.content, interprets } as RecordContent,
+      }));
     },
     api: {
       clinician: {
@@ -228,6 +245,38 @@ it("updates the summary on Refresh", async () => {
   await click("Refresh");
   await until(() => card("Active problems").includes("Gout"));
   expect(node.views).toEqual(["chart", "chart"]);
+});
+
+it("shows who reported an outside result, and that no one here reviewed it", async () => {
+  server.add({
+    id: "potassium",
+    category: "results",
+    title: "Potassium",
+    reportedBy: {
+      kind: "external",
+      organization: "Tidewater Laboratory",
+      source: { id: "s", name: "Bayside Exchange" },
+      reportId: "R-1",
+      reportHash: "" as ExternalAuthor["reportHash"],
+    },
+  });
+  await open();
+  const origin = "No review recorded Reported by Tidewater Laboratory, received through Bayside Exchange";
+  expect(card("Recent results")).toContain(origin);
+  await section("Record");
+  const row = await until(() => [...container.querySelectorAll("tr")].find((r) => r.textContent?.includes(origin)));
+  expect(row.textContent).toContain("Filed ");
+});
+
+it("keeps the category of a draft that interprets an outside report", async () => {
+  server.interpret({ recordId: "potassium", versionId: "potassium" } as RecordContent["interprets"]);
+  await open();
+  await section("Notes");
+  const category = () => container.querySelector<HTMLSelectElement>("form select");
+  expect(category()?.disabled).toBe(false);
+  await click("Edit");
+  await until(() => category()?.value === "results");
+  expect(category()?.disabled).toBe(true);
 });
 
 it("shows a signed-off note in the summary", async () => {

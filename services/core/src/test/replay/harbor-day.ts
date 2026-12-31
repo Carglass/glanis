@@ -3,14 +3,17 @@
  *
  * - Tuesday: a linked patient books and checks in with the app, an unlinked patient is seen and then
  *   links, one appointment is cancelled in the app and one is missed. A late walk-in is left unsigned.
+ * - A simulated laboratory reports a result, which reaches the chart and the app under its own name. Reports
+ *   of uncertain origin are held. The physician signs an interpretation as a separate entry.
  * - The practice closes, and its process ends.
  * - Wednesday: the walk-in's physician signs in again, finds the visit and signs it.
  */
 import assert from "node:assert/strict";
-import type { Client, DocumentationInput } from "@glanis/api-contract";
-import { ClinicianId, OrganizationId, type Subject } from "@glanis/domain";
+import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
+import { ClinicianId, isExternalAuthor, OrganizationId, type Subject } from "@glanis/domain";
 import type { PatientWallet } from "@glanis/patient-core";
 import { zonedToInstant } from "../../services/scheduling-slots";
+import { EXCHANGE, kidneyPanel, LABORATORY } from "./lab";
 import type { Practice } from "./practice";
 
 const HARBOR = OrganizationId.make("org-harbor");
@@ -123,6 +126,76 @@ async function room(practice: Practice, nurse: Client, encounterId: string, pati
   });
 }
 
+const reportsIn = (records: readonly ChartRecord[]) => records.filter((r) => isExternalAuthor(r.header.body.author));
+
+/** The laboratory reports on today's booked patient. Only the report whose origin and patient are certain is filed. */
+async function receiveReports(
+  practice: Practice,
+  { nurse, doctor, admin }: Pick<ReturnType<typeof staffOf>, "nurse" | "doctor" | "admin">,
+  patient: DemoPatient,
+  subject: Subject,
+  wallet: PatientWallet,
+): Promise<void> {
+  const { token } = await practice.act("admin", `registers ${EXCHANGE} as a report source`, () =>
+    admin.reports.addSource({ payload: { name: EXCHANGE, authors: [LABORATORY] } }),
+  );
+  const { mrn, birthDate, name: displayName } = patient;
+  const identity = { mrn, birthDate, displayName };
+  const values = { potassium: 4.4, creatinine: 1.4 };
+  const issuedAt = local(TODAY, "12:05").toISOString();
+  const report = kidneyPanel(identity, values, { reportId: "TW-1001", issuedAt });
+  await practice.advanceTo(local(TODAY, "12:10"));
+  const lab = practice.partner(token);
+  await practice.fails("an unknown sender", "delivers a report", "refused 401", () =>
+    practice.partner("not-a-credential").deliver({ payload: report }),
+  );
+  const first = await practice.act("lab", "delivers report TW-1001", () => lab.deliver({ payload: report }));
+  const again = await practice.act("lab", "delivers report TW-1001 again", () => lab.deliver({ payload: report }));
+  assert.deepEqual(again, first, "A repeated delivery should not file a second report");
+  await practice.act("lab", "delivers a report by a laboratory the clinic does not know", () =>
+    lab.deliver({
+      payload: { ...report, reportId: "TW-1002", author: { organization: "Unlisted Laboratory (demo)" } },
+    }),
+  );
+  await practice.act("lab", "delivers a report with another birth date", () =>
+    lab.deliver({ payload: { ...report, reportId: "TW-1003", patient: { ...identity, birthDate: "1900-01-01" } } }),
+  );
+
+  await practice.advanceTo(local(TODAY, "12:20"));
+  const chart = await doctor.clinician.chart({ params: { subject } });
+  const [filed, ...others] = reportsIn(chart.records);
+  assert(filed && others.length === 0, "Exactly one report should reach the chart");
+  assert.deepEqual(
+    reportsIn(wallet.records().map((r) => r.version)).map((r) => r.header.body),
+    [filed.header.body],
+    "The same report, and no other, should reach the wallet",
+  );
+  const { author, recordId, versionId } = filed.header.body;
+  assert(isExternalAuthor(author) && author.organization === LABORATORY && author.source.name === EXCHANGE);
+  assert(!("clinicianId" in author), "No clinician should appear to have written or signed the report");
+
+  const { id: draftId, revision } = await practice.act("nurse", "drafts an interpretation of the report", () =>
+    nurse.clinician.createDraft({
+      params: { subject },
+      payload: {
+        clientDraftId: "interpretation",
+        category: "results",
+        labels: [],
+        content: {
+          title: "Interpretation of the metabolic panel",
+          text: "Creatinine slightly raised. Repeat in six weeks.",
+          interprets: { recordId, versionId },
+        },
+      },
+    }),
+  );
+  const signature = { params: { draftId }, payload: { expectedRevision: revision } };
+  await practice.fails("nurse", "tries to sign the interpretation", "refused 403", () =>
+    nurse.clinician.signOffDraft(signature),
+  );
+  await practice.act("physician", "signs the interpretation", () => doctor.clinician.signOffDraft(signature));
+}
+
 async function document(
   practice: Practice,
   doctor: Client,
@@ -194,10 +267,13 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
     charts[name] = {
       linked: wallet !== undefined,
       records: records
-        .map(({ header: { body }, content: { encounterId: _, ...content } }) =>
+        .map(({ header: { body }, content: { encounterId: _, interprets, ...content } }) =>
           JSON.stringify({
             category: body.category,
-            author: body.author.clinicianId,
+            author: isExternalAuthor(body.author)
+              ? { ...body.author, source: body.author.source.name }
+              : body.author.clinicianId,
+            interprets: records.find((r) => r.header.body.versionId === interprets?.versionId)?.content.title,
             signedOffAt: body.signedOffAt,
             replaced: replaced.has(body.versionId),
             content,
@@ -207,7 +283,9 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
         .map((r) => JSON.parse(r) as unknown),
     };
   }
+  const { reports: held } = await doctor.reports.held();
   practice.observe({
+    held: held.map(({ id: _, ...report }) => report),
     schedule: appointments.map((a) => ({
       patient: a.patientName,
       start: a.start,
@@ -397,6 +475,9 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
   const visits = wallets.linksToday.records().filter((r) => r.version.header.body.category === "encounters");
   assert.equal(visits.length, 2, "A newly linked wallet should receive the visits from before the link");
 
+  assert(wallets.booked);
+  await receiveReports(practice, { nurse, doctor, admin }, patients.booked, subjects.booked, wallets.booked);
+
   await practice.advanceTo(local(TODAY, "13:20"));
   await practice.act("desk", `marks ${patients.misses.name} as a no-show`, () =>
     desk.scheduling.markNoShow({
@@ -462,6 +543,16 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   }
   await sign(practice, doctor, left.id, patient);
   assert.equal((await doctor.encounters.tracker()).encounters.length, 0, "No visit should be left unsigned");
+
+  const { reports: held } = await doctor.reports.held();
+  assert.deepEqual(
+    held.map((r) => [r.reportId, ...r.reasons]),
+    [
+      ["TW-1002", "unknown-author"],
+      ["TW-1003", "patient-not-matched"],
+    ],
+    "Yesterday's uncertain reports should still be held",
+  );
 
   await practice.advanceTo(local(TOMORROW, "08:15"));
   assert(waiting.records().length > recordsBefore, "The visit signed today should reach the wallet");

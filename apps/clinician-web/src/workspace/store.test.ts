@@ -1,4 +1,4 @@
-import { Digest, type RecordContent, type Subject } from "@glanis/domain";
+import { Digest, type ClinicianId, type RecordContent, type Subject } from "@glanis/domain";
 import { describe, expect, it } from "vite-plus/test";
 import { DraftAutosaver } from "../drafts/autosaver";
 import { EncounterDocs } from "../encounters/registry";
@@ -61,7 +61,11 @@ describe("WorkspaceStore.openGuard", () => {
     expect(signedOut()).toBe(false);
 
     const cleared = w.openGuard(jonas);
-    w.opened.set(`${jonas}/v1`, content, OPENED_TTL_MS);
+    w.opened.set(
+      `${jonas}/v1`,
+      { content, author: { clinicianId: "clin-brandt" as ClinicianId, role: "physician" } },
+      OPENED_TTL_MS,
+    );
     w.clearOpened();
     expect(cleared()).toBe(false);
     expect(w.opened.size).toBe(0);
