@@ -34598,8 +34598,6 @@
                               "enum": [
                                 "unknown-author",
                                 "patient-not-matched",
-                                "sensitivity-not-stated",
-                                "sensitivity-disputed",
                                 "report-changed"
                               ]
                             }

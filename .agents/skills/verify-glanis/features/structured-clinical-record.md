@@ -17,7 +17,7 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
 - `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
-- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, and holds one whose origin, patient or sensitivity is uncertain.
+- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels its codes suggest, and holds one whose origin or patient is uncertain.
 
 ## How to get to it (user POV)
 
@@ -105,7 +105,7 @@ Preconditions:
 - The bundled terminology catalog is a small development starter set. Search for one of its concepts (`anxiety`, `peanut`, `sertra`, `metabolic`, `glucose`, `chest`, `tension`); anything else offers only `Record “<text>” as Uncoded`, which shows an `Uncoded` badge.
 - The `eu` region lists WHO ICD-10, SNOMED CT and ATC; `us` lists ICD-10-CM, SNOMED CT and RxNorm. Option names include the system, so regex locators should not pin the region unless the run set it.
 - Two `+ Mental health suggested` buttons exist once both the diagnosis and the medication are added: use `>> nth=0` or a fresh snapshot.
-- Suggestions never apply themselves. A visit-wide label (`Sensitivity labels for visit records`) applies to every output; an item label applies to its record and the visit note.
+- Suggestions never apply themselves to what a clinician signs; an outside report gets them when it is filed. A visit-wide label (`Sensitivity labels for visit records`) applies to every output; an item label applies to its record and the visit note.
 - Clinical date inputs cap the year at four digits and keep their last valid date if a browser still produces a longer year (`Enter a date with a four-digit year.`). Core refuses non-ISO dates with `400`.
 - The visit note's text keeps the units the clinic used when signing. A `Vital signs` record has no signed text, only measurements, shown in the viewer's unit setting, so one card never mixes °F and °C.
 - `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.

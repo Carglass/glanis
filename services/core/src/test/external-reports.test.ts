@@ -128,6 +128,29 @@ describe("a matched, verified report", () => {
     expect(events.find((e) => e.type === "report-filed")?.actor).toEqual({ kind: "system", id: sourceId });
   });
 
+  const { sensitivity: _, ...unstated } = report();
+  it.each<[string, ExternalReport, string[]]>([
+    ["nothing for an ordinary test without stated labels", unstated, []],
+    ["the label its code suggests", { ...unstated, result: { ...unstated.result, code: HIV } }, ["hiv-sti"]],
+    [
+      "the label a single observation suggests",
+      report({
+        sensitivity: [],
+        result: { ...report().result, observations: [{ name: "HIV", valueText: "Reactive", code: HIV }] },
+      }),
+      ["hiv-sti"],
+    ],
+    [
+      "suggested labels beside the stated ones",
+      report({ result: { ...report().result, code: HIV } }),
+      ["genetic", "hiv-sti"],
+    ],
+  ])("is filed with %s", async (_name, payload, labels) => {
+    await deliver(payload);
+    expect(await held()).toEqual([]);
+    expect((await chart()).records.map((r) => [...r.header.body.labels].sort())).toEqual([labels]);
+  });
+
   it("is filed when only the spelling of the name differs", async () => {
     await deliver(report({ patient: { ...PATIENT, displayName: "Reported, Léna" } }));
     expect(await held()).toEqual([]);
@@ -155,17 +178,10 @@ describe("a matched, verified report", () => {
 });
 
 describe("a report of uncertain provenance", () => {
-  const { sensitivity: _, ...unstated } = report();
   it.each<[string, ExternalReport, string[]]>([
     ["an unregistered laboratory", report({ author: { organization: "Other Lab" } }), ["unknown-author"]],
     ["another birth date", report({ patient: { ...PATIENT, birthDate: "1980-04-03" } }), ["patient-not-matched"]],
     ["another record number", report({ patient: { ...PATIENT, mrn: "DEMO-8" } }), ["patient-not-matched"]],
-    ["no stated sensitivity", unstated, ["sensitivity-not-stated"]],
-    [
-      "a code more sensitive than stated",
-      report({ result: { ...report().result, code: HIV } }),
-      ["sensitivity-disputed"],
-    ],
   ])("is held for %s, and reaches neither the chart nor the wallet", async (_name, payload, reasons) => {
     const wallet = await linkedWallet();
     await deliver(payload);

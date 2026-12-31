@@ -24,7 +24,7 @@ export const ExternalReport = Schema.Struct({
   /** The patient as the laboratory knows them. */
   patient: Schema.Struct({ mrn: Name, displayName: Name, birthDate: IsoDate }),
   issuedAt: IsoDateTime,
-  /** The sensitive categories the source states, empty for none. A report that leaves this out is held. */
+  /** The sensitive categories the source states, if any. Those the codes suggest are added when it is filed. */
   sensitivity: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   result: Schema.Struct({
     title: RecordContent.fields.title,
@@ -43,9 +43,6 @@ export const ReportHoldReason = Schema.Literals([
   "unknown-author",
   /** No patient has this record number and birth date. */
   "patient-not-matched",
-  "sensitivity-not-stated",
-  /** The report's codes suggest a sensitivity label the source did not state. */
-  "sensitivity-disputed",
   /** The source already delivered other content under this laboratory's report id. */
   "report-changed",
 ]);

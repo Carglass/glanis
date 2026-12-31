@@ -17,8 +17,8 @@ import {
   RecordId,
   type RecordVersionHeader,
   type Subject,
+  suggestLabels,
   TAXONOMY_VERSION,
-  unappliedSuggestions,
   VersionId,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -45,8 +45,8 @@ import { requireCurrentActor } from "./staff-authority";
 /**
  * Reports from outside the clinic. A registered source delivers a report that some laboratory wrote. The clinic
  * keeps the report as received and files it under that laboratory's name, so nothing suggests that a clinician
- * here wrote or reviewed it. Whatever leaves its origin, patient or sensitivity uncertain is held for
- * reconciliation and reaches neither the chart nor the patient.
+ * here wrote or reviewed it. Whatever leaves its origin or patient uncertain is held for reconciliation and
+ * reaches neither the chart nor the patient.
  */
 
 export const authenticateReportSource = (token: string | undefined) =>
@@ -77,9 +77,6 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
       if (!source.authors.includes(report.author.organization)) reasons.push("unknown-author");
       const subject = yield* matchPatient(p.organizationId, report.patient);
       if (!subject) reasons.push("patient-not-matched");
-      const codings = [content.code, ...report.result.observations.flatMap((o) => [o.code, o.valueCode])];
-      if (!report.sensitivity) reasons.push("sensitivity-not-stated");
-      else if (unappliedSuggestions(codings, report.sensitivity).length > 0) reasons.push("sensitivity-disputed");
       if (earlier.length > 0) reasons.push("report-changed");
 
       const at = yield* nowIso;
@@ -122,6 +119,9 @@ const fileReport = (
   Effect.gen(function* () {
     const crypto = yield* Crypto;
     const { nodeId } = yield* NodeIdentity;
+    // Laboratories often state no sensitivity, so the codes add what they suggest. A stated label always stays.
+    const codings = [content.code, ...report.result.observations.flatMap((o) => [o.code, o.valueCode])];
+    const labels = new Set([...(report.sensitivity ?? []), ...suggestLabels(codings).map((s) => s.label)]);
     const body: RecordVersionHeader = {
       type: "record-version",
       recordId: RecordId.make(newId()),
@@ -140,7 +140,7 @@ const fileReport = (
       authoredAt: report.issuedAt,
       signedOffAt: at,
       category: "results",
-      labels: labelsAtSignOff("results", report.sensitivity ?? []),
+      labels: labelsAtSignOff("results", [...labels]),
       taxonomyVersion: TAXONOMY_VERSION,
       contentHash: contentHash(crypto, content),
     };
