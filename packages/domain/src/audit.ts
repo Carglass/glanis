@@ -61,6 +61,8 @@ export const AUDIT_EVENT_TYPES = [
   "lab-order-sent",
   "lab-order-answered",
   "lab-orders-flagged",
+  "lab-requisition-issued",
+  "lab-order-reconciled",
 ] as const;
 export const AuditEventType = Schema.Literals(AUDIT_EVENT_TYPES);
 export type AuditEventType = typeof AuditEventType.Type;
@@ -85,7 +87,8 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "report-source-revoked" &&
       t !== "report-held" &&
       t !== "lab-order-answered" &&
-      t !== "lab-orders-flagged",
+      t !== "lab-orders-flagged" &&
+      t !== "lab-order-reconciled",
   ),
 );
 

@@ -3,6 +3,7 @@ import {
   LabOrderDeliveryStatus,
   LabOrderDiagnosis,
   LabOrderFlag,
+  LabOrderOutcome,
   LabOrderStatus,
 } from "@glanis/api-contract";
 import { ClinicianId, ClinicianLabel, Coding, OrganizationId, Subject, VersionId } from "@glanis/domain";
@@ -45,6 +46,11 @@ const orderRows = rowsOf({
   cancellationError: Schema.NullOr(Schema.String),
   flag: Schema.NullOr(LabOrderFlag),
   flaggedAt: Schema.NullOr(DbTimestamp),
+  requisitionIssuedAt: Schema.NullOr(DbTimestamp),
+  reconciledBy: Schema.NullOr(ClinicianId),
+  reconciledAt: Schema.NullOr(DbTimestamp),
+  reconciliationOutcome: Schema.NullOr(LabOrderOutcome),
+  reconciliationNote: Schema.NullOr(Schema.String),
   versionId: Schema.NullOr(VersionId),
 });
 
@@ -56,6 +62,8 @@ const toOrder = (r: ReturnType<typeof orderRows>[number]) => ({
   deliveryAt: isoOrNull(r.deliveryAt),
   cancellationAt: isoOrNull(r.cancellationAt),
   flaggedAt: isoOrNull(r.flaggedAt),
+  requisitionIssuedAt: isoOrNull(r.requisitionIssuedAt),
+  reconciledAt: isoOrNull(r.reconciledAt),
 });
 export type LabOrderRow = ReturnType<typeof toOrder>;
 
@@ -72,7 +80,10 @@ const select = (where: string, params: readonly unknown[]) =>
                 delivery_at AS "deliveryAt", delivery_error AS "deliveryError",
                 cancellation_status AS "cancellationStatus", cancellation_attempts AS "cancellationAttempts",
                 cancellation_at AS "cancellationAt", cancellation_error AS "cancellationError",
-                flag, flagged_at AS "flaggedAt", version_id AS "versionId"
+                flag, flagged_at AS "flaggedAt", requisition_issued_at AS "requisitionIssuedAt",
+                reconciled_by AS "reconciledBy", reconciled_at AS "reconciledAt",
+                reconciliation_outcome AS "reconciliationOutcome", reconciliation_note AS "reconciliationNote",
+                version_id AS "versionId"
            FROM lab_orders WHERE organization_id = $1 AND ${where}`,
         params,
       ),
@@ -86,10 +97,14 @@ export const getLabOrder = (organizationId: string, id: string) =>
 export const listVisitLabOrders = (organizationId: string, encounterId: string) =>
   select("encounter_id = $2 ORDER BY drafted_at, id", [organizationId, encounterId]);
 
-/** Awaiting a result, flagged for a decision, or cancelled without the laboratory's acknowledgement. */
+/**
+ * Awaiting a result, flagged for a decision, or cancelled without the laboratory's acknowledgement. Cancelling settles
+ * a flag too, unless a printed requisition is still out.
+ */
 export const listOutstandingLabOrders = (organizationId: string) =>
   select(
-    `(status = 'placed' OR (flag IS NOT NULL AND status <> 'cancelled') OR cancellation_status = 'pending')
+    `(status = 'placed' OR cancellation_status = 'pending'
+      OR (flag IS NOT NULL AND reconciled_at IS NULL AND (status <> 'cancelled' OR requisition_issued_at IS NOT NULL)))
      ORDER BY expected_by, drafted_at, id`,
     [organizationId],
   );
@@ -119,6 +134,10 @@ export const updateLabOrder = (o: LabOrderRow) =>
              delivery_at = ${o.deliveryAt}::timestamptz, delivery_error = ${o.deliveryError},
              cancellation_status = ${o.cancellationStatus}, cancellation_attempts = ${o.cancellationAttempts},
              cancellation_at = ${o.cancellationAt}::timestamptz, cancellation_error = ${o.cancellationError},
+             flag = ${o.flag}, flagged_at = ${o.flaggedAt}::timestamptz,
+             requisition_issued_at = ${o.requisitionIssuedAt}::timestamptz,
+             reconciled_by = ${o.reconciledBy}, reconciled_at = ${o.reconciledAt}::timestamptz,
+             reconciliation_outcome = ${o.reconciliationOutcome}, reconciliation_note = ${o.reconciliationNote},
              version_id = ${o.versionId}
        WHERE organization_id = ${o.organizationId} AND id = ${o.id}`),
   );
@@ -128,12 +147,15 @@ const idRows = rowsOf({ id: Schema.String });
 // Settled: cancelled, with nothing the laboratory still has to acknowledge.
 const UNSETTLED = "NOT (status = 'cancelled' AND cancellation_status IS DISTINCT FROM 'pending')";
 
+// A new flag needs its own decision. The earlier one stays in the audit log.
+const REOPEN = `reconciled_by = NULL, reconciled_at = NULL, reconciliation_outcome = NULL, reconciliation_note = NULL`;
+
 /** Flags the unsettled orders of a cancelled visit. */
 export const flagVisitLabOrders = (organizationId: string, encounterId: string, at: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
       sql.unsafe(
-        `UPDATE lab_orders SET flag = 'visit-cancelled', flagged_at = $3::timestamptz
+        `UPDATE lab_orders SET flag = 'visit-cancelled', flagged_at = $3::timestamptz, ${REOPEN}
           WHERE organization_id = $1 AND encounter_id = $2 AND ${UNSETTLED} RETURNING id`,
         [organizationId, encounterId, at],
       ),
@@ -143,7 +165,8 @@ export const flagVisitLabOrders = (organizationId: string, encounterId: string, 
 
 /**
  * Flags the unsettled orders that a retracted record leaves behind: the order's own signed record, or the note of
- * its visit. "Wrong patient" also marks settled orders and replaces a milder flag, because it withholds the patient.
+ * its visit. "Wrong patient" also marks settled orders and replaces any other flag, because it withholds the patient.
+ * Nothing replaces "wrong patient", even once it was reconciled.
  */
 export const flagRetractedLabOrders = (
   organizationId: string,
@@ -154,9 +177,10 @@ export const flagRetractedLabOrders = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.map(
       sql.unsafe(
-        `UPDATE lab_orders o SET flag = $3, flagged_at = $4::timestamptz
+        `UPDATE lab_orders o SET flag = $3, flagged_at = $4::timestamptz, ${REOPEN}
           WHERE organization_id = $1
-            AND (($3 = 'retracted-wrong-patient' AND flag IS DISTINCT FROM $3) OR (flag IS NULL AND ${UNSETTLED}))
+            AND (($3 = 'retracted-wrong-patient' AND flag IS DISTINCT FROM $3) 
+              OR ((flag IS NULL OR (flag <> 'retracted-wrong-patient' AND reconciled_at IS NOT NULL)) AND ${UNSETTLED}))
             AND EXISTS (SELECT 1 FROM encounters e JOIN record_versions v ON v.organization_id = e.organization_id
                          WHERE e.organization_id = o.organization_id AND e.id = o.encounter_id AND v.record_id = $2
                            AND v.version_id IN (o.version_id, e.published_version_ids ->> 0))

@@ -17,7 +17,8 @@ A checked-in visit becomes an encounter that the care team works through `Arrive
 - `documentation` covers the template switch, section text, `Insert…` smart text, coded diagnoses picked by terminology search (`Find a diagnosis`; `Enter a code by hand` is the manual fallback) with `Add to problem list` and onset, coded medication starts with dose, route, frequency and PRN, coded procedures with date and performer, per-entry sensitivity labels with code-based suggestions, orders and prescriptions, visit-wide sensitivity labels and the care plan.
 - `review` shows `Everything required is documented.` and the list of records `SIGNING PUBLISHES TO THE PATIENT’S RECORD`.
 - `sign` locks the note (`Signed note`, `Signed by …`) and publishes records to the chart and wallet.
-- `lab-order` (API only) drafts a coded laboratory order on a visit in progress. A physician authorizes it and signing refers to it once. Cancelling or retracting the visit flags it. The dev node has no laboratory connected, so sending answers `409`; the clinic replay covers delivery, retries and cancellation at a simulated laboratory.
+- `lab-order` (API only) drafts a coded laboratory order on a visit in progress. A physician authorizes it and signing refers to it once. Cancelling or retracting the visit flags it. The dev node has no laboratory connected, so sending answers `409`; the clinic replay covers delivery, retries and cancellation at a simulated laboratory. A flag stays open until a physician reconciles the order.
+- `lab-requisition` prints a placed order from the card `Laboratory orders` on the visit (physician only), with labelled blanks for what Glanis does not store.
 - `role-boundaries` gives the desk and admin `403` on the encounter, and the nurse `403` on sign.
 
 ## How to get to it (user POV)
@@ -60,12 +61,18 @@ Preconditions:
   as dev-moreau -X POST "$base/lab-orders/$order/authorize" | jq -c .code
   as dev-brandt -X POST "$base/lab-orders/$order/authorize" | jq -c '[.status, .delivery]'
   as dev-brandt -X POST "$base/lab-orders/$order/send" | jq -c '[.code, .message]'
+  as dev-moreau -X POST "$base/lab-orders/$order/requisition" | jq -c .code
+  as dev-brandt -X POST "$base/lab-orders/$order/requisition" | jq -c '[.test.title, .authorizedBy]'
   revision=$(as dev-brandt "$base/encounters/$ENCOUNTER_ID" | jq .revision)
   as dev-brandt "$base/encounters/$ENCOUNTER_ID/cancel" -d "{\"expectedRevision\":$revision,\"reason\":\"Left\"}" | jq -c .status
   as dev-brandt "$base/lab-orders/outstanding" | jq -c '.orders[] | [.status, .flag.reason, .owner.displayName]'
+  settled=$(as dev-brandt "$base/lab-orders/outstanding" | jq -c --arg id "$order" \
+    '.orders[] | select(.id == $id) | {flaggedAt:.flag.since,outcome:"will-not-run",note:"By telephone"}')
+  as dev-moreau "$base/lab-orders/$order/reconcile" -d "$settled" | jq -c .code
+  as dev-brandt "$base/lab-orders/$order/reconcile" -d "$settled" | jq -c '[.status, .flag.reconciliation.outcome]'
   ```
 
-  Prints `"forbidden"`, `["placed",null]`, `["conflict","No laboratory is connected to this clinic."]`, `"cancelled"` and `["placed","visit-cancelled","Dr. Lucas Brandt"]`. To check signing instead, skip the cancellation: the chart then holds one `care-plan` record whose `content.order.id` is the order's id.
+  Prints `"forbidden"`, `["placed",null]`, `["conflict","No laboratory is connected to this clinic."]`, `"forbidden"`, `["Potassium","Dr. Lucas Brandt"]`, `"cancelled"`, `["placed","visit-cancelled","Dr. Lucas Brandt"]`, `"forbidden"` and `["placed","will-not-run"]`. To print instead, reload the visit before cancelling it and `click` button `"Print requisition for Potassium"`. To check signing instead, skip the cancellation: the chart then holds one `care-plan` record whose `content.order.id` is the order's id.
 - **Blocked draft.** In a separate run stop before signing, after saving the diagnosis, order and plan. Set `ENCOUNTER_ID` from the visit URL. Create an independent Northside source and cite it only in the plan. These commands use Bash and jq.
 
   ```bash

@@ -40,6 +40,7 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "lab-order-placed": "A clinician ordered a laboratory test for you",
   "lab-order-cancelled": "A laboratory test order was cancelled",
   "lab-order-sent": "Your clinic contacted a laboratory about a test order",
+  "lab-requisition-issued": "A clinician prepared a printed laboratory order for you",
   "result-released": "A result your clinic held for review was released to you",
 };
 

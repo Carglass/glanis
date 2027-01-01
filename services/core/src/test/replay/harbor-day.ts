@@ -6,15 +6,17 @@
  * - A simulated laboratory reports a result, which reaches the chart and the app under its own name. Reports
  *   of uncertain origin are held. The physician signs an interpretation as a separate entry.
  * - The physician orders two tests from that laboratory. One order needs several attempts, across the restart,
- *   and still reaches the laboratory once. The other waits for its result overnight.
+ *   and still reaches the laboratory once. The other waits for its result overnight, with a printed requisition.
  * - The practice closes, and its process ends.
  * - Wednesday: the walk-in's physician signs in again, finds the visit and signs it.
- *   Yesterday's orders are still waiting. A cancelled and a retracted visit leave theirs flagged.
+ *   Yesterday's orders are still waiting. A cancelled and a retracted visit leave theirs flagged, and the
+ *   physician records how the first was settled with the laboratory.
  */
 import assert from "node:assert/strict";
 import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
 import { ClinicianId, isExternalAuthor, OrganizationId, type Subject } from "@glanis/domain";
 import type { PatientWallet } from "@glanis/patient-core";
+import { requisitionDocument } from "../../../../../apps/clinician-web/src/encounters/requisition";
 import { zonedToInstant } from "../../services/scheduling-slots";
 import { EXCHANGE, kidneyPanel, LABORATORY, type SimulatedLab } from "./lab";
 import type { Practice } from "./practice";
@@ -199,6 +201,8 @@ async function receiveReports(
   await practice.act("physician", "signs the interpretation", () => doctor.clinician.signOffDraft(signature));
 }
 
+const longDate = (date: string) => new Date(date).toLocaleDateString("en", { dateStyle: "long", timeZone: "UTC" });
+
 const panel = { system: "http://loinc.org", code: "24320-4", display: "Basic metabolic panel" };
 
 /** The nurse drafts an order for the visit's diagnosis, owned by the physician, who authorizes it. */
@@ -242,10 +246,35 @@ const send = (practice: Practice, orderId: string, answer: SimulatedLab["answer"
     assert.deepEqual([sent.status, sent.delivery?.status], ["placed", expected]);
   });
 
+/** The physician prints an order's requisition, as the web app does. */
+async function printRequisition(practice: Practice, orderId: string, patient: DemoPatient, known: string[][]) {
+  const { nurse, doctor } = staffOf(practice);
+  const params = { orderId };
+  await practice.fails("nurse", "tries to issue the requisition", "refused 403", () =>
+    nurse.labOrders.issueRequisition({ params }),
+  );
+  const html = await practice.act("physician", `issues a requisition for ${patient.name}`, async () =>
+    requisitionDocument(await doctor.labOrders.issueRequisition({ params }), TIME_ZONE),
+  );
+  const rows = [...html.matchAll(/<th scope="row">([^<]*)<\/th><td>([^<]*)<\/td>/g)].map((m) => [m[1], m[2]]);
+  const blanks = [
+    "Patient sex",
+    "Requesting clinician address",
+    "Requesting clinician contact",
+    "Contact for critical results",
+    "Specimen source",
+    "Collection date",
+    "Collection time",
+  ];
+  assert.deepEqual(rows, [["Order number", orderId], ...known, ...blanks.map((label) => [label, ""])]);
+  practice.observe({ requisition: rows.slice(1) });
+}
+
 /** The orders that still need someone, without random ids. */
 const outstanding = async (doctor: Client) =>
   (await doctor.labOrders.outstanding()).orders.map(({ id: _, encounterId: _visit, patient, owner, flag, ...o }) => ({
     ...o,
+    settled: flag?.reconciliation?.outcome ?? null,
     patient: patient?.displayName ?? null,
     owner: owner.displayName,
     flag: flag?.reason ?? null,
@@ -547,6 +576,22 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
   const waiting = await order(practice, encounterId, patients.linksToday, "E11.9", "2026-06-05");
   await send(practice, waiting, "accepts", "acknowledged");
   await sign(practice, doctor, encounterId, patients.linksToday);
+  await printRequisition(practice, waiting, patients.linksToday, [
+    ["Issued", "June 2, 2026 at 11:25 AM EDT"],
+    ["Clinic", "Harbor Family Clinic"],
+    ["Laboratory", LABORATORY],
+    ["Patient", patients.linksToday.name],
+    ["Date of birth", longDate(patients.linksToday.birthDate)],
+    ["Medical record number", patients.linksToday.mrn],
+    ["Test", "Basic metabolic panel"],
+    ["Test code", "24320-4 (http://loinc.org)"],
+    ["Instructions", "Fasting sample"],
+    ["Diagnoses", "Type 2 diabetes mellitus, E11.9 (http://hl7.org/fhir/sid/icd-10-cm)"],
+    ["Requesting clinician", "Dr. Amara Okafor"],
+    ["Authorized", "June 2, 2026 at 11:25 AM EDT"],
+    ["Result follow-up", "Dr. Amara Okafor"],
+    ["Result expected by", "June 5, 2026"],
+  ]);
   wallets.linksToday = await link("linksToday");
   const visits = wallets.linksToday.records().filter((r) => r.version.header.body.category === "encounters");
   assert.equal(visits.length, 2, "A newly linked wallet should receive the visits from before the link");
@@ -695,6 +740,29 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     const { status, cancellation } = await doctor.labOrders.send({ params: { orderId: orphan } });
     assert.deepEqual([status, cancellation?.status], ["cancelled", "pending"], "The test might still be run");
   });
+
+  // On the telephone the laboratory says it will not run the test. Its own acknowledgement is still missing.
+  assert(flagged?.flag);
+  const settle = {
+    params: { orderId: orphan },
+    payload: { flaggedAt: flagged.flag.since, outcome: "will-not-run" as const, note: "Confirmed by telephone" },
+  };
+  await practice.fails("nurse", "tries to settle the flagged order", "refused 403", () =>
+    nurse.labOrders.reconcile(settle),
+  );
+  const settled = await practice.act("physician", "settles the flagged order with the laboratory", () =>
+    doctor.labOrders.reconcile(settle),
+  );
+  const { by, at: settledAt, outcome, note: settledNote } = settled.flag?.reconciliation ?? {};
+  assert.deepEqual(
+    [by?.clinicianId, settledAt, outcome, settledNote],
+    [OKAFOR, local(TOMORROW, "08:00").toISOString(), "will-not-run", "Confirmed by telephone"],
+  );
+  assert.deepEqual(
+    [settled.status, settled.cancellation?.status],
+    ["cancelled", "pending"],
+    "Settling an order should not acknowledge its cancellation",
+  );
 
   // Yesterday's diabetes review turns out to be another patient's.
   await practice.act("physician", `retracts yesterday's visit of ${patients.linksToday.name}`, async () => {

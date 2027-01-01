@@ -1,4 +1,4 @@
-import type { DocumentationInput, LabOrderInput } from "@glanis/api-contract";
+import type { DocumentationInput, LabOrderInput, LabOrderReconciliationInput } from "@glanis/api-contract";
 import { ClinicianId, OrganizationId, type Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -88,6 +88,14 @@ const authorize = (orderId: string, by = doctor()) => by.labOrders.authorize({ p
 const send = (orderId: string, by = doctor()) => by.labOrders.send({ params: { orderId } });
 const cancel = (orderId: string, by = doctor()) =>
   by.labOrders.cancel({ params: { orderId }, payload: { reason: "Not needed" } });
+const issue = (orderId: string, by = doctor()) => by.labOrders.issueRequisition({ params: { orderId } });
+const settle = async (orderId: string, change: Partial<LabOrderReconciliationInput> = {}, by = doctor()) => {
+  const flaggedAt = (await outstanding()).find((o) => o.id === orderId)?.flag?.since ?? "2026-01-01T00:00:00.000Z";
+  return by.labOrders.reconcile({
+    params: { orderId },
+    payload: { flaggedAt, outcome: "will-run", note: "Spoke to Lena's lab", ...change },
+  });
+};
 const place = async () => (await authorize((await draft()).id)).id;
 const outstanding = async () => (await doctor().labOrders.outstanding()).orders;
 const visitOrders = async () => (await doctor().labOrders.listForVisit({ params: { encounterId } })).orders;
@@ -269,6 +277,116 @@ describe("sending", () => {
     await expect(send(await place())).rejects.toMatchObject({ status: 409 });
     expect(await outstanding()).toMatchObject([{ status: "placed", delivery: null }]);
     expect(lab.receipts).toEqual([]);
+  });
+});
+
+describe("issuing a requisition", () => {
+  it("gives the physician what Glanis knows about a placed order, as it stands now", async () => {
+    const { id } = await draft();
+    await expect(issue(id)).rejects.toMatchObject({ status: 409 });
+    await authorize(id);
+    await document({ labels: ["mental-health"] });
+    await expect(issue(id, nurse())).rejects.toMatchObject({ status: 403 });
+    expect(await issue(id)).toMatchObject({
+      orderId: id,
+      clinic: "Northside Hospital",
+      laboratory: null,
+      patient: { displayName: "Lena Ordered", birthDate: "1980-04-02", mrn: "DEMO-7" },
+      test: { title: "Potassium", code: { code: "2823-3" } },
+      instructions: "Fasting",
+      diagnoses: [{ title: "Hypertension", code: HYPERTENSION }],
+      labels: ["genetic", "mental-health"],
+      authorizedBy: "Dr. Lucas Brandt",
+      owner: "Dr. Lucas Brandt",
+      expectedBy: "2026-06-03",
+    });
+    expect((await outstanding())[0]).toMatchObject({ delivery: null, requisitionIssuedAt: expect.any(String) });
+    await cancelVisit();
+    await expect(issue(id)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("keeps a cancelled order outstanding until someone settles the printed copy", async () => {
+    const id = await place();
+    await issue(id);
+    expect(await cancel(id)).toMatchObject({ status: "cancelled", cancellation: null });
+    expect(await outstanding()).toMatchObject([{ id, flag: { reason: "requisition-issued", reconciliation: null } }]);
+    await settle(id, { outcome: "will-not-run" });
+    expect(await outstanding()).toEqual([]);
+  });
+
+  it("asks again when an order the laboratory said it will run is cancelled", async () => {
+    const id = await place();
+    await issue(id);
+    await cancelVisit();
+    await settle(id);
+    expect(await cancel(id)).toMatchObject({ flag: { reason: "visit-cancelled", reconciliation: null } });
+    expect(await outstanding()).toHaveLength(1);
+  });
+});
+
+describe("settling a flagged order", () => {
+  it("records a physician's decision once and leaves the order and its cancellation alone", async () => {
+    const id = await place();
+    await send(id);
+    await expect(settle(id)).rejects.toMatchObject({ status: 409 });
+    await cancelVisit();
+    await expect(settle(id, {}, nurse())).rejects.toMatchObject({ status: 403 });
+    await expect(settle(id, { flaggedAt: "2026-01-01T00:00:00.000Z" })).rejects.toMatchObject({ status: 409 });
+    const settled = await settle(id);
+    expect(settled).toMatchObject({
+      status: "placed",
+      cancellation: null,
+      flag: {
+        reason: "visit-cancelled",
+        reconciliation: { by: { clinicianId: "clin-brandt" }, outcome: "will-run", note: "Spoke to Lena's lab" },
+      },
+    });
+    expect(await settle(id)).toEqual(settled);
+    await expect(settle(id, { outcome: "will-not-run" })).rejects.toMatchObject({ status: 409 });
+    expect(await cancel(id)).toMatchObject({
+      status: "cancelled",
+      cancellation: { status: "pending" },
+      flag: { reconciliation: { outcome: "will-run" } },
+    });
+    expect(lab.receipts.map((r) => r.kind)).toEqual(["order"]);
+    const events = await t.node.runEffect(
+      orgRead(OrganizationId.make("org-northside"), listAudit(OrganizationId.make("org-northside"))),
+    );
+    expect(events.filter((e) => e.type === "lab-order-reconciled")).toMatchObject([
+      { actor: { id: "clin-brandt" }, details: { orderId: id, outcome: "will-run", note: "Spoke to Lena's lab" } },
+    ]);
+  });
+
+  it("drops a settled draft from the outstanding orders", async () => {
+    const { id } = await draft();
+    await cancelVisit();
+    await settle(id, { outcome: "not-received" });
+    expect(await outstanding()).toEqual([]);
+  });
+
+  it("asks for a new decision once the visit proves to be another patient's, and keeps hiding the patient", async () => {
+    const id = await place();
+    const published = (await sign()).published;
+    const note = published[0]?.header.body;
+    const own = published.find((r) => r.content.order)?.header.body;
+    if (!note || !own) throw new Error("the visit should have a note and refer to its order");
+    const entered = (r: typeof note) =>
+      doctor().encounters.retractRecord({
+        params: { recordId: r.recordId },
+        payload: { status: "entered-in-error", versionId: r.versionId, reason: "Mistake" },
+      });
+    await entered(own);
+    await settle(id);
+    await doctor().encounters.retractRecord({
+      params: { recordId: note.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Another patient's" },
+    });
+    expect(await outstanding()).toMatchObject([{ flag: { reason: "retracted-wrong-patient", reconciliation: null } }]);
+    const settled = await settle(id);
+    expect(settled).toMatchObject({ patient: null, flag: { reconciliation: { outcome: "will-run", note: null } } });
+    await expect(issue(id)).rejects.toMatchObject({ status: 409 });
+    await expect(send(id)).rejects.toMatchObject({ status: 409 });
+    expect(JSON.stringify(await outstanding())).not.toMatch(/Lena|DEMO-7|Potassium|I10/);
   });
 });
 

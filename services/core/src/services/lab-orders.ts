@@ -1,4 +1,12 @@
-import type { LabOrder, LabOrderFlag, LabOrderInput, LabOrderTracking, StaffRef } from "@glanis/api-contract";
+import type {
+  LabOrder,
+  LabOrderFlag,
+  LabOrderInput,
+  LabOrderReconciliationInput,
+  LabOrderTracking,
+  LabRequisition,
+  StaffRef,
+} from "@glanis/api-contract";
 import { type ClinicianLabel, type Coding, hashCanonical, Crypto, type Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import { conflict, invalid, notFound } from "../errors";
@@ -24,6 +32,7 @@ import { requireCurrentActor } from "./staff-authority";
  * Laboratory orders. Nurses and physicians draft them on an open visit and a physician authorizes them. Sending is a
  * separate step that can be repeated: the laboratory recognises an order by its id. Closing or retracting the visit
  * only flags its orders. A cancelled order stays outstanding until the laboratory acknowledges the cancellation.
+ * A physician closes a flag by recording what the laboratory said, which changes nothing else about the order.
  */
 
 const sameCode = (a: Coding) => (b: Coding) => a.system === b.system && a.code === b.code;
@@ -46,16 +55,16 @@ const patientRef = ({ subject, displayName, birthDate, mrn }: Patient) => ({ sub
 
 /**
  * Shows an order whose visit was retracted as another patient's without the patient or the visit. The laboratory's own
- * words go too, since they may name the test.
+ * words and the reconciliation's note go too, since they may name the test or the patient.
  */
-const trackingView = (o: LabOrderRow, patient: Patient, owner: StaffRef): LabOrderTracking => {
+const trackingView = (o: LabOrderRow, patient: Patient, staff: Parameters<typeof staffRef>[0]): LabOrderTracking => {
   const misfiled = o.flag === "retracted-wrong-patient";
   return {
     id: o.id,
     encounterId: misfiled ? null : o.encounterId,
     patient: misfiled ? null : patientRef(patient),
     status: o.status,
-    owner,
+    owner: staffRef(staff, o.ownerId) as StaffRef,
     expectedBy: o.expectedBy,
     placedAt: o.authorizedAt,
     destination: o.destination,
@@ -71,7 +80,23 @@ const trackingView = (o: LabOrderRow, patient: Patient, owner: StaffRef): LabOrd
       at: o.cancellationAt,
       error: misfiled ? null : o.cancellationError,
     },
-    flag: o.flag && o.flaggedAt ? { reason: o.flag, since: o.flaggedAt } : null,
+    requisitionIssuedAt: o.requisitionIssuedAt,
+    flag:
+      o.flag && o.flaggedAt
+        ? {
+            reason: o.flag,
+            since: o.flaggedAt,
+            reconciliation:
+              o.reconciledAt && o.reconciliationOutcome
+                ? {
+                    by: staffRef(staff, o.reconciledBy) as StaffRef,
+                    at: o.reconciledAt,
+                    outcome: o.reconciliationOutcome,
+                    note: misfiled ? null : o.reconciliationNote,
+                  }
+                : null,
+          }
+        : null,
   };
 };
 
@@ -79,7 +104,7 @@ const loadPeople = (organizationId: string, orders: readonly LabOrderRow[]) =>
   Effect.gen(function* () {
     const staff = yield* getStaff(
       organizationId,
-      orders.flatMap((o) => [o.ownerId, o.draftedBy, ...(o.authorizedBy ? [o.authorizedBy] : [])]),
+      orders.flatMap((o) => [o.ownerId, o.draftedBy, o.authorizedBy, o.reconciledBy].filter((id) => id !== null)),
     );
     const patients = new Map<Subject, Patient>();
     for (const subject of new Set(orders.map((o) => o.subject))) {
@@ -92,13 +117,13 @@ const loadPeople = (organizationId: string, orders: readonly LabOrderRow[]) =>
 
 const trackingViews = (organizationId: string, orders: readonly LabOrderRow[]) =>
   Effect.map(loadPeople(organizationId, orders), ({ patient, staff }) =>
-    orders.map((o) => trackingView(o, patient(o), staffRef(staff, o.ownerId) as StaffRef)),
+    orders.map((o) => trackingView(o, patient(o), staff)),
   );
 
 const orderViews = (organizationId: string, orders: readonly LabOrderRow[]) =>
   Effect.map(loadPeople(organizationId, orders), ({ patient, staff }) =>
     orders.map((o): LabOrder => ({
-      ...trackingView(o, patient(o), staffRef(staff, o.ownerId) as StaffRef),
+      ...trackingView(o, patient(o), staff),
       title: o.title,
       code: o.code,
       instructions: o.instructions,
@@ -123,6 +148,13 @@ const findVisit = (c: ClinicianPrincipal, encounterId: string) =>
     if (yield* isMisfiled(visit)) return yield* notFound("Visit retracted as wrong patient");
     return visit;
   });
+
+const UNRECONCILED = {
+  reconciledBy: null,
+  reconciledAt: null,
+  reconciliationOutcome: null,
+  reconciliationNote: null,
+} as const;
 
 const findOrder = (c: ClinicianPrincipal, orderId: string) =>
   Effect.gen(function* () {
@@ -163,7 +195,13 @@ export const auditFlagged = (
 
 const auditOrder = (
   c: ClinicianPrincipal,
-  type: "lab-order-placed" | "lab-order-cancelled" | "lab-order-sent" | "lab-order-answered",
+  type:
+    | "lab-order-placed"
+    | "lab-order-cancelled"
+    | "lab-order-sent"
+    | "lab-order-answered"
+    | "lab-requisition-issued"
+    | "lab-order-reconciled",
   order: LabOrderRow,
   at: string,
   details: Record<string, unknown> = {},
@@ -295,6 +333,8 @@ export const draftLabOrder = (c: ClinicianPrincipal, encounterId: string, input:
           cancellationError: null,
           flag: null,
           flaggedAt: null,
+          requisitionIssuedAt: null,
+          ...UNRECONCILED,
           versionId: null,
         };
         yield* insertLabOrder(order);
@@ -347,8 +387,13 @@ export const cancelLabOrder = (c: ClinicianPrincipal, orderId: string, reason: s
         if (order.status !== "draft" && order.status !== "placed")
           return yield* conflict(`This order is ${order.status} and can no longer be cancelled`);
         const at = yield* nowIso;
+        // A printed requisition can still be used, at any laboratory, until someone there says otherwise.
+        const requisitionOut = order.requisitionIssuedAt !== null && order.reconciliationOutcome !== "will-not-run";
+        const raised = requisitionOut && (order.flag === null || order.reconciledAt !== null);
+        const flag = order.flag ?? "requisition-issued";
         const next: LabOrderRow = {
           ...order,
+          ...(raised ? { flag, flaggedAt: at, ...UNRECONCILED } : {}),
           status: "cancelled",
           cancelledBy: c.clinicianId,
           cancelledAt: at,
@@ -358,6 +403,7 @@ export const cancelLabOrder = (c: ClinicianPrincipal, orderId: string, reason: s
         };
         yield* updateLabOrder(next);
         yield* auditOrder(c, "lab-order-cancelled", next, at);
+        if (raised) yield* auditFlagged(c, order.subject, [order.id], flag, at);
         return yield* tracked(next);
       }),
     );
@@ -408,7 +454,7 @@ export const sendLabOrder = (c: ClinicianPrincipal, orderId: string) =>
         if (!cancelling && order.status !== "placed")
           return yield* conflict(`This order is ${order.status} and cannot be sent`);
         if (!cancelling && order.flag !== null)
-          return yield* conflict("This order's visit was cancelled or retracted. Settle the order before sending it.");
+          return yield* conflict("This order's visit was cancelled or retracted, so it cannot be sent.");
         if (!gateway) return yield* conflict("No laboratory is connected to this clinic.");
         // Another laboratory would not recognise the order and could run it a second time.
         if (order.destination !== null && order.destination !== gateway.destination)
@@ -474,6 +520,81 @@ export const sendLabOrder = (c: ClinicianPrincipal, orderId: string) =>
             };
         yield* updateLabOrder(next);
         yield* auditOrder(c, "lab-order-answered", next, at, { cancelling, acknowledged: error === null });
+        return yield* tracked(next);
+      }),
+    );
+  });
+
+/** The printed form of a placed order, with the patient's details as they stand now. */
+export const issueLabRequisition = (c: ClinicianPrincipal, orderId: string) =>
+  Effect.gen(function* () {
+    yield* requireRole(c, PHYSICIAN);
+    return yield* orgTransaction(
+      c.organizationId,
+      Effect.gen(function* () {
+        yield* requireCurrentActor(c);
+        const order = yield* findOrder(c, orderId);
+        if (order.status !== "placed")
+          return yield* conflict(`This order is ${order.status}, so it has no requisition to issue`);
+        if (order.flag !== null)
+          return yield* conflict("This order's visit was cancelled or retracted, so it has no requisition to issue.");
+        const { clinic, patient, test, instructions, diagnoses, sensitivity, authorizedBy, authorizedAt } =
+          yield* orderMessage(order);
+        const owner = (yield* getStaff(c.organizationId, [order.ownerId])).get(order.ownerId);
+        const issuedAt = yield* nowIso;
+        const next: LabOrderRow = { ...order, labels: sensitivity, requisitionIssuedAt: issuedAt };
+        yield* updateLabOrder(next);
+        yield* auditOrder(c, "lab-requisition-issued", next, issuedAt);
+        const requisition: LabRequisition = {
+          orderId: order.id,
+          issuedAt,
+          clinic: clinic.name,
+          laboratory: order.destination,
+          patient,
+          test,
+          instructions,
+          diagnoses,
+          labels: sensitivity,
+          authorizedBy,
+          authorizedAt,
+          owner: owner?.displayName ?? order.ownerId,
+          expectedBy: order.expectedBy,
+        };
+        return requisition;
+      }),
+    );
+  });
+
+/** Records how a flagged order was settled with the laboratory. Cancelling it stays a separate decision. */
+export const reconcileLabOrder = (c: ClinicianPrincipal, orderId: string, input: LabOrderReconciliationInput) =>
+  Effect.gen(function* () {
+    yield* requireRole(c, PHYSICIAN);
+    return yield* orgTransaction(
+      c.organizationId,
+      Effect.gen(function* () {
+        yield* requireCurrentActor(c);
+        const order = yield* findOrder(c, orderId);
+        const note = input.note ?? null;
+        if (order.flag === null) return yield* conflict("This order has no flag to settle.");
+        if (order.flaggedAt !== input.flaggedAt)
+          return yield* conflict("This order was flagged again. Review the new flag before settling it.");
+        if (order.reconciledAt !== null) {
+          const repeated =
+            order.reconciledBy === c.clinicianId &&
+            order.reconciliationOutcome === input.outcome &&
+            order.reconciliationNote === note;
+          return repeated ? yield* tracked(order) : yield* conflict("This flag was already settled.");
+        }
+        const at = yield* nowIso;
+        const next: LabOrderRow = {
+          ...order,
+          reconciledBy: c.clinicianId,
+          reconciledAt: at,
+          reconciliationOutcome: input.outcome,
+          reconciliationNote: note,
+        };
+        yield* updateLabOrder(next);
+        yield* auditOrder(c, "lab-order-reconciled", next, at, { reason: order.flag, outcome: input.outcome, note });
         return yield* tracked(next);
       }),
     );

@@ -25,6 +25,7 @@ import {
   useTemplates,
 } from "./client";
 import { DocumentationPanel, UnsavedCopy } from "./DocumentationPanel";
+import { LabOrdersCard } from "./LabOrdersCard";
 import { useEncounterText } from "./messages";
 import {
   applyTemplate,
@@ -580,6 +581,7 @@ function Loaded({
             canAddendum={actions.includes("addendum")}
           />
         )}
+        {caps.document && <LabOrdersCard encounterId={id} />}
       </div>
     );
   }
@@ -674,6 +676,7 @@ function Loaded({
           />
         )}
       </div>
+      {caps.document && encounter.status === "in_progress" && <LabOrdersCard encounterId={id} />}
     </div>
   );
 }

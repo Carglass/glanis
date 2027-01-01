@@ -4,7 +4,9 @@ import {
   authorizeLabOrder,
   cancelLabOrder,
   draftLabOrder,
+  issueLabRequisition,
   outstandingLabOrders,
+  reconcileLabOrder,
   sendLabOrder,
   visitLabOrders,
 } from "../services/lab-orders";
@@ -19,5 +21,7 @@ export const labOrderHandlers = HttpApiBuilder.group(GlanisApi, "labOrders", (h)
     authorize: ({ params }) => asClinician((p) => authorizeLabOrder(p, params.orderId)),
     send: ({ params }) => asClinician((p) => sendLabOrder(p, params.orderId)),
     cancel: ({ params, payload }) => asClinician((p) => cancelLabOrder(p, params.orderId, payload.reason)),
+    issueRequisition: ({ params }) => asClinician((p) => issueLabRequisition(p, params.orderId)),
+    reconcile: ({ params, payload }) => asClinician((p) => reconcileLabOrder(p, params.orderId, payload)),
   }),
 );
