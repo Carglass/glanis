@@ -3,8 +3,10 @@ import {
   ClinicianId,
   isExternalAuthor,
   OrganizationId,
+  type RecordId,
   type RecordVersionHeader,
   type Subject,
+  type VersionId,
   verifyRecordVersion,
 } from "@glanis/domain";
 import * as Effect from "effect/Effect";
@@ -15,23 +17,27 @@ import { listAudit } from "../repos/audit";
 import { listOrganizations } from "../repos/organizations";
 import { rowsOf } from "../repos/rows";
 import { orgRead } from "../services/context";
-import { conn, openMemoryWallet, signRecord, startTestNode, type TestNode } from "./testing";
+import { conn, openMemoryWallet, placeLabOrder, signRecord, startTestNode, type TestNode } from "./testing";
 
 const ORG = OrganizationId.make("org-northside");
 const LAB = "Tidewater Reference Laboratory (demo)";
 const PATIENT = { mrn: "DEMO-7", displayName: "Lena Reported", birthDate: "1980-04-02" };
+const POTASSIUM = { system: "http://loinc.org", code: "2823-3" };
 const HIV = { system: "http://loinc.org", code: "75622-1" };
 
 let t: TestNode;
 let token: string;
 let sourceId: string;
 let subject: Subject;
+let orderId: string;
+let encounterId: string;
 beforeEach(async () => {
   t = await startTestNode();
   const added = await admin().reports.addSource({ payload: { name: "Exchange (demo)", authors: [LAB] } });
   token = added.token;
   sourceId = added.source.id;
   ({ subject } = await desk().clinician.registerPatient({ payload: PATIENT }));
+  ({ orderId, encounterId } = await placeLabOrder(t, subject, POTASSIUM));
 });
 afterEach(() => t.close());
 
@@ -44,12 +50,13 @@ const report = (change: Partial<ExternalReport> = {}): ExternalReport => ({
   reportId: "R-1",
   status: "final",
   author: { organization: LAB, responsible: "Dr. Noor Halvorsen (demo)" },
+  orderId,
   patient: PATIENT,
   issuedAt: "2026-06-01T08:00:00.000Z",
   sensitivity: ["genetic"],
   result: {
     title: "Potassium",
-    code: { system: "http://loinc.org", code: "2823-3" },
+    code: POTASSIUM,
     observations: [{ name: "Potassium", value: 6.9, unit: "mmol/L", interpretation: "critical-high" }],
   },
   ...change,
@@ -100,6 +107,7 @@ describe("a matched, verified report", () => {
       responsible: "Dr. Noor Halvorsen (demo)",
       source: { id: sourceId, name: "Exchange (demo)" },
       reportId: "R-1",
+      status: "final",
       reportHash: expect.any(String),
     });
     expect(labels).toEqual(["genetic"]);
@@ -129,15 +137,13 @@ describe("a matched, verified report", () => {
   });
 
   const { sensitivity: _, ...unstated } = report();
-  it.each<[string, ExternalReport, string[]]>([
+  const hivObservation = [{ name: "HIV", valueText: "Reactive", code: HIV }];
+  it.each<[string, Partial<ExternalReport>, string[]]>([
     ["nothing for an ordinary test without stated labels", unstated, []],
     ["the label its code suggests", { ...unstated, result: { ...unstated.result, code: HIV } }, ["hiv-sti"]],
     [
       "the label a single observation suggests",
-      report({
-        sensitivity: [],
-        result: { ...report().result, observations: [{ name: "HIV", valueText: "Reactive", code: HIV }] },
-      }),
+      { ...unstated, result: { ...unstated.result, observations: hivObservation } },
       ["hiv-sti"],
     ],
     [
@@ -145,14 +151,16 @@ describe("a matched, verified report", () => {
       report({ result: { ...report().result, code: HIV } }),
       ["genetic", "hiv-sti"],
     ],
-  ])("is filed with %s", async (_name, payload, labels) => {
-    await deliver(payload);
+  ])("is filed with %s", async (_name, { orderId: _unset, ...change }, labels) => {
+    const code = change.result?.code ?? POTASSIUM;
+    const payload = { ...report(change), orderId: (await placeLabOrder(t, subject, code)).orderId };
+    await deliver("sensitivity" in change ? payload : { ...payload, sensitivity: [] });
     expect(await held()).toEqual([]);
     expect((await chart()).records.map((r) => [...r.header.body.labels].sort())).toEqual([labels]);
   });
 
   it("is filed when only the spelling of the name differs", async () => {
-    await deliver(report({ patient: { ...PATIENT, displayName: "Reported, Léna" } }));
+    await deliver(report({ patient: { ...PATIENT, displayName: "REPORTED, Lén’a" } }));
     expect(await held()).toEqual([]);
     expect((await chart()).records).toHaveLength(1);
   });
@@ -177,20 +185,159 @@ describe("a matched, verified report", () => {
   });
 });
 
-describe("a report of uncertain provenance", () => {
-  it.each<[string, ExternalReport, string[]]>([
-    ["an unregistered laboratory", report({ author: { organization: "Other Lab" } }), ["unknown-author"]],
-    ["another birth date", report({ patient: { ...PATIENT, birthDate: "1980-04-03" } }), ["patient-not-matched"]],
-    ["another record number", report({ patient: { ...PATIENT, mrn: "DEMO-8" } }), ["patient-not-matched"]],
-  ])("is held for %s, and reaches neither the chart nor the wallet", async (_name, payload, reasons) => {
+const orderStatus = async () =>
+  (await physician().labOrders.listForVisit({ params: { encounterId } })).orders.find((o) => o.id === orderId)?.status;
+
+/** A later version of `report()`, issued `hours` after it. */
+const later = (hours: number, change: Partial<ExternalReport> = {}) =>
+  report({ issuedAt: new Date(Date.parse(report().issuedAt) + hours * 3_600_000).toISOString(), ...change });
+const potassium = (value: number): Pick<ExternalReport, "result"> => ({
+  result: { ...report().result, observations: [{ name: "Potassium", value, unit: "mmol/L" }] },
+});
+
+async function otherPatient() {
+  const payload = { mrn: "DEMO-8", displayName: "Otto Other", birthDate: "1971-05-06" };
+  const other = (await desk().clinician.registerPatient({ payload })).subject;
+  return { subject: other, orderId: (await placeLabOrder(t, other, POTASSIUM)).orderId };
+}
+
+describe("a report's later versions", () => {
+  it("replace a partial report, complete its order and keep what each corrected", async () => {
     const wallet = await linkedWallet();
-    await deliver(payload);
+    await deliver(report({ status: "partial", ...potassium(4.1) }));
+    expect(await orderStatus()).toBe("placed");
+    await deliver(later(1, { sensitivity: [] }));
+    expect(await orderStatus()).toBe("resulted");
+    t.clock.advance(1000);
+    await deliver(later(2, { status: "corrected", ...potassium(5) }));
+    // Repeats of what was already filed change nothing.
+    await deliver(later(1, { sensitivity: [] }));
+    expect(await held()).toEqual([]);
+
+    const { records, summary } = await chart();
+    const versions = records.map((r) => r.header.body);
+    expect(new Set(versions.map((v) => v.recordId)).size).toBe(1);
+    const values = (status: string) =>
+      records
+        .filter(({ header: { body } }) => isExternalAuthor(body.author) && body.author.status === status)
+        .map((r) => r.content.observations?.[0]?.value);
+    expect(["partial", "final", "corrected"].map(values)).toEqual([[4.1], [6.9], [5]]);
+    // The laboratory's label stays, although later versions leave it out.
+    expect(versions.map((v) => v.labels)).toEqual(Array(3).fill(["genetic"]));
+    expect(summary.recentResults).toMatchObject([{ reportedBy: { status: "corrected" } }]);
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.content.observations?.[0]?.value)).toEqual([5]);
+    expect(await orderStatus()).toBe("resulted");
+  });
+
+  it.each<[string, () => ExternalReport[]]>([
+    ["an older version arrives late", () => [later(2), later(1, { status: "partial" })]],
+    ["a complete report changes without being called a correction", () => [report(), later(1, potassium(5))]],
+    ["a correction is not issued later", () => [report(), report({ status: "corrected", ...potassium(5) })]],
+    ["the laboratory cancels what it reported", () => [report(), later(1, { status: "cancelled" })]],
+  ])("are held when %s", async (_name, versions) => {
+    for (const version of versions()) await deliver(version);
+    expect((await held()).map((r) => r.reasons.at(-1))).toEqual(["report-changed"]);
+    expect((await chart()).records).toHaveLength(1);
+  });
+
+  it("are held while an earlier version is held", async () => {
+    await deliver(report({ patient: { ...PATIENT, displayName: "Lena Married" } }));
+    t.clock.advance(1000);
+    await deliver(later(1, { status: "corrected" }));
+    expect((await held()).map((r) => r.reasons)).toEqual([["patient-name-differs"], ["report-changed"]]);
+  });
+
+  it("are held once another report completed the order", async () => {
+    await deliver(report({ status: "partial" }));
+    await deliver(report({ reportId: "R-2" }));
+    await deliver(later(1));
+    expect((await held()).map((r) => [r.reportId, ...r.reasons])).toEqual([["R-1", "order-already-resulted"]]);
+  });
+
+  it("wait for their own release when they complete a partial report that was released", async () => {
+    await admin().terminology.putClinicalSettings({
+      payload: { terminologyRegion: "eu", unitSystem: "metric", resultRelease: "clinician-review", resultHoldDays: 2 },
+    });
+    const wallet = await linkedWallet();
+    await deliver(report({ status: "partial", ...potassium(4.1) }));
+    const [partial] = (await chart()).records;
+    if (!partial) throw new Error("The partial report should be on the chart");
+    const { recordId, versionId } = partial.header.body;
+    await physician().encounters.releaseResult({ params: { recordId }, payload: { expectedVersionId: versionId } });
+    await deliver(later(1));
+    await wallet.sync();
+    expect((await chart()).resultHolds).toHaveLength(1);
+    expect(wallet.records().map((r) => r.version.content.observations?.[0]?.value)).toEqual([4.1]);
+  });
+});
+
+it("holds a second complete report for an order, and one for a cancelled order or visit", async () => {
+  await deliver(report());
+  await deliver(report({ reportId: "R-2" }));
+  const cancelled = await placeLabOrder(t, subject, POTASSIUM);
+  await physician().labOrders.cancel({ params: { orderId: cancelled.orderId }, payload: { reason: "Not needed" } });
+  await deliver(report({ reportId: "R-3", orderId: cancelled.orderId }));
+  const abandoned = await placeLabOrder(t, subject, POTASSIUM);
+  const params = { encounterId: abandoned.encounterId };
+  const { revision } = await physician().encounters.get({ params });
+  await physician().encounters.cancel({ params, payload: { expectedRevision: revision, reason: "Left" } });
+  await deliver(report({ reportId: "R-4", orderId: abandoned.orderId }));
+  expect((await held()).map((r) => [r.reportId, r.owner?.clinicianId, ...r.reasons])).toEqual([
+    ["R-2", "clin-brandt", "order-already-resulted"],
+    ["R-3", "clin-brandt", "order-cancelled"],
+    ["R-4", "clin-brandt", "order-flagged"],
+  ]);
+  expect((await chart()).records).toHaveLength(1);
+});
+
+describe("a report of uncertain provenance", () => {
+  const named = (displayName: string) => ({ patient: { ...PATIENT, displayName } });
+  it.each<[string, Partial<ExternalReport>, string[]]>([
+    ["an unregistered laboratory", { author: { organization: "Other Lab" } }, ["unknown-author"]],
+    ["another birth date", { patient: { ...PATIENT, birthDate: "1980-04-03" } }, ["patient-not-matched"]],
+    ["another record number", { patient: { ...PATIENT, mrn: "DEMO-8" } }, ["patient-not-matched"]],
+    ["another name", named("Lena Married"), ["patient-name-differs"]],
+    ["another vowel sign in the name", named("Lena कि Reported"), ["patient-name-differs"]],
+    ["an order the clinic does not know", { orderId: "TW-9" }, ["order-not-matched"]],
+    ["another test than the one ordered", { result: { ...report().result, code: HIV } }, ["order-not-matched"]],
+    ["a correction of a report that never arrived", { status: "corrected" }, ["earlier-report-missing"]],
+    [
+      "a test the laboratory cancelled",
+      { status: "cancelled", result: { ...report().result, observations: [] } },
+      ["cancelled-by-laboratory"],
+    ],
+  ])("is held for %s, and reaches neither the chart nor the wallet", async (_name, change, reasons) => {
+    const wallet = await linkedWallet();
+    await deliver(report(change));
     await wallet.sync();
     expect((await held()).map((r) => r.reasons)).toEqual([reasons]);
     expect((await chart()).records).toEqual([]);
     expect(wallet.records()).toEqual([]);
     // Nothing about it reaches the patient's activity either.
     expect(wallet.activity().filter((e) => e.type.startsWith("report-"))).toEqual([]);
+    expect(await orderStatus()).toBe("placed");
+  });
+
+  it("is held for no order, a draft, and another patient's order", async () => {
+    const { orderId: _, ...unordered } = report({ reportId: "R-none" });
+    await deliver(unordered);
+    const { id: drafted } = await physician().labOrders.draft({
+      params: { encounterId },
+      payload: {
+        submissionId: crypto.randomUUID(),
+        title: "Potassium",
+        code: POTASSIUM,
+        instructions: "None",
+        diagnoses: [{ system: "http://hl7.org/fhir/sid/icd-10-cm", code: "I10" }],
+        expectedBy: t.clock.now().toISOString().slice(0, 10),
+      },
+    });
+    await deliver(report({ reportId: "R-draft", orderId: drafted }));
+    const other = await otherPatient();
+    await deliver(report({ reportId: "R-other", orderId: other.orderId }));
+    expect((await held()).map((r) => r.reasons)).toEqual(Array(3).fill(["order-not-matched"]));
+    expect((await chart()).records).toEqual([]);
   });
 
   it("is held when the source changes a report it already delivered", async () => {
@@ -218,11 +365,127 @@ describe("a report of uncertain provenance", () => {
   });
 });
 
+describe("resolving a held report", () => {
+  const renamed = () => report({ patient: { ...PATIENT, displayName: "Lena Married" } });
+  const attach = (id: string, change = {}, by = physician()) =>
+    by.reports.attachHeld({ params: { id }, payload: { subject, orderId, note: "Married in May", ...change } });
+  const reject = (id: string, by = physician()) =>
+    by.reports.rejectHeld({ params: { id }, payload: { note: "Not ours" } });
+  const retract = (recordId: RecordId, versionId?: VersionId) =>
+    physician().encounters.retractRecord({
+      params: { recordId },
+      payload: versionId
+        ? { status: "entered-in-error", versionId, reason: "Mistake" }
+        : { status: "retracted-wrong-patient", reason: "Mistake" },
+    });
+
+  it("is for a physician of the clinic, and is audited with the report they read", async () => {
+    const { id } = await deliver(renamed());
+    for (const staff of [nurse(), desk(), admin()]) {
+      await expect(staff.reports.heldReport({ params: { id } })).rejects.toMatchObject({ status: 403 });
+      await expect(attach(id, {}, staff)).rejects.toMatchObject({ status: 403 });
+      await expect(reject(id, staff)).rejects.toMatchObject({ status: 403 });
+    }
+    const elsewhere = t.clinician("dev-okafor");
+    await expect(elsewhere.reports.heldReport({ params: { id } })).rejects.toMatchObject({ status: 404 });
+    await expect(attach(id, {}, elsewhere)).rejects.toMatchObject({ status: 404 });
+    expect((await physician().reports.heldReport({ params: { id } })).report).toEqual(renamed());
+
+    const wallet = await linkedWallet();
+    const { versionId } = await attach(id);
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.header.body.versionId)).toEqual([versionId]);
+    const [filed] = (await chart()).records;
+    expect(filed?.header.body.author).toMatchObject({ kind: "external", organization: LAB, source: { id: sourceId } });
+    expect(await orderStatus()).toBe("resulted");
+    expect(await held()).toEqual([]);
+    for (const again of [attach(id), reject(id)]) await expect(again).rejects.toMatchObject({ status: 409 });
+
+    const events = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
+    const actor = { kind: "clinician", id: "clin-brandt" };
+    expect(events.filter((e) => e.type === "held-report-viewed")).toMatchObject([{ actor, subject: null }]);
+    expect(events.filter((e) => e.type === "report-resolved")).toMatchObject([
+      {
+        actor,
+        subject: null,
+        details: {
+          externalReportId: id,
+          decision: "attached",
+          orderId,
+          versionId,
+          reasons: ["patient-name-differs"],
+          note: "Married in May",
+        },
+      },
+    ]);
+    expect(events.find((e) => e.type === "report-filed")).toMatchObject({ actor, subject });
+    expect(wallet.activity().filter((e) => e.type === "report-resolved")).toEqual([]);
+  });
+
+  it("can reject a report, which then stays off the chart when it is repeated", async () => {
+    const { id } = await deliver(renamed());
+    await reject(id);
+    await deliver(renamed());
+    expect(await held()).toEqual([]);
+    expect((await chart()).records).toEqual([]);
+    expect(await orderStatus()).toBe("placed");
+  });
+
+  it("refuses a patient the order is not for, and a report without a result", async () => {
+    const { id } = await deliver(renamed());
+    const other = await otherPatient();
+    await expect(attach(id, { orderId: other.orderId })).rejects.toMatchObject({ status: 409 });
+    await expect(attach(id, { subject: other.subject })).rejects.toMatchObject({ status: 409 });
+    const cancelled = await deliver(report({ reportId: "R-2", status: "cancelled" }));
+    await expect(attach(cancelled.id)).rejects.toMatchObject({ status: 409 });
+    expect((await chart()).records).toEqual([]);
+  });
+
+  it("extends the filed report, but never with an older version", async () => {
+    const first = await filed();
+    const renamedLater = later(2, { status: "corrected", patient: renamed().patient });
+    const newer = await deliver(renamedLater);
+    const older = await deliver(later(1, potassium(5)));
+    expect(await attach(newer.id)).toMatchObject({ recordId: first.recordId });
+    await expect(attach(older.id)).rejects.toMatchObject({ status: 409 });
+    expect((await chart()).records).toHaveLength(2);
+  });
+
+  it("files a result that came for a cancelled order without reviving the order", async () => {
+    await physician().labOrders.cancel({ params: { orderId }, payload: { reason: "Not needed" } });
+    const { id } = await deliver(report());
+    await attach(id);
+    expect((await chart()).records.filter((r) => isExternalAuthor(r.header.body.author))).toHaveLength(1);
+    expect(await orderStatus()).toBe("cancelled");
+  });
+
+  it("starts again once the record is retracted, for the order too", async () => {
+    const other = await otherPatient();
+    const { id } = await deliver(renamed());
+    const wrong = await attach(id, other);
+    await expect(attach(id)).rejects.toMatchObject({ status: 409 });
+    await retract(wrong.recordId);
+    expect((await held()).map((r) => [r.orderId, ...r.reasons])).toEqual([
+      [other.orderId, "patient-name-differs", "filing-withdrawn"],
+    ]);
+    const waiting = (await physician().labOrders.outstanding()).orders.map((o) => o.id);
+    expect(waiting).toEqual(expect.arrayContaining([orderId, other.orderId]));
+
+    const right = await attach(id);
+    expect(right.recordId).not.toBe(wrong.recordId);
+    expect((await chart()).records.map((r) => r.header.body.versionId)).toEqual([right.versionId]);
+    await retract(right.recordId, right.versionId);
+    expect(await orderStatus()).toBe("placed");
+    expect(await held()).toHaveLength(1);
+  });
+});
+
 describe("report sources", () => {
   it("may report for two laboratories that use the same report id", async () => {
     const both = await admin().reports.addSource({ payload: { name: "Network", authors: [LAB, "Second Lab"] } });
     await deliver(report(), both.token);
-    await deliver(report({ author: { organization: "Second Lab" } }), both.token);
+    const second = await placeLabOrder(t, subject, POTASSIUM);
+    await deliver(report({ author: { organization: "Second Lab" }, orderId: second.orderId }), both.token);
     expect(await held()).toEqual([]);
     expect((await chart()).records).toHaveLength(2);
   });

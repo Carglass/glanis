@@ -28,6 +28,8 @@ export interface SignedVersionRef {
   readonly category: CategoryId;
   /** `null` for a record's first version. */
   readonly previousVersionId: string | null;
+  /** It adds results to a partial report, so releasing the partial one did not release it. */
+  readonly completesPartial?: boolean;
 }
 
 /**
@@ -51,7 +53,9 @@ export const feedOrHold = (
       const releaseAt =
         settings.resultRelease === "clinician-review" ? isoAt(Date.parse(at) + settings.resultHoldDays * DAY_MS) : null;
       // A correction whose record never reached the patient (its held versions were retracted) is new to them.
-      const corrections = reviewed.filter((v) => v.previousVersionId !== null && !open.has(v.recordId));
+      const corrections = reviewed.filter(
+        (v) => v.previousVersionId !== null && !v.completesPartial && !open.has(v.recordId),
+      );
       const fed =
         releaseAt === null
           ? new Set<string>()

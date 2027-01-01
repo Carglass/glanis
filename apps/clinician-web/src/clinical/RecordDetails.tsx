@@ -37,6 +37,7 @@ export function ReportedBy({ author }: { author: ExternalAuthor }) {
   return (
     <p className="small-text">
       <span className="badge">{t("record.unreviewed")}</span>{" "}
+      {author.status !== "final" && <span className="badge warn">{t(`record.report.${author.status}`)}</span>}{" "}
       {t("record.reportedBy", {
         author: [author.organization, author.responsible].filter(Boolean).join(", "),
         source: author.source.name,

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "10.1.0",
+    "version": "11.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -6822,6 +6822,14 @@
                                       "type": "string",
                                       "maxLength": 200
                                     },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "partial",
+                                        "final",
+                                        "corrected"
+                                      ]
+                                    },
                                     "reportHash": {
                                       "type": "string",
                                       "minLength": 64,
@@ -6834,6 +6842,7 @@
                                     "organization",
                                     "source",
                                     "reportId",
+                                    "status",
                                     "reportHash"
                                   ],
                                   "additionalProperties": false
@@ -7804,6 +7813,14 @@
                                             "type": "string",
                                             "maxLength": 200
                                           },
+                                          "status": {
+                                            "type": "string",
+                                            "enum": [
+                                              "partial",
+                                              "final",
+                                              "corrected"
+                                            ]
+                                          },
                                           "reportHash": {
                                             "type": "string",
                                             "minLength": 64,
@@ -7816,6 +7833,7 @@
                                           "organization",
                                           "source",
                                           "reportId",
+                                          "status",
                                           "reportHash"
                                         ],
                                         "additionalProperties": false
@@ -9929,6 +9947,14 @@
                                     "type": "string",
                                     "maxLength": 200
                                   },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "partial",
+                                      "final",
+                                      "corrected"
+                                    ]
+                                  },
                                   "reportHash": {
                                     "type": "string",
                                     "minLength": 64,
@@ -9941,6 +9967,7 @@
                                   "organization",
                                   "source",
                                   "reportId",
+                                  "status",
                                   "reportHash"
                                 ],
                                 "additionalProperties": false
@@ -10411,6 +10438,14 @@
                                     "type": "string",
                                     "maxLength": 200
                                   },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "partial",
+                                      "final",
+                                      "corrected"
+                                    ]
+                                  },
                                   "reportHash": {
                                     "type": "string",
                                     "minLength": 64,
@@ -10423,6 +10458,7 @@
                                   "organization",
                                   "source",
                                   "reportId",
+                                  "status",
                                   "reportHash"
                                 ],
                                 "additionalProperties": false
@@ -10893,6 +10929,14 @@
                                     "type": "string",
                                     "maxLength": 200
                                   },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "partial",
+                                      "final",
+                                      "corrected"
+                                    ]
+                                  },
                                   "reportHash": {
                                     "type": "string",
                                     "minLength": 64,
@@ -10905,6 +10949,7 @@
                                   "organization",
                                   "source",
                                   "reportId",
+                                  "status",
                                   "reportHash"
                                 ],
                                 "additionalProperties": false
@@ -11462,6 +11507,14 @@
                                     "type": "string",
                                     "maxLength": 200
                                   },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "partial",
+                                      "final",
+                                      "corrected"
+                                    ]
+                                  },
                                   "reportHash": {
                                     "type": "string",
                                     "minLength": 64,
@@ -11474,6 +11527,7 @@
                                   "organization",
                                   "source",
                                   "reportId",
+                                  "status",
                                   "reportHash"
                                 ],
                                 "additionalProperties": false
@@ -12118,6 +12172,14 @@
                                           "type": "string",
                                           "maxLength": 200
                                         },
+                                        "status": {
+                                          "type": "string",
+                                          "enum": [
+                                            "partial",
+                                            "final",
+                                            "corrected"
+                                          ]
+                                        },
                                         "reportHash": {
                                           "type": "string",
                                           "minLength": 64,
@@ -12130,6 +12192,7 @@
                                         "organization",
                                         "source",
                                         "reportId",
+                                        "status",
                                         "reportHash"
                                       ],
                                       "additionalProperties": false
@@ -13300,6 +13363,8 @@
                           "report-source-revoked",
                           "report-filed",
                           "report-held",
+                          "held-report-viewed",
+                          "report-resolved",
                           "lab-order-placed",
                           "lab-order-cancelled",
                           "lab-order-sent",
@@ -22369,6 +22434,14 @@
                                             "type": "string",
                                             "maxLength": 200
                                           },
+                                          "status": {
+                                            "type": "string",
+                                            "enum": [
+                                              "partial",
+                                              "final",
+                                              "corrected"
+                                            ]
+                                          },
                                           "reportHash": {
                                             "type": "string",
                                             "minLength": 64,
@@ -22381,6 +22454,7 @@
                                           "organization",
                                           "source",
                                           "reportId",
+                                          "status",
                                           "reportHash"
                                         ],
                                         "additionalProperties": false
@@ -25099,6 +25173,14 @@
                                 "type": "string",
                                 "maxLength": 200
                               },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "partial",
+                                  "final",
+                                  "corrected"
+                                ]
+                              },
                               "reportHash": {
                                 "type": "string",
                                 "minLength": 64,
@@ -25111,6 +25193,7 @@
                               "organization",
                               "source",
                               "reportId",
+                              "status",
                               "reportHash"
                             ],
                             "additionalProperties": false
@@ -25581,6 +25664,14 @@
                                 "type": "string",
                                 "maxLength": 200
                               },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "partial",
+                                  "final",
+                                  "corrected"
+                                ]
+                              },
                               "reportHash": {
                                 "type": "string",
                                 "minLength": 64,
@@ -25593,6 +25684,7 @@
                               "organization",
                               "source",
                               "reportId",
+                              "status",
                               "reportHash"
                             ],
                             "additionalProperties": false
@@ -26063,6 +26155,14 @@
                                 "type": "string",
                                 "maxLength": 200
                               },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "partial",
+                                  "final",
+                                  "corrected"
+                                ]
+                              },
                               "reportHash": {
                                 "type": "string",
                                 "minLength": 64,
@@ -26075,6 +26175,7 @@
                               "organization",
                               "source",
                               "reportId",
+                              "status",
                               "reportHash"
                             ],
                             "additionalProperties": false
@@ -26632,6 +26733,14 @@
                                 "type": "string",
                                 "maxLength": 200
                               },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "partial",
+                                  "final",
+                                  "corrected"
+                                ]
+                              },
                               "reportHash": {
                                 "type": "string",
                                 "minLength": 64,
@@ -26644,6 +26753,7 @@
                               "organization",
                               "source",
                               "reportId",
+                              "status",
                               "reportHash"
                             ],
                             "additionalProperties": false
@@ -27482,6 +27592,14 @@
                                       "type": "string",
                                       "maxLength": 200
                                     },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "partial",
+                                        "final",
+                                        "corrected"
+                                      ]
+                                    },
                                     "reportHash": {
                                       "type": "string",
                                       "minLength": 64,
@@ -27494,6 +27612,7 @@
                                     "organization",
                                     "source",
                                     "reportId",
+                                    "status",
                                     "reportHash"
                                   ],
                                   "additionalProperties": false
@@ -38813,6 +38932,54 @@
                           "reportId": {
                             "type": "string"
                           },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "partial",
+                              "final",
+                              "corrected",
+                              "cancelled"
+                            ]
+                          },
+                          "orderId": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "owner": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "clinicianId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "displayName": {
+                                    "type": "string"
+                                  },
+                                  "role": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "clinicianId",
+                                  "displayName",
+                                  "role"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "receivedAt": {
                             "type": "string",
                             "format": "date-time",
@@ -38825,7 +38992,15 @@
                               "enum": [
                                 "unknown-author",
                                 "patient-not-matched",
-                                "report-changed"
+                                "patient-name-differs",
+                                "order-not-matched",
+                                "order-cancelled",
+                                "order-flagged",
+                                "order-already-resulted",
+                                "report-changed",
+                                "earlier-report-missing",
+                                "cancelled-by-laboratory",
+                                "filing-withdrawn"
                               ]
                             }
                           }
@@ -38835,6 +39010,9 @@
                           "sourceName",
                           "authorOrganization",
                           "reportId",
+                          "status",
+                          "orderId",
+                          "owner",
                           "receivedAt",
                           "reasons"
                         ],
@@ -38930,6 +39108,794 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/reports/held/{id}": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.heldReport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "sourceName": {
+                      "type": "string"
+                    },
+                    "authorOrganization": {
+                      "type": "string"
+                    },
+                    "reportId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "partial",
+                        "final",
+                        "corrected",
+                        "cancelled"
+                      ]
+                    },
+                    "orderId": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "owner": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clinicianId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "role": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "clinicianId",
+                            "displayName",
+                            "role"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "receivedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                    },
+                    "reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "unknown-author",
+                          "patient-not-matched",
+                          "patient-name-differs",
+                          "order-not-matched",
+                          "order-cancelled",
+                          "order-flagged",
+                          "order-already-resulted",
+                          "report-changed",
+                          "earlier-report-missing",
+                          "cancelled-by-laboratory",
+                          "filing-withdrawn"
+                        ]
+                      }
+                    },
+                    "report": {
+                      "type": "object",
+                      "properties": {
+                        "reportId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "partial",
+                            "final",
+                            "corrected",
+                            "cancelled"
+                          ]
+                        },
+                        "orderId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "author": {
+                          "type": "object",
+                          "properties": {
+                            "organization": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "responsible": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "organization"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "patient": {
+                          "type": "object",
+                          "properties": {
+                            "mrn": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "displayName": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "birthDate": {
+                              "type": "string",
+                              "format": "date"
+                            }
+                          },
+                          "required": [
+                            "mrn",
+                            "displayName",
+                            "birthDate"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "issuedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                        },
+                        "sensitivity": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "mental-health",
+                              "sexual-reproductive-health",
+                              "hiv-sti",
+                              "substance-use",
+                              "genetic",
+                              "violence-abuse"
+                            ]
+                          },
+                          "maxItems": 10
+                        },
+                        "result": {
+                          "type": "object",
+                          "properties": {
+                            "title": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "code": {
+                              "type": "object",
+                              "properties": {
+                                "system": {
+                                  "type": "string",
+                                  "maxLength": 200
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "display": {
+                                  "type": "string",
+                                  "maxLength": 500
+                                }
+                              },
+                              "required": [
+                                "system",
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "effectiveAt": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            },
+                            "observations": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "code": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "value": {
+                                    "type": "number"
+                                  },
+                                  "unit": {
+                                    "type": "string",
+                                    "maxLength": 50
+                                  },
+                                  "valueCode": {
+                                    "type": "object",
+                                    "properties": {
+                                      "system": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "code": {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      "display": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      }
+                                    },
+                                    "required": [
+                                      "system",
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "valueText": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "referenceRange": {
+                                    "type": "object",
+                                    "properties": {
+                                      "low": {
+                                        "type": "number"
+                                      },
+                                      "high": {
+                                        "type": "number"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "interpretation": {
+                                    "type": "string",
+                                    "enum": [
+                                      "normal",
+                                      "abnormal",
+                                      "low",
+                                      "high",
+                                      "critical-low",
+                                      "critical-high"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "maxItems": 100
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 50000
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "code",
+                            "observations"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "reportId",
+                        "status",
+                        "author",
+                        "patient",
+                        "issuedAt",
+                        "result"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "sourceName",
+                    "authorOrganization",
+                    "reportId",
+                    "status",
+                    "orderId",
+                    "owner",
+                    "receivedAt",
+                    "reasons",
+                    "report"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/held/{id}/attach": {
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.attachHeld",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "recordId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "versionId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "recordId",
+                    "versionId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "subject",
+                  "orderId",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/reports/held/{id}/reject": {
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "reports.rejectHeld",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
         }
       }
     },
@@ -39584,8 +40550,16 @@
                   "status": {
                     "type": "string",
                     "enum": [
-                      "final"
+                      "partial",
+                      "final",
+                      "corrected",
+                      "cancelled"
                     ]
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
                   },
                   "author": {
                     "type": "object",
@@ -39783,7 +40757,6 @@
                           ],
                           "additionalProperties": false
                         },
-                        "minItems": 1,
                         "maxItems": 100
                       },
                       "text": {
@@ -41791,6 +42764,14 @@
                                                     "type": "string",
                                                     "maxLength": 200
                                                   },
+                                                  "status": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "partial",
+                                                      "final",
+                                                      "corrected"
+                                                    ]
+                                                  },
                                                   "reportHash": {
                                                     "type": "string",
                                                     "minLength": 64,
@@ -41803,6 +42784,7 @@
                                                   "organization",
                                                   "source",
                                                   "reportId",
+                                                  "status",
                                                   "reportHash"
                                                 ],
                                                 "additionalProperties": false
@@ -42762,6 +43744,8 @@
                                       "report-source-revoked",
                                       "report-filed",
                                       "report-held",
+                                      "held-report-viewed",
+                                      "report-resolved",
                                       "lab-order-placed",
                                       "lab-order-cancelled",
                                       "lab-order-sent",
@@ -44934,6 +45918,14 @@
                                               "type": "string",
                                               "maxLength": 200
                                             },
+                                            "status": {
+                                              "type": "string",
+                                              "enum": [
+                                                "partial",
+                                                "final",
+                                                "corrected"
+                                              ]
+                                            },
                                             "reportHash": {
                                               "type": "string",
                                               "minLength": 64,
@@ -44946,6 +45938,7 @@
                                             "organization",
                                             "source",
                                             "reportId",
+                                            "status",
                                             "reportHash"
                                           ],
                                           "additionalProperties": false

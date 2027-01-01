@@ -17,7 +17,7 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
 - `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
-- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels its codes suggest, and holds one whose origin or patient is uncertain.
+- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels its codes suggest, moves its order to `resulted`, and holds one whose origin, patient or order is uncertain until a physician attaches or rejects it.
 
 ## How to get to it (user POV)
 
@@ -78,23 +78,51 @@ Preconditions:
   - `click` `"Release now"`. The badge disappears, and `GET $base/patients/$subject/chart` returns `"resultHolds":[]`.
   - `click` `"Sync now"` in the Patient App. `Records` lists the result, and `Activity` shows `A result your clinic held for review was released to you`.
   - `release dev-brandt` prints `404` (no longer held).
-- **External report (API, then both apps).** With results released immediately and the wallet linked, an admin registers the source, and the source delivers with its own token:
+- **External report (API, then both apps).** With results released immediately and the wallet linked, a physician places an order on a new visit, an admin registers the source, and the source delivers with its own token:
 
   ```bash
+  now() { jq -nr --argjson h "${1:-0}" 'now + $h * 3600 | todate'; }
+  visit=$(as dev-desk "$base/scheduling/walk-ins" -d "$(jq -nc --arg s "$subject" --arg t "$type" --arg id "$(node -p 'crypto.randomUUID()')" \
+    '{submissionId:$id,subject:$s,appointmentTypeId:$t,clinicianId:"clin-brandt",reasonForVisit:"Screening"}')" | jq -er .encounterId)
+  rev() { as dev-brandt "$base/encounters/$visit" | jq .revision; }
+  as dev-brandt -X PUT "$base/encounters/$visit/rooming" -d "{\"expectedRevision\":$(rev),\"rooming\":{\"chiefComplaint\":\"Screening\",\"vitals\":{},
+    \"medicationReconciliation\":[],\"allergyReview\":{\"state\":\"no-known-allergies\",\"items\":[],\"added\":[]}}}" >/dev/null
+  as dev-brandt "$base/encounters/$visit/rooming/complete" -d "{\"expectedRevision\":$(rev)}" >/dev/null
+  dx='{"system":"http://hl7.org/fhir/sid/icd-10","code":"Z11.4"}'
+  as dev-brandt "$base/encounters/$visit" | jq -c --argjson dx "$dx" '{expectedRevision:.revision,documentation:(.documentation +
+    {diagnoses:[{title:"Screening for HIV",code:$dx,primary:true,addToProblemList:false}]})}' |
+    as dev-brandt -X PUT "$base/encounters/$visit/documentation" -d @- >/dev/null
+  order=$(as dev-brandt "$base/encounters/$visit/lab-orders" -d "$(jq -nc --argjson dx "$dx" --arg id "$(node -p 'crypto.randomUUID()')" \
+    --arg by "$(now 72)" '{submissionId:$id,title:"HIV screening",code:{system:"http://loinc.org",code:"75622-1"},
+    instructions:"None",diagnoses:[$dx],expectedBy:$by[:10]}')" | jq -er .id)
+  as dev-brandt -X POST "$base/lab-orders/$order/authorize" >/dev/null
+
   token=$(as dev-admin "$base/report-sources" -d '{"name":"Demo Exchange","authors":["Demo Laboratory"]}' | jq -er .token)
   mrn=$(as dev-desk "$base/patients" | jq -er --arg s "$subject" '.patients[] | select(.subject == $s) | .mrn')
-  report() { jq -nc --arg id "$1" --arg lab "$2" --arg mrn "$mrn" '{reportId:$id,status:"final",author:{organization:$lab},
-    patient:{mrn:$mrn,displayName:"MENDES, Rosa",birthDate:"1969-07-02"},issuedAt:"2026-06-01T08:00:00Z",sensitivity:[],
-    result:{title:"HIV screening",code:{system:"http://loinc.org",code:"75622-1"},
-    observations:[{name:"HIV 1 and 2",valueText:"Nonreactive"}]}}'; }
-  as "$token" "$base/report-deliveries" -d "$(report R-1 "Demo Laboratory")"
-  as "$token" "$base/report-deliveries" -d "$(report R-2 "Unknown Laboratory")"
-  as dev-moreau "$base/reports/held" | jq -c '.reports[] | [.reportId, .reasons]'
+  # report <id> <laboratory> <patient name> <status> <issued, hours from now>
+  report() { jq -nc --arg id "$1" --arg lab "$2" --arg name "$3" --arg status "$4" --arg at "$(now "$5")" --arg mrn "$mrn" --arg order "$order" \
+    '{reportId:$id,status:$status,orderId:$order,author:{organization:$lab},patient:{mrn:$mrn,displayName:$name,birthDate:"1969-07-02"},
+    issuedAt:$at,sensitivity:[],result:{title:"HIV screening",code:{system:"http://loinc.org",code:"75622-1"},
+    observations:[{name:"HIV 1 and 2",valueText:"Nonreactive"}]}}' | as "$token" "$base/report-deliveries" -d @- | jq -er .id; }
+  status() { as dev-brandt "$base/encounters/$visit/lab-orders" | jq -c '[.orders[].status]'; }
+  report R-1 "Demo Laboratory" "MENDES, Rosa" partial 0
+  status
+  report R-1 "Demo Laboratory" "MENDES, Rosa" final 1
+  status
+  other=$(report R-1 "Demo Laboratory" "Rosa Silva" corrected 2)
+  unknown=$(report R-2 "Unknown Laboratory" "Rosa Mendes" final 0)
+  as dev-moreau "$base/reports/held" | jq -c '.reports[] | [.reportId, .owner.displayName, .reasons]'
+  attach=$(jq -nc --arg s "$subject" --arg o "$order" '{subject:$s,orderId:$o,note:"Checked with the patient"}')
+  as dev-moreau "$base/reports/held/$other/attach" -d "$attach" -f -o /dev/null -w '%{http_code}\n' || true
+  as dev-brandt "$base/reports/held/$other" | jq -c .report.patient.displayName
+  as dev-brandt "$base/reports/held/$other/attach" -d "$attach" | jq -c keys
+  as dev-brandt "$base/reports/held/$unknown/reject" -d '{"note":"Laboratory not known to us"}' | jq -c keys
+  as dev-moreau "$base/reports/held" | jq -c .
   as dev-brandt "$base/patients/$subject/chart" |
-    jq -c '.records[].header.body | select(.author.kind == "external") | [.author.reportId, .labels]'
+    jq -c '.records[].header.body | select(.author.kind == "external") | [.author.reportId, .author.status, .labels]'
   ```
 
-  Prints two receipts, then `["R-2",["unknown-author"]]` and `["R-1",["hiv-sti"]]`: the name's spelling does not hold R-1, and its code adds the label. After `Refresh`, `Recent results` shows `HIV screening` once, with `No review recorded` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Reported by Demo Laboratory. No review by your clinic is recorded.`
+  Prints a receipt, `["placed"]`, a receipt and `["resulted"]`: the partial report leaves the order waiting, and the name's spelling holds neither. Then `["R-1","Dr. Lucas Brandt",["patient-name-differs"]]` and `["R-2","Dr. Lucas Brandt",["unknown-author","order-already-resulted"]]`, in either order, `403`, `"Rosa Silva"`, `["recordId","versionId"]`, `["id"]` and `{"reports":[]}`. The chart keeps `R-1` three times, as `partial`, `final` and `corrected`, each `["hiv-sti"]`. After `Refresh`, `Recent results` shows `HIV screening` once, with `No review recorded`, `Corrected result` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Corrected by the laboratory. Reported by Demo Laboratory. No review by your clinic is recorded.`
 - **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
   - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;

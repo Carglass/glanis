@@ -3,12 +3,15 @@
  *
  * - Tuesday: a linked patient books and checks in with the app, an unlinked patient is seen and then
  *   links, one appointment is cancelled in the app and one is missed. A late walk-in is left unsigned.
- * - A simulated laboratory reports a result, which reaches the chart and the app under its own name. Reports
- *   of uncertain origin are held. The physician signs an interpretation as a separate entry.
+ * - A simulated laboratory reports part of a result, which reaches the chart and the app under its own name and
+ *   leaves its order waiting. Reports whose origin, patient or order is uncertain are held. The physician signs an
+ *   interpretation as a separate entry.
  * - The physician orders two tests from that laboratory. One order needs several attempts, across the restart,
  *   and still reaches the laboratory once. The other waits for its result overnight, with a printed requisition.
  * - The practice closes, and its process ends.
  * - Wednesday: the walk-in's physician signs in again, finds the visit and signs it.
+ *   Yesterday's held reports are still there: the physician attaches one and rejects one. The laboratory completes
+ *   its first report and then corrects it. It also reports on a cancelled order, which is held.
  *   Yesterday's orders are still waiting. A cancelled and a retracted visit leave theirs flagged, and the
  *   physician records how the first was settled with the laboratory.
  */
@@ -133,28 +136,39 @@ async function room(practice: Practice, nurse: Client, encounterId: string, pati
 
 const reportsIn = (records: readonly ChartRecord[]) => records.filter((r) => isExternalAuthor(r.header.body.author));
 
-/** The laboratory reports on today's booked patient. Only the report whose origin and patient are certain is filed. */
+const KIDNEY = { potassium: 4.4, creatinine: 1.4 };
+
+/** What the laboratory received for an order. */
+const receivedOrder = (practice: Practice, orderId: string) => {
+  const found = practice.lab.orders().find(({ order: o }) => o?.orderId === orderId)?.order;
+  assert(found, "The laboratory should have the order");
+  return found;
+};
+
+/** The laboratory reports on today's booked patient. Only the report that is certain in every respect is filed. */
 async function receiveReports(
   practice: Practice,
   { nurse, doctor, admin }: Pick<ReturnType<typeof staffOf>, "nurse" | "doctor" | "admin">,
-  patient: DemoPatient,
+  orderId: string,
   subject: Subject,
   wallet: PatientWallet,
-): Promise<void> {
+): Promise<string> {
   const { token } = await practice.act("admin", `registers ${EXCHANGE} as a report source`, () =>
     admin.reports.addSource({ payload: { name: EXCHANGE, authors: [LABORATORY] } }),
   );
-  const { mrn, birthDate, name: displayName } = patient;
-  const identity = { mrn, birthDate, displayName };
-  const values = { potassium: 4.4, creatinine: 1.4 };
   const issuedAt = local(TODAY, "12:05").toISOString();
-  const report = kidneyPanel(identity, values, { reportId: "TW-1001", issuedAt });
+  const report = kidneyPanel(receivedOrder(practice, orderId), KIDNEY, {
+    reportId: "TW-1001",
+    status: "partial",
+    issuedAt,
+  });
+  const { patient } = report;
   await practice.advanceTo(local(TODAY, "12:10"));
   const lab = practice.partner(token);
   await practice.fails("an unknown sender", "delivers a report", "refused 401", () =>
     practice.partner("not-a-credential").deliver({ payload: report }),
   );
-  const first = await practice.act("lab", "delivers report TW-1001", () => lab.deliver({ payload: report }));
+  const first = await practice.act("lab", "delivers a partial report, TW-1001", () => lab.deliver({ payload: report }));
   const again = await practice.act("lab", "delivers report TW-1001 again", () => lab.deliver({ payload: report }));
   assert.deepEqual(again, first, "A repeated delivery should not file a second report");
   await practice.act("lab", "delivers a report by a laboratory the clinic does not know", () =>
@@ -163,7 +177,10 @@ async function receiveReports(
     }),
   );
   await practice.act("lab", "delivers a report with another birth date", () =>
-    lab.deliver({ payload: { ...report, reportId: "TW-1003", patient: { ...identity, birthDate: "1900-01-01" } } }),
+    lab.deliver({ payload: { ...report, reportId: "TW-1003", patient: { ...patient, birthDate: "1900-01-01" } } }),
+  );
+  await practice.act("lab", "delivers a report that names an unknown order", () =>
+    lab.deliver({ payload: { ...report, reportId: "TW-1004", orderId: "TW-ORDER-1" } }),
   );
 
   await practice.advanceTo(local(TODAY, "12:20"));
@@ -175,6 +192,8 @@ async function receiveReports(
     [filed.header.body],
     "The same report, and no other, should reach the wallet",
   );
+  const order = (await doctor.labOrders.outstanding()).orders.find((o) => o.id === orderId);
+  assert.equal(order?.status, "placed", "A partial report should leave its order waiting");
   const { author, recordId, versionId } = filed.header.body;
   assert(isExternalAuthor(author) && author.organization === LABORATORY && author.source.name === EXCHANGE);
   assert(!("clinicianId" in author), "No clinician should appear to have written or signed the report");
@@ -199,6 +218,7 @@ async function receiveReports(
     nurse.clinician.signOffDraft(signature),
   );
   await practice.act("physician", "signs the interpretation", () => doctor.clinician.signOffDraft(signature));
+  return token;
 }
 
 const longDate = (date: string) => new Date(date).toLocaleDateString("en", { dateStyle: "long", timeZone: "UTC" });
@@ -357,7 +377,8 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
           JSON.stringify({
             category: body.category,
             author: isExternalAuthor(body.author)
-              ? { ...body.author, source: body.author.source.name }
+              ? // The report names its order, whose id is random, so its hash is too.
+                { ...body.author, source: body.author.source.name, reportHash: undefined }
               : body.author.clinicianId,
             interprets: records.find((r) => r.header.body.versionId === interprets?.versionId)?.content.title,
             signedOffAt: body.signedOffAt,
@@ -379,7 +400,10 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
       const { orderId: _, ...message } = received;
       return { ...rest, ...message };
     }),
-    held: held.map(({ id: _, ...report }) => report),
+    held: held.map(({ id: _, orderId: _order, owner, ...report }) => ({
+      ...report,
+      owner: owner?.displayName ?? null,
+    })),
     schedule: appointments.map((a) => ({
       patient: a.patientName,
       start: a.start,
@@ -600,7 +624,7 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
   assert.equal(visits.length, 2, "A newly linked wallet should receive the visits from before the link");
 
   assert(wallets.booked);
-  await receiveReports(practice, { nurse, doctor, admin }, patients.booked, subjects.booked, wallets.booked);
+  const exchange = await receiveReports(practice, { nurse, doctor, admin }, contested, subjects.booked, wallets.booked);
 
   await practice.advanceTo(local(TODAY, "13:20"));
   await practice.act("desk", `marks ${patients.misses.name} as a no-show`, () =>
@@ -619,10 +643,73 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
     carePlan: "Inhaler every four hours for two days. Call if no better.",
   });
 
+  // Its laboratory result comes back before the note is signed, under a name the clinic does not have.
+  const urgent = await order(practice, late, patients.walksIn, "J45.21", "2026-06-04");
+  await send(practice, urgent, "accepts", "acknowledged");
+  await practice.advanceTo(local(TODAY, "17:20"));
+  const issuedAt = practice.now().toISOString();
+  const report = kidneyPanel(receivedOrder(practice, urgent), KIDNEY, {
+    reportId: "TW-1005",
+    status: "final",
+    issuedAt,
+  });
+  await practice.act("lab", "delivers a report with another name", () =>
+    practice
+      .partner(exchange)
+      .deliver({ payload: { ...report, patient: { ...report.patient, displayName: "Robin Newname (demo)" } } }),
+  );
+  practice.keep("exchange", exchange);
+
   // The physician goes home without signing it, and leaves the browser signed in.
   await practice.advanceTo(local(TODAY, "17:30"));
   await practice.act("physician", "signs in to the web app", () => practice.signIn(OKAFOR));
   await observe(practice, wallets, seed);
+}
+
+/**
+ * The physician goes through the reports held overnight. They attach the one under another name, whose order belongs
+ * to `subject`, and reject the one with another birth date. Returns the order they attached a report to.
+ */
+async function resolveHeldReports(
+  practice: Practice,
+  { nurse, doctor }: Record<"nurse" | "doctor", Client>,
+  subject: Subject,
+): Promise<string> {
+  const { reports } = await nurse.reports.held();
+  assert.deepEqual(
+    reports.map((r) => [r.reportId, ...r.reasons]),
+    [
+      ["TW-1002", "unknown-author", "order-not-matched"],
+      ["TW-1003", "patient-not-matched"],
+      ["TW-1004", "order-not-matched"],
+      ["TW-1005", "patient-name-differs"],
+    ],
+    "Yesterday's uncertain reports should still be held",
+  );
+  const [, misborn, , renamed] = reports;
+  assert(misborn && renamed?.orderId);
+  const { orderId } = renamed;
+  const params = { id: renamed.id };
+  const attach = { params, payload: { subject, orderId, note: "Confirmed the new name with the patient" } };
+  await practice.fails("nurse", "tries to read a held report", "refused 403", () =>
+    nurse.reports.heldReport({ params }),
+  );
+  await practice.fails("nurse", "tries to attach a held report", "refused 403", () => nurse.reports.attachHeld(attach));
+  const { report } = await practice.act("physician", "reads a held report", () =>
+    doctor.reports.heldReport({ params }),
+  );
+  assert.equal(report.patient.displayName, "Robin Newname (demo)");
+  const chart = async () =>
+    reportsIn((await doctor.clinician.chart({ params: { subject } })).records).map((r) => r.header.body.versionId);
+  assert.deepEqual(await chart(), [], "A held report should not be on the chart");
+  const { versionId } = await practice.act("physician", "attaches it to its order", () =>
+    doctor.reports.attachHeld(attach),
+  );
+  assert.deepEqual(await chart(), [versionId]);
+  await practice.act("physician", "rejects a report about someone else", () =>
+    doctor.reports.rejectHeld({ params: { id: misborn.id }, payload: { note: "No such patient here" } }),
+  );
+  return orderId;
 }
 
 async function replayNextMorning(practice: Practice, seed: number): Promise<void> {
@@ -652,10 +739,11 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   assert.equal(left.mrn, patient.mrn);
   assert.equal(left.clinician?.clinicianId, OKAFOR);
   const params = { encounterId: left.id };
+  const { desk, nurse, admin } = staffOf(practice);
+  const attached = await resolveHeldReports(practice, { nurse, doctor }, left.subject);
   const { revision, documentation } = await doctor.encounters.get({ params });
   assert.equal(documentation.sections[0]?.text, "Asthma flare after a cold.", "Yesterday's note should be kept");
 
-  const { desk, nurse, admin } = staffOf(practice);
   const others = { desk, nurse, admin, "another clinic's physician": practice.staff("dev-brandt") };
   for (const [actor, client] of Object.entries(others)) {
     await practice.fails(
@@ -668,15 +756,10 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   await sign(practice, doctor, left.id, patient);
   assert.equal((await doctor.encounters.tracker()).encounters.length, 0, "No visit should be left unsigned");
 
-  const { reports: held } = await doctor.reports.held();
-  assert.deepEqual(
-    held.map((r) => [r.reportId, ...r.reasons]),
-    [
-      ["TW-1002", "unknown-author"],
-      ["TW-1003", "patient-not-matched"],
-    ],
-    "Yesterday's uncertain reports should still be held",
+  const signedOrders = (await doctor.clinician.chart({ params: { subject: left.subject } })).records.filter(
+    (r) => r.content.order?.id === attached,
   );
+  assert.equal(signedOrders.length, 1, "The visit should refer to its order although the result came first");
 
   // Yesterday's orders came through the restart, and the one that seemed to fail is sent again.
   const before = (await doctor.labOrders.outstanding()).orders;
@@ -697,12 +780,52 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     [
       [patients.booked.mrn, 2],
       [patients.linksToday.mrn, 1],
+      [patients.walksIn.mrn, 1],
     ],
     "The laboratory should hold each order once, whatever it received",
   );
 
-  // A visit is cancelled after its order went out. Only the physician then cancels the order at the laboratory.
+  // The laboratory completes yesterday's partial report, and later corrects it.
   const subjects = await subjectsOf(doctor, seed);
+  const lab = practice.partner(practice.kept("exchange"));
+  const deliver = (orderId: string, reportId: string, status: "final" | "corrected", potassium: number) =>
+    practice.act("lab", `delivers a ${status} report, ${reportId}`, () =>
+      lab.deliver({
+        payload: kidneyPanel(
+          receivedOrder(practice, orderId),
+          { ...KIDNEY, potassium },
+          { reportId, status, issuedAt: practice.now().toISOString() },
+        ),
+      }),
+    );
+  const filed = async () =>
+    reportsIn((await doctor.clinician.chart({ params: { subject: subjects.booked } })).records)
+      .sort((a, b) => a.header.body.signedOffAt.localeCompare(b.header.body.signedOffAt))
+      .map(({ header: { body }, content }) => [
+        isExternalAuthor(body.author) && body.author.status,
+        content.observations?.[0]?.value,
+        body.recordId,
+      ]);
+  await deliver(contested.id, "TW-1001", "final", 4.4);
+  assert(
+    !(await doctor.labOrders.outstanding()).orders.some((o) => o.id === contested.id),
+    "A complete report should end the wait for its order",
+  );
+  await practice.advanceTo(local(TOMORROW, "08:05"));
+  await deliver(contested.id, "TW-1001", "corrected", 5.4);
+  const versions = await filed();
+  const record = versions[0]?.[2];
+  assert.deepEqual(
+    versions,
+    [
+      ["partial", 4.4, record],
+      ["final", 4.4, record],
+      ["corrected", 5.4, record],
+    ],
+    "A correction should replace the result on the chart and keep what it replaced",
+  );
+
+  // A visit is cancelled after its order went out. Only the physician then cancels the order at the laboratory.
   const { appointmentTypes } = await admin.scheduling.listAppointmentTypes();
   const [visitType] = appointmentTypes;
   assert(visitType);
@@ -744,6 +867,14 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     assert.deepEqual([status, cancellation?.status], ["cancelled", "pending"], "The test might still be run");
   });
 
+  // The laboratory ran the test all the same, so its report waits for a person.
+  await deliver(orphan, "TW-1006", "final", 4.1);
+  const unexpected = (await doctor.reports.held()).reports.at(-1);
+  assert.deepEqual(
+    [unexpected?.reportId, unexpected?.reasons, unexpected?.owner?.clinicianId],
+    ["TW-1006", ["order-cancelled"], OKAFOR],
+  );
+
   // On the telephone the laboratory says it will not run the test. Its own acknowledgement is still missing.
   assert(flagged?.flag);
   const settle = {
@@ -759,7 +890,7 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   const { by, at: settledAt, outcome, note: settledNote } = settled.flag?.reconciliation ?? {};
   assert.deepEqual(
     [by?.clinicianId, settledAt, outcome, settledNote],
-    [OKAFOR, local(TOMORROW, "08:00").toISOString(), "will-not-run", "Confirmed by telephone"],
+    [OKAFOR, local(TOMORROW, "08:05").toISOString(), "will-not-run", "Confirmed by telephone"],
   );
   assert.deepEqual(
     [settled.status, settled.cancellation?.status],

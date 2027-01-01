@@ -78,6 +78,15 @@ export class Practice {
     appendFileSync(join(this.dir, "journal.jsonl"), `${JSON.stringify(entry)}\n`);
   }
 
+  /** The clinic's current time. */
+  readonly now = () => this.clock.now();
+
+  /** Keeps a partner's credential on disk, as the partner would, for the next phase. */
+  keep(name: string, secret: string): void {
+    writeFileSync(join(this.dir, `partner-${name}`), secret);
+  }
+  readonly kept = (name: string) => readFileSync(join(this.dir, `partner-${name}`), "utf8");
+
   private readonly at = () => this.clock.now().toISOString();
 
   /** Does one step of the scenario and journals it. */

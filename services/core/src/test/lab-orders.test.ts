@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { NodeConfig } from "../node";
 import { listAudit } from "../repos/audit";
 import { orgRead } from "../services/context";
-import { SimulatedLab } from "./replay/lab";
+import { LABORATORY, SimulatedLab } from "./replay/lab";
 import { checkIn, startTestNode, type TestNode } from "./testing";
 
 const ICD = "http://hl7.org/fhir/sid/icd-10-cm";
@@ -117,6 +117,33 @@ async function cancelVisit() {
   const { revision } = await doctor().encounters.get({ params });
   await doctor().encounters.cancel({ params, payload: { expectedRevision: revision, reason: "Left" } });
 }
+
+it("holds a result from another laboratory than the one the order was sent to", async () => {
+  const orderId = await place();
+  await send(orderId);
+  const reports = t.clinician("dev-admin").reports;
+  const { token } = await reports.addSource({ payload: { name: "Exchange", authors: ["Other Lab", LABORATORY] } });
+  const deliver = (organization: string) =>
+    t.clinician(token).reportIntake.deliver({
+      payload: {
+        reportId: "R-1",
+        status: "final",
+        orderId,
+        author: { organization },
+        patient: { mrn: "DEMO-7", displayName: "Lena Ordered", birthDate: "1980-04-02" },
+        issuedAt: "2026-06-01T08:00:00.000Z",
+        result: {
+          title: "Potassium",
+          code: { system: "http://loinc.org", code: "2823-3" },
+          observations: [{ name: "Potassium", value: 4.1 }],
+        },
+      },
+    });
+  await deliver("Other Lab");
+  expect((await doctor().reports.held()).reports.map((r) => r.reasons)).toEqual([["order-not-matched"]]);
+  await deliver(LABORATORY);
+  expect((await visitOrders()).map((o) => o.status)).toEqual(["resulted"]);
+});
 
 describe("placing", () => {
   it("lets a nurse draft and only a physician of the clinic authorize, send or cancel a placed order", async () => {
