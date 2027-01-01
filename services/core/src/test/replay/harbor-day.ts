@@ -679,7 +679,7 @@ async function resolveHeldReports(
   assert.deepEqual(
     reports.map((r) => [r.reportId, ...r.reasons]),
     [
-      ["TW-1002", "unknown-author"],
+      ["TW-1002", "unknown-author", "order-not-matched"],
       ["TW-1003", "patient-not-matched"],
       ["TW-1004", "order-not-matched"],
       ["TW-1005", "patient-name-differs"],

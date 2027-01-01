@@ -160,7 +160,7 @@ describe("a matched, verified report", () => {
   });
 
   it("is filed when only the spelling of the name differs", async () => {
-    await deliver(report({ patient: { ...PATIENT, displayName: "Reported, Léna" } }));
+    await deliver(report({ patient: { ...PATIENT, displayName: "REPORTED, Lén’a" } }));
     expect(await held()).toEqual([]);
     expect((await chart()).records).toHaveLength(1);
   });
@@ -246,6 +246,13 @@ describe("a report's later versions", () => {
     t.clock.advance(1000);
     await deliver(later(1, { status: "corrected" }));
     expect((await held()).map((r) => r.reasons)).toEqual([["patient-name-differs"], ["report-changed"]]);
+  });
+
+  it("are held once another report completed the order", async () => {
+    await deliver(report({ status: "partial" }));
+    await deliver(report({ reportId: "R-2" }));
+    await deliver(later(1));
+    expect((await held()).map((r) => [r.reportId, ...r.reasons])).toEqual([["R-1", "order-already-resulted"]]);
   });
 
   it("wait for their own release when they complete a partial report that was released", async () => {
@@ -458,7 +465,9 @@ describe("resolving a held report", () => {
     const wrong = await attach(id, other);
     await expect(attach(id)).rejects.toMatchObject({ status: 409 });
     await retract(wrong.recordId);
-    expect((await held()).map((r) => r.reasons)).toEqual([["patient-name-differs", "filing-withdrawn"]]);
+    expect((await held()).map((r) => [r.orderId, ...r.reasons])).toEqual([
+      [other.orderId, "patient-name-differs", "filing-withdrawn"],
+    ]);
     const waiting = (await physician().labOrders.outstanding()).orders.map((o) => o.id);
     expect(waiting).toEqual(expect.arrayContaining([orderId, other.orderId]));
 

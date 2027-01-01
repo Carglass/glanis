@@ -78,8 +78,8 @@ export const authenticateReportSource = (token: string | undefined) =>
 const nameParts = (name: string) =>
   name
     .normalize("NFKD")
-    // Only accents: in other scripts a combining mark can be a vowel.
-    .replace(/[\u0300-\u036f]/gu, "")
+    // Apostrophes and accents only: in other scripts a combining mark can be a vowel.
+    .replace(/[\u0300-\u036f'’‘ʼ`]/gu, "")
     .toLowerCase()
     .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((part) => part !== "")
@@ -149,12 +149,15 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         order.status === "draft" ||
         (patient && order.subject !== patient.subject) ||
         order.code.system !== code.system ||
-        order.code.code !== code.code
+        order.code.code !== code.code ||
+        (order.destination !== null && order.destination !== report.author.organization)
       )
         reasons.add("order-not-matched");
       else if (order.status === "cancelled") reasons.add("order-cancelled");
       else if (order.flag !== null) reasons.add("order-flagged");
-      else if (order.status !== "placed" && !current) reasons.add("order-already-resulted");
+      // While its own report is partial, only another report can have completed the order.
+      else if (order.status !== "placed" && (!current || statusOf(current.version) === "partial"))
+        reasons.add("order-already-resulted");
 
       if (report.status === "cancelled") reasons.add("cancelled-by-laboratory");
       if (earlier.length > 0) {
@@ -431,7 +434,13 @@ export const returnWithdrawnReport = (c: ClinicianPrincipal, recordId: string, a
     if ((yield* standingVersions(org, [recordId])).length > 0) return;
     const report = yield* getReportFiledAs(org, head.header.body.versionId);
     if (!report) return;
-    yield* insertReportDecision(org, { reportId: report.id, decision: "withdrawn", by: c.clinicianId, at });
+    yield* insertReportDecision(org, {
+      reportId: report.id,
+      decision: "withdrawn",
+      ...(report.orderId === null ? {} : { orderId: report.orderId }),
+      by: c.clinicianId,
+      at,
+    });
     yield* appendAudit(org, {
       type: "report-held",
       at,

@@ -59,7 +59,7 @@ export const ReportHoldReason = Schema.Literals([
   "patient-not-matched",
   /** That patient has another name. Case, accents, punctuation and the order of its parts do not count. */
   "patient-name-differs",
-  /** It names no order, or not one placed for this patient and this test. */
+  /** It names no order, or not one placed for this patient and this test and sent to this laboratory. */
   "order-not-matched",
   "order-cancelled",
   /** The order's visit was cancelled or retracted. */
@@ -84,9 +84,9 @@ export const HeldReport = Schema.Struct({
   authorOrganization: Schema.String,
   reportId: Schema.String,
   status: ReportStatus,
-  /** The order number the report names, whether or not the clinic has such an order. */
+  /** The order the report was last filed for, or else the number it names, which may be no order of the clinic. */
   orderId: Schema.NullOr(Schema.String),
-  /** Who chases the order it names. Without such an order, it is for any physician of the clinic. */
+  /** Who chases that order. Without one, the report is for any physician of the clinic. */
   owner: Schema.NullOr(StaffRef),
   receivedAt: IsoDateTime,
   reasons: Schema.Array(ReportHoldReason),
