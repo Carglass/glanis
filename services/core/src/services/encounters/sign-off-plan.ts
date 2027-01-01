@@ -134,7 +134,7 @@ export const planSignOff = (
   const orders = [
     ...(d.orders ?? []),
     ...ctx.labOrders
-      .filter((o) => o.status === "placed")
+      .filter((o) => o.status !== "draft" && o.status !== "cancelled")
       .map(({ id, title, code, instructions, ...o }) => ({
         kind: "lab" as const,
         id,

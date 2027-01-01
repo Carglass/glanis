@@ -174,6 +174,8 @@ const en = {
   "table.empty": "No entries.",
 
   "record.unreviewed": "No review recorded",
+  "record.report.partial": "Partial result",
+  "record.report.corrected": "Corrected result",
   "record.reportedBy": "Reported by {author}, received through {source}",
   "record.filed": "Filed {time}",
   "record.none": "No signed-off entries.",

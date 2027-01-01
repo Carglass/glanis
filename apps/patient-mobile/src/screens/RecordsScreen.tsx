@@ -54,7 +54,10 @@ export function RecordsScreen() {
                 {r.version.content.text ? <Text style={s.body}>{r.version.content.text}</Text> : null}
                 {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}
                 {isExternalAuthor(h.author) && (
-                  <Text style={s.body}>Reported by {h.author.organization}. No review by your clinic is recorded.</Text>
+                  <Text style={s.body}>
+                    {REPORT_STATUS[h.author.status]}Reported by {h.author.organization}. No review by your clinic is
+                    recorded.
+                  </Text>
                 )}
                 <Muted>
                   {orgName[h.organizationId] ?? h.organizationId} · {formatDate(h.signedOffAt)}
@@ -76,6 +79,12 @@ export function RecordsScreen() {
     </View>
   );
 }
+
+const REPORT_STATUS = {
+  partial: "Partial result: more will follow. ",
+  final: "",
+  corrected: "Corrected by the laboratory. ",
+} as const;
 
 const MEDICATION_SOURCES = {
   prescribed: "Prescribed",

@@ -7,18 +7,31 @@ import {
   IsoDateTime,
   LabObservation,
   RecordContent,
+  RecordId,
+  Subject,
+  VersionId,
 } from "@glanis/domain";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
+import { StaffRef } from "./encounters";
 import { DomainErrors } from "./errors";
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
-/** A final laboratory report, as a registered source delivers it. */
+/**
+ * `partial`: more will follow. `corrected`: it replaces what the laboratory reported before. `cancelled`: the
+ * laboratory has no result to give. Every version of a report keeps its `reportId` and is issued later than the last.
+ */
+export const ReportStatus = Schema.Literals(["partial", "final", "corrected", "cancelled"]);
+export type ReportStatus = typeof ReportStatus.Type;
+
+/** A laboratory report, as a registered source delivers it. */
 export const ExternalReport = Schema.Struct({
   reportId: Name,
-  status: Schema.Literal("final"),
+  status: ReportStatus,
+  /** The number of the clinic's order, as sent or printed. Without it the report is held. */
+  orderId: Schema.optionalKey(Name),
   /** Who issued the report, which may not be who delivers it. */
   author: Schema.Struct({ organization: Name, responsible: Schema.optionalKey(Name) }),
   /** The patient as the laboratory knows them. */
@@ -31,7 +44,8 @@ export const ExternalReport = Schema.Struct({
     code: Coding,
     /** When the specimen was collected. */
     effectiveAt: Schema.optionalKey(ClinicalDate),
-    observations: Schema.Array(LabObservation).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+    /** Empty only in a `cancelled` report. */
+    observations: Schema.Array(LabObservation).check(Schema.isMaxLength(100)),
     text: RecordContent.fields.text,
   }),
 });
@@ -43,8 +57,23 @@ export const ReportHoldReason = Schema.Literals([
   "unknown-author",
   /** No patient has this record number and birth date. */
   "patient-not-matched",
-  /** The source already delivered other content under this laboratory's report id. */
+  /** That patient has another name. Case, accents, punctuation and the order of its parts do not count. */
+  "patient-name-differs",
+  /** It names no order, or not one placed for this patient and this test. */
+  "order-not-matched",
+  "order-cancelled",
+  /** The order's visit was cancelled or retracted. */
+  "order-flagged",
+  /** The order already has a complete report with another id. */
+  "order-already-resulted",
+  /** The source delivered this report before, and this version does not clearly replace the one on the chart. */
   "report-changed",
+  /** It corrects a report that never arrived. */
+  "earlier-report-missing",
+  /** The laboratory has no result to give. */
+  "cancelled-by-laboratory",
+  /** It was filed, and a physician has since retracted that entry. */
+  "filing-withdrawn",
 ]);
 export type ReportHoldReason = typeof ReportHoldReason.Type;
 
@@ -54,10 +83,26 @@ export const HeldReport = Schema.Struct({
   sourceName: Schema.String,
   authorOrganization: Schema.String,
   reportId: Schema.String,
+  status: ReportStatus,
+  /** The order number the report names, whether or not the clinic has such an order. */
+  orderId: Schema.NullOr(Schema.String),
+  /** Who chases the order it names. Without such an order, it is for any physician of the clinic. */
+  owner: Schema.NullOr(StaffRef),
   receivedAt: IsoDateTime,
   reasons: Schema.Array(ReportHoldReason),
 });
 export type HeldReport = typeof HeldReport.Type;
+
+/** A held report exactly as the laboratory sent it, for the physician who resolves it. */
+export const HeldReportDetail = Schema.Struct({ ...HeldReport.fields, report: ExternalReport });
+export type HeldReportDetail = typeof HeldReportDetail.Type;
+
+/** Why the physician decided so. Kept in the clinic's audit log. */
+const DecisionNote = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1000), Schema.isPattern(/\S/u));
+
+/** The physician names the patient as well as the order, so a mistaken order number is refused. */
+export const ReportAttachment = Schema.Struct({ subject: Subject, orderId: Identifier, note: DecisionNote });
+export type ReportAttachment = typeof ReportAttachment.Type;
 
 /** An outside connection that may deliver reports, and the laboratories it reports for. */
 export const ReportSourceInput = Schema.Struct({
@@ -86,6 +131,31 @@ export class ReportsApi extends HttpApiGroup.make("reports")
   .add(
     HttpApiEndpoint.get("held", "/reports/held", {
       success: Schema.Struct({ reports: Schema.Array(HeldReport) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("heldReport", "/reports/held/:id", {
+      params: { id: Identifier },
+      success: HeldReportDetail,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Files the report, still under the laboratory's name, on the chart of the patient the physician names.
+    HttpApiEndpoint.post("attachHeld", "/reports/held/:id/attach", {
+      params: { id: Identifier },
+      payload: ReportAttachment,
+      success: Schema.Struct({ recordId: RecordId, versionId: VersionId }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Takes the report off the queue without filing it. The clinic keeps it as received.
+    HttpApiEndpoint.post("rejectHeld", "/reports/held/:id/reject", {
+      params: { id: Identifier },
+      payload: Schema.Struct({ note: DecisionNote }),
+      success: Schema.Struct({ id: Identifier }),
       error: DomainErrors,
     }),
   )

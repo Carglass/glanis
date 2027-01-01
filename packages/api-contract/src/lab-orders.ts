@@ -14,7 +14,10 @@ import { DomainErrors } from "./errors";
 const NonBlank = (max: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max), Schema.isPattern(/\S/u));
 
-/** The clinic's side of the order. `resulted` and `reviewed` belong to the results workflow; nothing sets them yet. */
+/**
+ * The clinic's side of the order. `resulted`: a complete report is on the chart; a partial one leaves it `placed`.
+ * Nothing sets `reviewed` yet.
+ */
 export const LabOrderStatus = Schema.Literals(["draft", "placed", "resulted", "reviewed", "cancelled"]);
 export type LabOrderStatus = typeof LabOrderStatus.Type;
 

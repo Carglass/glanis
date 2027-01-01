@@ -257,11 +257,13 @@ it("shows who reported an outside result, and that no one here reviewed it", asy
       organization: "Tidewater Laboratory",
       source: { id: "s", name: "Bayside Exchange" },
       reportId: "R-1",
+      status: "partial",
       reportHash: "" as ExternalAuthor["reportHash"],
     },
   });
   await open();
-  const origin = "No review recorded Reported by Tidewater Laboratory, received through Bayside Exchange";
+  const origin =
+    "No review recorded Partial result Reported by Tidewater Laboratory, received through Bayside Exchange";
   expect(card("Recent results")).toContain(origin);
   await section("Record");
   const row = await until(() => [...container.querySelectorAll("tr")].find((r) => r.textContent?.includes(origin)));

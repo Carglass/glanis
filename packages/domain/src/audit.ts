@@ -55,6 +55,8 @@ export const AUDIT_EVENT_TYPES = [
   "report-source-revoked",
   "report-filed",
   "report-held",
+  "held-report-viewed",
+  "report-resolved",
   // Laboratory orders.
   "lab-order-placed",
   "lab-order-cancelled",
@@ -86,6 +88,8 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "report-source-added" &&
       t !== "report-source-revoked" &&
       t !== "report-held" &&
+      t !== "held-report-viewed" &&
+      t !== "report-resolved" &&
       t !== "lab-order-answered" &&
       t !== "lab-orders-flagged" &&
       t !== "lab-order-reconciled",

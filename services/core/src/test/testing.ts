@@ -3,7 +3,7 @@ import * as PgClient from "@effect/sql-pg/PgClient";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
 import { PGlite } from "@electric-sql/pglite";
 import { type Client, createClient, type DraftInput } from "@glanis/api-contract";
-import { ClinicianId, OrganizationId, type Subject } from "@glanis/domain";
+import { ClinicianId, type Coding, OrganizationId, type Subject } from "@glanis/domain";
 import {
   makeMemoryWalletBackend,
   PatientWallet,
@@ -246,6 +246,46 @@ export const checkIn = (
       ),
     ),
   );
+
+/** Opens a visit for `subject` and places a laboratory order from it, as Dr. Brandt. */
+export async function placeLabOrder(t: TestNode, subject: Subject, code: Coding) {
+  const { encounterId } = await checkIn(t, subject, { appointmentId: null });
+  const [params, doctor] = [{ encounterId }, t.clinician("dev-brandt")];
+  const diagnosis = { system: "http://hl7.org/fhir/sid/icd-10-cm", code: "I10" };
+  const { revision } = await doctor.encounters.get({ params });
+  const rooming = {
+    chiefComplaint: "Check",
+    vitals: {},
+    medicationReconciliation: [],
+    allergyReview: { state: "no-known-allergies" as const, items: [], added: [] },
+  };
+  const saved = await doctor.encounters.saveRooming({ params, payload: { expectedRevision: revision, rooming } });
+  const roomed = await doctor.encounters.completeRooming({ params, payload: { expectedRevision: saved.revision } });
+  await doctor.encounters.saveDocumentation({
+    params,
+    payload: {
+      expectedRevision: roomed.revision,
+      documentation: {
+        ...roomed.documentation,
+        diagnoses: [{ code: diagnosis, title: "Hypertension", primary: true, addToProblemList: false }],
+      },
+    },
+  });
+  const expectedBy = t.clock.now().toISOString().slice(0, 10);
+  const { id: orderId } = await doctor.labOrders.draft({
+    params,
+    payload: {
+      submissionId: crypto.randomUUID(),
+      title: "Test",
+      code,
+      instructions: "None",
+      diagnoses: [diagnosis],
+      expectedBy,
+    },
+  });
+  await doctor.labOrders.authorize({ params: { orderId } });
+  return { orderId, encounterId };
+}
 
 /** Drafts a record for `subject` and signs it off. */
 export async function signRecord(

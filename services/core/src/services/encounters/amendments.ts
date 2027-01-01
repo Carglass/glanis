@@ -45,6 +45,7 @@ import { flagRetractedLabOrders, getLabOrder, updateLabOrder } from "../../repos
 import { chainHeads, listRecordVersions, listVersions } from "../../repos/records";
 import { deleteResultHolds } from "../../repos/result-holds";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
+import { returnWithdrawnReport } from "../external-reports";
 import { auditFlagged } from "../lab-orders";
 import { signAsOrganization } from "../org-keys";
 import { requireCurrentActor } from "../staff-authority";
@@ -310,6 +311,7 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
     });
     const flagged = yield* flagRetractedLabOrders(body.organizationId, body.recordId, body.status, at);
     yield* auditFlagged(c, subject, flagged, body.status, at);
+    yield* returnWithdrawnReport(c, body.recordId, at);
     return retractionView({ id, assertion, reason });
   });
 
