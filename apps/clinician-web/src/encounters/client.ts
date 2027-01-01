@@ -92,6 +92,15 @@ export function useClinicalSummary(subject: Subject) {
   });
 }
 
+export function useVisitLabOrders(encounterId: string) {
+  return useQuery({
+    queryKey: ["lab-orders", encounterId],
+    queryFn: async () => (await call((api) => api.labOrders.listForVisit({ params: { encounterId } }))).orders,
+    // Audited like the visit itself.
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function useTemplates(enabled = true) {
   return useQuery({
     queryKey: templatesKey,

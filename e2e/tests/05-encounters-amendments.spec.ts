@@ -376,3 +376,81 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
     await stack.close();
   }
 });
+
+test("laboratory requisition: a physician prints a placed order from its visit", async ({ browser }) => {
+  const stack = await startStack();
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  try {
+    clinician = await openClinicianContext(browser, stack);
+    const { page } = clinician;
+    // Counts the print dialogs and keeps the printed page, which goes away after printing.
+    await page.addInitScript(() => {
+      window.print = () => window.parent.document.body.setAttribute("data-printed", document.body.innerText);
+    });
+    const patient = await stack.api<{ subject: string }>("dev-desk", "/patients", {
+      body: { displayName: "Noor Requisition", birthDate: "1979-03-22", mrn: "NS-3003" },
+    });
+    const visitTypeId = await createVisitType(stack, "Follow-up visit");
+    const visit = `/encounters/${await walkIn(stack, patient.data.subject, visitTypeId, "Checkup")}`;
+    const arrived = await stack.api<EncounterResponse>("dev-brandt", visit);
+    const roomed = await stack.api<EncounterResponse>("dev-brandt", `${visit}/rooming/complete`, {
+      body: { expectedRevision: arrived.data.revision },
+    });
+    const code = { system: "http://hl7.org/fhir/sid/icd-10", code: "I10" };
+    await stack.api("dev-brandt", `${visit}/documentation`, {
+      method: "PUT",
+      body: {
+        expectedRevision: roomed.data.revision,
+        documentation: {
+          ...roomed.data.documentation,
+          diagnoses: [{ code, title: "Hypertension", primary: true, addToProblemList: false }],
+        },
+      },
+    });
+    const order = await stack.api<{ id: string }>("dev-brandt", `${visit}/lab-orders`, {
+      body: {
+        submissionId: crypto.randomUUID(),
+        title: "Potassium",
+        code: { system: "http://loinc.org", code: "2823-3" },
+        instructions: "Fasting",
+        diagnoses: [code],
+        expectedBy: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10),
+      },
+    });
+    expect((await stack.api("dev-brandt", `/lab-orders/${order.data.id}/authorize`, { body: {} })).ok).toBe(true);
+
+    await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
+    await page.getByRole("link", { name: "Noor Requisition" }).first().click();
+    await page.getByRole("button", { name: "Print requisition for Potassium" }).click();
+    const printed = page.locator("body");
+    await expect(printed).toHaveAttribute("data-printed", new RegExp(order.data.id));
+    await expect(printed).toHaveAttribute("data-printed", /Noor Requisition/);
+    await expect(printed).toHaveAttribute("data-printed", /Specimen source/);
+
+    // Locking takes the printed page away, and an answer that arrives afterwards opens no print dialog.
+    await expect(page.locator("iframe")).toHaveCount(1);
+    await printed.evaluate((body) => body.removeAttribute("data-printed"));
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/requisition", async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    });
+    const asked = page.waitForRequest("**/requisition");
+    await page.getByRole("button", { name: "Print requisition for Potassium" }).click();
+    await asked;
+    await page.getByRole("button", { name: /^Lock/ }).click();
+    await expect(page.getByText("Workspace locked")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+    const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/requisition"));
+    answer();
+    await answered;
+    await page.waitForTimeout(300);
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await expect(printed).not.toHaveAttribute("data-printed");
+  } finally {
+    await clinician?.context.close();
+    await stack.close();
+  }
+});

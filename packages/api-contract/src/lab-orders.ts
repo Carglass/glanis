@@ -26,9 +26,31 @@ export type LabOrderDeliveryStatus = typeof LabOrderDeliveryStatus.Type;
 export const LabOrderCancellationStatus = Schema.Literals(["pending", "acknowledged"]);
 export type LabOrderCancellationStatus = typeof LabOrderCancellationStatus.Type;
 
-/** Why someone must settle an order with the laboratory. The flag never changes the order's own status. */
-export const LabOrderFlag = Schema.Literals(["visit-cancelled", "entered-in-error", "retracted-wrong-patient"]);
+/**
+ * Why someone must settle an order with the laboratory. The flag never changes the order's own status.
+ * `requisition-issued`: the order was cancelled, but its printed requisition may still reach a laboratory.
+ */
+export const LabOrderFlag = Schema.Literals([
+  "visit-cancelled",
+  "entered-in-error",
+  "retracted-wrong-patient",
+  "requisition-issued",
+]);
 export type LabOrderFlag = typeof LabOrderFlag.Type;
+
+/** What the laboratory said about a flagged order. */
+export const LabOrderOutcome = Schema.Literals(["not-received", "will-not-run", "will-run", "already-run"]);
+export type LabOrderOutcome = typeof LabOrderOutcome.Type;
+
+/** A physician's record that a flag was settled with the laboratory. */
+export const LabOrderReconciliation = Schema.Struct({
+  by: StaffRef,
+  at: IsoDateTime,
+  outcome: LabOrderOutcome,
+  /** Also null when a note is withheld because the order was another patient's. */
+  note: Schema.NullOr(Schema.String),
+});
+export type LabOrderReconciliation = typeof LabOrderReconciliation.Type;
 
 const transmission = <S extends Schema.Top>(status: S) =>
   Schema.Struct({
@@ -57,7 +79,16 @@ export const LabOrderTracking = Schema.Struct({
   delivery: Schema.NullOr(transmission(LabOrderDeliveryStatus)),
   /** Null unless an order that may have reached the laboratory was cancelled. */
   cancellation: Schema.NullOr(transmission(LabOrderCancellationStatus)),
-  flag: Schema.NullOr(Schema.Struct({ reason: LabOrderFlag, since: IsoDateTime })),
+  /** When a requisition was last issued. */
+  requisitionIssuedAt: Schema.NullOr(IsoDateTime),
+  /** Open until it has a `reconciliation`. */
+  flag: Schema.NullOr(
+    Schema.Struct({
+      reason: LabOrderFlag,
+      since: IsoDateTime,
+      reconciliation: Schema.NullOr(LabOrderReconciliation),
+    }),
+  ),
 });
 export type LabOrderTracking = typeof LabOrderTracking.Type;
 
@@ -78,6 +109,33 @@ export const LabOrder = Schema.Struct({
   signed: Schema.Boolean,
 });
 export type LabOrder = typeof LabOrder.Type;
+
+/** What Glanis knows for a printed requisition. The document adds blanks for what it does not store. */
+export const LabRequisition = Schema.Struct({
+  orderId: Identifier,
+  issuedAt: IsoDateTime,
+  clinic: Schema.String,
+  /** The laboratory the order was sent to, if it was sent. */
+  laboratory: Schema.NullOr(Schema.String),
+  patient: Schema.Struct({ displayName: Schema.String, birthDate: IsoDate, mrn: Schema.String }),
+  test: Schema.Struct({ title: Schema.String, code: Coding }),
+  instructions: Schema.String,
+  diagnoses: Schema.Array(LabOrderDiagnosis),
+  labels: Schema.Array(ClinicianLabel),
+  authorizedBy: Schema.String,
+  authorizedAt: IsoDateTime,
+  owner: Schema.String,
+  expectedBy: IsoDate,
+});
+export type LabRequisition = typeof LabRequisition.Type;
+
+export const LabOrderReconciliationInput = Schema.Struct({
+  /** The flag's `since`: settling one flag never closes a later one. */
+  flaggedAt: IsoDateTime,
+  outcome: LabOrderOutcome,
+  note: Schema.optionalKey(NonBlank(1000)),
+});
+export type LabOrderReconciliationInput = typeof LabOrderReconciliationInput.Type;
 
 export const LabOrderInput = Schema.Struct({
   /** Becomes the order's id, so a repeated request drafts it once. */
@@ -141,6 +199,22 @@ export class LabOrdersApi extends HttpApiGroup.make("labOrders")
     HttpApiEndpoint.post("cancel", "/lab-orders/:orderId/cancel", {
       params: orderParam,
       payload: Schema.Struct({ reason: NonBlank(1000) }),
+      success: LabOrderTracking,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("issueRequisition", "/lab-orders/:orderId/requisition", {
+      params: orderParam,
+      success: LabRequisition,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Closes the order's flag. It changes neither the order nor a pending cancellation.
+    HttpApiEndpoint.post("reconcile", "/lab-orders/:orderId/reconcile", {
+      params: orderParam,
+      payload: LabOrderReconciliationInput,
       success: LabOrderTracking,
       error: DomainErrors,
     }),
