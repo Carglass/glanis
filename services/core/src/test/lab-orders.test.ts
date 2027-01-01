@@ -314,11 +314,11 @@ describe("issuing a requisition", () => {
     expect(await outstanding()).toEqual([]);
   });
 
-  it("asks again when an order the laboratory said it will run is cancelled", async () => {
+  it("asks again when a printed order is cancelled after its flag was settled", async () => {
     const id = await place();
     await issue(id);
     await cancelVisit();
-    await settle(id);
+    await settle(id, { outcome: "will-not-run" });
     expect(await cancel(id)).toMatchObject({ flag: { reason: "visit-cancelled", reconciliation: null } });
     expect(await outstanding()).toHaveLength(1);
   });
@@ -468,6 +468,9 @@ describe("a visit that is cancelled or retracted", () => {
     lab.answer = "accepts";
     await cancel(id);
     expect(await send(id)).toMatchObject({ patient: null, cancellation: { status: "acknowledged" } });
+    // The laboratory's acknowledgement is not the physician's decision.
+    expect((await outstanding()).map((o) => o.id)).toEqual([id]);
+    await settle(id, { outcome: "will-not-run" });
     expect(await outstanding()).toEqual([]);
     const events = await t.node.runEffect(
       orgRead(OrganizationId.make("org-northside"), listAudit(OrganizationId.make("org-northside"))),
@@ -482,6 +485,7 @@ describe("a visit that is cancelled or retracted", () => {
       "lab-order-cancelled",
       "lab-order-sent",
       "lab-order-answered",
+      "lab-order-reconciled",
     ]);
   });
 

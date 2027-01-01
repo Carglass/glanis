@@ -426,6 +426,29 @@ test("laboratory requisition: a physician prints a placed order from its visit",
     await expect(printed).toHaveAttribute("data-printed", new RegExp(order.data.id));
     await expect(printed).toHaveAttribute("data-printed", /Noor Requisition/);
     await expect(printed).toHaveAttribute("data-printed", /Specimen source/);
+
+    // Locking takes the printed page away, and an answer that arrives afterwards opens no print dialog.
+    await expect(page.locator("iframe")).toHaveCount(1);
+    await printed.evaluate((body) => body.removeAttribute("data-printed"));
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/requisition", async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    });
+    const asked = page.waitForRequest("**/requisition");
+    await page.getByRole("button", { name: "Print requisition for Potassium" }).click();
+    await asked;
+    await page.getByRole("button", { name: /^Lock/ }).click();
+    await expect(page.getByText("Workspace locked")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+    const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/requisition"));
+    answer();
+    await answered;
+    await page.waitForTimeout(300);
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await expect(printed).not.toHaveAttribute("data-printed");
   } finally {
     await clinician?.context.close();
     await stack.close();

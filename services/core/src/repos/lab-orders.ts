@@ -98,13 +98,13 @@ export const listVisitLabOrders = (organizationId: string, encounterId: string) 
   select("encounter_id = $2 ORDER BY drafted_at, id", [organizationId, encounterId]);
 
 /**
- * Awaiting a result, flagged for a decision, or cancelled without the laboratory's acknowledgement. Cancelling settles
- * a flag too, unless a printed requisition is still out.
+ * Awaiting a result, flagged for a decision, or cancelled without the laboratory's acknowledgement. A flag on a
+ * cancelled order needs no decision if no laboratory can have the order.
  */
 export const listOutstandingLabOrders = (organizationId: string) =>
   select(
     `(status = 'placed' OR cancellation_status = 'pending'
-      OR (flag IS NOT NULL AND reconciled_at IS NULL AND (status <> 'cancelled' OR requisition_issued_at IS NOT NULL)))
+      OR (flag IS NOT NULL AND reconciled_at IS NULL AND (status <> 'cancelled' OR delivery_status IS NOT NULL OR requisition_issued_at IS NOT NULL)))
      ORDER BY expected_by, drafted_at, id`,
     [organizationId],
   );

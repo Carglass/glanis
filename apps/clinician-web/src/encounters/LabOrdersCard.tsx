@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { call, classify } from "../api/runtime";
 import { useVisitLabOrders } from "./client";
 import { useEncounterText } from "./messages";
@@ -10,8 +11,18 @@ export function LabOrdersCard({ encounterId }: { encounterId: string }) {
   const query = useVisitLabOrders(encounterId);
   const print = useMutation({
     mutationFn: (orderId: string) => call((api) => api.labOrders.issueRequisition({ params: { orderId } })),
-    onSuccess: (requisition) => printDocument(requisitionDocument(requisition)),
   });
+  const removePrinted = useRef<(() => void) | null>(null);
+  // Locking or signing out takes the card away, and the printed patient's details with it.
+  useEffect(() => () => removePrinted.current?.(), []);
+  const issue = (orderId: string) =>
+    print.mutate(orderId, {
+      // Unlike the mutation's own callback, this one never runs once the card is gone.
+      onSuccess: (requisition) => {
+        removePrinted.current?.();
+        removePrinted.current = printDocument(requisitionDocument(requisition));
+      },
+    });
   const error = query.error ?? print.error;
   if (!error && !query.data?.length) return null;
   return (
@@ -27,7 +38,7 @@ export function LabOrdersCard({ encounterId }: { encounterId: string }) {
                 className="small"
                 disabled={print.isPending}
                 aria-label={et("labOrders.printFor", { title: o.title })}
-                onClick={() => print.mutate(o.id)}
+                onClick={() => issue(o.id)}
               >
                 {et("labOrders.print")}
               </button>
@@ -44,18 +55,17 @@ export function LabOrdersCard({ encounterId }: { encounterId: string }) {
   );
 }
 
-/** Opens the print dialog on a document of its own, so that nothing of the workspace is printed. */
-function printDocument(html: string): void {
+/**
+ * Opens the print dialog on a document of its own, so that nothing of the workspace is printed. Returns how to take
+ * the document away again.
+ */
+function printDocument(html: string): () => void {
   const frame = document.createElement("iframe");
   // Some browsers print nothing from a frame that is not displayed.
   frame.style.cssText = "position:fixed;width:0;height:0;border:0";
   frame.ariaHidden = "true";
   frame.srcdoc = html;
-  frame.addEventListener("load", () => {
-    const page = frame.contentWindow;
-    if (!page) return;
-    page.addEventListener("afterprint", () => frame.remove());
-    page.print();
-  });
+  frame.addEventListener("load", () => frame.contentWindow?.print());
   document.body.append(frame);
+  return () => frame.remove();
 }

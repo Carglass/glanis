@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
-import { ClinicianId, isExternalAuthor, OrganizationId, type Subject } from "@glanis/domain";
+import { ClinicianId, type ClinicianLabel, isExternalAuthor, OrganizationId, type Subject } from "@glanis/domain";
 import type { PatientWallet } from "@glanis/patient-core";
 import { requisitionDocument } from "../../../../../apps/clinician-web/src/encounters/requisition";
 import { zonedToInstant } from "../../services/scheduling-slots";
@@ -212,6 +212,7 @@ async function order(
   patient: DemoPatient,
   diagnosisCode: string,
   expectedBy: string,
+  labels: readonly ClinicianLabel[] = [],
 ): Promise<string> {
   const { nurse, doctor } = staffOf(practice);
   const { id } = await practice.act("nurse", `drafts a laboratory order for ${patient.name}`, () =>
@@ -225,6 +226,7 @@ async function order(
         diagnoses: [diagnosis("", diagnosisCode, false).code],
         ownerId: OKAFOR,
         expectedBy,
+        labels,
       },
     }),
   );
@@ -573,7 +575,7 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
     diagnoses: [diagnosis("Type 2 diabetes mellitus", "E11.9", false)],
     carePlan: "Continue metformin. Review in three months.",
   });
-  const waiting = await order(practice, encounterId, patients.linksToday, "E11.9", "2026-06-05");
+  const waiting = await order(practice, encounterId, patients.linksToday, "E11.9", "2026-06-05", ["genetic"]);
   await send(practice, waiting, "accepts", "acknowledged");
   await sign(practice, doctor, encounterId, patients.linksToday);
   await printRequisition(practice, waiting, patients.linksToday, [
@@ -587,6 +589,7 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
     ["Test code", "24320-4 (http://loinc.org)"],
     ["Instructions", "Fasting sample"],
     ["Diagnoses", "Type 2 diabetes mellitus, E11.9 (http://hl7.org/fhir/sid/icd-10-cm)"],
+    ["Sensitivity", "Genetic"],
     ["Requesting clinician", "Dr. Amara Okafor"],
     ["Authorized", "June 2, 2026 at 11:25 AM EDT"],
     ["Result follow-up", "Dr. Amara Okafor"],

@@ -32,7 +32,7 @@ import { requireCurrentActor } from "./staff-authority";
  * Laboratory orders. Nurses and physicians draft them on an open visit and a physician authorizes them. Sending is a
  * separate step that can be repeated: the laboratory recognises an order by its id. Closing or retracting the visit
  * only flags its orders. A cancelled order stays outstanding until the laboratory acknowledges the cancellation.
- * A physician closes a flag by recording what the laboratory said, which changes nothing else about the order.
+ * Only a physician closes a flag, by recording what the laboratory said. That changes nothing else about the order.
  */
 
 const sameCode = (a: Coding) => (b: Coding) => a.system === b.system && a.code === b.code;
@@ -388,8 +388,7 @@ export const cancelLabOrder = (c: ClinicianPrincipal, orderId: string, reason: s
           return yield* conflict(`This order is ${order.status} and can no longer be cancelled`);
         const at = yield* nowIso;
         // A printed requisition can still be used, at any laboratory, until someone there says otherwise.
-        const requisitionOut = order.requisitionIssuedAt !== null && order.reconciliationOutcome !== "will-not-run";
-        const raised = requisitionOut && (order.flag === null || order.reconciledAt !== null);
+        const raised = order.requisitionIssuedAt !== null && (order.flag === null || order.reconciledAt !== null);
         const flag = order.flag ?? "requisition-issued";
         const next: LabOrderRow = {
           ...order,
