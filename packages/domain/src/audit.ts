@@ -50,6 +50,8 @@ export const AUDIT_EVENT_TYPES = [
   "note-template-updated",
   "clinical-settings-updated",
   "result-released",
+  "result-hold-set",
+  "result-hold-lifted",
   // External reports.
   "report-source-added",
   "report-source-revoked",
@@ -86,6 +88,9 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "org-key-replaced" &&
       t !== "note-template-updated" &&
       t !== "clinical-settings-updated" &&
+      // Its reason may be that knowing would harm the patient. `result-released` tells them once it ends.
+      t !== "result-hold-set" &&
+      t !== "result-hold-lifted" &&
       t !== "report-source-added" &&
       t !== "report-source-revoked" &&
       t !== "report-held" &&

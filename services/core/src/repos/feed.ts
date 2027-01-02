@@ -65,7 +65,7 @@ export interface FeedPollState {
   readonly feedSeq: number;
   /** The caller's checkpoint is in this organization's audit log, and its signing key is still the active one. */
   readonly checkpointCurrent: boolean;
-  /** A held result is due for release by `at`. */
+  /** An unreleased version is due by `at`. */
   readonly resultDue: boolean;
 }
 
@@ -107,7 +107,7 @@ export const getFeedPollState = (
                   AND k.key_id = ${checkpoint.keyId} AND k.status = 'active'
              ) AS "checkpointCurrent",
              EXISTS (
-               SELECT 1 FROM result_holds h
+               SELECT 1 FROM unreleased_versions h
                 WHERE h.organization_id = l.organization_id AND h.subject = l.subject
                   AND h.release_at <= ${at}::timestamptz
              ) AS "resultDue"

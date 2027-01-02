@@ -482,7 +482,7 @@ test("laboratory result review: a critical result and its correction each wait o
       body: { name: "Bayside Exchange (demo)", authors: [laboratory] },
     });
     const issued = Date.now();
-    const deliver = async (status: "final" | "corrected", value: number, interpretation: string) => {
+    const deliver = async (status: "final" | "corrected" | "cancelled", value: number, interpretation: string) => {
       const sent = await stack.api(source.data.token, "/report-deliveries", {
         body: {
           reportId: "TW-1",
@@ -490,7 +490,7 @@ test("laboratory result review: a critical result and its correction each wait o
           orderId,
           author: { organization: laboratory },
           patient: person,
-          issuedAt: new Date(issued + (status === "final" ? 0 : 1000)).toISOString(),
+          issuedAt: new Date(issued + { final: 0, corrected: 1000, cancelled: 2000 }[status]).toISOString(),
           result: {
             title: "Potassium",
             code: { system: "http://loinc.org", code: "2823-3" },
@@ -527,6 +527,13 @@ test("laboratory result review: a critical result and its correction each wait o
     await expect(pPage.getByText("Corrected by the laboratory: this replaces what it reported before.")).toBeVisible();
     await expect(pPage.getByText(/Potassium 4\.1 mmol\/L/)).toBeVisible();
     await expect(pPage.getByText(/Potassium 6\.9/)).toHaveCount(0);
+
+    await deliver("cancelled", 4.1, "normal");
+    await cPage.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(results).toContainText("Cancelled by the laboratory");
+    await expect(results).toContainText("Potassium 4.1 mmol/L");
+    await syncPatientWallet(pPage);
+    await expect(pPage.getByText("Cancelled by the laboratory: do not rely on this result.")).toBeVisible();
   } finally {
     await clinician?.context.close();
     await patient?.context.close();

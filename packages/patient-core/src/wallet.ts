@@ -338,6 +338,19 @@ export class PatientWallet {
         previous.subject === h.subject
       )
         superseded.add(previous.versionId);
+      // The clinic never released the version in between, so this one replaces every earlier version of the record. A
+      // clinic signs each version later than the one it replaces.
+      else if (h.previousVersionId && !previous)
+        for (const { version } of records) {
+          const older = version.header.body;
+          if (
+            older.organizationId === h.organizationId &&
+            older.recordId === h.recordId &&
+            older.subject === h.subject &&
+            older.signedOffAt < h.signedOffAt
+          )
+            superseded.add(older.versionId);
+        }
     }
     return records
       .filter((r) => !r.enteredInError && !superseded.has(r.version.header.body.versionId))

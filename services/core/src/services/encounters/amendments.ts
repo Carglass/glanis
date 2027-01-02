@@ -43,7 +43,7 @@ import {
 import { appendFeed } from "../../repos/feed";
 import { flagRetractedLabOrders, getLabOrder, updateLabOrder } from "../../repos/lab-orders";
 import { chainHeads, listRecordVersions, listVersions } from "../../repos/records";
-import { deleteResultHolds } from "../../repos/result-holds";
+import { deleteUnreleased } from "../../repos/unreleased-versions";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { returnWithdrawnReport } from "../external-reports";
 import { auditFlagged } from "../lab-orders";
@@ -292,9 +292,9 @@ const publishRetraction = (c: ClinicianPrincipal, body: StatusAssertion, subject
       signedBytes: signingInput(body),
       signatures: assertion.signatures,
     });
-    // A held version retracted before release never reaches the patient, and neither do the held versions
+    // A version retracted before its release never reaches the patient, and neither do the unreleased versions
     // it superseded: the patient's app would otherwise show the older one as current.
-    yield* deleteResultHolds(
+    yield* deleteUnreleased(
       body.organizationId,
       body.status === "entered-in-error" ? { through: body.versionId } : { recordId: body.recordId },
     );

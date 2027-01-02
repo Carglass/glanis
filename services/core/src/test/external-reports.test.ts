@@ -73,6 +73,15 @@ async function linkedWallet() {
   return wallet;
 }
 
+const holdOrder = (order: string) =>
+  physician().encounters.holdResults({
+    params: { subject },
+    payload: { target: { kind: "order", orderId: order }, reason: "Will call them first" },
+  });
+/** The first value of each result in the app. */
+const values = (wallet: Awaited<ReturnType<typeof linkedWallet>>) =>
+  wallet.records().map((r) => r.version.content.observations?.[0]?.value);
+
 /** Files `report()` and returns its record version. */
 async function filed() {
   await deliver(report());
@@ -173,21 +182,38 @@ describe("a matched, verified report", () => {
     expect(await held()).toEqual([]);
   });
 
-  it("waits for release where the clinic holds results", async () => {
+  it("reaches the patient at once whatever the clinic's imaging policy, and waits where a physician holds its order", async () => {
     await admin().terminology.putClinicalSettings({
       payload: {
         terminologyRegion: "eu",
         unitSystem: "metric",
-        resultRelease: "clinician-review",
-        resultHoldDays: 2,
+        imagingRelease: "clinician-review",
+        imagingHoldDays: 2,
         criticalReviewMinutes: 60,
       },
     });
     const wallet = await linkedWallet();
+    const held = await placeLabOrder(t, subject, POTASSIUM);
+    const hold = await holdOrder(held.orderId);
     await deliver(report());
+    await deliver(report({ reportId: "R-2", orderId: held.orderId, ...potassium(5) }));
     await wallet.sync();
-    expect((await chart()).resultHolds).toHaveLength(1);
-    expect(wallet.records()).toEqual([]);
+    expect(values(wallet)).toEqual([6.9]);
+
+    // An interpretation repeats the report, so it waits too.
+    const waiting = (await chart()).records.find((r) => r.content.observations?.[0]?.value === 5);
+    if (!waiting) throw new Error("The held result should be on the chart");
+    const draft = await interpret(waiting.header.body);
+    await physician().clinician.signOffDraft({
+      params: { draftId: draft.id },
+      payload: { expectedRevision: draft.revision },
+    });
+    await wallet.sync();
+    expect(values(wallet)).toEqual([6.9]);
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.content.title)).toContain("Interpretation");
+    expect(values(wallet)).toEqual(expect.arrayContaining([5, 6.9]));
   });
 });
 
@@ -281,7 +307,6 @@ describe("a report's later versions", () => {
     ["an older version arrives late", () => [later(2), later(1, { status: "partial" })]],
     ["a complete report changes without being called a correction", () => [report(), later(1, potassium(5))]],
     ["a correction is not issued later", () => [report(), report({ status: "corrected", ...potassium(5) })]],
-    ["the laboratory cancels what it reported", () => [report(), later(1, { status: "cancelled" })]],
   ])("are held when %s", async (_name, versions) => {
     for (const version of versions()) await deliver(version);
     expect((await held()).map((r) => r.reasons.at(-1))).toEqual(["report-changed"]);
@@ -302,26 +327,166 @@ describe("a report's later versions", () => {
     expect((await held()).map((r) => [r.reportId, ...r.reasons])).toEqual([["R-1", "order-already-resulted"]]);
   });
 
-  it("wait for their own release when they complete a partial report that was released", async () => {
-    await admin().terminology.putClinicalSettings({
-      payload: {
-        terminologyRegion: "eu",
-        unitSystem: "metric",
-        resultRelease: "clinician-review",
-        resultHoldDays: 2,
-        criticalReviewMinutes: 60,
-      },
-    });
+  it("follow a released partial report to the patient, unless a physician holds them", async () => {
     const wallet = await linkedWallet();
     await deliver(report({ status: "partial", ...potassium(4.1) }));
-    const [partial] = (await chart()).records;
-    if (!partial) throw new Error("The partial report should be on the chart");
-    const { recordId, versionId } = partial.header.body;
-    await physician().encounters.releaseResult({ params: { recordId }, payload: { expectedVersionId: versionId } });
+    await physician().encounters.holdResults({
+      params: { subject },
+      payload: { target: { kind: "patient" }, reason: "Will call them first" },
+    });
     await deliver(later(1));
     await wallet.sync();
-    expect((await chart()).resultHolds).toHaveLength(1);
-    expect(wallet.records().map((r) => r.version.content.observations?.[0]?.value)).toEqual([4.1]);
+    expect(values(wallet)).toEqual([6.9]);
+
+    const hold = await holdOrder(orderId);
+    await deliver(later(2, { status: "corrected", ...potassium(5) }));
+    await wallet.sync();
+    expect(values(wallet)).toEqual([6.9]);
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
+    await wallet.sync();
+    expect(values(wallet)).toEqual([5]);
+  });
+
+  const statuses = async () =>
+    (await chart()).records.flatMap(({ header: { body }, content }) =>
+      isExternalAuthor(body.author) ? [[body.author.status, content.observations?.[0]?.value]] : [],
+    );
+
+  it("show a cancelled result as cancelled at once, on the chart and in the app", async () => {
+    const wallet = await linkedWallet();
+    await deliver(report());
+    await wallet.sync();
+    t.clock.advance(1000);
+    const nothing = { ...report().result, observations: [] };
+    await deliver(later(1, { status: "cancelled", result: nothing }));
+    expect(await held()).toEqual([]);
+    // The withdrawn value stays readable, but it is no longer a finding to quote or act on.
+    expect((await statuses()).sort()).toEqual([
+      ["cancelled", 6.9],
+      ["final", 6.9],
+    ]);
+    const { summary } = await chart();
+    expect(summary.recentResults).toMatchObject([{ abnormal: false, reportedBy: { status: "cancelled" } }]);
+    expect(summary.smartVersions?.[".results"]).toEqual([]);
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.header.body.author)).toMatchObject([{ status: "cancelled" }]);
+    expect(values(wallet)).toEqual([6.9]);
+    // The order has no result now, so its owner still follows it and the laboratory can report again.
+    expect(await orderStatus()).toBe("placed");
+    t.clock.advance(1000);
+    await deliver(later(2, { status: "corrected", ...potassium(4.4) }));
+    expect(await held()).toEqual([]);
+    await wallet.sync();
+    expect(values(wallet)).toEqual([4.4]);
+    expect(await orderStatus()).toBe("resulted");
+  });
+
+  it("do not tell the patient about a cancelled result they never had", async () => {
+    const wallet = await linkedWallet();
+    const hold = await holdOrder(orderId);
+    await deliver(report());
+    await deliver(later(1, { status: "cancelled" }));
+    await wallet.sync();
+    expect(wallet.records()).toEqual([]);
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.header.body.author)).toMatchObject([{ status: "cancelled" }]);
+  });
+
+  it("reach a patient who has the result when they cancel it, whatever is held, without the held values", async () => {
+    // The clock stands still, so only the clinic tells which version is later.
+    const wallet = await linkedWallet();
+    await deliver(report({ status: "partial", ...potassium(4.1) }));
+    await wallet.sync();
+    const hold = await holdOrder(orderId);
+    await deliver(later(1));
+    await deliver(later(2, { status: "cancelled" }));
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.header.body.author)).toMatchObject([{ status: "cancelled" }]);
+    expect(values(wallet)).toEqual([4.1]);
+    expect(await physician().encounters.liftResultHold({ params: { id: hold.id } })).toEqual({ released: [] });
+    await wallet.sync();
+    expect(values(wallet)).toEqual([4.1]);
+    expect((await statuses()).sort()).toEqual([
+      ["cancelled", 4.1],
+      ["final", 6.9],
+      ["partial", 4.1],
+    ]);
+
+    // Again, so that the app misses two versions.
+    await holdOrder(orderId);
+    await deliver(later(3, { status: "corrected", ...potassium(5) }));
+    await deliver(later(4, { status: "cancelled" }));
+    await wallet.sync();
+    expect(values(wallet)).toEqual([4.1]);
+  });
+
+  it("count no cancellation that a physician rejected", async () => {
+    await deliver(report());
+    const unsure = await deliver(later(5, { status: "cancelled", orderId: "unknown" }));
+    await physician().reports.rejectHeld({ params: { id: unsure.id }, payload: { note: "Another order" } });
+    await deliver(later(3, { status: "corrected", ...potassium(5) }));
+    expect(await held()).toEqual([]);
+    expect((await statuses()).map(([status]) => status).sort()).toEqual(["corrected", "final"]);
+  });
+
+  it("change nothing when they repeat a cancellation or are older than it", async () => {
+    await deliver(report());
+    await deliver(later(1, { status: "cancelled" }));
+    await physician().reports.acknowledge({
+      params: { id: (await nurse().reports.unreviewed()).results[0]?.id ?? "" },
+    });
+    await deliver(later(4, { status: "cancelled" }));
+    const unsure = await deliver(later(5, { status: "cancelled", orderId: "unknown" }));
+    await physician().reports.attachHeld({
+      params: { id: unsure.id },
+      payload: { subject, orderId, note: "Same report" },
+    });
+    expect((await nurse().reports.unreviewed()).results).toEqual([]);
+    expect((await statuses()).map(([status]) => status).sort()).toEqual(["cancelled", "final"]);
+    await deliver(later(3, { status: "corrected", ...potassium(5) }));
+    expect((await held()).map((r) => r.reasons)).toEqual([["report-changed"]]);
+    expect(await orderStatus()).toBe("placed");
+  });
+
+  it("cancel a result a physician matched by hand, and wait for one when they name another patient or order", async () => {
+    const wallet = await linkedWallet();
+    const unknown = { patient: { ...PATIENT, mrn: "DEMO-7O", displayName: "Lena Married" }, orderId: "unknown" };
+    const first = await deliver(report(unknown));
+    await wallet.sync();
+    expect(wallet.records()).toEqual([]);
+    await physician().reports.attachHeld({
+      params: { id: first.id },
+      payload: { subject, orderId, note: "Confirmed by telephone" },
+    });
+    await wallet.sync();
+    expect(values(wallet)).toEqual([6.9]);
+
+    const unsure = await deliver(later(1, { status: "cancelled", orderId: "unknown" }));
+    expect(await statuses()).toEqual([["final", 6.9]]);
+    await physician().reports.attachHeld({
+      params: { id: unsure.id },
+      payload: { subject, orderId, note: "Same report" },
+    });
+    expect((await statuses()).map(([status]) => status).sort()).toEqual(["cancelled", "final"]);
+    await deliver(later(2, { ...unknown, status: "cancelled" }));
+    expect(await held()).toEqual([]);
+    expect(await orderStatus()).toBe("placed");
+  });
+
+  it("keep a held report from being filed once the laboratory cancelled it", async () => {
+    const named = { patient: { ...PATIENT, displayName: "Lena Married" } };
+    const first = await deliver(report(named));
+    const cancellation = await deliver(later(1, { ...named, status: "cancelled" }));
+    const attach = () =>
+      physician().reports.attachHeld({ params: { id: first.id }, payload: { subject, orderId, note: "Same person" } });
+    await expect(attach()).rejects.toMatchObject({ status: 409 });
+    await physician().reports.rejectHeld({
+      params: { id: cancellation.id },
+      payload: { note: "Sent by mistake, says the laboratory" },
+    });
+    await attach();
+    expect(await statuses()).toEqual([["final", 6.9]]);
   });
 });
 
@@ -613,11 +778,12 @@ describe("the review of a result", () => {
     t.clock.advance(MINUTE);
     await deliver(later(2, { status: "cancelled" }));
     const third = await firstReview();
-    expect(third).toMatchObject({ reason: "cancelled", versionId: second.versionId, dueAt: second.dueAt });
+    expect(third).toMatchObject({ reason: "cancelled", dueAt: second.dueAt });
     await expect(acknowledge(second.id)).rejects.toMatchObject({ status: 409 });
     expect(await basket()).toEqual([third]);
     await acknowledge(third.id);
-    expect(await orderStatus()).toBe("reviewed");
+    // There is no result any more, so the order keeps its owner until they cancel it or another result comes.
+    expect(await orderStatus()).toBe("placed");
 
     expect((await reviews()).map((r) => [r.reason, r.open, r.reviewed?.by.clinicianId])).toEqual([
       ["reported", false, "clin-brandt"],
@@ -649,13 +815,14 @@ describe("the review of a result", () => {
       payload: {
         terminologyRegion: "eu",
         unitSystem: "metric",
-        resultRelease: "clinician-review",
-        resultHoldDays: 2,
+        imagingRelease: "immediate",
+        imagingHoldDays: 2,
         criticalReviewMinutes: 5,
       },
     });
     const wallet = await linkedWallet();
     const shown = () => wallet.records().map((r) => r.version.header.body.versionId);
+    const hold = await holdOrder(orderId);
     await deliver(report());
     const first = await firstReview();
     expect(Date.parse(first.dueAt ?? "") - t.clock.now().getTime()).toBe(5 * MINUTE);
@@ -663,10 +830,7 @@ describe("the review of a result", () => {
     await wallet.sync();
     expect(shown()).toEqual([]);
 
-    await physician().encounters.releaseResult({
-      params: { recordId: first.recordId },
-      payload: { expectedVersionId: first.versionId },
-    });
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
     await deliver(later(1, { status: "corrected", ...potassium(4.1) }));
     await wallet.sync();
     const second = await firstReview();

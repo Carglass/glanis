@@ -146,6 +146,7 @@ const TENANT_TABLES = [
   "external_reports",
   "report_decisions",
   "result_reviews",
+  "result_holds",
   "lab_orders",
 ];
 

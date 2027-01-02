@@ -1,5 +1,5 @@
 import type { ClinicalSummary, DocumentationInput, NoteTemplate, Phrase, RoomingInput } from "@glanis/api-contract";
-import { expandSmartText, vitalsView } from "@glanis/api-contract";
+import { expandSmartText, isQuotable, vitalsView } from "@glanis/api-contract";
 import type { ClinicianLabel, UnitSystem, VersionId } from "@glanis/domain";
 import { applyTemplate } from "./model";
 
@@ -21,9 +21,9 @@ export interface SmartSource {
   readonly inherit?: (labels: readonly ClinicianLabel[], versions: readonly VersionId[]) => void;
 }
 
-/** Results still held for review stay out: the note reaches the patient at once. */
+/** The note reaches the patient at once, so it leaves out what they do not have yet, and withdrawn values. */
 function results(summary: ClinicalSummary): string {
-  const released = summary.recentResults.filter((r) => !r.releaseAt);
+  const released = summary.recentResults.filter(isQuotable);
   if (released.length === 0) return "No recent results.";
   return released
     .map(

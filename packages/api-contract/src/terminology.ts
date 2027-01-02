@@ -1,9 +1,9 @@
 import {
   AllergyDetails,
   CriticalReviewMinutes,
+  ImagingHoldDays,
+  ImagingRelease,
   IsoDateTime,
-  ResultHoldDays,
-  ResultRelease,
   TerminologyDomain,
   TerminologyRegion,
   UnitSystem,
@@ -15,17 +15,17 @@ import { DomainErrors } from "./errors";
 
 /**
  * Coded entry (docs/intent/structured-clinical-record.md): fast terminology search over the code
- * systems of the clinic's region, and the clinic's clinical settings (region, unit system and result release).
+ * systems of the clinic's region, and the clinic's clinical settings (region, unit system and imaging release).
  */
 
-/** How a clinic codes, measures and releases results. Every staff member reads it; only an admin changes it. */
+/** How a clinic codes, measures and releases imaging reports. Every staff member reads it; only an admin changes it. */
 export const ClinicalSettingsInput = Schema.Struct({
   terminologyRegion: TerminologyRegion,
   unitSystem: UnitSystem,
-  /** When results and imaging reports reach the patient. */
-  resultRelease: ResultRelease,
-  /** Under `clinician-review`, how many days a result waits before it releases on its own. */
-  resultHoldDays: ResultHoldDays,
+  /** When imaging reports reach the patient. Laboratory results are not held by a clinic-wide setting. */
+  imagingRelease: ImagingRelease,
+  /** Under `clinician-review`, how many days a report waits before it releases on its own. */
+  imagingHoldDays: ImagingHoldDays,
   /** How long a critical result waits for the physician responsible before it is for every physician. */
   criticalReviewMinutes: CriticalReviewMinutes,
 });
@@ -40,8 +40,8 @@ export type ClinicalSettings = typeof ClinicalSettings.Type;
 export const DEFAULT_CLINICAL_SETTINGS: ClinicalSettings = {
   terminologyRegion: "eu",
   unitSystem: "metric",
-  resultRelease: "immediate",
-  resultHoldDays: 3,
+  imagingRelease: "immediate",
+  imagingHoldDays: 3,
   criticalReviewMinutes: 60,
   updatedAt: null,
 };

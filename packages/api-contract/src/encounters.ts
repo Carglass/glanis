@@ -446,16 +446,20 @@ export const ActiveRecord = Schema.Struct({
   /** A result with an observation flagged outside normal. */
   abnormal: Schema.optionalKey(Schema.Boolean),
   /**
-   * A result held for review: it reaches the patient at their first sync from this time, unless a physician
-   * releases it sooner.
+   * A result or imaging report the patient does not have yet. It reaches them at their first sync from this time,
+   * unless a physician releases it sooner. `null`: once a physician lifts the hold on it.
    */
-  releaseAt: Schema.optionalKey(IsoDateTime),
+  releaseAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,
   /** Who reported it, when that was not this clinic. No clinician here wrote or signed it. */
   reportedBy: Schema.optionalKey(ExternalAuthor),
 });
 export type ActiveRecord = typeof ActiveRecord.Type;
+
+/** Whether a note may quote a result: the patient has it, and its laboratory did not withdraw it. */
+export const isQuotable = (r: Pick<ActiveRecord, "releaseAt" | "reportedBy">) =>
+  r.releaseAt === undefined && r.reportedBy?.status !== "cancelled";
 
 export const RecordRetraction = Schema.Struct({
   id: Identifier,
@@ -519,6 +523,24 @@ export const ResultReview = Schema.Struct({
 });
 export type ResultReview = typeof ResultReview.Type;
 
+/** What a hold keeps from a patient: every new laboratory result of theirs, one order's results, or one result. */
+export const ResultHoldTarget = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("patient") }),
+  Schema.Struct({ kind: Schema.Literal("order"), orderId: Identifier }),
+  Schema.Struct({ kind: Schema.Literal("result"), recordId: RecordId }),
+]);
+export type ResultHoldTarget = typeof ResultHoldTarget.Type;
+
+/** A physician's decision to keep laboratory results from one patient until someone lifts it. */
+export const ResultHold = Schema.Struct({
+  id: Identifier,
+  target: ResultHoldTarget,
+  reason: Schema.String,
+  setBy: StaffRef,
+  setAt: IsoDateTime,
+});
+export type ResultHold = typeof ResultHold.Type;
+
 /** One patient's chart at the clinic. Here, not in `schemas.ts`, because it embeds `ClinicalSummary`. */
 export const Chart = Schema.Struct({
   patient: Patient,
@@ -529,8 +551,12 @@ export const Chart = Schema.Struct({
   grants: Schema.Array(GrantSummary),
   manifest: Schema.NullOr(Schema.Struct({ categories: Schema.Array(CategoryId), issuedAt: IsoDateTime })),
   requests: Schema.Array(RequestSummary),
-  /** Results and imaging reports held for review, not yet sent to the patient. */
-  resultHolds: Schema.Array(Schema.Struct({ recordId: RecordId, versionId: VersionId, releaseAt: IsoDateTime })),
+  /** The versions of results and imaging reports not yet sent to the patient. `releaseAt` as in `ActiveRecord`. */
+  unreleased: Schema.Array(
+    Schema.Struct({ recordId: RecordId, versionId: VersionId, releaseAt: Schema.NullOr(IsoDateTime) }),
+  ),
+  /** The holds in force on this patient's laboratory results, oldest first. */
+  resultHolds: Schema.Array(ResultHold),
   /** Every review of the outside results in `records`, oldest first. */
   resultReviews: Schema.Array(ResultReview),
   /** Same as `clinicalSummary`, from the same read as `records`: opening a chart is one request and one audited view. */
@@ -632,12 +658,8 @@ export function expandSmartText(
   const tokens: Record<string, () => string> = {
     ".cc": () => rooming?.chiefComplaint ?? "",
     ".vitals": () => (vitals ? formatVitals(vitals, data.units) : "No vitals recorded."),
-    // A result still held for review stays out of the note, which reaches the patient at once.
-    ".results": () =>
-      listOf(
-        summary.recentResults.filter((r) => !r.releaseAt),
-        "No recent results.",
-      ),
+    // The note reaches the patient at once, so it leaves out what they do not have yet, and withdrawn values.
+    ".results": () => listOf(summary.recentResults.filter(isQuotable), "No recent results."),
     ".problems": () => listOf(summary.problems, "No active problems."),
     ".meds": () => listOf(summary.medications, "No active medications."),
     ".allergies": () =>
@@ -810,11 +832,28 @@ export class EncountersApi extends HttpApiGroup.make("encounters")
     }),
   )
   .add(
-    /** A physician releases a held result to the patient now: every held version of the record. */
+    /** A physician releases a held imaging report to the patient now: every held version of the record. */
     HttpApiEndpoint.post("releaseResult", "/records/:recordId/release", {
       params: { recordId: RecordId },
       /** The newest held version the physician reviewed; a version signed since then is refused with 409. */
       payload: Schema.Struct({ expectedVersionId: VersionId }),
+      success: Schema.Struct({ released: Schema.Array(VersionId) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    /** A physician keeps laboratory results from a patient, for a reason the clinic records. */
+    HttpApiEndpoint.post("holdResults", "/patients/:subject/result-holds", {
+      params: { subject: Subject },
+      payload: Schema.Struct({ target: ResultHoldTarget, reason: NonEmpty(1000) }),
+      success: ResultHold,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    /** Ends a hold and sends the patient what no other hold keeps back. */
+    HttpApiEndpoint.post("liftResultHold", "/result-holds/:id/lift", {
+      params: { id: Identifier },
       success: Schema.Struct({ released: Schema.Array(VersionId) }),
       error: DomainErrors,
     }),

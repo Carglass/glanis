@@ -17,8 +17,8 @@ import {
 interface ClinicalSettingsResponse {
   readonly terminologyRegion: string;
   readonly unitSystem: string;
-  readonly resultRelease: string;
-  readonly resultHoldDays: number;
+  readonly imagingRelease: string;
+  readonly imagingHoldDays: number;
 }
 
 interface EncounterDetail {
@@ -228,7 +228,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await expect(pPage.getByText(/Body height 177\.8 cm/)).toBeVisible();
     await expect(pPage.getByText(/Body weight 81\.6 kg/)).toBeVisible();
 
-    // 8. Result release policy (hold for physician review -> Release now)
+    // 8. A physician holds this patient's results for a stated reason, then lifts the hold
     // Capture baseline Activity sign-off event count before signing the held result
     await syncPatientWallet(pPage);
     await pPage.getByRole("tab", { name: /^Activity/ }).click();
@@ -236,16 +236,15 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     const signOffEventsBefore = await pPage.getByText("A clinician signed off a record").count();
 
     await signOutClinician(cPage);
-    await signInClinician(cPage, "Alex Chen admin · Northside Hospital");
-    await cPage.getByRole("link", { name: "Clinical settings" }).click();
-    await cPage.getByRole("combobox", { name: "Release results to the patient" }).selectOption("clinician-review");
-    await cPage.getByLabel("Release automatically after (days)").fill("2");
-    await cPage.getByRole("button", { name: "Save clinical settings" }).click();
-    await expect(cPage.getByText("Saved.")).toBeVisible();
-
-    await signOutClinician(cPage);
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
     await openPatient(cPage, "Rosa Mendes");
+    const results = cPage.getByRole("region", { name: "Recent results" });
+    await results.getByRole("button", { name: "Hold from the patient…" }).click();
+    await results.getByLabel("What to hold").selectOption({ label: "Every new laboratory result" });
+    await results.getByLabel("Reason (kept in the audit log)").fill("Asked to hear results in person");
+    await results.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect(results).toContainText("Held from the patient: Every new laboratory result");
+    await expect(results).toContainText("Reason: Asked to hear results in person");
     await cPage.getByRole("tab", { name: /^Notes/ }).click();
     await cPage.getByRole("combobox", { name: "Category" }).selectOption("results");
     await cPage.getByRole("textbox", { name: "Title" }).fill("Held fasting glucose");
@@ -256,8 +255,7 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await expect(cPage.getByText("drafts save automatically")).toBeVisible();
 
     await cPage.getByRole("tab", { name: /^Summary/ }).click();
-    await expect(cPage.getByText(/Not yet released to the patient/)).toBeVisible();
-    await expect(cPage.getByRole("button", { name: "Release now" })).toBeVisible();
+    await expect(cPage.getByText("Held from the patient by a physician")).toBeVisible();
 
     // Wait for the new sign-off audit event to arrive in Activity before asserting the held result is absent in Records
     await syncPatientWallet(pPage);
@@ -267,15 +265,14 @@ test("structured clinical record: US/metric units, coded entries, flagged result
     await pPage.getByRole("tab", { name: /^Records/ }).click();
     await expect(pPage.getByText("Held fasting glucose")).toHaveCount(0);
 
-    // Physician clicks Release now -> Patient App receives result & release audit event
-    await cPage.getByRole("button", { name: "Release now" }).click();
-    await expect(cPage.getByText(/Not yet released to the patient/)).toHaveCount(0);
+    await cPage.getByRole("button", { name: "Lift hold and release" }).click();
+    await expect(cPage.getByText("Held from the patient by a physician")).toHaveCount(0);
 
     await syncPatientWallet(pPage);
     await pPage.getByRole("tab", { name: /^Records/ }).click();
     await expect(pPage.getByText("Held fasting glucose")).toBeVisible();
     await pPage.getByRole("tab", { name: /^Activity/ }).click();
-    await expect(pPage.getByText("A result your clinic held for review was released to you")).toBeVisible();
+    await expect(pPage.getByText("A result or report your clinic had held was released to you")).toBeVisible();
   } finally {
     await patient?.context.close();
     await clinician?.context.close();

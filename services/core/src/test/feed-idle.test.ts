@@ -21,7 +21,7 @@ afterEach(() => t.close());
 const physician = () => t.clinician("dev-brandt");
 const auditLength = async () => (await t.node.runEffect(orgRead(ORG, listAudit(ORG)))).length;
 
-const sign = async (subject: Subject, category: "conditions" | "results", title: string) => {
+const sign = async (subject: Subject, category: "conditions" | "results" | "imaging", title: string) => {
   const c = physician().clinician;
   const d = await c.createDraft({
     params: { subject },
@@ -159,18 +159,18 @@ describe("idle feed polls", () => {
     await wallet.close();
   });
 
-  it("releases a due result to a device whose tag still matches", async () => {
+  it("releases a due report to a device whose tag still matches", async () => {
     await t.clinician("dev-admin").terminology.putClinicalSettings({
       payload: {
         terminologyRegion: "eu",
         unitSystem: "metric",
-        resultRelease: "clinician-review",
-        resultHoldDays: 1,
+        imagingRelease: "clinician-review",
+        imagingHoldDays: 1,
         criticalReviewMinutes: 60,
       },
     });
     const { subject, wallet, poll, freshTag } = await linkedPatient("Ada Hold");
-    await sign(subject, "results", "Lipid panel");
+    await sign(subject, "imaging", "Chest X-ray report");
     await wallet.sync();
     const tag = await freshTag();
     expect((await poll(tag)).status).toBe(304);

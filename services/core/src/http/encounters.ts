@@ -12,7 +12,7 @@ import {
 import { signEncounter, validateEncounter } from "../services/encounters/signing";
 import { listNoteTemplates, putNoteTemplate } from "../services/encounters/templates";
 import { getEncounterView, listForPatient, tracker } from "../services/encounters/views";
-import { releaseResult } from "../services/result-release";
+import { holdResults, liftResultHold, releaseResult } from "../services/result-release";
 import { asClinician } from "./handler";
 
 /** Handlers of the `encounters` group. Role checks live in the service. */
@@ -40,5 +40,8 @@ export const encounterHandlers = HttpApiBuilder.group(GlanisApi, "encounters", (
     retractRecord: ({ params, payload }) => asClinician((p) => retractRecord(p, params.recordId, payload)),
     releaseResult: ({ params, payload }) =>
       asClinician((p) => releaseResult(p, params.recordId, payload.expectedVersionId)),
+    holdResults: ({ params, payload }) =>
+      asClinician((p) => holdResults(p, params.subject, payload.target, payload.reason)),
+    liftResultHold: ({ params }) => asClinician((p) => liftResultHold(p, params.id)),
   }),
 );

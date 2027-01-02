@@ -23,13 +23,13 @@ export function RecordSection({
   subject,
   records,
   statuses,
-  holds,
+  unreleased,
   reviews,
 }: {
   subject: Subject;
   records: Chart["records"];
   statuses: Chart["recordStatuses"];
-  holds: Chart["resultHolds"];
+  unreleased: Chart["unreleased"];
   reviews: Chart["resultReviews"];
 }) {
   const { session } = useSignedIn();
@@ -38,7 +38,7 @@ export function RecordSection({
   const previous = useMemo(() => superseded(records), [records]);
   const errorVersions = useMemo(() => inError(statuses), [statuses]);
   const current = useMemo(() => currentRecords(records, statuses), [records, statuses]);
-  const held = useMemo(() => new Map(holds.map((h) => [h.versionId, h])), [holds]);
+  const held = useMemo(() => new Map(unreleased.map((h) => [h.versionId, h])), [unreleased]);
   const reviewed = useMemo(() => reviewsByVersion(reviews), [reviews]);
   const outdated = useMemo(
     () => outdatedInterpretations({ records, recordStatuses: statuses, resultReviews: reviews }),

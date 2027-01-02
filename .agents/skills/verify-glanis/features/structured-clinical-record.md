@@ -16,13 +16,13 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `history` keeps the `Record` tab on current versions with `Show history (N)` for superseded and entered-in-error rows.
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
-- `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
+- `result-release` sends `Laboratory results` to the Patient App at once, unless a physician holds those of one patient, order or result for a stated reason. `Imaging` sign-offs follow the clinic's `Release imaging reports to the patient` setting.
 - `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels of its order and those its codes suggest, moves its order to `resulted`, and holds one whose origin, patient or order is uncertain until a physician attaches or rejects it.
 - `result-review` puts every unreviewed outside result on top of its chart and in the physician's `Results` list. A physician closes it with `Acknowledge and close review`. A correction or a cancellation by the laboratory asks again. An urgent one that waits longer than the clinic allows is for every physician.
 
 ## How to get to it (user POV)
 
-- Admin: sign in as `Alex Chen admin · Northside Hospital` → `Clinical settings` → card `Clinical coding and units` (also `Release results to the patient`).
+- Admin: sign in as `Alex Chen admin · Northside Hospital` → `Clinical settings` → card `Clinical coding and units` (also `Release imaging reports to the patient`).
 - Nurse: `Today's patients` → the patient → `Rooming` (vitals, `Substance`).
 - Physician: `Start visit` → `Visit note` (`Find a diagnosis`, `Start medication`, `Add procedure`, `Find a lab test`) → `Review & sign`.
 - Physician: chart → `Summary` (default), `Record` (`Show history`), `Notes` (category `Laboratory results` → `Structured entry`).
@@ -63,23 +63,25 @@ Preconditions:
 - **Date validation (API).** `as dev-brandt "$base/patients/$subject/drafts" -d '{"clientDraftId":"'"$(node -p 'crypto.randomUUID()')"'","category":"conditions","labels":[],"content":{"title":"Asthma","onsetAt":"60901-02-02"}}' -o /dev/null -w '%{http_code}\n'` prints `400`; with `"onsetAt":"2026-09-01"` it prints `200`. That `200` leaves an `Asthma` draft under `Saved drafts`. The open chart does not refetch on its own, so the draft shows after `Refresh`, a reload or a new sign-in (as in **Result release**): then the tab becomes `Notes 1` (use `role=tab[name=/^Notes/]`) and the page has a second `Sign off`, so the composer's button in **Result release** is `role=button[name="Sign off"] >> nth=0`.
 - **Patient units.** On a reset wallet (`preview_evaluate` also `localStorage.removeItem("glanis.unit-system")`), link Northside ([Patient app linking and sync](./patient-app-linking-and-sync.md): `Sharing` → `Issue link code`). In `Settings`, card `Units` defaults from the browser locale: an `en-US` browser shows checkbox `"✓ US (°F, in, lb)"`. Tab `Records` → `Vital signs` reads `Body temperature 98.6 °F, Body height 70 in, Body weight 180 lb`. `click` `role=checkbox[name=/Metric \(°C, cm, kg\)/]` in `Settings`; `Records` then reads `Body temperature 37 °C, Body height 177.8 cm, Body weight 81.6 kg` (both lines end with `Body mass index 25.8 kg/m²`). The `Mental health` badge shows on the condition, medication and visit note, not on the allergy.
 - **Result release.** With the wallet linked:
-  - As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["clinician-review"]` on `"Release results to the patient"`. `type` `clear: true` `2` on `"Release automatically after (days)"`, `click` `"Save clinical settings"` and `preview_wait_for` `text: "Saved."`. `GET $base/clinical-settings` includes `"resultRelease":"clinician-review","resultHoldDays":2`.
-  - As `Dr. Lucas Brandt`, sign off a second `Laboratory results` note as in **Flagged result**, with two changes because of the `Asthma` draft: open the tab with `role=tab[name=/^Notes/]` and click `role=button[name="Sign off"] >> nth=0` (the composer's button).
-  - `Summary` → `Recent results` shows that note with `Not yet released to the patient · releases <now + 2 days>` and a `Release now` button. The `Record` row shows the same badge and button.
+  - As `Dr. Lucas Brandt`, `Summary` → `Recent results` → `click` `"Hold from the patient…"`. `select` `"Every new laboratory result"` on `"What to hold"`, `type` a reason in `"Reason (kept in the audit log)"` and `click` `"Hold"`. The card shows `Held from the patient: Every new laboratory result`, the reason and who set it.
+  - Sign off a second `Laboratory results` note as in **Flagged result**, with two changes because of the `Asthma` draft: open the tab with `role=tab[name=/^Notes/]` and click `role=button[name="Sign off"] >> nth=0` (the composer's button).
+  - `Recent results` and the `Record` row show that note with `Held from the patient by a physician`.
   - In the Patient App, `click` button `"Sync now"`. `Records` does not list the new result, and `Activity` shows `A clinician signed off a record`.
-  - Read the hold and try releasing it as the nurse:
+  - Read the hold and try lifting it as the nurse:
 
     ```bash
-    read -r recordId versionId < <(as dev-brandt "$base/patients/$subject/chart" | jq -er '.resultHolds[0] | "\(.recordId) \(.versionId)"')
-    release() { as "$1" -X POST "$base/records/$recordId/release" -d "{\"expectedVersionId\":\"$versionId\"}" -o /dev/null -w '%{http_code}\n'; }
-    release dev-moreau
+    as dev-brandt "$base/patients/$subject/chart" | jq -c '[.resultHolds[0].target, .unreleased[0].releaseAt]'
+    hold=$(as dev-brandt "$base/patients/$subject/chart" | jq -er '.resultHolds[0].id')
+    lift() { as "$1" -X POST "$base/result-holds/$hold/lift" -o /dev/null -w '%{http_code}\n' || true; }
+    lift dev-moreau
     ```
 
-    It prints `403`.
-  - `click` `"Release now"`. The badge disappears, and `GET $base/patients/$subject/chart` returns `"resultHolds":[]`.
-  - `click` `"Sync now"` in the Patient App. `Records` lists the result, and `Activity` shows `A result your clinic held for review was released to you`.
-  - `release dev-brandt` prints `404` (no longer held).
-- **External report (API, then both apps).** With results released immediately and the wallet linked, a physician places an order on a new visit, an admin registers the source, and the source delivers with its own token:
+    It prints `[{"kind":"patient"},null]` and `403`.
+  - `click` `"Lift hold and release"`. The badge disappears, and the chart returns `"unreleased":[]` and `"resultHolds":[]`.
+  - `click` `"Sync now"` in the Patient App. `Records` lists the result, and `Activity` shows `A result or report your clinic had held was released to you`.
+  - `lift dev-brandt` prints `409` (already lifted).
+  - Imaging reports keep a clinic-wide setting: as `Alex Chen`, `Clinical settings` → `Release imaging reports to the patient` → `After physician review`. A signed `Imaging` note then shows `Not yet released to the patient · releases <time>` and `Release now`.
+- **External report (API, then both apps).** With no hold on the patient's results and the wallet linked, a physician places an order on a new visit, an admin registers the source, and the source delivers with its own token:
 
   ```bash
   now() { jq -nr --argjson h "${1:-0}" 'now + $h * 3600 | todate'; }
@@ -134,11 +136,11 @@ Preconditions:
   ack dev-brandt "$older"
   ```
 
-  Prints `403` and `409`. `click` `"Acknowledge and close review"`: the panel and the count disappear, `Recent results` shows `Reviewed by Dr. Lucas Brandt`, and `status` prints `["reviewed"]`. Escalation needs the clock: run `pnpm clinic:replay`, where the covering physician reviews an overdue corrected result.
-- **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
+  Prints `403` and `409`. To cancel a result, `report R-1 "Demo Laboratory" "Rosa Mendes" cancelled 3`: both apps show the last values as `Cancelled by the laboratory`, the review opens again and the order returns to `placed`. Without that, `click` `"Acknowledge and close review"`: the panel and the count disappear, `Recent results` shows `Reviewed by Dr. Lucas Brandt`, and `status` prints `["reviewed"]`. Escalation needs the clock: run `pnpm clinic:replay`, where the covering physician reviews an overdue corrected result.
+- **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release imaging reports to the patient"`, then save, so later recipes see metric labels and immediate imaging reports.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
-  - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;
-  - `api.txt`, containing the settings, the stored rooming, chart labels and codes, the date `400`/`200`, and the release `403`/`404` plus `resultHolds`.
+  - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;
+  - `api.txt`, containing the settings, the stored rooming, chart labels and codes, the date `400`/`200`, and the hold's `403`/`409` plus `resultHolds` and `unreleased`.
 
 ## Gotchas
 
@@ -151,9 +153,10 @@ Preconditions:
 - Clinical date inputs cap the year at four digits and keep their last valid date if a browser still produces a longer year (`Enter a date with a four-digit year.`). Core refuses non-ISO dates with `400`.
 - The visit note's text keeps the units the clinic used when signing. A `Vital signs` record has no signed text, only measurements, shown in the viewer's unit setting, so one card never mixes °F and °C.
 - `Record` counts and `Summary` show current versions only; corrected and entered-in-error rows appear only with `Show history`.
-- The release policy in force at sign-off decides. Switching back to `Immediately on sign-off` does not release results already held.
+- A hold on a patient covers new results only: later versions of a result they already have still reach them. Hold that result itself to stop those. Lifting one hold releases nothing that another still covers.
+- The imaging setting in force at sign-off decides. Switching back to `Immediately on sign-off` does not release reports already held.
 - The Patient App can see that a record was signed off before it is released, because the `A clinician signed off a record` audit event is not held.
-- A correction to a held result joins its hold, and `Release now` releases both versions. A correction to a released result goes out at once. `Release now` on a chart loaded before a newer held correction returns `409`: refresh and review it first.
+- A correction to a held result or report waits with it. A correction to a released one goes out at once. `Release now` on a chart loaded before a newer held correction returns `409`: refresh and review it first.
 - Marking a held version entered in error withdraws it and every earlier held version of the record. A later correction is new to the patient, so it is held again.
 - `.results` leaves out results that are still held, because the visit note reaches the patient at once. The `Recent results` card still shows them with the badge.
-- A held result past its release time goes out at the patient's next sync. There is no timer: until that sync the badge reads `Not yet released to the patient · releases at their next sync`, and `.results` still leaves it out.
+- A held imaging report past its release time goes out at the patient's next sync. There is no timer: until that sync the badge reads `Not yet released to the patient · releases at their next sync`, and `.results` still leaves it out.

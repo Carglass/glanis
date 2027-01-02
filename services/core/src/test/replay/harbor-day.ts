@@ -17,6 +17,9 @@
  *   physician records how the first was settled with the laboratory.
  * - Results wait for review through the night. The physician reviews one, and its laboratory then corrects it to a
  *   critical value. Nobody acts for an hour, so it goes to the covering physician, who reviews it.
+ * - Results reach the patient's app without waiting for a review. The physician holds one order's result for a stated
+ *   reason, through the night, until they lift it. The report attached by hand reaches the right patient, and both
+ *   the chart and the app show it as cancelled once its laboratory withdraws it.
  */
 import assert from "node:assert/strict";
 import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
@@ -674,6 +677,21 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
   // Its laboratory result comes back before the note is signed, under a name the clinic does not have.
   const urgent = await order(practice, late, patients.walksIn, "J45.21", "2026-06-04", ["hiv-sti"]);
   await send(practice, urgent, "accepts", "acknowledged");
+  const personal = await order(practice, late, patients.walksIn, "J45.21", "2026-06-05");
+  const hold = {
+    params: { subject: subjects.walksIn },
+    payload: {
+      target: { kind: "order", orderId: personal } as const,
+      reason: "Asked to hear this result in person first",
+    },
+  };
+  await practice.fails("nurse", "tries to hold a result from the patient", "refused 403", () =>
+    nurse.encounters.holdResults(hold),
+  );
+  await practice.act("physician", "holds the result of one order from the patient", () =>
+    doctor.encounters.holdResults(hold),
+  );
+  await send(practice, personal, "accepts", "acknowledged");
   await practice.advanceTo(local(TODAY, "17:20"));
   const issuedAt = practice.now().toISOString();
   const report = kidneyPanel(receivedOrder(practice, urgent), KIDNEY, {
@@ -804,11 +822,12 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     [
       [patients.booked.mrn, OKAFOR, "failed", 2],
       [patients.linksToday.mrn, OKAFOR, "acknowledged", 1],
+      [patients.walksIn.mrn, OKAFOR, "acknowledged", 1],
     ],
     "Yesterday's orders should still be waiting, each with its owner",
   );
-  const [contested, kept] = before;
-  assert(contested && kept);
+  const [contested, kept, personal] = before;
+  assert(contested && kept && personal);
   await send(practice, contested.id, "accepts", "acknowledged");
   await send(practice, contested.id, "accepts", "acknowledged");
   assert.deepEqual(
@@ -816,6 +835,7 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     [
       [patients.booked.mrn, 2],
       [patients.linksToday.mrn, 1],
+      [patients.walksIn.mrn, 1],
       [patients.walksIn.mrn, 1],
     ],
     "The laboratory should hold each order once, whatever it received",
@@ -857,7 +877,52 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   const acknowledge = (client: Client, id: string) => client.reports.acknowledge({ params: { id } });
   const complete = await reviewOf(doctor);
   await practice.act("physician", "reviews the complete result", () => acknowledge(doctor, complete.id));
+
+  // Another laboratory result comes back, which yesterday's hold keeps from the patient.
+  await deliver(personal.id, "TW-1007", "final", 4.2);
+  const inApp = (role: Role) =>
+    reportsIn(wallets[role]?.records().map((r) => r.version) ?? []).map(({ header: { body } }) =>
+      isExternalAuthor(body.author) ? [body.author.reportId, body.author.status] : [],
+    );
+  const { resultHolds, unreleased } = await doctor.clinician.chart({ params: { subject: left.subject } });
+  const [hold] = resultHolds;
+  assert(hold && unreleased.length === 1, "The chart should show what the patient does not have yet");
   await practice.advanceTo(local(TOMORROW, "08:05"));
+  assert.deepEqual(
+    (["booked", "walksIn", "linksToday", "cancels"] as const).map(inApp),
+    [[["TW-1001", "final"]], [["TW-1005", "final"]], [], []],
+    "Unreviewed results should reach their own patients only, and the held one nobody",
+  );
+
+  // The laboratory withdraws the result that the physician attached by hand.
+  const withdrawn = kidneyPanel(receivedOrder(practice, attached), KIDNEY, {
+    reportId: "TW-1005",
+    status: "cancelled",
+    issuedAt: practice.now().toISOString(),
+  });
+  await practice.act("lab", "cancels its report TW-1005", () =>
+    lab.deliver({
+      payload: {
+        ...withdrawn,
+        patient: { ...withdrawn.patient, displayName: "Robin Newname (demo)" },
+        result: { ...withdrawn.result, observations: [] },
+      },
+    }),
+  );
+  const { recentResults } = await doctor.encounters.clinicalSummary({ params: { subject: left.subject } });
+  assert.deepEqual(
+    recentResults.map((r) => [r.reportedBy?.reportId, r.reportedBy?.status, r.observations?.length]).sort(),
+    [
+      ["TW-1005", "cancelled", 2],
+      ["TW-1007", "final", 2],
+    ],
+    "The chart should show the withdrawn result as cancelled",
+  );
+  assert(
+    (await inBasket(doctor)).some((r) => r.patient === patient.name && r.reason === "cancelled"),
+    "A cancelled result should wait for a review",
+  );
+
   await deliver(contested.id, "TW-1001", "corrected", CRITICAL_POTASSIUM);
   const versions = await filed();
   const record = versions[0]?.[2];
@@ -977,10 +1042,28 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
 
   await practice.advanceTo(local(TOMORROW, "08:15"));
   assert(waiting.records().length > recordsBefore, "The visit signed today should reach the wallet");
+  assert.deepEqual(
+    [inApp("walksIn"), inApp("booked")],
+    [[["TW-1005", "cancelled"]], [["TW-1001", "corrected"]]],
+    "The patients should see the cancellation and the correction before anyone reviewed them",
+  );
+  const lift = { params: { id: hold.id } };
+  await practice.fails("nurse", "tries to lift the hold", "refused 403", () => nurse.encounters.liftResultHold(lift));
+  await practice.act("physician", "tells the patient in person and lifts the hold", () =>
+    doctor.encounters.liftResultHold(lift),
+  );
 
   // Nobody reviews the corrected critical result within the clinic's hour, so the covering physician does.
   await practice.advanceTo(local(TOMORROW, "09:04"));
   assert.equal((await reviewOf(cover)).escalated, false);
+  assert.deepEqual(
+    inApp("walksIn").sort(),
+    [
+      ["TW-1005", "cancelled"],
+      ["TW-1007", "final"],
+    ],
+    "The held result should reach the patient once the hold is lifted",
+  );
   await practice.advanceTo(local(TOMORROW, "09:05"));
   const overdue = await reviewOf(cover);
   assert.deepEqual([overdue.id, overdue.escalated, overdue.physician?.clinicianId], [corrected.id, true, OKAFOR]);

@@ -50,13 +50,14 @@ import {
 } from "../repos/records";
 import { listResultHolds } from "../repos/result-holds";
 import { listResultReviews } from "../repos/result-reviews";
+import { listUnreleased } from "../repos/unreleased-versions";
 import { accessRequestView } from "./consent";
 import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
 import { heldUntil, recordState, sameInterpretation, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
 import { signAsOrganization } from "./org-keys";
 import { readableReceived } from "./received-access";
-import { feedOrHold } from "./result-release";
+import { feedOrHold, holdViews } from "./result-release";
 import { reviewViews } from "./result-reviews";
 import { requireCurrentActor } from "./staff-authority";
 
@@ -221,7 +222,12 @@ export const signOff = (
       const version: RecordVersion = { header, content: draft.content };
       yield* insertVersion(version);
       yield* deleteDraft(c.organizationId, draftId);
-      yield* feedOrHold(c.organizationId, draft.subject, [headerBody], at);
+      yield* feedOrHold(
+        c.organizationId,
+        draft.subject,
+        [{ ...headerBody, ...(interprets ? { interprets } : {}) }],
+        at,
+      );
       yield* appendAudit(c.organizationId, {
         type: "record-signed-off",
         at,
@@ -252,18 +258,20 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
-      const [patient, statuses, versions, drafts, held, manifest, requests, grants, holds, reviews] = yield* batch([
-        getPatient(org, subject),
-        listStatusAssertions(org, subject),
-        listVersions(org, subject),
-        listDrafts(org, subject),
-        listReceivedHeaders(org, subject),
-        getManifest(org, subject),
-        listRequests(org, subject),
-        listGrants(org, subject),
-        listResultHolds(org, { subject }),
-        listResultReviews(org, subject),
-      ]);
+      const [patient, statuses, versions, drafts, held, manifest, requests, grants, unreleased, holds, reviews] =
+        yield* batch([
+          getPatient(org, subject),
+          listStatusAssertions(org, subject),
+          listVersions(org, subject),
+          listDrafts(org, subject),
+          listReceivedHeaders(org, subject),
+          getManifest(org, subject),
+          listRequests(org, subject),
+          listGrants(org, subject),
+          listUnreleased(org, { subject }),
+          listResultHolds(org, subject),
+          listResultReviews(org, subject),
+        ]);
       if (!patient) return yield* notFound("Patient");
       const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
       const recordStatuses = statuses.map((r) => r.assertion.body);
@@ -315,19 +323,23 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           })),
         manifest: manifest ? { categories: manifest.body.categories, issuedAt: manifest.body.issuedAt } : null,
         requests: requests.map((r) => accessRequestView(r.request.body, r.status)),
-        // A hold past its release time stays until the patient's next sync releases it.
-        resultHolds: holds.map((h) => ({
+        // A version past its release time stays until the patient's next sync releases it.
+        unreleased: unreleased.map((h) => ({
           recordId: RecordId.make(h.recordId),
           versionId: VersionId.make(h.versionId),
           releaseAt: h.releaseAt,
         })),
+        resultHolds: yield* holdViews(
+          org,
+          holds.filter((h) => !h.recordId || !wrongPatient.has(h.recordId)),
+        ),
         resultReviews: yield* reviewViews(
           org,
           reviews.filter((r) => !wrongPatient.has(r.recordId)),
           at,
         ),
         // From every version and assertion: `records` leaves out wrong-patient records, the summary lists their retractions.
-        summary: summarize(stateOf(versions, statuses), patient.subject, heldUntil(holds)),
+        summary: summarize(stateOf(versions, statuses), patient.subject, heldUntil(unreleased)),
       };
     }),
   );

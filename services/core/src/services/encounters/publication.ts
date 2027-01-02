@@ -17,7 +17,7 @@ import {
 import * as Effect from "effect/Effect";
 import { OrgSigner } from "../../crypto/org-signer";
 import { appendAudit, appendAuditBatch } from "../../repos/audit";
-import { insertVersion, insertVersionsBatch, type UnsignedRecordVersion } from "../../repos/records";
+import { insertVersion, insertVersionsBatch, type UnsignedRecordVersion, signingTime } from "../../repos/records";
 import { type ClinicianPrincipal, NodeIdentity } from "../context";
 import { followCommittedKey, signAsOrganization } from "../org-keys";
 import { feedOrHold, type SignedVersionRef } from "../result-release";
@@ -31,7 +31,12 @@ export interface Publication {
   readonly content: RecordContent;
 }
 
-/** Signs, stores and feeds (or holds, under the result release policy) one record version. Callers hold the organization transaction. */
+const refTo = (header: RecordVersionHeader, { interprets }: RecordContent): SignedVersionRef => ({
+  ...header,
+  ...(interprets ? { interprets } : {}),
+});
+
+/** Signs, stores and feeds (or holds, see `feedOrHold`) one record version. Callers hold the organization transaction. */
 export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication, authoredAt: string, at: string) =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
@@ -47,7 +52,7 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
       subject,
       author: { clinicianId: c.clinicianId, role: c.role },
       authoredAt,
-      signedOffAt: at,
+      signedOffAt: signingTime(at, p.previous),
       category: p.category,
       // A new version never drops a sensitivity label its predecessor carried.
       labels: labelsAtSignOff(p.category, [...new Set([...prevLabels, ...p.labels])]),
@@ -57,7 +62,7 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
     const header = yield* signAsOrganization(c.organizationId, headerBody);
     const version: RecordVersion = { header, content: p.content };
     yield* insertVersion(version);
-    yield* feedOrHold(c.organizationId, subject, [headerBody], at);
+    yield* feedOrHold(c.organizationId, subject, [refTo(headerBody, p.content)], at);
     yield* appendAudit(c.organizationId, {
       type: "record-signed-off",
       at,
@@ -109,7 +114,7 @@ export const publishBatch = (
         subject,
         author: { clinicianId: c.clinicianId, role: c.role },
         authoredAt,
-        signedOffAt: at,
+        signedOffAt: signingTime(at, p.previous),
         category: p.category,
         labels: labelsAtSignOff(p.category, [...new Set([...prevLabels, ...p.labels])]),
         taxonomyVersion: TAXONOMY_VERSION,
@@ -118,7 +123,7 @@ export const publishBatch = (
       const header = yield* signer.sign(c.organizationId, headerBody);
       const version: RecordVersion = { header, content: p.content };
       versions.push(version);
-      fed.push(headerBody);
+      fed.push(refTo(headerBody, p.content));
       auditInputs.push({
         type: "record-signed-off",
         at,

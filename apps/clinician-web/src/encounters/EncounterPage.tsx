@@ -581,7 +581,7 @@ function Loaded({
             canAddendum={actions.includes("addendum")}
           />
         )}
-        {caps.document && <LabOrdersCard encounterId={id} />}
+        {caps.document && <LabOrdersCard encounterId={id} subject={encounter.subject} />}
       </div>
     );
   }
@@ -676,7 +676,9 @@ function Loaded({
           />
         )}
       </div>
-      {caps.document && encounter.status === "in_progress" && <LabOrdersCard encounterId={id} />}
+      {caps.document && encounter.status === "in_progress" && (
+        <LabOrdersCard encounterId={id} subject={encounter.subject} />
+      )}
     </div>
   );
 }

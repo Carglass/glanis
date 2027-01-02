@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Glanis Provider Node API",
-    "version": "12.0.0",
+    "version": "13.0.0",
     "description": "Glanis v1 Provider Node HTTP API.",
     "license": {
       "name": "Apache-2.0"
@@ -6827,7 +6827,8 @@
                                       "enum": [
                                         "partial",
                                         "final",
-                                        "corrected"
+                                        "corrected",
+                                        "cancelled"
                                       ]
                                     },
                                     "reportHash": {
@@ -7818,7 +7819,8 @@
                                             "enum": [
                                               "partial",
                                               "final",
-                                              "corrected"
+                                              "corrected",
+                                              "cancelled"
                                             ]
                                           },
                                           "reportHash": {
@@ -9428,7 +9430,7 @@
                         "additionalProperties": false
                       }
                     },
-                    "resultHolds": {
+                    "unreleased": {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -9444,15 +9446,134 @@
                             "maxLength": 200
                           },
                           "releaseAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
                           "recordId",
                           "versionId",
                           "releaseAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "resultHolds": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "target": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "patient"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "order"
+                                    ]
+                                  },
+                                  "orderId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "orderId"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "result"
+                                    ]
+                                  },
+                                  "recordId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "recordId"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "setBy": {
+                            "type": "object",
+                            "properties": {
+                              "clinicianId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "clinicianId",
+                              "displayName",
+                              "role"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "setAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "target",
+                          "reason",
+                          "setBy",
+                          "setAt"
                         ],
                         "additionalProperties": false
                       }
@@ -10030,9 +10151,16 @@
                                 "type": "boolean"
                               },
                               "releaseAt": {
-                                "type": "string",
-                                "format": "date-time",
-                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               },
                               "labels": {
                                 "type": "array",
@@ -10098,7 +10226,8 @@
                                     "enum": [
                                       "partial",
                                       "final",
-                                      "corrected"
+                                      "corrected",
+                                      "cancelled"
                                     ]
                                   },
                                   "reportHash": {
@@ -10521,9 +10650,16 @@
                                 "type": "boolean"
                               },
                               "releaseAt": {
-                                "type": "string",
-                                "format": "date-time",
-                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               },
                               "labels": {
                                 "type": "array",
@@ -10589,7 +10725,8 @@
                                     "enum": [
                                       "partial",
                                       "final",
-                                      "corrected"
+                                      "corrected",
+                                      "cancelled"
                                     ]
                                   },
                                   "reportHash": {
@@ -11012,9 +11149,16 @@
                                 "type": "boolean"
                               },
                               "releaseAt": {
-                                "type": "string",
-                                "format": "date-time",
-                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               },
                               "labels": {
                                 "type": "array",
@@ -11080,7 +11224,8 @@
                                     "enum": [
                                       "partial",
                                       "final",
-                                      "corrected"
+                                      "corrected",
+                                      "cancelled"
                                     ]
                                   },
                                   "reportHash": {
@@ -11590,9 +11735,16 @@
                                 "type": "boolean"
                               },
                               "releaseAt": {
-                                "type": "string",
-                                "format": "date-time",
-                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               },
                               "labels": {
                                 "type": "array",
@@ -11658,7 +11810,8 @@
                                     "enum": [
                                       "partial",
                                       "final",
-                                      "corrected"
+                                      "corrected",
+                                      "cancelled"
                                     ]
                                   },
                                   "reportHash": {
@@ -11767,6 +11920,7 @@
                     "grants",
                     "manifest",
                     "requests",
+                    "unreleased",
                     "resultHolds",
                     "resultReviews",
                     "summary"
@@ -12324,7 +12478,8 @@
                                           "enum": [
                                             "partial",
                                             "final",
-                                            "corrected"
+                                            "corrected",
+                                            "cancelled"
                                           ]
                                         },
                                         "reportHash": {
@@ -13506,6 +13661,8 @@
                           "note-template-updated",
                           "clinical-settings-updated",
                           "result-released",
+                          "result-hold-set",
+                          "result-hold-lifted",
                           "report-source-added",
                           "report-source-revoked",
                           "report-filed",
@@ -22587,7 +22744,8 @@
                                             "enum": [
                                               "partial",
                                               "final",
-                                              "corrected"
+                                              "corrected",
+                                              "cancelled"
                                             ]
                                           },
                                           "reportHash": {
@@ -25258,9 +25416,16 @@
                             "type": "boolean"
                           },
                           "releaseAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "labels": {
                             "type": "array",
@@ -25326,7 +25491,8 @@
                                 "enum": [
                                   "partial",
                                   "final",
-                                  "corrected"
+                                  "corrected",
+                                  "cancelled"
                                 ]
                               },
                               "reportHash": {
@@ -25749,9 +25915,16 @@
                             "type": "boolean"
                           },
                           "releaseAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "labels": {
                             "type": "array",
@@ -25817,7 +25990,8 @@
                                 "enum": [
                                   "partial",
                                   "final",
-                                  "corrected"
+                                  "corrected",
+                                  "cancelled"
                                 ]
                               },
                               "reportHash": {
@@ -26240,9 +26414,16 @@
                             "type": "boolean"
                           },
                           "releaseAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "labels": {
                             "type": "array",
@@ -26308,7 +26489,8 @@
                                 "enum": [
                                   "partial",
                                   "final",
-                                  "corrected"
+                                  "corrected",
+                                  "cancelled"
                                 ]
                               },
                               "reportHash": {
@@ -26818,9 +27000,16 @@
                             "type": "boolean"
                           },
                           "releaseAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "labels": {
                             "type": "array",
@@ -26886,7 +27075,8 @@
                                 "enum": [
                                   "partial",
                                   "final",
-                                  "corrected"
+                                  "corrected",
+                                  "cancelled"
                                 ]
                               },
                               "reportHash": {
@@ -27745,7 +27935,8 @@
                                       "enum": [
                                         "partial",
                                         "final",
-                                        "corrected"
+                                        "corrected",
+                                        "cancelled"
                                       ]
                                     },
                                     "reportHash": {
@@ -29378,6 +29569,449 @@
             }
           },
           "required": true
+        }
+      }
+    },
+    "/v1/patients/{subject}/result-holds": {
+      "post": {
+        "tags": [
+          "encounters"
+        ],
+        "operationId": "encounters.holdResults",
+        "parameters": [
+          {
+            "name": "subject",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "patient"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "order"
+                              ]
+                            },
+                            "orderId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "orderId"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "result"
+                              ]
+                            },
+                            "recordId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "recordId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "setBy": {
+                      "type": "object",
+                      "properties": {
+                        "clinicianId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "displayName": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "clinicianId",
+                        "displayName",
+                        "role"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "setAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-](?:(?:00|01|02|03|04|05|06|07|08|09|10|11|12|13):[0-5]\\d|14:00))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "target",
+                    "reason",
+                    "setBy",
+                    "setAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "patient"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "order"
+                            ]
+                          },
+                          "orderId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "orderId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "result"
+                            ]
+                          },
+                          "recordId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "recordId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "target",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/result-holds/{id}/lift": {
+      "post": {
+        "tags": [
+          "encounters"
+        ],
+        "operationId": "encounters.liftResultHold",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "released": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    }
+                  },
+                  "required": [
+                    "released"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictEncoded"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PayloadTooLarge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayloadTooLargeEncoded"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UnsupportedMediaType",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsupportedMediaTypeEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidEncoded"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -34553,14 +35187,14 @@
                         "us-customary"
                       ]
                     },
-                    "resultRelease": {
+                    "imagingRelease": {
                       "type": "string",
                       "enum": [
                         "immediate",
                         "clinician-review"
                       ]
                     },
-                    "resultHoldDays": {
+                    "imagingHoldDays": {
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 14
@@ -34586,8 +35220,8 @@
                   "required": [
                     "terminologyRegion",
                     "unitSystem",
-                    "resultRelease",
-                    "resultHoldDays",
+                    "imagingRelease",
+                    "imagingHoldDays",
                     "criticalReviewMinutes",
                     "updatedAt"
                   ],
@@ -34714,14 +35348,14 @@
                         "us-customary"
                       ]
                     },
-                    "resultRelease": {
+                    "imagingRelease": {
                       "type": "string",
                       "enum": [
                         "immediate",
                         "clinician-review"
                       ]
                     },
-                    "resultHoldDays": {
+                    "imagingHoldDays": {
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 14
@@ -34747,8 +35381,8 @@
                   "required": [
                     "terminologyRegion",
                     "unitSystem",
-                    "resultRelease",
-                    "resultHoldDays",
+                    "imagingRelease",
+                    "imagingHoldDays",
                     "criticalReviewMinutes",
                     "updatedAt"
                   ],
@@ -34858,14 +35492,14 @@
                       "us-customary"
                     ]
                   },
-                  "resultRelease": {
+                  "imagingRelease": {
                     "type": "string",
                     "enum": [
                       "immediate",
                       "clinician-review"
                     ]
                   },
-                  "resultHoldDays": {
+                  "imagingHoldDays": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 14
@@ -34879,8 +35513,8 @@
                 "required": [
                   "terminologyRegion",
                   "unitSystem",
-                  "resultRelease",
-                  "resultHoldDays",
+                  "imagingRelease",
+                  "imagingHoldDays",
                   "criticalReviewMinutes"
                 ],
                 "additionalProperties": false
@@ -43510,7 +44144,8 @@
                                                     "enum": [
                                                       "partial",
                                                       "final",
-                                                      "corrected"
+                                                      "corrected",
+                                                      "cancelled"
                                                     ]
                                                   },
                                                   "reportHash": {
@@ -44481,6 +45116,8 @@
                                       "note-template-updated",
                                       "clinical-settings-updated",
                                       "result-released",
+                                      "result-hold-set",
+                                      "result-hold-lifted",
                                       "report-source-added",
                                       "report-source-revoked",
                                       "report-filed",
@@ -46665,7 +47302,8 @@
                                               "enum": [
                                                 "partial",
                                                 "final",
-                                                "corrected"
+                                                "corrected",
+                                                "cancelled"
                                               ]
                                             },
                                             "reportHash": {

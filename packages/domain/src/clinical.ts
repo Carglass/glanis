@@ -140,25 +140,22 @@ export const INTERPRETATION_SYMBOLS: Readonly<Record<Interpretation, string>> = 
 };
 
 /**
- * Result release policy: when a signed laboratory result or imaging report reaches the patient. `immediate`
- * sends it on sign-off; `clinician-review` holds it until a physician releases it or the clinic's hold
- * period ends, whichever comes first, so a hold is always brief (local law such as information-blocking
- * rules may require immediate release). The policy in force at sign-off decides each version's hold.
+ * When a signed imaging report reaches the patient. `immediate` sends it on sign-off; `clinician-review` holds it
+ * until a physician releases it or the clinic's hold period ends, whichever comes first. The policy in force at
+ * sign-off decides each version's hold. Laboratory results have no such policy: they go out at once unless a
+ * physician holds them for one patient, order or result, with a reason.
  */
-export const RESULT_RELEASE_POLICIES = ["immediate", "clinician-review"] as const;
-export const ResultRelease = Schema.Literals(RESULT_RELEASE_POLICIES);
-export type ResultRelease = typeof ResultRelease.Type;
+export const IMAGING_RELEASE_POLICIES = ["immediate", "clinician-review"] as const;
+export const ImagingRelease = Schema.Literals(IMAGING_RELEASE_POLICIES);
+export type ImagingRelease = typeof ImagingRelease.Type;
 
-/** The longest a clinic may hold a result for review, in days. */
-export const RESULT_HOLD_DAYS_MAX = 14;
-export const ResultHoldDays = Schema.Number.check(
+/** The longest a clinic may hold an imaging report for review, in days. */
+export const IMAGING_HOLD_DAYS_MAX = 14;
+export const ImagingHoldDays = Schema.Number.check(
   Schema.isInt(),
-  Schema.isBetween({ minimum: 1, maximum: RESULT_HOLD_DAYS_MAX }),
+  Schema.isBetween({ minimum: 1, maximum: IMAGING_HOLD_DAYS_MAX }),
 );
 
 /** How long a critical result may wait for its physician before it is escalated, in minutes. */
 export const CRITICAL_REVIEW_MINUTES = { minimum: 5, maximum: 24 * 60 } as const;
 export const CriticalReviewMinutes = Schema.Number.check(Schema.isInt(), Schema.isBetween(CRITICAL_REVIEW_MINUTES));
-
-/** The categories the result release policy covers. */
-export const RELEASE_REVIEWED_CATEGORIES: readonly CategoryId[] = ["results", "imaging"];
