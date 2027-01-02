@@ -587,10 +587,19 @@ describe("the review of a result", () => {
     expect(signed?.content.interprets?.versionId).toBe(first.versionId);
   });
 
-  it("ignores a cancellation that is older than the result on the chart", async () => {
+  it("ignores a cancellation that is out of date or about another patient", async () => {
     await deliver(later(2));
     await acknowledge((await firstReview()).id);
     await deliver(later(1, { status: "cancelled" }));
+    expect(await basket()).toEqual([]);
+    await otherPatient();
+    const other = { mrn: "DEMO-8", displayName: "Otto Other", birthDate: "1971-05-06" };
+    await deliver(later(3, { status: "cancelled", patient: other }));
+    expect(await basket()).toEqual([]);
+
+    await deliver(later(5, { status: "cancelled" }));
+    await acknowledge((await firstReview()).id);
+    await deliver(later(4, { status: "cancelled" }));
     expect(await basket()).toEqual([]);
   });
 

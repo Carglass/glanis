@@ -36,7 +36,7 @@ const DESCRIBE: Partial<Record<AuditEvent["type"], string>> = {
   "encounter-addendum-added": "An addendum was added to a visit note",
   "record-corrected": "A record was corrected",
   "record-retracted": "A record was withdrawn",
-  "report-filed": "Your clinic received an outside report about you. No clinician there had reviewed it yet",
+  "report-filed": "Your clinic received an outside report about you",
   "result-acknowledged": "A clinician reviewed an outside report about you",
   "lab-order-placed": "A clinician ordered a laboratory test for you",
   "lab-order-cancelled": "A laboratory test order was cancelled",

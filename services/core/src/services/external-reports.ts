@@ -101,6 +101,17 @@ const currentFiling = (organizationId: string, deliveries: readonly ReportRow[])
 const msIssuedAfter = (report: ExternalReport, { header }: UnsignedRecordVersion) =>
   Date.parse(report.issuedAt) - Date.parse(header.body.authoredAt);
 
+/** Whether a cancellation issued after this one came first. */
+const hasLaterCancellation = (organizationId: string, deliveries: readonly ReportRow[], report: ExternalReport) =>
+  Effect.gen(function* () {
+    for (const { id, status } of deliveries) {
+      if (status !== "cancelled") continue;
+      const other = yield* getReportContent(organizationId, id);
+      if (other && Date.parse(other.issuedAt) >= Date.parse(report.issuedAt)) return true;
+    }
+    return false;
+  });
+
 export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) =>
   orgTransaction(
     p.organizationId,
@@ -178,8 +189,15 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         versionId: filed?.versionId ?? null,
         holdReasons: [...reasons],
       });
-      // The chart keeps the result until a physician decides, but they must look at it again.
-      if (report.status === "cancelled" && current?.orderId && msIssuedAfter(report, current.version) > 0) {
+      // The chart keeps the result until a physician decides, but they must look at it again. One attached by hand may
+      // name a wrong order or record number, so only a cancellation about another known patient is left to the queue.
+      if (
+        report.status === "cancelled" &&
+        current?.orderId &&
+        (!patient || patient.subject === current.version.header.body.subject) &&
+        msIssuedAfter(report, current.version) > 0 &&
+        !(yield* hasLaterCancellation(org, earlier, report))
+      ) {
         yield* openReview(org, current.version.header.body, {
           orderId: current.orderId,
           reason: "cancelled",

@@ -105,7 +105,9 @@ export function ReviewBadges({ review }: { review: ResultReview }) {
       {review.reason !== "reported" && <span className="badge warn">{t(`review.reason.${review.reason}`)}</span>}{" "}
       {review.dueAt && (
         <span className="badge urgent">
-          {t(review.escalated ? "review.overdue" : "review.dueBy", { time: dateTime(review.dueAt) })}
+          {t(Date.parse(review.dueAt) <= Date.now() ? "review.overdue" : "review.dueBy", {
+            time: dateTime(review.dueAt),
+          })}
         </span>
       )}{" "}
       <span className="muted small-text">
