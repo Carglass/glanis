@@ -101,15 +101,32 @@ const currentFiling = (organizationId: string, deliveries: readonly ReportRow[])
 const msIssuedAfter = (report: ExternalReport, { header }: UnsignedRecordVersion) =>
   Date.parse(report.issuedAt) - Date.parse(header.body.authoredAt);
 
-/** Whether a cancellation issued after this one came first. */
-const hasLaterCancellation = (organizationId: string, deliveries: readonly ReportRow[], report: ExternalReport) =>
+/**
+ * Whether a cancellation is about the patient whose chart has the result. A report attached by hand may name a wrong
+ * order or record number, so only one about another known patient is left to the queue.
+ */
+const concerns = (organizationId: string, { patient }: ExternalReport, { header }: UnsignedRecordVersion) =>
+  Effect.map(
+    matchPatient(organizationId, patient),
+    (found) => found === undefined || found.subject === header.body.subject,
+  );
+
+/** Whether a cancellation withdraws the filed version, and no later one of the same result came first. */
+const withdraws = (
+  organizationId: string,
+  report: ExternalReport,
+  filed: UnsignedRecordVersion,
+  deliveries: readonly ReportRow[],
+) =>
   Effect.gen(function* () {
+    if (msIssuedAfter(report, filed) <= 0 || !(yield* concerns(organizationId, report, filed))) return false;
     for (const { id, status } of deliveries) {
       if (status !== "cancelled") continue;
       const other = yield* getReportContent(organizationId, id);
-      if (other && Date.parse(other.issuedAt) >= Date.parse(report.issuedAt)) return true;
+      if (!other || Date.parse(other.issuedAt) < Date.parse(report.issuedAt)) continue;
+      if (yield* concerns(organizationId, other, filed)) return false;
     }
-    return false;
+    return true;
   });
 
 export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) =>
@@ -189,14 +206,11 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         versionId: filed?.versionId ?? null,
         holdReasons: [...reasons],
       });
-      // The chart keeps the result until a physician decides, but they must look at it again. One attached by hand may
-      // name a wrong order or record number, so only a cancellation about another known patient is left to the queue.
+      // The chart keeps the result until a physician decides, but they must look at it again.
       if (
         report.status === "cancelled" &&
         current?.orderId &&
-        (!patient || patient.subject === current.version.header.body.subject) &&
-        msIssuedAfter(report, current.version) > 0 &&
-        !(yield* hasLaterCancellation(org, earlier, report))
+        (yield* withdraws(org, report, current.version, earlier))
       ) {
         yield* openReview(org, current.version.header.body, {
           orderId: current.orderId,

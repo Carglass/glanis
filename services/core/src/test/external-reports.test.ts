@@ -594,7 +594,7 @@ describe("the review of a result", () => {
     expect(await basket()).toEqual([]);
     await otherPatient();
     const other = { mrn: "DEMO-8", displayName: "Otto Other", birthDate: "1971-05-06" };
-    await deliver(later(3, { status: "cancelled", patient: other }));
+    await deliver(later(9, { status: "cancelled", patient: other }));
     expect(await basket()).toEqual([]);
 
     await deliver(later(5, { status: "cancelled" }));
