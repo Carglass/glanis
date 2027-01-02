@@ -55,6 +55,8 @@ export interface SignedVersionRef {
   /** The laboratory order a report was filed for. */
   readonly orderId?: string;
   readonly interprets?: RecordContent["interprets"];
+  /** It withdraws the result. No hold may keep that from a patient who has the result. */
+  readonly cancels?: boolean;
 }
 
 /**
@@ -105,6 +107,7 @@ export const feedOrHold = (
           orderId: v.orderId ?? report?.orderId ?? null,
           interpretsRecord: interprets?.recordId ?? null,
         };
+        if (v.cancels && known.has(v.recordId)) continue;
         const joined = open.get(v.recordId);
         const releaseAt =
           joined !== undefined

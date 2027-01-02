@@ -393,6 +393,47 @@ describe("a report's later versions", () => {
     expect(wallet.records().map((r) => r.version.header.body.author)).toMatchObject([{ status: "cancelled" }]);
   });
 
+  it("reach a patient who has the result when they cancel it, whatever is held, without the held values", async () => {
+    const wallet = await linkedWallet();
+    await deliver(report({ status: "partial", ...potassium(4.1) }));
+    await wallet.sync();
+    const hold = await holdOrder(orderId);
+    t.clock.advance(1000);
+    await deliver(later(1));
+    t.clock.advance(1000);
+    await deliver(later(2, { status: "cancelled" }));
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.header.body.author)).toMatchObject([{ status: "cancelled" }]);
+    expect(values(wallet)).toEqual([4.1]);
+    expect(await physician().encounters.liftResultHold({ params: { id: hold.id } })).toEqual({ released: [] });
+    await wallet.sync();
+    expect(values(wallet)).toEqual([4.1]);
+    expect((await statuses()).sort()).toEqual([
+      ["cancelled", 4.1],
+      ["final", 6.9],
+      ["partial", 4.1],
+    ]);
+  });
+
+  it("change nothing when they repeat a cancellation or are older than it", async () => {
+    await deliver(report());
+    await deliver(later(1, { status: "cancelled" }));
+    await physician().reports.acknowledge({
+      params: { id: (await nurse().reports.unreviewed()).results[0]?.id ?? "" },
+    });
+    await deliver(later(4, { status: "cancelled" }));
+    const unsure = await deliver(later(5, { status: "cancelled", orderId: "unknown" }));
+    await physician().reports.attachHeld({
+      params: { id: unsure.id },
+      payload: { subject, orderId, note: "Same report" },
+    });
+    expect((await nurse().reports.unreviewed()).results).toEqual([]);
+    expect((await statuses()).map(([status]) => status).sort()).toEqual(["cancelled", "final"]);
+    await deliver(later(3, { status: "corrected", ...potassium(5) }));
+    expect((await held()).map((r) => r.reasons)).toEqual([["report-changed"]]);
+    expect(await orderStatus()).toBe("placed");
+  });
+
   it("cancel a result a physician matched by hand, and wait for one when they name another patient or order", async () => {
     const wallet = await linkedWallet();
     const unknown = { patient: { ...PATIENT, mrn: "DEMO-7O", displayName: "Lena Married" }, orderId: "unknown" };
