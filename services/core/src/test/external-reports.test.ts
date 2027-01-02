@@ -207,6 +207,47 @@ async function otherPatient() {
   return { subject: other, orderId: (await placeLabOrder(t, other, POTASSIUM)).orderId };
 }
 
+describe("a report for a labelled order", () => {
+  const HIV_STI = ["hiv-sti"] as const;
+  const labelsOnChart = async () =>
+    (await chart()).records
+      .map((r) => r.header.body)
+      .filter((body) => isExternalAuthor(body.author))
+      .map((body) => [...body.labels]);
+
+  it.each<[string, Partial<ExternalReport>, string[]]>([
+    ["no label", { sensitivity: [] }, ["hiv-sti"]],
+    ["another label", { sensitivity: ["genetic"] }, ["genetic", "hiv-sti"]],
+  ])("keeps the order's label when the laboratory states %s, also once corrected", async (_name, stated, labels) => {
+    ({ orderId } = await placeLabOrder(t, subject, POTASSIUM, HIV_STI));
+    await deliver(report({ orderId, ...stated }));
+    expect(await labelsOnChart()).toEqual([labels]);
+    await deliver(later(1, { orderId, status: "corrected", sensitivity: [] }));
+    expect(await held()).toEqual([]);
+    expect(await labelsOnChart()).toEqual([labels, labels]);
+  });
+
+  it("keeps the order's label when a physician attaches it", async () => {
+    ({ orderId } = await placeLabOrder(t, subject, POTASSIUM, HIV_STI));
+    const { id } = await deliver(report({ orderId, patient: { ...PATIENT, displayName: "Lena Married" } }));
+    expect(await labelsOnChart()).toEqual([]);
+    await physician().reports.attachHeld({ params: { id }, payload: { subject, orderId, note: "Married in May" } });
+    expect(await labelsOnChart()).toEqual([["genetic", "hiv-sti"]]);
+  });
+
+  it("gets a label added to the visit after the order was placed", async () => {
+    const params = { encounterId };
+    const { revision, documentation } = await physician().encounters.get({ params });
+    await deliver(report({ status: "partial", sensitivity: [] }));
+    await physician().encounters.saveDocumentation({
+      params,
+      payload: { expectedRevision: revision, documentation: { ...documentation, labels: HIV_STI } },
+    });
+    await deliver(later(1, { sensitivity: [] }));
+    expect((await labelsOnChart()).sort()).toEqual([[], ["hiv-sti"]]);
+  });
+});
+
 describe("a report's later versions", () => {
   it("replace a partial report, complete its order and keep what each corrected", async () => {
     const wallet = await linkedWallet();

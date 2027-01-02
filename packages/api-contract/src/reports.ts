@@ -37,7 +37,7 @@ export const ExternalReport = Schema.Struct({
   /** The patient as the laboratory knows them. */
   patient: Schema.Struct({ mrn: Name, displayName: Name, birthDate: IsoDate }),
   issuedAt: IsoDateTime,
-  /** The sensitive categories the source states, if any. Those the codes suggest are added when it is filed. */
+  /** The sensitive categories the source states, if any. Filing adds those of the order and those the codes suggest. */
   sensitivity: Schema.optionalKey(Schema.Array(ClinicianLabel).check(Schema.isMaxLength(10))),
   result: Schema.Struct({
     title: RecordContent.fields.title,

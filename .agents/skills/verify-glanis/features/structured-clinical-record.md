@@ -17,7 +17,7 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `date-validation` refuses clinical dates that are not `YYYY-MM-DD` or RFC 3339 date-times.
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
 - `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
-- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels its codes suggest, moves its order to `resulted`, and holds one whose origin, patient or order is uncertain until a physician attaches or rejects it.
+- `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels of its order and those its codes suggest, moves its order to `resulted`, and holds one whose origin, patient or order is uncertain until a physician attaches or rejects it.
 - `result-review` puts every unreviewed outside result on top of its chart and in the physician's `Results` list. A physician closes it with `Acknowledge and close review`. A correction or a cancellation by the laboratory asks again. An urgent one that waits longer than the clinic allows is for every physician.
 
 ## How to get to it (user POV)

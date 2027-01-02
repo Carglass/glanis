@@ -3,7 +3,7 @@ import * as PgClient from "@effect/sql-pg/PgClient";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
 import { PGlite } from "@electric-sql/pglite";
 import { type Client, createClient, type DraftInput } from "@glanis/api-contract";
-import { ClinicianId, type Coding, OrganizationId, type Subject } from "@glanis/domain";
+import { ClinicianId, type ClinicianLabel, type Coding, OrganizationId, type Subject } from "@glanis/domain";
 import {
   makeMemoryWalletBackend,
   PatientWallet,
@@ -248,7 +248,12 @@ export const checkIn = (
   );
 
 /** Opens a visit for `subject` and places a laboratory order from it, as Dr. Brandt. */
-export async function placeLabOrder(t: TestNode, subject: Subject, code: Coding) {
+export async function placeLabOrder(
+  t: TestNode,
+  subject: Subject,
+  code: Coding,
+  labels: readonly ClinicianLabel[] = [],
+) {
   const { encounterId } = await checkIn(t, subject, { appointmentId: null });
   const [params, doctor] = [{ encounterId }, t.clinician("dev-brandt")];
   const diagnosis = { system: "http://hl7.org/fhir/sid/icd-10-cm", code: "I10" };
@@ -281,6 +286,7 @@ export async function placeLabOrder(t: TestNode, subject: Subject, code: Coding)
       instructions: "None",
       diagnoses: [diagnosis],
       expectedBy,
+      labels,
     },
   });
   await doctor.labOrders.authorize({ params: { orderId } });
