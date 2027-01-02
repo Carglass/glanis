@@ -541,6 +541,65 @@ export const ResultHold = Schema.Struct({
 });
 export type ResultHold = typeof ResultHold.Type;
 
+/**
+ * Something the clinic still has to do about an outside result. `task`: what a physician asked for when they reviewed
+ * it. `contact`: telling a patient about a signed note that their app cannot receive. `outdated-note`: the last note
+ * to the patient is about a value the laboratory has since replaced or withdrawn.
+ */
+export const FollowUpKind = Schema.Literals(["task", "contact", "outdated-note"]);
+export type FollowUpKind = typeof FollowUpKind.Type;
+
+/** One attempt to reach the patient. `reached` ends the follow-up. */
+export const ContactAttemptInput = Schema.Struct({
+  /** Becomes the attempt's id, so a repeated request records it once. */
+  submissionId: Schema.String.check(Schema.isUUID()),
+  method: Schema.Literals(["phone", "in-person", "letter", "other"]),
+  outcome: Schema.Literals(["reached", "message-left", "no-answer"]),
+  note: Schema.optionalKey(NonEmpty(1000)),
+});
+export type ContactAttemptInput = typeof ContactAttemptInput.Type;
+
+/** An open follow-up in the clinic's list, without its clinical content. */
+export const FollowUpItem = Schema.Struct({
+  id: Identifier,
+  kind: FollowUpKind,
+  patient: PatientRef,
+  /** Null once they can no longer do it. It is then for any colleague. */
+  owner: Schema.NullOr(StaffRef),
+  /** Only for a task. */
+  dueOn: Schema.NullOr(IsoDate),
+  openedAt: IsoDateTime,
+});
+export type FollowUpItem = typeof FollowUpItem.Type;
+
+const { patient: _patient, ...followUpFields } = FollowUpItem.fields;
+export const FollowUp = Schema.Struct({
+  ...followUpFields,
+  /** The record of the outside result. */
+  recordId: RecordId,
+  /** The record of the note to tell the patient about, or that is out of date. Null for a task. */
+  noteRecordId: Schema.NullOr(RecordId),
+  /** Only for a task. */
+  instructions: Schema.NullOr(Schema.String),
+  /** Null if a changed result opened it. */
+  openedBy: Schema.NullOr(StaffRef),
+  attempts: Schema.Array(
+    Schema.Struct({
+      id: Identifier,
+      method: ContactAttemptInput.fields.method,
+      outcome: ContactAttemptInput.fields.outcome,
+      note: Schema.NullOr(Schema.String),
+      by: StaffRef,
+      at: IsoDateTime,
+    }),
+  ),
+  /** `by` is null if a later result or note made it unnecessary. */
+  closed: Schema.NullOr(
+    Schema.Struct({ by: Schema.NullOr(StaffRef), at: IsoDateTime, note: Schema.NullOr(Schema.String) }),
+  ),
+});
+export type FollowUp = typeof FollowUp.Type;
+
 /** One patient's chart at the clinic. Here, not in `schemas.ts`, because it embeds `ClinicalSummary`. */
 export const Chart = Schema.Struct({
   patient: Patient,
@@ -559,6 +618,8 @@ export const Chart = Schema.Struct({
   resultHolds: Schema.Array(ResultHold),
   /** Every review of the outside results in `records`, oldest first. */
   resultReviews: Schema.Array(ResultReview),
+  /** Every follow-up of the outside results in `records`: what is due soonest, then the oldest. */
+  followUps: Schema.Array(FollowUp),
   /** Same as `clinicalSummary`, from the same read as `records`: opening a chart is one request and one audited view. */
   summary: ClinicalSummary,
 });

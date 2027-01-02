@@ -27,6 +27,7 @@ import { conflict, forbidden, invalid, notFound } from "../errors";
 import { appendAudit } from "../repos/audit";
 import { getManifest, listGrants, listRequests } from "../repos/consent";
 import { listStatusAssertions } from "../repos/encounters";
+import { listFollowUps } from "../repos/follow-ups";
 import { careTeam, getOrganizationPublic, listOrganizationNames } from "../repos/organizations";
 import { getPatient } from "../repos/patients";
 import { batch } from "../repos/query";
@@ -55,6 +56,7 @@ import { accessRequestView } from "./consent";
 import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
 import { heldUntil, recordState, sameInterpretation, stateOf, summarize } from "./encounters/chart";
 import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluation-context";
+import { followSignedNote, followUpViews } from "./follow-ups";
 import { signAsOrganization } from "./org-keys";
 import { readableReceived } from "./received-access";
 import { feedOrHold, holdViews } from "./result-release";
@@ -235,6 +237,7 @@ export const signOff = (
         subject: draft.subject,
         details: { recordId: headerBody.recordId, versionId: headerBody.versionId, category: headerBody.category },
       });
+      yield* followSignedNote(c, version, at);
       return version;
     }),
   );
@@ -258,20 +261,33 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
-      const [patient, statuses, versions, drafts, held, manifest, requests, grants, unreleased, holds, reviews] =
-        yield* batch([
-          getPatient(org, subject),
-          listStatusAssertions(org, subject),
-          listVersions(org, subject),
-          listDrafts(org, subject),
-          listReceivedHeaders(org, subject),
-          getManifest(org, subject),
-          listRequests(org, subject),
-          listGrants(org, subject),
-          listUnreleased(org, { subject }),
-          listResultHolds(org, subject),
-          listResultReviews(org, subject),
-        ]);
+      const [
+        patient,
+        statuses,
+        versions,
+        drafts,
+        held,
+        manifest,
+        requests,
+        grants,
+        unreleased,
+        holds,
+        reviews,
+        followUps,
+      ] = yield* batch([
+        getPatient(org, subject),
+        listStatusAssertions(org, subject),
+        listVersions(org, subject),
+        listDrafts(org, subject),
+        listReceivedHeaders(org, subject),
+        getManifest(org, subject),
+        listRequests(org, subject),
+        listGrants(org, subject),
+        listUnreleased(org, { subject }),
+        listResultHolds(org, subject),
+        listResultReviews(org, subject),
+        listFollowUps(org, subject),
+      ]);
       if (!patient) return yield* notFound("Patient");
       const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
       const recordStatuses = statuses.map((r) => r.assertion.body);
@@ -338,6 +354,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           reviews.filter((r) => !wrongPatient.has(r.recordId)),
           at,
         ),
+        followUps: yield* followUpViews(org, followUps),
         // From every version and assertion: `records` leaves out wrong-patient records, the summary lists their retractions.
         summary: summarize(stateOf(versions, statuses), patient.subject, heldUntil(unreleased)),
       };

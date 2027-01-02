@@ -1,19 +1,21 @@
 import type { Chart, ChartRecord, ResultReview } from "@glanis/api-contract";
 import type { Subject } from "@glanis/domain";
 import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { call, classify } from "../api/runtime";
 import { RecordDetails, ReportedBy } from "../clinical/RecordDetails";
 import { useI18n } from "../i18n/context";
 import { useSignedIn } from "../session/session";
 import { useRefreshChart } from "../workspace/queries";
+import { reachable, StaffPicker } from "./FollowUps";
 import { currentRecords } from "./summary";
 
 /** Each version's latest review: a laboratory's withdrawal opens a second one on the same version. */
 export const reviewsByVersion = (reviews: readonly ResultReview[]) => new Map(reviews.map((r) => [r.versionId, r]));
 
 /**
- * The signed entries that interpret a report which has since been replaced, withdrawn or retracted. True for those
- * whose report is still to be reviewed.
+ * The signed entries about a report that has since been replaced, withdrawn or retracted. True for those whose report
+ * is still to be reviewed.
  */
 export function outdatedInterpretations(chart: Pick<Chart, "records" | "recordStatuses" | "resultReviews">) {
   const current = currentRecords(chart.records, chart.recordStatuses);
@@ -22,7 +24,9 @@ export function outdatedInterpretations(chart: Pick<Chart, "records" | "recordSt
   return new Map(
     current.flatMap(({ header, content: { interprets } }) => {
       const review = interprets && last.get(interprets.recordId);
-      return interprets && (!standing.has(interprets.versionId) || review?.reason === "cancelled")
+      // One signed after the withdrawal is about the withdrawal.
+      const withdrawn = review?.reason === "cancelled" && header.body.signedOffAt < review.openedAt;
+      return interprets && (!standing.has(interprets.versionId) || withdrawn)
         ? [[header.body.versionId, review?.open ?? false] as const]
         : [];
     }),
@@ -57,11 +61,6 @@ function OpenReview(props: { subject: Subject; chart: Chart; review: ResultRevie
   const { subject, chart, review, record } = props;
   const { session } = useSignedIn();
   const { t, dateTime } = useI18n();
-  const refresh = useRefreshChart(subject);
-  const acknowledge = useMutation({
-    mutationFn: () => call((api) => api.reports.acknowledge({ params: { id: review.id } })),
-    onSuccess: refresh,
-  });
   const { author } = record.header.body;
   const earlier = chart.resultReviews.filter((r) => r.recordId === review.recordId && r.reviewed).at(-1)?.reviewed;
   const outdated = outdatedInterpretations(chart);
@@ -80,20 +79,101 @@ function OpenReview(props: { subject: Subject; chart: Chart; review: ResultRevie
       {interpretations.map((r) => (
         <p key={r.header.body.versionId}>{t("review.interpretation", { title: r.content.title })}</p>
       ))}
+      {session.clinician.role === "physician" && <Acknowledge subject={subject} chart={chart} review={review} />}
+    </article>
+  );
+}
+
+/** Closes the review and, in the same step, may sign a note to the patient and hand someone a follow-up. */
+function Acknowledge({ subject, chart, review }: { subject: Subject; chart: Chart; review: ResultReview }) {
+  const { session } = useSignedIn();
+  const { t } = useI18n();
+  const refresh = useRefreshChart(subject);
+  const me = session.clinician.id;
+  const [text, setText] = useState("");
+  const [contact, setContact] = useState(me);
+  const [assigning, setAssigning] = useState(false);
+  const [task, setTask] = useState({ ownerId: me, instructions: "", dueOn: "" });
+  // Sending the same again after a lost answer changes nothing at the clinic.
+  const acknowledge = useMutation({
+    mutationFn: () =>
+      call((api) =>
+        api.reports.acknowledge({
+          params: { id: review.id },
+          payload: {
+            ...(text.trim()
+              ? { note: { text: text.trim(), ...(reachable(chart) ? {} : { contactOwnerId: contact }) } }
+              : {}),
+            ...(assigning ? { followUp: { ...task, instructions: task.instructions.trim() } } : {}),
+          },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+  const held = chart.unreleased.some((u) => u.versionId === review.versionId);
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        acknowledge.mutate();
+      }}
+    >
+      <label>
+        {t("review.note")}
+        <textarea value={text} rows={3} maxLength={5000} onChange={(e) => setText(e.target.value)} />
+      </label>
+      {text.trim() && (
+        <p className="muted small-text">
+          {t(held ? "review.noteHeld" : reachable(chart) ? "review.noteToApp" : "review.noteByStaff")}
+        </p>
+      )}
+      {text.trim() && !reachable(chart) && (
+        <StaffPicker label={t("review.contactBy")} value={contact} onChange={setContact} />
+      )}
+      <label className={assigning ? "chip on" : "chip"}>
+        <input type="checkbox" checked={assigning} onChange={(e) => setAssigning(e.target.checked)} />
+        {t("review.assign")}
+      </label>
+      {assigning && (
+        <>
+          <label>
+            {t("review.instructions")}
+            <textarea
+              value={task.instructions}
+              required
+              rows={2}
+              maxLength={1000}
+              onChange={(e) => setTask({ ...task, instructions: e.target.value })}
+            />
+          </label>
+          <StaffPicker
+            label={t("review.assignTo")}
+            value={task.ownerId}
+            onChange={(ownerId) => setTask({ ...task, ownerId })}
+          />
+          <label>
+            {t("review.dueOn")}
+            <input
+              type="date"
+              value={task.dueOn}
+              required
+              onChange={(e) => setTask({ ...task, dueOn: e.target.value })}
+            />
+          </label>
+        </>
+      )}
       <div className="row-actions">
-        {session.clinician.role === "physician" && (
-          <button
-            type="button"
-            className="primary"
-            disabled={acknowledge.isPending}
-            onClick={() => acknowledge.mutate()}
-          >
-            {acknowledge.isPending ? t("review.acknowledging") : t("review.acknowledge")}
-          </button>
-        )}
+        <button
+          type="submit"
+          className="primary"
+          disabled={acknowledge.isPending || (assigning && !task.instructions.trim())}
+        >
+          {acknowledge.isPending ? t("review.acknowledging") : t("review.acknowledge")}
+        </button>
         {acknowledge.error && <span role="alert">{classify(acknowledge.error).message}</span>}
       </div>
-    </article>
+    </form>
   );
 }
 

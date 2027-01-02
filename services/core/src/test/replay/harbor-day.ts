@@ -20,9 +20,12 @@
  * - Results reach the patient's app without waiting for a review. The physician holds one order's result for a stated
  *   reason, through the night, until they lift it. The report attached by hand reaches the right patient, and both
  *   the chart and the app show it as cancelled once its laboratory withdraws it.
+ * - With a review, the physician signs a note to the patient and gives the nurse a follow-up. The answer is lost, and
+ *   asking again sends nothing twice. When the laboratory corrects the result, the note is flagged until the covering
+ *   physician signs a new one. A patient without the app is told by the nurse, who records each attempt.
  */
 import assert from "node:assert/strict";
-import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
+import type { ChartRecord, Client, DocumentationInput, ResultAcknowledgement } from "@glanis/api-contract";
 import { ClinicianId, type ClinicianLabel, isExternalAuthor, OrganizationId, type Subject } from "@glanis/domain";
 import type { PatientWallet } from "@glanis/patient-core";
 import { requisitionDocument } from "../../../../../apps/clinician-web/src/encounters/requisition";
@@ -312,6 +315,16 @@ const outstanding = async (doctor: Client) =>
     flag: flag?.reason ?? null,
   }));
 
+/** What somebody still has to do about a result, without random ids. */
+const followUps = async (staff: Client) =>
+  (await staff.reports.followUps()).followUps.map((f) => ({
+    kind: f.kind,
+    patient: f.patient.displayName,
+    owner: f.owner?.clinicianId ?? null,
+    dueOn: f.dueOn,
+    openedAt: f.openedAt,
+  }));
+
 /** The results in-basket, without random ids. */
 const inBasket = async (doctor: Client) =>
   (await doctor.reports.unreviewed()).results.map((r) => ({
@@ -425,6 +438,7 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
   practice.observe({
     outstandingOrders: await outstanding(doctor),
     unreviewed: await inBasket(doctor),
+    followUps: await followUps(doctor),
     // What the laboratory itself holds, to compare with what the clinic believes.
     laboratory: practice.lab.orders().map(({ order: received, ...rest }) => {
       assert(received);
@@ -874,9 +888,35 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     assert(found, "The result should wait for a review");
     return found;
   };
-  const acknowledge = (client: Client, id: string) => client.reports.acknowledge({ params: { id } });
+  const acknowledge = (client: Client, id: string, payload: ResultAcknowledgement = {}) =>
+    client.reports.acknowledge({ params: { id }, payload });
+  const openKinds = async () => (await followUps(nurse)).map((f) => [f.kind, f.patient, f.owner]);
+  const { staff } = await nurse.practice.careTeam();
+  const nurseId = staff.find((s) => s.role === "nurse")?.clinicianId;
+  assert(nurseId);
+  assert.deepEqual(
+    await openKinds(),
+    [["outdated-note", patients.booked.name, OKAFOR]],
+    "What the physician signed about the partial result should wait for them again",
+  );
   const complete = await reviewOf(doctor);
-  await practice.act("physician", "reviews the complete result", () => acknowledge(doctor, complete.id));
+  const decision = {
+    note: { text: "Your potassium is normal. Please repeat the blood test in six weeks." },
+    followUp: { ownerId: nurseId, instructions: "Book the repeat blood test", dueOn: "2026-06-10" },
+  };
+  await practice.fails("nurse", "tries to review the result and sign a note", "refused 403", () =>
+    acknowledge(nurse, complete.id, decision),
+  );
+  const answer = await practice.act(
+    "physician",
+    "reviews the complete result, with a note to the patient and a follow-up for the nurse",
+    () => acknowledge(doctor, complete.id, decision),
+  );
+  const repeated = await practice.act("physician", "sends the same again, as if the answer was lost", () =>
+    acknowledge(doctor, complete.id, decision),
+  );
+  assert.deepEqual(repeated, answer);
+  assert.deepEqual(await openKinds(), [["task", patients.booked.name, nurseId]]);
 
   // Another laboratory result comes back, which yesterday's hold keeps from the patient.
   await deliver(personal.id, "TW-1007", "final", 4.2);
@@ -892,6 +932,20 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     (["booked", "walksIn", "linksToday", "cancels"] as const).map(inApp),
     [[["TW-1001", "final"]], [["TW-1005", "final"]], [], []],
     "Unreviewed results should reach their own patients only, and the held one nobody",
+  );
+
+  const notesInApp = () =>
+    (wallets.booked?.records() ?? [])
+      .flatMap(({ version: { header, content } }) =>
+        content.interprets ? [[header.body.signedOffAt, content.text, content.interprets.versionId]] : [],
+      )
+      .sort()
+      .map(([, ...note]) => note);
+  const sent = notesInApp();
+  assert.deepEqual(
+    [sent.length, sent.at(-1)],
+    [2, [decision.note.text, complete.versionId]],
+    "The note should reach the app once, beside the one from yesterday",
   );
 
   // The laboratory withdraws the result that the physician attached by hand.
@@ -936,6 +990,14 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     "A correction should replace the result and keep what it replaced, and every version its order's label",
   );
 
+  assert.deepEqual(
+    (await openKinds()).sort(),
+    [
+      ["outdated-note", patients.booked.name, OKAFOR],
+      ["task", patients.booked.name, nurseId],
+    ],
+    "The note about the replaced value should be flagged, and the nurse keep their follow-up",
+  );
   const corrected = await reviewOf(doctor);
   assert.deepEqual([corrected.reason, corrected.escalated], ["corrected", false]);
   const { cover } = staffOf(practice);
@@ -1067,8 +1129,8 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   await practice.advanceTo(local(TOMORROW, "09:05"));
   const overdue = await reviewOf(cover);
   assert.deepEqual([overdue.id, overdue.escalated, overdue.physician?.clinicianId], [corrected.id, true, OKAFOR]);
-  const review = await practice.act("covering physician", "reviews the overdue critical result", () =>
-    acknowledge(cover, overdue.id),
+  const review = await practice.act("covering physician", "reviews the overdue critical result, with a new note", () =>
+    acknowledge(cover, overdue.id, { note: { text: "Your potassium is high. Please come to the clinic today." } }),
   );
   assert.deepEqual(review.reviewed?.by.clinicianId, LINDGREN);
   assert.equal((await reviewOf(cover).catch(() => null)) ?? null, null, "The review should be closed for everyone");
@@ -1077,6 +1139,61 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     shown.map((r) => r.header.body.versionId),
     [overdue.versionId],
     "The patient should see the corrected result only",
+  );
+  const [task, ...rest] = (await nurse.reports.followUps()).followUps;
+  assert(task?.kind === "task" && rest.length === 0, "The new note should settle the outdated one");
+  await practice.act("nurse", "closes the follow-up", () =>
+    nurse.reports.closeFollowUp({ params: { id: task.id }, payload: { note: "Seen today instead" } }),
+  );
+
+  // The result of the cancelled order is real, and its patient has no app.
+  assert(unexpected);
+  // Their browser session ended after an hour without use.
+  const back = staffOf(practice).doctor;
+  await practice.act("physician", "attaches the result of the cancelled order", () =>
+    back.reports.attachHeld({
+      params: { id: unexpected.id },
+      payload: { subject: subjects.misses, orderId: orphan, note: "The laboratory ran it all the same" },
+    }),
+  );
+  const unlinked = (await back.reports.unreviewed()).results.find((r) => r.orderId === orphan);
+  assert(unlinked);
+  await practice.act("physician", "reviews it, with a note that the nurse passes on", () =>
+    acknowledge(back, unlinked.id, {
+      note: { text: "Your blood test was normal.", contactOwnerId: nurseId },
+    }),
+  );
+  const [contact] = (await nurse.reports.followUps()).followUps;
+  assert.deepEqual([contact?.kind, contact?.owner?.clinicianId], ["contact", nurseId]);
+  assert(contact);
+  const call = (outcome: "no-answer" | "reached") => ({
+    params: { id: contact.id },
+    payload: { submissionId: crypto.randomUUID(), method: "phone", outcome } as const,
+  });
+  const missed = call("no-answer");
+  await practice.act("nurse", `calls ${patients.misses.name}, who does not answer`, () =>
+    nurse.reports.recordContact(missed),
+  );
+  await practice.advanceTo(local(TOMORROW, "10:30"));
+  await practice.act("nurse", "records the same call again", () => nurse.reports.recordContact(missed));
+  const told = await practice.act("nurse", `reaches ${patients.misses.name} by telephone`, () =>
+    nurse.reports.recordContact(call("reached")),
+  );
+  assert.deepEqual(
+    [told.attempts.map((a) => [a.outcome, a.at]), told.closed?.by?.clinicianId],
+    [
+      [
+        ["no-answer", local(TOMORROW, "09:05").toISOString()],
+        ["reached", local(TOMORROW, "10:30").toISOString()],
+      ],
+      nurseId,
+    ],
+  );
+  const notes = notesInApp();
+  assert.deepEqual(
+    [notes.length, notes.at(-1)],
+    [3, ["Your potassium is high. Please come to the clinic today.", overdue.versionId]],
+    "The new note should be about the corrected result",
   );
   await observe(practice, wallets, seed);
 }

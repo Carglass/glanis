@@ -197,6 +197,7 @@ describe("chart", () => {
         },
       ],
       drafts: [newer, older],
+      followUps: [],
       grants: [
         {
           id: grantId,

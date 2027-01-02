@@ -28,6 +28,7 @@ const physician = allowRoles("physician");
 export const practiceHandlers = HttpApiBuilder.group(GlanisApi, "practice", (h) =>
   h.handleAll({
     staff: () => admin((p) => practice.staff(p)),
+    careTeam: () => careTeam((p) => practice.careTeam(p)),
     updateStaff: ({ params, payload }) => admin((p) => practice.updateStaff(p, params.id, payload)),
     exportAudit: () => admin((p) => practice.exportAudit(p)),
   }),

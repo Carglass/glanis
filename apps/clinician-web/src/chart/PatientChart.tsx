@@ -8,6 +8,7 @@ import { SECTION_LABELS, SECTIONS, type Section } from "../search";
 import { useChart, useRefreshChart } from "../workspace/queries";
 import { ageOf } from "../workspace/today";
 import { AccessSection } from "./AccessSection";
+import { FollowUps } from "./FollowUps";
 import { NotesSection } from "./NotesSection";
 import { PatientVisits } from "./PatientVisits";
 import { RecordSection } from "./RecordSection";
@@ -35,6 +36,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
     <div className="chart">
       <IdentityBanner subject={subject} chart={c} fetching={chart.isFetching} />
       <ResultReviews subject={subject} chart={c} />
+      <FollowUps subject={subject} chart={c} />
       <Tabs.Root
         value={section}
         onValueChange={(value) =>

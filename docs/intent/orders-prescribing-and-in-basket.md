@@ -45,7 +45,7 @@ Clinicians and staff should not monitor four different queues to stay on top of 
 - **Explicit ownership & team pools:** Every item has an owner—either an individual staff member or a shared clinic pool (e.g., *Front Desk*, *Nursing / MA*, *Refills*)—and can be reassigned or routed with full visibility.
 - **Status, filtering & aging:** Items track clear states (`open`, `in_progress`, `done`) and can be filtered and sorted by age, urgency/abnormality, type, and patient so overdue items stand out immediately.
 - **Actionable workflows:**
-  - Reviewing a result from the in-basket acknowledges it, optionally attaches a follow-up task or patient note, and marks the item done in one flow.
+  - Reviewing a result from the in-basket acknowledges it, optionally assigns a follow-up task and signs a note to the patient, and marks the item done in one flow.
   - Approving or denying a refill request directly triggers the corresponding prescription renewal (or denial notice) without re-keying medication details.
 
 ---

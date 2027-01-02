@@ -59,6 +59,8 @@ function clinic() {
   let drafts = [
     { id: "draft-1", revision: "r1", subject: maya, category: "conditions", labels: [], updatedAt: AT },
   ].map((d) => ({ ...d, content: { title: "Migraine" } as RecordContent }));
+  const acknowledged: unknown[] = [];
+  let lostAnswers = 0;
   const active = (category: Entry["category"]) =>
     entries
       .filter((e) => e.category === category && !entries.some((x) => x.replaces === e.id))
@@ -114,6 +116,7 @@ function clinic() {
       manifest: null,
       requests: [],
       resultReviews: reviews,
+      followUps: [],
       resultHolds: [],
       unreleased: entries.flatMap((e) =>
         e.releaseAt ? [{ recordId: e.id, versionId: e.id, releaseAt: e.releaseAt }] : [],
@@ -127,6 +130,11 @@ function clinic() {
     },
     review: (r: Partial<ResultReview>) => {
       reviews = [...reviews, r as ResultReview];
+    },
+    /** What each acknowledgement sent. */
+    acknowledged,
+    loseAnswers: (n: number) => {
+      lostAnswers = n;
     },
     /** The saved draft, now an interpretation of an outside report. */
     interpret: (interprets: RecordContent["interprets"]) => {
@@ -161,13 +169,23 @@ function clinic() {
         },
       },
       reports: {
-        acknowledge: async ({ params }: { params: { id: string } }) => {
+        acknowledge: async ({ params, payload }: { params: { id: string }; payload: unknown }) => {
+          acknowledged.push(payload);
+          if (acknowledged.length <= lostAnswers) throw new Error("No answer");
           reviews = reviews.map((r) =>
             r.id === params.id
               ? { ...r, open: false, reviewed: { by: { displayName: "Dr. Cover" } as StaffRef, at: AT } }
               : r,
           );
         },
+      },
+      practice: {
+        careTeam: async () => ({
+          staff: [
+            { clinicianId: "clin-okafor", displayName: "Dr. Okafor", role: "physician" },
+            { clinicianId: "clin-silva", displayName: "Tomas Silva", role: "nurse" },
+          ],
+        }),
       },
       terminology: { clinicalSettings: async () => ({ unitSystem: "metric" }) },
     },
@@ -213,7 +231,9 @@ beforeEach(() => {
     describe: String,
   });
   node.session = {
-    session: { clinician: { role: "physician", organization: { name: "Clinic" } } },
+    session: {
+      clinician: { id: "clin-okafor", displayName: "Dr. Okafor", role: "physician", organization: { name: "Clinic" } },
+    },
     workspace: { draft: () => draft },
   };
 });
@@ -251,6 +271,12 @@ async function section(name: string) {
   });
   await until(() => tab.getAttribute("aria-selected") === "true");
 }
+const enter = (element: HTMLElement | null | undefined, value: string, event: string) =>
+  act(async () => {
+    if (!element) throw new Error("No field");
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event(event, { bubbles: true }));
+  });
 const card = (title: string) => container.querySelector(`section[aria-label="${title}"]`)?.textContent ?? "";
 
 it("opens on Summary with one audited view of the patient", async () => {
@@ -323,6 +349,46 @@ it("keeps a corrected result and the interpretation it outdates on top of the ch
   expect(card("Recent results")).not.toContain("needs re-review");
 });
 
+it("sends the same note and follow-up again after a lost answer", async () => {
+  server.add({ id: "k1", category: "results", title: "Potassium", reportedBy: LAB });
+  server.review({
+    id: "r1",
+    recordId: "k1" as never,
+    versionId: "k1" as never,
+    reason: "reported",
+    dueAt: null,
+    physician: null,
+    open: true,
+    reviewed: null,
+  });
+  server.loseAnswers(1);
+  await open();
+  const field = <T extends Element>(label: string) =>
+    until(() =>
+      [...container.querySelectorAll(".result-reviews label")]
+        .find((l) => l.textContent?.startsWith(label))
+        ?.querySelector<T & HTMLElement>("textarea, select, input"),
+    );
+  await enter(await field("Note to the patient"), " Your potassium is normal. ", "input");
+  // This patient has no app, so a colleague tells them.
+  await until(() => container.querySelector("option[value=clin-silva]"));
+  await enter(await field("Who contacts the patient"), "clin-silva", "change");
+  const assign = await field<HTMLInputElement>("Assign a follow-up");
+  await act(async () => assign.click());
+  await enter(await field("What to do"), "Book a repeat test", "input");
+  await enter(await field("Due"), "2026-06-20", "input");
+
+  await click("Acknowledge and close review", ".result-reviews");
+  await until(() => container.querySelector(".result-reviews [role=alert]")?.textContent?.includes("No answer"));
+  await click("Acknowledge and close review", ".result-reviews");
+  await until(() => !container.querySelector(".result-reviews"));
+  const sent = {
+    note: { text: "Your potassium is normal.", contactOwnerId: "clin-silva" },
+    followUp: { ownerId: "clin-okafor", instructions: "Book a repeat test", dueOn: "2026-06-20" },
+  };
+  expect(server.acknowledged).toEqual([sent, sent]);
+});
+
 it("shows who reported an outside result, and that no one here reviewed it", async () => {
   server.add({
     id: "potassium",
@@ -365,12 +431,6 @@ it("drops a retracted record from the summary", async () => {
     const form = container.querySelector("form");
     return form && ([form.querySelector("select"), [...form.querySelectorAll("textarea")].at(-1)] as const);
   });
-  const enter = (element: HTMLElement | null | undefined, value: string, event: string) =>
-    act(async () => {
-      if (!element) throw new Error("No field");
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
-      element.dispatchEvent(new Event(event, { bubbles: true }));
-    });
   await enter(action, "entered-in-error", "change");
   await enter(reason, "Never diagnosed", "input");
   await click("Confirm retraction");

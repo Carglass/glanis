@@ -1,8 +1,13 @@
 import type { ResultReview, ResultReviewReason, StaffRef, UnreviewedResult } from "@glanis/api-contract";
-import { isCritical, isExternalAuthor, newId, type RecordContent, type RecordVersionHeader } from "@glanis/domain";
+import {
+  isCritical,
+  isExternalAuthor,
+  newId,
+  type OrganizationId,
+  type RecordContent,
+  type RecordVersionHeader,
+} from "@glanis/domain";
 import * as Effect from "effect/Effect";
-import { conflict, notFound } from "../errors";
-import { appendAudit } from "../repos/audit";
 import { getClinicalSettings } from "../repos/clinical-settings";
 import { getStaff, listRecordStatusAssertions } from "../repos/encounters";
 import { listOrderRecords } from "../repos/external-reports";
@@ -10,19 +15,17 @@ import { getLabOrder, type LabOrderRow, updateLabOrder } from "../repos/lab-orde
 import { getPatient } from "../repos/patients";
 import { listRecordVersions, type UnsignedRecordVersion } from "../repos/records";
 import {
-  closeResultReview,
   getLatestReview,
-  getResultReview,
   insertResultReview,
   listOpenOrderReviews,
   listOpenReviews,
   type ResultReviewRow,
 } from "../repos/result-reviews";
-import { actorOf, type ClinicianPrincipal, isoAt, nowIso, orgRead, orgTransaction } from "./context";
+import { type ClinicianPrincipal, isoAt, nowIso, orgRead } from "./context";
 import { stateOf } from "./encounters/chart";
-import { CLINICAL, PHYSICIAN, requireRole } from "./encounters/context";
+import { CLINICAL, requireRole } from "./encounters/context";
 import { staffRef } from "./encounters/views";
-import { requireCurrentActor } from "./staff-authority";
+import { flagOutdatedNote } from "./follow-ups";
 
 /**
  * Review of results that came from outside. A filed report, each later version of it and the laboratory's withdrawal
@@ -63,7 +66,7 @@ export const criticalDueAt = (organizationId: string, receivedAt: string) =>
  * someone may have acted on it. Critical work that nobody has reviewed keeps its first deadline.
  */
 export const openReview = (
-  organizationId: string,
+  organizationId: OrganizationId,
   { recordId, versionId, subject }: Pick<RecordVersionHeader, "recordId" | "versionId" | "subject">,
   input: {
     readonly orderId: string;
@@ -91,6 +94,7 @@ export const openReview = (
       openedAt: at,
       dueAt,
     });
+    yield* flagOutdatedNote(organizationId, subject, recordId, at);
   });
 
 /** Sets an order to what its standing reports say: awaiting a complete one, awaiting review, or reviewed. */
@@ -165,41 +169,6 @@ export const unreviewedResults = (c: ClinicianPrincipal) =>
           results.push({ ...view, patient: { subject, displayName, birthDate, mrn } });
         }
         return { results };
-      }),
-    );
-  });
-
-/** Any physician of the clinic may review, so a colleague can cover. The review names who did. */
-export const acknowledgeResult = (c: ClinicianPrincipal, id: string) =>
-  Effect.gen(function* () {
-    yield* requireRole(c, PHYSICIAN);
-    const org = c.organizationId;
-    return yield* orgTransaction(
-      org,
-      Effect.gen(function* () {
-        yield* requireCurrentActor(c);
-        const review = yield* getResultReview(org, id);
-        if (!review) return yield* notFound("Result review");
-        const view = (r: ResultReviewRow, now: string) =>
-          Effect.map(reviewViews(org, [r], now), ([v]) => v as ResultReview);
-        const at = yield* nowIso;
-        // A repeated request, whose first answer may have been lost.
-        if (review.reviewedBy === c.clinicianId) return yield* view(review, at);
-        if (!review.current)
-          return yield* conflict("This result changed since you opened it. Refresh the chart and review it again.");
-        if (review.reviewedBy !== null) return yield* conflict("Another physician already reviewed this result.");
-        yield* closeResultReview(org, id, c.clinicianId, at);
-        const { recordId, versionId, orderId, reason } = review;
-        yield* appendAudit(org, {
-          type: "result-acknowledged",
-          at,
-          actor: actorOf(c),
-          subject: review.subject,
-          details: { reviewId: id, recordId, versionId, orderId, reason },
-        });
-        const order = yield* getLabOrder(org, orderId);
-        if (order) yield* settleOrder(order);
-        return yield* view({ ...review, reviewedBy: c.clinicianId, reviewedAt: at }, at);
       }),
     );
   });

@@ -2,7 +2,7 @@ import { AuditActor, AuditEventType, ClinicianId, IsoDateTime } from "@glanis/do
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
-import { STAFF_ROLES } from "./encounters";
+import { STAFF_ROLES, StaffRef } from "./encounters";
 import { DomainErrors } from "./errors";
 
 const Role = Schema.Literals(STAFF_ROLES);
@@ -16,6 +16,13 @@ export type StaffAccount = typeof StaffAccount.Type;
 const AuditMetadata = Schema.Struct({ seq: Schema.Int, at: IsoDateTime, actor: AuditActor, type: AuditEventType });
 export class PracticeApi extends HttpApiGroup.make("practice")
   .add(HttpApiEndpoint.get("staff", "/practice/staff", { success: Schema.Array(StaffAccount), error: DomainErrors }))
+  .add(
+    // The active nurses and physicians, to whom colleagues can hand clinical work.
+    HttpApiEndpoint.get("careTeam", "/practice/care-team", {
+      success: Schema.Struct({ staff: Schema.Array(StaffRef) }),
+      error: DomainErrors,
+    }),
+  )
   .add(
     HttpApiEndpoint.put("updateStaff", "/practice/staff/:id", {
       params: { id: ClinicianId },

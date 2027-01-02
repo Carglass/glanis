@@ -86,6 +86,7 @@ export const feedOrHold = (
 ) =>
   Effect.gen(function* () {
     const waiting: UnreleasedVersion[] = [];
+    const obsolete = new Set<string>();
     const timed = versions.filter((v) => v.category === "results" || v.category === "imaging");
     if (timed.length > 0) {
       const open = new Map((yield* listUnreleased(organizationId, { subject })).map((u) => [u.recordId, u.releaseAt]));
@@ -99,6 +100,14 @@ export const feedOrHold = (
       );
       for (const v of timed) {
         const { interprets } = v;
+        // The patient never had this note, and the result it is about has changed: correcting it does not send it.
+        if (interprets && v.previousVersionId !== null && !known.has(v.recordId)) {
+          const [result] = yield* standingVersions(organizationId, [interprets.recordId]);
+          if (result?.header.body.versionId !== interprets.versionId) {
+            obsolete.add(v.versionId);
+            continue;
+          }
+        }
         const report = interprets && (yield* getReportFiledAs(organizationId, interprets.versionId));
         const version = {
           versionId: v.versionId,
@@ -129,7 +138,7 @@ export const feedOrHold = (
       organizationId,
       subject,
       versions
-        .filter((v) => !kept.has(v.versionId))
+        .filter((v) => !kept.has(v.versionId) && !obsolete.has(v.versionId))
         .map((v) => ({ kind: "record-version", at, versionId: v.versionId })),
     );
     yield* insertUnreleased(organizationId, waiting);

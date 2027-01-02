@@ -167,7 +167,7 @@ const requireInProgress = (visit: EncounterRow) =>
     ? Effect.void
     : Effect.fail(conflict("Laboratory orders are placed while the visit is being documented."));
 
-const requireActiveOwner = (organizationId: string, ownerId: string) =>
+export const requireActiveOwner = (organizationId: string, ownerId: string) =>
   Effect.gen(function* () {
     const owner = (yield* getStaff(organizationId, [ownerId])).get(ownerId);
     if (!owner?.active || !CLINICAL.some((role) => role === owner.role))
