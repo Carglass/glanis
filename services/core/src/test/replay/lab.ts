@@ -11,9 +11,9 @@ import { LabGatewayError, type LabGatewayShape, type LabOrderMessage } from "../
 export const EXCHANGE = "Bayside Lab Exchange (demo)";
 export const LABORATORY = "Tidewater Reference Laboratory (demo)";
 
-/** A report on an order the laboratory received, for the patient and with the labels the order came with. */
+/** A report on an order the laboratory received. Like many laboratories, it leaves out the order's sensitivity labels. */
 export const kidneyPanel = (
-  { orderId, patient, sensitivity }: LabOrderMessage,
+  { orderId, patient }: LabOrderMessage,
   values: { readonly potassium: number; readonly creatinine: number },
   { reportId, issuedAt, status }: Pick<ExternalReport, "reportId" | "issuedAt" | "status">,
 ): ExternalReport => ({
@@ -23,7 +23,6 @@ export const kidneyPanel = (
   author: { organization: LABORATORY, responsible: "Dr. Noor Halvorsen (demo)" },
   patient,
   issuedAt,
-  sensitivity,
   result: {
     title: "Basic metabolic panel",
     code: { system: "http://loinc.org", code: "24320-4", display: "Basic metabolic panel" },

@@ -21,7 +21,7 @@ Every clinical fact lands in its proper longitudinal category rather than being 
 | **Procedures** | Coded clinical procedures performed during or outside the clinic, with date and performer. |
 | **Results & imaging** | Structured numeric or coded lab observations with reference ranges and abnormal flags; imaging study metadata and diagnostic reports. |
 | **Clinical notes** | Templated encounter narratives (e.g., SOAP) that remain separate from structured facts so patients can share core safety data (allergies, meds, problems) without exposing free-text notes by default. |
-| **Sensitivity tagging** | Clinicians assess each record and apply sensitivity labels (e.g., mental health, sexual/reproductive health, substance use, genetic) at sign-off, assisted by code-based suggestions, before the record is shared. Labels added later are corrections and cannot retroactively protect records already shared. |
+| **Sensitivity tagging** | Clinicians assess each record and apply sensitivity labels (e.g., mental health, sexual/reproductive health, substance use, genetic) at sign-off, assisted by code-based suggestions, before the record is shared. An outside laboratory result gets every label of its order, those the laboratory states and those its codes suggest. Labels added later are corrections and cannot retroactively protect records already shared. |
 
 ### Sensitivity labels as HL7 security labels
 

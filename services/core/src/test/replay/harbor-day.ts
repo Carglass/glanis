@@ -8,6 +8,7 @@
  *   interpretation as a separate entry.
  * - The physician orders two tests from that laboratory. One order needs several attempts, across the restart,
  *   and still reaches the laboratory once. The other waits for its result overnight, with a printed requisition.
+ * - The laboratory leaves out the sensitivity labels of the orders. Each result keeps its order's label anyway.
  * - The practice closes, and its process ends.
  * - Wednesday: the walk-in's physician signs in again, finds the visit and signs it.
  *   Yesterday's held reports are still there: the physician attaches one and rejects one. The laboratory completes
@@ -401,6 +402,7 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
         .map(({ header: { body }, content: { encounterId: _, interprets, order: signedOrder, ...content } }) =>
           JSON.stringify({
             category: body.category,
+            labels: body.labels,
             author: isExternalAuthor(body.author)
               ? // The report names its order, whose id is random, so its hash is too.
                 { ...body.author, source: body.author.source.name, reportHash: undefined }
@@ -597,7 +599,7 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
     carePlan: "Recheck in six weeks.",
   });
   const recordsBefore = wallets.booked?.records().length ?? 0;
-  const contested = await order(practice, arrived.id, patients.booked, "I10", "2026-06-04");
+  const contested = await order(practice, arrived.id, patients.booked, "I10", "2026-06-04", ["hiv-sti"]);
   await send(practice, contested, "is unreachable", "failed");
   assert.equal(practice.lab.receipts.length, 0);
   await sign(practice, doctor, arrived.id, patients.booked);
@@ -670,7 +672,7 @@ async function replayDay(practice: Practice, seed: number): Promise<void> {
   });
 
   // Its laboratory result comes back before the note is signed, under a name the clinic does not have.
-  const urgent = await order(practice, late, patients.walksIn, "J45.21", "2026-06-04");
+  const urgent = await order(practice, late, patients.walksIn, "J45.21", "2026-06-04", ["hiv-sti"]);
   await send(practice, urgent, "accepts", "acknowledged");
   await practice.advanceTo(local(TODAY, "17:20"));
   const issuedAt = practice.now().toISOString();
@@ -726,12 +728,15 @@ async function resolveHeldReports(
   );
   assert.equal(report.patient.displayName, "Robin Newname (demo)");
   const chart = async () =>
-    reportsIn((await doctor.clinician.chart({ params: { subject } })).records).map((r) => r.header.body.versionId);
+    reportsIn((await doctor.clinician.chart({ params: { subject } })).records).map(({ header: { body } }) => [
+      body.versionId,
+      ...body.labels,
+    ]);
   assert.deepEqual(await chart(), [], "A held report should not be on the chart");
   const { versionId } = await practice.act("physician", "attaches it to its order", () =>
     doctor.reports.attachHeld(attach),
   );
-  assert.deepEqual(await chart(), [versionId]);
+  assert.deepEqual(await chart(), [[versionId, "hiv-sti"]], "An attached result should keep its order's label");
   await practice.act("physician", "rejects a report about someone else", () =>
     doctor.reports.rejectHeld({ params: { id: misborn.id }, payload: { note: "No such patient here" } }),
   );
@@ -836,6 +841,7 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
         isExternalAuthor(body.author) && body.author.status,
         content.observations?.[0]?.value,
         body.recordId,
+        ...body.labels,
       ]);
   await deliver(contested.id, "TW-1001", "final", 4.4);
   assert(
@@ -858,11 +864,11 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   assert.deepEqual(
     versions,
     [
-      ["partial", 4.4, record],
-      ["final", 4.4, record],
-      ["corrected", CRITICAL_POTASSIUM, record],
+      ["partial", 4.4, record, "hiv-sti"],
+      ["final", 4.4, record, "hiv-sti"],
+      ["corrected", CRITICAL_POTASSIUM, record, "hiv-sti"],
     ],
-    "A correction should replace the result on the chart and keep what it replaced",
+    "A correction should replace the result and keep what it replaced, and every version its order's label",
   );
 
   const corrected = await reviewOf(doctor);

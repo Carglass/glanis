@@ -30,7 +30,7 @@ import {
 import * as Effect from "effect/Effect";
 import { conflict, invalid, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
-import { getStaff } from "../repos/encounters";
+import { getEncounter, getStaff } from "../repos/encounters";
 import {
   getReport,
   getReportContent,
@@ -52,6 +52,7 @@ import { chainHeads, insertVersion, listRecordVersions, type UnsignedRecordVersi
 import { hashSecret, randomToken } from "../tokens";
 import { actorOf, NodeIdentity, nowIso, orgRead, orgTransaction } from "./context";
 import { staffRef } from "./encounters/views";
+import { labOrderLabels } from "./lab-orders";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
 import { criticalDueAt, openReview, reportStatusOf, settleOrder, standingVersions } from "./result-reviews";
@@ -264,11 +265,14 @@ const fileReport = (
     const { status } = report;
     if (status === "cancelled") return yield* Effect.die(new Error("a cancelled report has no result to file"));
     const content: RecordContent = report.result;
-    // Laboratories often state no sensitivity, so the codes add what they suggest. A stated label always stays, also
-    // when a later version of the report leaves it out.
+    const visit = yield* getEncounter(organizationId, order.encounterId);
+    if (!visit) return yield* Effect.die(new Error("a laboratory order has no visit"));
+    // Laboratories often state no sensitivity, so a result is at least as sensitive as its order is now, and the codes
+    // add what they suggest. A label always stays, also when a later version of the report leaves it out.
     const codings = [content.code, ...report.result.observations.flatMap((o) => [o.code, o.valueCode])];
     const labels = [
       ...(previous?.header.body.labels ?? []),
+      ...labOrderLabels(order, visit.documentation),
       ...(report.sensitivity ?? []),
       ...suggestLabels(codings).map((s) => s.label),
     ];
