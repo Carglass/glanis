@@ -127,7 +127,10 @@ const namesSame = (a: ExternalReport, b: ExternalReport) => {
 const concerns = (organizationId: string, { patient }: ExternalReport, subject: string) =>
   Effect.map(matchPatient(organizationId, patient), (found) => found === undefined || found.subject === subject);
 
-/** Whether the laboratory cancelled this patient's result in one of these deliveries, no earlier than `issuedAt`. */
+/**
+ * Whether the laboratory cancelled this patient's result in one of these deliveries, no earlier than `issuedAt`. One
+ * that a physician rejected does not count.
+ */
 const cancelledSince = (
   organizationId: string,
   { issuedAt }: ExternalReport,
@@ -135,8 +138,8 @@ const cancelledSince = (
   deliveries: readonly ReportRow[],
 ) =>
   Effect.gen(function* () {
-    for (const { id, status } of deliveries) {
-      if (status !== "cancelled") continue;
+    for (const { id, status, held, versionId } of deliveries) {
+      if (status !== "cancelled" || (!held && versionId === null)) continue;
       const other = yield* getReportContent(organizationId, id);
       if (!other || Date.parse(other.issuedAt) < Date.parse(issuedAt)) continue;
       if (yield* concerns(organizationId, other, subject)) return true;

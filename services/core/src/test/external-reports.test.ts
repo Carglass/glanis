@@ -394,13 +394,12 @@ describe("a report's later versions", () => {
   });
 
   it("reach a patient who has the result when they cancel it, whatever is held, without the held values", async () => {
+    // The clock stands still, so every version is signed in the same instant.
     const wallet = await linkedWallet();
     await deliver(report({ status: "partial", ...potassium(4.1) }));
     await wallet.sync();
     const hold = await holdOrder(orderId);
-    t.clock.advance(1000);
     await deliver(later(1));
-    t.clock.advance(1000);
     await deliver(later(2, { status: "cancelled" }));
     await wallet.sync();
     expect(wallet.records().map((r) => r.version.header.body.author)).toMatchObject([{ status: "cancelled" }]);
@@ -413,6 +412,15 @@ describe("a report's later versions", () => {
       ["final", 6.9],
       ["partial", 4.1],
     ]);
+  });
+
+  it("count no cancellation that a physician rejected", async () => {
+    await deliver(report());
+    const unsure = await deliver(later(5, { status: "cancelled", orderId: "unknown" }));
+    await physician().reports.rejectHeld({ params: { id: unsure.id }, payload: { note: "Another order" } });
+    await deliver(later(3, { status: "corrected", ...potassium(5) }));
+    expect(await held()).toEqual([]);
+    expect((await statuses()).map(([status]) => status).sort()).toEqual(["corrected", "final"]);
   });
 
   it("change nothing when they repeat a cancellation or are older than it", async () => {
