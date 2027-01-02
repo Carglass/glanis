@@ -1,12 +1,16 @@
+import type { Subject } from "@glanis/domain";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { call, classify } from "../api/runtime";
+import { HoldResults } from "../chart/ResultHolds";
+import { useI18n } from "../i18n/context";
 import { useVisitLabOrders } from "./client";
 import { useEncounterText } from "./messages";
 import { requisitionDocument } from "./requisition";
 
 /** The visit's tracked laboratory orders. A physician prints the requisition of a placed one. */
-export function LabOrdersCard({ encounterId }: { encounterId: string }) {
+export function LabOrdersCard({ encounterId, subject }: { encounterId: string; subject: Subject }) {
+  const { t } = useI18n();
   const { et } = useEncounterText();
   const query = useVisitLabOrders(encounterId);
   const print = useMutation({
@@ -42,6 +46,13 @@ export function LabOrdersCard({ encounterId }: { encounterId: string }) {
               >
                 {et("labOrders.print")}
               </button>
+            )}
+            {(o.status === "placed" || o.status === "resulted" || o.status === "reviewed") && (
+              <HoldResults
+                subject={subject}
+                options={[{ target: { kind: "order", orderId: o.id }, label: o.title }]}
+                name={t("hold.startFor", { title: o.title })}
+              />
             )}
           </li>
         ))}

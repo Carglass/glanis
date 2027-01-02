@@ -156,24 +156,24 @@ describe("chart", () => {
       payload: {
         terminologyRegion: "eu",
         unitSystem: "metric",
-        resultRelease: "clinician-review",
-        resultHoldDays: 2,
+        imagingRelease: "clinician-review",
+        imagingHoldDays: 2,
         criticalReviewMinutes: 60,
       },
     });
-    const draft = (category: "conditions" | "results", title: string) =>
+    const draft = (category: "conditions" | "imaging", title: string) =>
       api.createDraft({
         params,
         payload: { clientDraftId: globalThis.crypto.randomUUID(), category, labels: [], content: { title } },
       });
-    const signed = async (category: "conditions" | "results", title: string) => {
+    const signed = async (category: "conditions" | "imaging", title: string) => {
       const d = await draft(category, title);
       t.clock.advance(1000);
       return api.signOffDraft({ params: { draftId: d.id }, payload: { expectedRevision: d.revision } });
     };
     const kept = await signed("conditions", "Asthma");
     const retracted = await signed("conditions", "Filed on the wrong chart");
-    const result = await signed("results", "Lipid panel");
+    const result = await signed("imaging", "Lipid panel");
     await northside().encounters.retractRecord({
       params: { recordId: retracted.header.body.recordId },
       payload: { status: "retracted-wrong-patient", reason: "Wrong chart" },
@@ -224,7 +224,8 @@ describe("chart", () => {
         },
       ],
       resultReviews: [],
-      resultHolds: [
+      resultHolds: [],
+      unreleased: [
         {
           recordId: result.header.body.recordId,
           versionId: result.header.body.versionId,

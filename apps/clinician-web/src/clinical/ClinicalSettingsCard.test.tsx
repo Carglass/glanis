@@ -9,8 +9,8 @@ vi.mock("../api/runtime", () => ({
   call: async () => ({
     terminologyRegion: "eu",
     unitSystem: "metric",
-    resultRelease: "clinician-review",
-    resultHoldDays: 5,
+    imagingRelease: "clinician-review",
+    imagingHoldDays: 5,
     criticalReviewMinutes: 60,
     updatedAt: "2026-12-01T00:00:00.000Z",
   }),
@@ -36,7 +36,7 @@ it("restores a valid hold period when a blank one would be hidden by switching t
   expect(save.disabled).toBe(true);
 
   const policy = [...container.querySelectorAll("select")].find((s) =>
-    s.closest("label")?.textContent?.startsWith("Release results to the patient"),
+    s.closest("label")?.textContent?.startsWith("Release imaging reports to the patient"),
   ) as HTMLSelectElement;
   await act(async () => enter(policy, "immediate"));
   expect(container.textContent).not.toContain("Release automatically after");

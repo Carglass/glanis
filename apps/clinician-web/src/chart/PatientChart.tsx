@@ -58,7 +58,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
             subject={subject}
             records={c.records}
             statuses={c.recordStatuses}
-            holds={c.resultHolds}
+            unreleased={c.unreleased}
             reviews={c.resultReviews}
           />
         </Tabs.Content>

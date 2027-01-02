@@ -6,8 +6,8 @@ import { useSignedIn } from "../session/session";
 import { useRefreshChart } from "../workspace/queries";
 
 /**
- * A result held for review under the clinic's release policy: when it reaches the patient, and a
- * physician's `Release now`. Past its release time it goes out at the patient's next sync.
+ * A result or imaging report the patient does not have yet. A laboratory result waits until its hold is lifted. An
+ * imaging report goes out by itself, at the patient's first sync past its time, or when a physician releases it.
  */
 export function HeldResult({
   subject,
@@ -19,7 +19,7 @@ export function HeldResult({
   recordId: RecordId;
   /** The version shown, which the physician reviews before releasing. */
   versionId: VersionId;
-  releaseAt: string;
+  releaseAt: string | null;
 }) {
   const { session } = useSignedIn();
   const { t, dateTime } = useI18n();
@@ -29,6 +29,12 @@ export function HeldResult({
       call((api) => api.encounters.releaseResult({ params: { recordId }, payload: { expectedVersionId: versionId } })),
     onSuccess: refresh,
   });
+  if (releaseAt === null)
+    return (
+      <p className="held-result">
+        <span className="badge warn">{t("result.heldByPhysician")}</span>
+      </p>
+    );
   return (
     <p className="held-result">
       <span className="badge warn">

@@ -1,4 +1,4 @@
-import { expandSmartText } from "@glanis/api-contract";
+import { expandSmartText, type ResultHoldTarget } from "@glanis/api-contract";
 import { type CategoryId, OrganizationId, type RecordId, type Subject, type VersionId } from "@glanis/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { listAudit } from "../repos/audit";
@@ -20,21 +20,21 @@ const nurse = () => t.clinician("dev-moreau");
 const admin = () => t.clinician("dev-admin");
 const desk = () => t.clinician("dev-desk");
 
-const releasePolicy = (resultRelease: "immediate" | "clinician-review", resultHoldDays = 2) =>
+const imagingPolicy = (imagingRelease: "immediate" | "clinician-review", imagingHoldDays = 2) =>
   admin().terminology.putClinicalSettings({
     payload: {
       terminologyRegion: "eu",
       unitSystem: "metric",
-      resultRelease,
-      resultHoldDays,
+      imagingRelease,
+      imagingHoldDays,
       criticalReviewMinutes: 60,
     },
   });
 
 /** A patient whose app is linked and synced. */
-async function linkedPatient() {
+async function linkedPatient(displayName = "Lena Held") {
   const { subject } = await desk().clinician.registerPatient({
-    payload: { displayName: "Lena Held", birthDate: "1980-04-02" },
+    payload: { displayName, birthDate: "1980-04-02" },
   });
   const wallet = await openMemoryWallet({ now: () => t.clock.now(), fetch: t.fetch });
   await wallet.link(t.url, (await physician().clinician.issueLinkCode({ params: { subject } })).code);
@@ -68,11 +68,11 @@ const fedVersions = async (subject: string) =>
     f.kind === "record-version" ? [f.payload.header.body.versionId] : [],
   );
 
-describe("result release policy", () => {
-  it("holds a new result for review and releases it when the hold ends, even to a device polling with an etag", async () => {
-    await releasePolicy("clinician-review", 2);
+describe("the imaging release policy", () => {
+  it("holds a new report for review and releases it when the hold ends, even to a device polling with an etag", async () => {
+    await imagingPolicy("clinician-review", 2);
     const { subject, wallet } = await linkedPatient();
-    const result = await sign(subject, "results", "Lipid panel");
+    const result = await sign(subject, "imaging", "Lipid panel");
     await sign(subject, "conditions", "Asthma");
 
     // Other categories go out at once; the result waits, and the chart says until when.
@@ -82,31 +82,30 @@ describe("result release policy", () => {
     expect(await fedVersions(subject)).not.toContain(result.versionId);
     const releaseAt = new Date(Date.parse(result.at) + 2 * DAY).toISOString();
     const chart = await physician().clinician.chart({ params: { subject } });
-    expect(chart.resultHolds).toEqual([{ recordId: result.recordId, versionId: result.versionId, releaseAt }]);
+    expect(chart.unreleased).toEqual([{ recordId: result.recordId, versionId: result.versionId, releaseAt }]);
     const summary = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(summary.recentResults[0]).toMatchObject({ title: "Lipid panel", releaseAt });
 
-    // A policy change applies to later results only.
-    await releasePolicy("immediate");
-    await sign(subject, "imaging", "Chest X-ray report");
+    // Laboratory results do not follow it.
+    await sign(subject, "results", "Ferritin");
     await wallet.sync();
-    expect(titlesIn(wallet)).toEqual(["Asthma", "Chest X-ray report"]);
+    expect(titlesIn(wallet)).toEqual(["Asthma", "Ferritin"]);
 
     t.clock.advance(2 * DAY);
     await wallet.sync();
-    expect(titlesIn(wallet)).toEqual(["Asthma", "Chest X-ray report", "Lipid panel"]);
+    expect(titlesIn(wallet)).toEqual(["Asthma", "Ferritin", "Lipid panel"]);
     const audit = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
     expect(audit.find((e) => e.type === "result-released")).toMatchObject({
       actor: { kind: "system", id: "result-release" },
       details: { recordId: result.recordId, versionId: result.versionId },
     });
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toEqual([]);
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toEqual([]);
   });
 
-  it("lets a physician release a held result early, with any correction signed while it was held", async () => {
-    await releasePolicy("clinician-review", 7);
+  it("lets a physician release a held report early, with any correction signed while it was held", async () => {
+    await imagingPolicy("clinician-review", 7);
     const { subject, wallet } = await linkedPatient();
-    const result = await sign(subject, "results", "HbA1c");
+    const result = await sign(subject, "imaging", "HbA1c");
     const corrected = await correct(result.recordId, result.versionId, "HbA1c (repeat)");
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual([]);
@@ -132,10 +131,10 @@ describe("result release policy", () => {
     expect(titlesIn(wallet)).toEqual(["HbA1c (final)"]);
   });
 
-  it("keeps a held result out of smart text, since a visit note reaches the patient at once", async () => {
-    await releasePolicy("clinician-review", 2);
+  it("keeps a held report out of smart text, since a visit note reaches the patient at once", async () => {
+    await imagingPolicy("clinician-review", 2);
     const { subject, wallet } = await linkedPatient();
-    await sign(subject, "results", "Lipid panel");
+    await sign(subject, "imaging", "Lipid panel");
     const summary = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(summary.recentResults.map((r) => r.title)).toEqual(["Lipid panel"]);
     expect(summary.smartVersions?.[".results"]).toEqual([]);
@@ -169,7 +168,7 @@ describe("result release policy", () => {
     const due = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(due.smartVersions?.[".results"]).toEqual([]);
     expect(due.recentResults[0]?.releaseAt).toBeDefined();
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toHaveLength(1);
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toHaveLength(1);
     await wallet.sync();
     const released = await nurse().encounters.clinicalSummary({ params: { subject } });
     expect(released.smartVersions?.[".results"]).toHaveLength(1);
@@ -177,12 +176,12 @@ describe("result release policy", () => {
   });
 
   it("opens a chart with the summary the endpoint gives, in one audited view", async () => {
-    await releasePolicy("clinician-review", 2);
+    await imagingPolicy("clinician-review", 2);
     const { subject } = await linkedPatient();
     await sign(subject, "conditions", "Asthma");
     const mistaken = await sign(subject, "medications", "Salbutamol");
     const misfiled = await sign(subject, "allergies", "Latex");
-    const result = await sign(subject, "results", "Lipid panel");
+    const result = await sign(subject, "imaging", "Lipid panel");
     await physician().encounters.retractRecord({
       params: { recordId: mistaken.recordId },
       payload: { status: "entered-in-error", versionId: mistaken.versionId, reason: "Never taken" },
@@ -206,7 +205,7 @@ describe("result release policy", () => {
     expect(chart.summary.medications).toEqual([]);
     expect(chart.summary.allergies).toEqual([]);
     expect(chart.summary.recentResults).toMatchObject([
-      { versionId: result.versionId, releaseAt: chart.resultHolds[0]?.releaseAt },
+      { versionId: result.versionId, releaseAt: chart.unreleased[0]?.releaseAt },
     ]);
     expect(chart.summary.smartVersions?.[".results"]).toEqual([]);
     expect({ ...chart.summary, sharedAllergies: false }).toEqual(
@@ -215,16 +214,16 @@ describe("result release policy", () => {
   });
 
   it("withdraws a held chain when its newest version is entered in error, and holds a later correction", async () => {
-    await releasePolicy("clinician-review", 3);
+    await imagingPolicy("clinician-review", 3);
     const { subject, wallet } = await linkedPatient();
-    const v1 = await sign(subject, "results", "Sodium");
+    const v1 = await sign(subject, "imaging", "Sodium");
     const v2 = await correct(v1.recordId, v1.versionId, "Sodium (corrected)");
     await physician().encounters.retractRecord({
       params: { recordId: v1.recordId },
       payload: { status: "entered-in-error", versionId: v2.header.body.versionId, reason: "Wrong correction" },
     });
     // The chart has no current result, so the original must not reach the patient as current either.
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toEqual([]);
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toEqual([]);
     t.clock.advance(4 * DAY);
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual([]);
@@ -233,7 +232,7 @@ describe("result release policy", () => {
     const v3 = await correct(v1.recordId, v2.header.body.versionId, "Sodium (final)");
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual([]);
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toEqual([
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toEqual([
       {
         recordId: v1.recordId,
         versionId: v3.header.body.versionId,
@@ -250,15 +249,15 @@ describe("result release policy", () => {
   });
 
   it("keeps the current version held when an older held version is entered in error", async () => {
-    await releasePolicy("clinician-review", 3);
+    await imagingPolicy("clinician-review", 3);
     const { subject, wallet } = await linkedPatient();
-    const v1 = await sign(subject, "results", "Calcium");
+    const v1 = await sign(subject, "imaging", "Calcium");
     const v2 = await correct(v1.recordId, v1.versionId, "Calcium (corrected)");
     await physician().encounters.retractRecord({
       params: { recordId: v1.recordId },
       payload: { status: "entered-in-error", versionId: v1.versionId, reason: "Wrong sample" },
     });
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toMatchObject([
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toMatchObject([
       { versionId: v2.header.body.versionId },
     ]);
     await physician().encounters.releaseResult({
@@ -269,26 +268,111 @@ describe("result release policy", () => {
     expect(titlesIn(wallet)).toEqual(["Calcium (corrected)"]);
   });
 
-  it("never releases a held result retracted before its release", async () => {
-    await releasePolicy("clinician-review", 1);
+  it("never releases a held report retracted before its release", async () => {
+    await imagingPolicy("clinician-review", 1);
     const { subject, wallet } = await linkedPatient();
-    const result = await sign(subject, "results", "Potassium");
+    const result = await sign(subject, "imaging", "Potassium");
     await physician().encounters.retractRecord({
       params: { recordId: result.recordId },
       payload: { status: "entered-in-error", versionId: result.versionId, reason: "Wrong sample" },
     });
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toEqual([]);
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toEqual([]);
     t.clock.advance(2 * DAY);
     await wallet.sync();
     expect(titlesIn(wallet)).toEqual([]);
     expect(await fedVersions(subject)).not.toContain(result.versionId);
   });
 
-  it("sends results on sign-off under the default immediate policy", async () => {
+  it("sends results and reports on sign-off by default", async () => {
     const { subject, wallet } = await linkedPatient();
     await sign(subject, "results", "Ferritin");
+    await sign(subject, "imaging", "Chest X-ray report");
     await wallet.sync();
-    expect(titlesIn(wallet)).toEqual(["Ferritin"]);
-    expect((await physician().clinician.chart({ params: { subject } })).resultHolds).toEqual([]);
+    expect(titlesIn(wallet)).toEqual(["Chest X-ray report", "Ferritin"]);
+    expect((await physician().clinician.chart({ params: { subject } })).unreleased).toEqual([]);
+  });
+});
+
+describe("a hold on laboratory results", () => {
+  const hold = (subject: Subject, target: ResultHoldTarget, who = physician()) =>
+    who.encounters.holdResults({ params: { subject }, payload: { target, reason: "Will tell them in person" } });
+  const lift = (id: string, who = physician()) => who.encounters.liftResultHold({ params: { id } });
+
+  it("keeps every new result of one patient back until a physician lifts it, with its reason on record", async () => {
+    const { subject, wallet } = await linkedPatient();
+    const other = await linkedPatient("Otto Other");
+    const before = await sign(subject, "results", "Sodium");
+    const set = await hold(subject, { kind: "patient" });
+    const first = await sign(subject, "results", "Lipid panel");
+    await sign(subject, "imaging", "Chest X-ray report");
+    await sign(subject, "conditions", "Asthma");
+    await sign(other.subject, "results", "Calcium");
+    // The patient already has this one, so they keep following it.
+    await correct(before.recordId, before.versionId, "Sodium (corrected)");
+    t.clock.advance(365 * DAY);
+    await wallet.sync();
+    await other.wallet.sync();
+    expect(titlesIn(wallet)).toEqual(["Asthma", "Chest X-ray report", "Sodium (corrected)"]);
+    expect(titlesIn(other.wallet)).toEqual(["Calcium"]);
+
+    const chart = await nurse().clinician.chart({ params: { subject } });
+    expect(chart.resultHolds).toEqual([set]);
+    expect(set).toMatchObject({ reason: "Will tell them in person", setBy: { clinicianId: "clin-brandt" } });
+    expect(chart.unreleased).toEqual([{ recordId: first.recordId, versionId: first.versionId, releaseAt: null }]);
+    expect(expandSmartText(".results", { summary: chart.summary })).not.toContain("Lipid panel");
+    const bypass = { params: { recordId: first.recordId }, payload: { expectedVersionId: first.versionId } };
+    await expect(physician().encounters.releaseResult(bypass)).rejects.toMatchObject({ status: 409 });
+
+    expect(await lift(set.id)).toEqual({ released: [first.versionId] });
+    await expect(lift(set.id)).rejects.toMatchObject({ status: 409 });
+    await wallet.sync();
+    expect(titlesIn(wallet)).toContain("Lipid panel");
+    const audit = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
+    expect(audit.filter((e) => e.type.startsWith("result-")).map((e) => [e.type, e.actor.id, e.details])).toEqual([
+      ["result-hold-set", "clin-brandt", { holdId: set.id, kind: "patient", reason: "Will tell them in person" }],
+      ["result-hold-lifted", "clin-brandt", { holdId: set.id, kind: "patient" }],
+      ["result-released", "clin-brandt", { recordId: first.recordId, versionId: first.versionId }],
+    ]);
+    // The app learns of the release, not of the hold or why it was set.
+    const told = wallet.activity().map((e) => e.type);
+    expect(told).toContain("result-released");
+    expect(told.filter((type) => type.startsWith("result-hold"))).toEqual([]);
+  });
+
+  it("on one result keeps back its later versions only, and outlasts a hold on the patient", async () => {
+    const { subject, wallet } = await linkedPatient();
+    const v1 = await sign(subject, "results", "HbA1c");
+    const onResult = await hold(subject, { kind: "result", recordId: v1.recordId });
+    const onPatient = await hold(subject, { kind: "patient" });
+    await expect(hold(subject, { kind: "patient" })).rejects.toMatchObject({ status: 409 });
+    const v2 = await correct(v1.recordId, v1.versionId, "HbA1c (repeat)");
+    expect(await lift(onPatient.id)).toEqual({ released: [] });
+    await wallet.sync();
+    expect(titlesIn(wallet)).toEqual(["HbA1c"]);
+    expect(await lift(onResult.id)).toEqual({ released: [v2.header.body.versionId] });
+    await wallet.sync();
+    expect(titlesIn(wallet)).toEqual(["HbA1c (repeat)"]);
+  });
+
+  it("is a physician's decision about their own clinic's patient, for a stated reason", async () => {
+    const { subject } = await linkedPatient();
+    const other = await linkedPatient("Otto Other");
+    const theirs = await sign(other.subject, "results", "Calcium");
+    const asthma = await sign(subject, "conditions", "Asthma");
+    for (const staff of [nurse(), desk(), admin()])
+      await expect(hold(subject, { kind: "patient" }, staff)).rejects.toMatchObject({ status: 403 });
+    await expect(hold(subject, { kind: "patient" }, t.clinician("dev-okafor"))).rejects.toMatchObject({ status: 404 });
+    for (const { recordId } of [theirs, asthma])
+      await expect(hold(subject, { kind: "result", recordId })).rejects.toMatchObject({ status: 404 });
+    await expect(hold(subject, { kind: "order", orderId: "no-such-order" })).rejects.toMatchObject({ status: 404 });
+    await expect(
+      physician().encounters.holdResults({
+        params: { subject },
+        payload: { target: { kind: "patient" }, reason: " " },
+      }),
+    ).rejects.toThrow();
+    const { id } = await hold(subject, { kind: "patient" });
+    await expect(lift(id, nurse())).rejects.toMatchObject({ status: 403 });
+    await expect(lift(id, t.clinician("dev-okafor"))).rejects.toMatchObject({ status: 404 });
   });
 });

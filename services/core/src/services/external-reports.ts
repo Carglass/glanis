@@ -55,7 +55,14 @@ import { staffRef } from "./encounters/views";
 import { labOrderLabels } from "./lab-orders";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
-import { criticalDueAt, openReview, reportStatusOf, settleOrder, standingVersions } from "./result-reviews";
+import {
+  criticalDueAt,
+  isIncomplete,
+  openReview,
+  reportStatusOf,
+  settleOrder,
+  standingVersions,
+} from "./result-reviews";
 import { requireCurrentActor } from "./staff-authority";
 
 /**
@@ -103,14 +110,20 @@ const msIssuedAfter = (report: ExternalReport, { header }: UnsignedRecordVersion
   Date.parse(report.issuedAt) - Date.parse(header.body.authoredAt);
 
 /**
- * Whether a cancellation is about the patient whose chart has the result. A report attached by hand may name a wrong
- * order or record number, so only one about another known patient is left to the queue.
+ * Whether two versions of a report name the same patient and order. A cancellation that names them as a filed version
+ * did is about the same result, also when a physician had to match that report by hand.
  */
-const concerns = (organizationId: string, { patient }: ExternalReport, { header }: UnsignedRecordVersion) =>
-  Effect.map(
-    matchPatient(organizationId, patient),
-    (found) => found === undefined || found.subject === header.body.subject,
-  );
+const namesSame = (a: ExternalReport, b: ExternalReport) => {
+  const names = ({ patient, orderId }: ExternalReport) =>
+    [patient.mrn.trim(), patient.birthDate, nameParts(patient.displayName), orderId?.trim() ?? ""]
+      .join("\n")
+      .toLowerCase();
+  return names(a) === names(b);
+};
+
+/** Whether a cancellation is about this patient, or about nobody the clinic knows: it may repeat a wrong number. */
+const concerns = (organizationId: string, { patient }: ExternalReport, subject: string) =>
+  Effect.map(matchPatient(organizationId, patient), (found) => found === undefined || found.subject === subject);
 
 /** Whether a cancellation withdraws the filed version, and no later one of the same result came first. */
 const withdraws = (
@@ -120,12 +133,13 @@ const withdraws = (
   deliveries: readonly ReportRow[],
 ) =>
   Effect.gen(function* () {
-    if (msIssuedAfter(report, filed) <= 0 || !(yield* concerns(organizationId, report, filed))) return false;
+    if (msIssuedAfter(report, filed) <= 0 || !(yield* concerns(organizationId, report, filed.header.body.subject)))
+      return false;
     for (const { id, status } of deliveries) {
       if (status !== "cancelled") continue;
       const other = yield* getReportContent(organizationId, id);
       if (!other || Date.parse(other.issuedAt) < Date.parse(report.issuedAt)) continue;
-      if (yield* concerns(organizationId, other, filed)) return false;
+      if (yield* concerns(organizationId, other, filed.header.body.subject)) return false;
     }
     return true;
   });
@@ -169,8 +183,8 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         reasons.add("order-not-matched");
       else if (order.status === "cancelled") reasons.add("order-cancelled");
       else if (order.flag !== null) reasons.add("order-flagged");
-      // While its own report is partial, only another report can have completed the order.
-      else if (order.status !== "placed" && (!current || reportStatusOf(current.version) === "partial"))
+      // While its own report is partial or cancelled, only another report can have completed the order.
+      else if (order.status !== "placed" && (!current || isIncomplete(current.version)))
         reasons.add("order-already-resulted");
 
       if (report.status === "cancelled") reasons.add("cancelled-by-laboratory");
@@ -185,15 +199,29 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         if (!replaces) reasons.add("report-changed");
       } else if (report.status === "corrected") reasons.add("earlier-report-missing");
 
+      // A cancellation of what is on the chart shows there at once if it is certain which result it is about.
+      let filedOrder = reasons.size === 0 ? order : undefined;
+      if (report.status === "cancelled" && current?.orderId && msIssuedAfter(report, current.version) > 0) {
+        for (const { id, held, recordId } of earlier) {
+          if (held || recordId !== current.version.header.body.recordId) continue;
+          const filedReport = yield* getReportContent(org, id);
+          if (!filedReport || !namesSame(report, filedReport)) continue;
+          filedOrder = yield* getLabOrder(org, current.orderId);
+          reasons.clear();
+          break;
+        }
+      }
       const at = yield* nowIso;
       const id = newId();
-      const filed =
-        reasons.size === 0 && order
-          ? yield* fileReport(org, source, { report, hash, order, previous: current?.version, receivedAt: at }, at, {
-              kind: "system",
-              id: source.id,
-            })
-          : null;
+      const filed = filedOrder
+        ? yield* fileReport(
+            org,
+            source,
+            { report, hash, order: filedOrder, previous: current?.version, receivedAt: at },
+            at,
+            { kind: "system", id: source.id },
+          )
+        : null;
       yield* insertExternalReport(org, {
         id,
         sourceId: source.id,
@@ -203,12 +231,13 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         hash,
         receivedAt: at,
         status: report.status,
-        orderId,
+        orderId: filedOrder?.id ?? orderId,
         versionId: filed?.versionId ?? null,
         holdReasons: [...reasons],
       });
-      // The chart keeps the result until a physician decides, but they must look at it again.
+      // Otherwise the chart keeps the result until a physician decides, but they must look at it again.
       if (
+        !filed &&
         report.status === "cancelled" &&
         current?.orderId &&
         (yield* withdraws(org, report, current.version, earlier))
@@ -237,7 +266,8 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
 
 /**
  * Files a report for an order as a record version by its external author, then feeds or holds it like any result.
- * It opens a review. A complete report moves the order to `resulted`, also one that was reviewed.
+ * It opens a review. A complete report moves the order to `resulted`, also one that was reviewed. A cancellation
+ * files the withdrawn result again, marked as cancelled, and its order waits for a result again.
  */
 const fileReport = (
   organizationId: OrganizationId,
@@ -263,13 +293,14 @@ const fileReport = (
     const crypto = yield* Crypto;
     const { nodeId } = yield* NodeIdentity;
     const { status } = report;
-    if (status === "cancelled") return yield* Effect.die(new Error("a cancelled report has no result to file"));
-    const content: RecordContent = report.result;
+    // The laboratory gives no result when it cancels one, so the new version repeats what it withdrew.
+    const content: RecordContent | undefined = status === "cancelled" ? previous?.content : report.result;
+    if (!content) return yield* Effect.die(new Error("a cancellation needs the result it withdraws"));
     const visit = yield* getEncounter(organizationId, order.encounterId);
     if (!visit) return yield* Effect.die(new Error("a laboratory order has no visit"));
     // Laboratories often state no sensitivity, so a result is at least as sensitive as its order is now, and the codes
     // add what they suggest. A label always stays, also when a later version of the report leaves it out.
-    const codings = [content.code, ...report.result.observations.flatMap((o) => [o.code, o.valueCode])];
+    const codings = [content.code, ...(content.observations ?? []).flatMap((o) => [o.code, o.valueCode])];
     const labels = [
       ...(previous?.header.body.labels ?? []),
       ...labOrderLabels(order, visit.documentation),
@@ -300,16 +331,17 @@ const fileReport = (
       contentHash: contentHash(crypto, content),
     };
     yield* insertVersion({ header: yield* signAsOrganization(organizationId, body), content });
-    const completesPartial = previous !== undefined && reportStatusOf(previous) === "partial";
-    yield* feedOrHold(organizationId, order.subject, [{ ...body, completesPartial }], at);
+    yield* feedOrHold(organizationId, order.subject, [{ ...body, orderId: order.id }], at);
     yield* openReview(organizationId, body, {
       orderId: order.id,
-      reason: status === "corrected" ? "corrected" : "reported",
+      reason: status === "corrected" || status === "cancelled" ? status : "reported",
       contents: [content, ...(previous ? [previous.content] : [])],
       receivedAt,
       at,
     });
-    if (status !== "partial" && order.status !== "cancelled") yield* updateLabOrder({ ...order, status: "resulted" });
+    if (status === "cancelled") yield* settleOrder(order);
+    else if (status !== "partial" && order.status !== "cancelled")
+      yield* updateLabOrder({ ...order, status: "resulted" });
     yield* appendAudit(organizationId, {
       type: "report-filed",
       at,
@@ -425,8 +457,6 @@ export const attachHeldReport = (c: ClinicianPrincipal, id: string, { subject, o
       const org = c.organizationId;
       yield* requireCurrentActor(c);
       const { held, report } = yield* findHeld(c, id);
-      if (report.status === "cancelled")
-        return yield* conflict("The laboratory gave no result to file. Settle the order, then reject this report.");
       const order = yield* getLabOrder(org, orderId);
       if (!order) return yield* notFound("Laboratory order");
       if (order.subject !== subject) return yield* conflict("This order is not for that patient.");
@@ -438,6 +468,19 @@ export const attachHeldReport = (c: ClinicianPrincipal, id: string, { subject, o
       const current = yield* currentFiling(org, earlier);
       if (current && (current.version.header.body.subject !== subject || current.orderId !== orderId))
         return yield* conflict("This report is already filed for another order. Retract that entry first.");
+      if (report.status === "cancelled" && !current)
+        return yield* conflict("The laboratory gave no result to file. Settle the order, then reject this report.");
+      // Filing a result that its laboratory has withdrawn would send it to the patient as if it stood.
+      for (const other of earlier) {
+        if (report.status === "cancelled" || other.status !== "cancelled" || !other.held) continue;
+        const cancellation = yield* getReportContent(org, other.id);
+        if (
+          cancellation &&
+          Date.parse(cancellation.issuedAt) >= Date.parse(report.issuedAt) &&
+          (yield* concerns(org, cancellation, subject))
+        )
+          return yield* conflict("The laboratory has since cancelled this report. Settle that cancellation first.");
+      }
       if (
         current &&
         (msIssuedAfter(report, current.version) < 0 ||

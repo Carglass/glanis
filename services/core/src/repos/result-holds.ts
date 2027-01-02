@@ -1,78 +1,58 @@
+import { ClinicianId, RecordId, Subject } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
-import { type Query, query } from "./query";
-import { DbTimestamp, iso, rowsOf } from "./rows";
+import { query } from "./query";
+import { DbTimestamp, iso, isoOrNull, rowsOf } from "./rows";
 
-type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
-
-/** A signed result version not yet in the patient's feed. */
-export interface ResultHold {
-  readonly versionId: string;
-  readonly recordId: string;
-  readonly subject: string;
-  readonly releaseAt: string;
-}
-
-export const insertResultHolds = (organizationId: string, holds: readonly ResultHold[]): Q<void> =>
-  Effect.gen(function* () {
-    if (holds.length === 0) return;
-    const sql = yield* SqlClient.SqlClient;
-    const values = holds.map(
-      (h) => sql`(${organizationId}, ${h.versionId}, ${h.recordId}, ${h.subject}, ${h.releaseAt}::timestamptz)`,
-    );
-    yield* sql`
-      INSERT INTO result_holds (organization_id, version_id, record_id, subject, release_at)
-      VALUES ${sql.csv(values)}`;
-  });
-
-const listResultHoldsRows = rowsOf({
-  versionId: Schema.String,
-  recordId: Schema.String,
-  subject: Schema.String,
-  releaseAt: DbTimestamp,
+const holdRows = rowsOf({
+  id: Schema.String,
+  subject: Subject,
+  orderId: Schema.NullOr(Schema.String),
+  recordId: Schema.NullOr(RecordId),
+  reason: Schema.String,
+  setBy: ClinicianId,
+  setAt: DbTimestamp,
+  liftedAt: Schema.NullOr(DbTimestamp),
 });
+const toHold = (r: ReturnType<typeof holdRows>[number]) => ({
+  ...r,
+  setAt: iso(r.setAt),
+  liftedAt: isoOrNull(r.liftedAt),
+});
+/** A physician's decision to keep results from a patient. It names an order, a record, or neither for all new results. */
+export type ResultHoldRow = ReturnType<typeof toHold>;
 
-/**
- * Holds, in release order: one record's, or a patient's (optionally only those due by `dueBy`). Callers
- * hold the organization transaction, which serializes every hold change.
- */
-export const listResultHolds = (
-  organizationId: string,
-  where: { readonly subject: string; readonly dueBy?: string } | { readonly recordId: string },
-): Query<ResultHold[]> =>
+const select = (where: string, params: readonly unknown[]) =>
   query(
     (sql) =>
-      sql`
-        SELECT h.version_id AS "versionId", h.record_id AS "recordId", h.subject, h.release_at AS "releaseAt"
-          FROM result_holds h
-         WHERE h.organization_id = ${organizationId}
-           ${"recordId" in where ? sql`AND h.record_id = ${where.recordId}` : sql`AND h.subject = ${where.subject}`}
-           ${"dueBy" in where && where.dueBy !== undefined ? sql`AND h.release_at <= ${where.dueBy}::timestamptz` : sql``}
-         ORDER BY h.release_at, h.seq
-      `,
-    (rows) => listResultHoldsRows(rows).map((r): ResultHold => ({ ...r, releaseAt: iso(r.releaseAt) })),
+      sql.unsafe(
+        `SELECT id, subject, order_id AS "orderId", record_id AS "recordId", reason, set_by AS "setBy",
+                set_at AS "setAt", lifted_at AS "liftedAt"
+           FROM result_holds WHERE organization_id = $1 AND ${where}`,
+        params,
+      ),
+    (rows) => holdRows(rows).map(toHold),
   );
 
-/**
- * Ends holds without releasing them (a retracted version must never reach the patient). `through` ends a
- * version's hold and every earlier held version of its record, so a later release never revives a version
- * the clinic has since retracted or superseded with one in error.
- */
-export const deleteResultHolds = (
-  organizationId: string,
-  where: { readonly versionIds: readonly string[] } | { readonly recordId: string } | { readonly through: string },
-): Q<void> =>
+/** The holds in force for a patient, oldest first. */
+export const listResultHolds = (organizationId: string, subject: string) =>
+  select("subject = $2 AND lifted_at IS NULL ORDER BY seq", [organizationId, subject]);
+
+export const getResultHold = (organizationId: string, id: string) =>
+  Effect.map(select("id = $2", [organizationId, id]), (rows) => rows[0]);
+
+export const insertResultHold = (organizationId: string, h: Omit<ResultHoldRow, "liftedAt">) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
-    Effect.asVoid(
-      "recordId" in where
-        ? sql`DELETE FROM result_holds WHERE organization_id = ${organizationId} AND record_id = ${where.recordId}`
-        : "through" in where
-          ? sql`DELETE FROM result_holds h USING result_holds r
-                 WHERE r.organization_id = ${organizationId} AND r.version_id = ${where.through}
-                   AND h.organization_id = r.organization_id AND h.record_id = r.record_id AND h.seq <= r.seq`
-          : sql`DELETE FROM result_holds
-                 WHERE organization_id = ${organizationId} AND version_id = ANY(${[...where.versionIds]}::text[])`,
-    ),
+    Effect.asVoid(sql`
+      INSERT INTO result_holds (organization_id, id, subject, order_id, record_id, reason, set_by, set_at)
+      VALUES (${organizationId}, ${h.id}, ${h.subject}, ${h.orderId}, ${h.recordId}, ${h.reason}, ${h.setBy},
+              ${h.setAt}::timestamptz)`),
+  );
+
+export const endResultHold = (organizationId: string, id: string, by: string, at: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`
+      UPDATE result_holds SET lifted_by = ${by}, lifted_at = ${at}::timestamptz
+       WHERE organization_id = ${organizationId} AND id = ${id} AND lifted_at IS NULL`),
   );

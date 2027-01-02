@@ -187,8 +187,11 @@ export const ExternalAuthor = Schema.Struct({
   source: Schema.Struct({ id: Identifier, name: Text(200) }),
   /** The laboratory's own id for the report. */
   reportId: Text(200),
-  /** `partial`: the laboratory has more to report. `corrected`: it replaces what it reported before. */
-  status: Schema.Literals(["partial", "final", "corrected"]),
+  /**
+   * `partial`: the laboratory has more to report. `corrected`: it replaces what it reported before. `cancelled`: it
+   * withdrew what it reported before, which this version repeats so that readers still see what was withdrawn.
+   */
+  status: Schema.Literals(["partial", "final", "corrected", "cancelled"]),
   /** SHA-384 of the canonical report as received, which the organization keeps. */
   reportHash: Digest,
 });

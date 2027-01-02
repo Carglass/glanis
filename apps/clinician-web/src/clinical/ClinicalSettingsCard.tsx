@@ -1,9 +1,9 @@
 import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
 import {
   CRITICAL_REVIEW_MINUTES,
-  RESULT_HOLD_DAYS_MAX,
-  RESULT_RELEASE_POLICIES,
-  type ResultRelease,
+  IMAGING_HOLD_DAYS_MAX,
+  IMAGING_RELEASE_POLICIES,
+  type ImagingRelease,
   TERMINOLOGY_REGIONS,
   type TerminologyRegion,
   UNIT_SYSTEMS,
@@ -25,7 +25,7 @@ const UNITS: Record<UnitSystem, string> = {
   "us-customary": "US customary (°F, in, lb)",
 };
 
-const RELEASE: Record<ResultRelease, string> = {
+const RELEASE: Record<ImagingRelease, string> = {
   immediate: "Immediately on sign-off",
   "clinician-review": "After physician review",
 };
@@ -33,14 +33,14 @@ const RELEASE: Record<ResultRelease, string> = {
 const fields = (s: ClinicalSettings): ClinicalSettingsInput => ({
   terminologyRegion: s.terminologyRegion,
   unitSystem: s.unitSystem,
-  resultRelease: s.resultRelease,
-  resultHoldDays: s.resultHoldDays,
+  imagingRelease: s.imagingRelease,
+  imagingHoldDays: s.imagingHoldDays,
   criticalReviewMinutes: s.criticalReviewMinutes,
 });
 
 /**
  * The clinic's terminology region (which code sets coded entry searches), the unit system
- * measurements are entered and shown in (stored values stay canonical metric), and when results and
+ * measurements are entered and shown in (stored values stay canonical metric), and when
  * imaging reports release to the patient.
  */
 export function ClinicalSettingsCard() {
@@ -66,9 +66,9 @@ export function ClinicalSettingsCard() {
   useUnsavedGuard(!unchanged);
   const validHold =
     draft !== null &&
-    Number.isInteger(draft.resultHoldDays) &&
-    draft.resultHoldDays >= 1 &&
-    draft.resultHoldDays <= RESULT_HOLD_DAYS_MAX;
+    Number.isInteger(draft.imagingHoldDays) &&
+    draft.imagingHoldDays >= 1 &&
+    draft.imagingHoldDays <= IMAGING_HOLD_DAYS_MAX;
   const { minimum, maximum } = CRITICAL_REVIEW_MINUTES;
   const validLimit =
     draft !== null &&
@@ -80,8 +80,9 @@ export function ClinicalSettingsCard() {
       <h1 id="clinical-settings">Clinical coding and units</h1>
       <p className="muted">
         The region chooses the code sets clinicians search. Measurements are stored in metric at full precision and only
-        converted for entry and display. Results and imaging reports either reach the patient when they are signed, or
-        wait for a physician to release them, for at most the hold period. Check what local law allows.
+        converted for entry and display. Laboratory results reach the patient at once, unless a physician holds one for
+        a reason recorded on the chart. Imaging reports either do the same when they are signed, or wait for a physician
+        to release them, for at most the hold period. Check what local law allows.
       </p>
       {settings.error && <p role="alert">{classify(settings.error).message}</p>}
       {draft && (
@@ -120,38 +121,38 @@ export function ClinicalSettingsCard() {
               </select>
             </label>
             <label>
-              Release results to the patient
+              Release imaging reports to the patient
               <select
-                value={draft.resultRelease}
+                value={draft.imagingRelease}
                 onChange={(e) =>
                   setDraft({
                     ...draft,
-                    resultRelease: e.target.value as ResultRelease,
+                    imagingRelease: e.target.value as ImagingRelease,
                     // The hold period is saved under either policy; never keep a blank one behind a hidden field.
-                    resultHoldDays: validHold
-                      ? draft.resultHoldDays
-                      : (saved?.resultHoldDays ?? DEFAULT_CLINICAL_SETTINGS.resultHoldDays),
+                    imagingHoldDays: validHold
+                      ? draft.imagingHoldDays
+                      : (saved?.imagingHoldDays ?? DEFAULT_CLINICAL_SETTINGS.imagingHoldDays),
                   })
                 }
               >
-                {RESULT_RELEASE_POLICIES.map((r) => (
+                {IMAGING_RELEASE_POLICIES.map((r) => (
                   <option key={r} value={r}>
                     {RELEASE[r]}
                   </option>
                 ))}
               </select>
             </label>
-            {draft.resultRelease === "clinician-review" && (
+            {draft.imagingRelease === "clinician-review" && (
               <label>
                 Release automatically after (days)
                 <input
                   type="number"
                   min={1}
-                  max={RESULT_HOLD_DAYS_MAX}
+                  max={IMAGING_HOLD_DAYS_MAX}
                   step={1}
-                  value={Number.isNaN(draft.resultHoldDays) ? "" : draft.resultHoldDays}
+                  value={Number.isNaN(draft.imagingHoldDays) ? "" : draft.imagingHoldDays}
                   aria-invalid={!validHold || undefined}
-                  onChange={(e) => setDraft({ ...draft, resultHoldDays: e.target.valueAsNumber })}
+                  onChange={(e) => setDraft({ ...draft, imagingHoldDays: e.target.valueAsNumber })}
                 />
               </label>
             )}

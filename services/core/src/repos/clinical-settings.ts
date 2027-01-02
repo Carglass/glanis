@@ -1,5 +1,5 @@
 import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
-import { ResultRelease, TerminologyRegion, UnitSystem } from "@glanis/domain";
+import { ImagingRelease, TerminologyRegion, UnitSystem } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -11,7 +11,7 @@ type Q<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 const getClinicalSettingsRows = rowsOf({
   region: TerminologyRegion,
   units: UnitSystem,
-  release: ResultRelease,
+  release: ImagingRelease,
   holdDays: Schema.Int,
   criticalReviewMinutes: Schema.Int,
   updatedAt: DbTimestamp,
@@ -22,8 +22,8 @@ export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings>
     const sql = yield* SqlClient.SqlClient;
     const [row] = getClinicalSettingsRows(
       yield* sql`
-      SELECT terminology_region AS region, unit_system AS units, result_release AS release,
-             result_hold_days AS "holdDays",
+      SELECT terminology_region AS region, unit_system AS units, imaging_release AS release,
+             imaging_hold_days AS "holdDays",
              critical_review_minutes AS "criticalReviewMinutes", updated_at AS "updatedAt"
         FROM clinical_settings WHERE organization_id = ${organizationId}`,
     );
@@ -31,8 +31,8 @@ export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings>
     return {
       terminologyRegion: row.region,
       unitSystem: row.units,
-      resultRelease: row.release,
-      resultHoldDays: row.holdDays,
+      imagingRelease: row.release,
+      imagingHoldDays: row.holdDays,
       criticalReviewMinutes: row.criticalReviewMinutes,
       updatedAt: iso(row.updatedAt),
     };
@@ -47,15 +47,15 @@ export const putClinicalSettings = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
       INSERT INTO clinical_settings
-        (organization_id, terminology_region, unit_system, result_release, result_hold_days,
+        (organization_id, terminology_region, unit_system, imaging_release, imaging_hold_days,
          critical_review_minutes, updated_by, updated_at)
-      VALUES (${organizationId}, ${s.terminologyRegion}, ${s.unitSystem}, ${s.resultRelease}, ${s.resultHoldDays},
+      VALUES (${organizationId}, ${s.terminologyRegion}, ${s.unitSystem}, ${s.imagingRelease}, ${s.imagingHoldDays},
               ${s.criticalReviewMinutes}, ${updatedBy}, ${at}::timestamptz)
       ON CONFLICT (organization_id) DO UPDATE SET
         terminology_region = EXCLUDED.terminology_region,
         unit_system = EXCLUDED.unit_system,
-        result_release = EXCLUDED.result_release,
-        result_hold_days = EXCLUDED.result_hold_days,
+        imaging_release = EXCLUDED.imaging_release,
+        imaging_hold_days = EXCLUDED.imaging_hold_days,
         critical_review_minutes = EXCLUDED.critical_review_minutes,
         updated_by = EXCLUDED.updated_by,
         updated_at = EXCLUDED.updated_at`),

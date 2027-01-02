@@ -9,6 +9,7 @@ import { usePatientEncounters } from "../encounters/client";
 import { StatusBadge } from "../encounters/shared";
 import { useI18n } from "../i18n/context";
 import { HeldResult } from "./ReleaseResult";
+import { ResultHolds } from "./ResultHolds";
 import { OutdatedInterpretation, outdatedInterpretations, reviewsByVersion } from "./ResultReviews";
 import { ReceivedContent } from "./SharedSection";
 import { receivedByCategory, uncoveredCategories } from "./summary";
@@ -78,6 +79,7 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
           ) : (
             <p className="muted">{t("summary.noResults")}</p>
           )}
+          <ResultHolds subject={subject} chart={chart} />
         </SummaryCard>
         <SummaryCard title={t("summary.visits")} pending={visits.isPending}>
           {visits.data && visits.data.length > 0 ? (
@@ -130,7 +132,7 @@ function Entries({ records, chart }: { records: readonly ActiveRecord[]; chart?:
           {r.reportedBy && <ReportedBy author={r.reportedBy} review={reviews.get(r.versionId)} />}
           <OutdatedInterpretation open={outdated?.get(r.versionId)} />
           <RecordDetails category={r.category} content={r} />
-          {subject && r.releaseAt && (
+          {subject && r.releaseAt !== undefined && (
             <HeldResult subject={subject} recordId={r.recordId} versionId={r.versionId} releaseAt={r.releaseAt} />
           )}
         </li>

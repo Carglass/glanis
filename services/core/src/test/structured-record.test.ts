@@ -76,8 +76,8 @@ describe("terminology search", () => {
       payload: {
         terminologyRegion: "us",
         unitSystem: "us-customary",
-        resultRelease: "immediate",
-        resultHoldDays: 3,
+        imagingRelease: "immediate",
+        imagingHoldDays: 3,
         criticalReviewMinutes: 60,
       },
     });
@@ -116,8 +116,8 @@ describe("clinical settings", () => {
     expect(await desk().terminology.clinicalSettings()).toEqual({
       terminologyRegion: "eu",
       unitSystem: "metric",
-      resultRelease: "immediate",
-      resultHoldDays: 3,
+      imagingRelease: "immediate",
+      imagingHoldDays: 3,
       criticalReviewMinutes: 60,
       updatedAt: null,
     });
@@ -126,8 +126,8 @@ describe("clinical settings", () => {
         payload: {
           terminologyRegion: "us",
           unitSystem: "metric",
-          resultRelease: "immediate",
-          resultHoldDays: 3,
+          imagingRelease: "immediate",
+          imagingHoldDays: 3,
           criticalReviewMinutes: 60,
         },
       }),
@@ -136,8 +136,8 @@ describe("clinical settings", () => {
       payload: {
         terminologyRegion: "us",
         unitSystem: "us-customary",
-        resultRelease: "clinician-review",
-        resultHoldDays: 5,
+        imagingRelease: "clinician-review",
+        imagingHoldDays: 5,
         criticalReviewMinutes: 60,
       },
     });
@@ -148,8 +148,8 @@ describe("clinical settings", () => {
       details: {
         terminologyRegion: "us",
         unitSystem: "us-customary",
-        resultRelease: "clinician-review",
-        resultHoldDays: 5,
+        imagingRelease: "clinician-review",
+        imagingHoldDays: 5,
         criticalReviewMinutes: 60,
       },
     });
@@ -162,8 +162,8 @@ describe("structured sign-off", () => {
       payload: {
         terminologyRegion: "us",
         unitSystem: "us-customary",
-        resultRelease: "immediate",
-        resultHoldDays: 3,
+        imagingRelease: "immediate",
+        imagingHoldDays: 3,
         criticalReviewMinutes: 60,
       },
     });

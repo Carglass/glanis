@@ -105,6 +105,7 @@ const REPORT_STATUS = {
   partial: "Partial result: more will follow. ",
   final: "",
   corrected: "Corrected by the laboratory: this replaces what it reported before. ",
+  cancelled: "Cancelled by the laboratory: do not rely on this result. ",
 } as const;
 
 const MEDICATION_SOURCES = {

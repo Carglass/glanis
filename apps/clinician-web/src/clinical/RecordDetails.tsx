@@ -45,7 +45,7 @@ export function ReportedBy({ author, review }: { author: ExternalAuthor; review?
       ) : (
         <span className={review?.open ? "badge warn" : "badge"}>{t("record.unreviewed")}</span>
       )}{" "}
-      {review?.reason === "cancelled" && (
+      {review?.reason === "cancelled" && author.status !== "cancelled" && (
         <>
           <span className="badge warn">{t("review.reason.cancelled")}</span>{" "}
         </>

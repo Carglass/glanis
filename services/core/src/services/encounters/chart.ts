@@ -2,6 +2,7 @@ import {
   type ActiveRecord,
   type ClinicalSummary,
   type Forbidden,
+  isQuotable,
   type NotFound,
   type RecordRetraction,
   Vitals,
@@ -29,7 +30,7 @@ import { getPatient } from "../../repos/patients";
 import { batch } from "../../repos/query";
 import { listReceivedHeaders } from "../../repos/received";
 import { chainHeads, listVersions, type UnsignedRecordVersion } from "../../repos/records";
-import { listResultHolds, type ResultHold } from "../../repos/result-holds";
+import { listUnreleased, type UnreleasedVersion } from "../../repos/unreleased-versions";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { readableReceived } from "../received-access";
 import { requireCurrentActor } from "../staff-authority";
@@ -79,7 +80,11 @@ export const sameInterpretation = (a: RecordContent, b: RecordContent) =>
 
 export const isNka = (v: UnsignedRecordVersion) => isNkaContent(v.content);
 
-const activeRecord = (v: UnsignedRecordVersion, releaseAt?: string): ActiveRecord => {
+/** Its laboratory cancelled it after reporting it. */
+const isWithdrawn = ({ header: { body } }: UnsignedRecordVersion) =>
+  isExternalAuthor(body.author) && body.author.status === "cancelled";
+
+const activeRecord = (v: UnsignedRecordVersion, releaseAt?: string | null): ActiveRecord => {
   const { title, code, clinicalStatus, text, effectiveAt, onsetAt, allergy, medication, observations, imaging } =
     v.content;
   return {
@@ -96,8 +101,8 @@ const activeRecord = (v: UnsignedRecordVersion, releaseAt?: string): ActiveRecor
     ...(medication ? { medication } : {}),
     ...(observations ? { observations } : {}),
     ...(imaging ? { imaging } : {}),
-    ...(v.header.body.category === "results" ? { abnormal: isAbnormal(v.content) } : {}),
-    ...(releaseAt ? { releaseAt } : {}),
+    ...(v.header.body.category === "results" ? { abnormal: isAbnormal(v.content) && !isWithdrawn(v) } : {}),
+    ...(releaseAt === undefined ? {} : { releaseAt }),
     labels: v.header.body.labels,
     signedOffAt: v.header.body.signedOffAt,
     ...(isExternalAuthor(v.header.body.author) ? { reportedBy: v.header.body.author } : {}),
@@ -166,23 +171,23 @@ export const validVitalCorrection = (components: readonly ObservationComponent[]
 };
 
 /**
- * Results not yet in the patient's feed, by version: when each is due. A hold past that time goes out with
- * the patient's next sync and stays held until then.
+ * Results not yet in the patient's feed, by version: when each is due, or `null` while a physician holds it. One
+ * past its date goes out with the patient's next sync and stays unreleased until then.
  */
-export const heldUntil = (holds: readonly ResultHold[]): ReadonlyMap<string, string> =>
-  new Map(holds.map((h) => [h.versionId, h.releaseAt]));
+export const heldUntil = (versions: readonly UnreleasedVersion[]): ReadonlyMap<string, string | null> =>
+  new Map(versions.map((v) => [v.versionId, v.releaseAt]));
 
 export const heldResults = (organizationId: string, subject: string) =>
-  Effect.map(listResultHolds(organizationId, { subject }), heldUntil);
+  Effect.map(listUnreleased(organizationId, { subject }), heldUntil);
 
 /**
- * The patient's current problems, medications, allergies, latest vitals and recent results. `held` maps a
- * held result's version to when it releases; smart text never quotes or cites a held result.
+ * The patient's current problems, medications, allergies, latest vitals and recent results. `held` maps an
+ * unreleased version to when it releases. Smart text quotes and cites only what `isQuotable` allows.
  */
 export const summarize = (
   state: RecordState,
   subject: Subject,
-  held: ReadonlyMap<string, string> = new Map(),
+  held: ReadonlyMap<string, string | null> = new Map(),
 ): ClinicalSummary => {
   const heads = [...state.active.values()];
   const by = (category: CategoryId) =>
@@ -203,11 +208,12 @@ export const summarize = (
     });
   const problems = by("conditions").filter(isActiveStatus);
   const medications = by("medications").filter(isActiveStatus);
-  const results = heads
+  const recent = heads
     .filter((v) => v.header.body.category === "results" || v.header.body.category === "imaging")
     .sort((a, b) => measured(b).localeCompare(measured(a)))
-    .slice(0, 10);
-  const released = results.filter((v) => !held.has(v.header.body.versionId));
+    .slice(0, 10)
+    .map((v) => ({ v, view: activeRecord(v, held.get(v.header.body.versionId)) }));
+  const released = recent.filter((r) => isQuotable(r.view)).map((r) => r.v);
   const labels = (records: UnsignedRecordVersion[]) => [...new Set(records.flatMap((v) => v.header.body.labels))];
   return {
     subject,
@@ -235,7 +241,7 @@ export const summarize = (
           recordedAt: measured(vitals),
         }
       : null,
-    recentResults: results.map((v) => activeRecord(v, held.get(v.header.body.versionId))),
+    recentResults: recent.map((r) => r.view),
     retractions: state.assertions.map(retractionView),
   };
 };

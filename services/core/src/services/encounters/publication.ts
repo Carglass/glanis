@@ -31,7 +31,12 @@ export interface Publication {
   readonly content: RecordContent;
 }
 
-/** Signs, stores and feeds (or holds, under the result release policy) one record version. Callers hold the organization transaction. */
+const refTo = (header: RecordVersionHeader, { interprets }: RecordContent): SignedVersionRef => ({
+  ...header,
+  ...(interprets ? { interprets } : {}),
+});
+
+/** Signs, stores and feeds (or holds, see `feedOrHold`) one record version. Callers hold the organization transaction. */
 export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication, authoredAt: string, at: string) =>
   Effect.gen(function* () {
     const crypto = yield* Crypto;
@@ -57,7 +62,7 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
     const header = yield* signAsOrganization(c.organizationId, headerBody);
     const version: RecordVersion = { header, content: p.content };
     yield* insertVersion(version);
-    yield* feedOrHold(c.organizationId, subject, [headerBody], at);
+    yield* feedOrHold(c.organizationId, subject, [refTo(headerBody, p.content)], at);
     yield* appendAudit(c.organizationId, {
       type: "record-signed-off",
       at,
@@ -118,7 +123,7 @@ export const publishBatch = (
       const header = yield* signer.sign(c.organizationId, headerBody);
       const version: RecordVersion = { header, content: p.content };
       versions.push(version);
-      fed.push(headerBody);
+      fed.push(refTo(headerBody, p.content));
       auditInputs.push({
         type: "record-signed-off",
         at,

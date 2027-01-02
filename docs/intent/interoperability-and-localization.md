@@ -39,7 +39,7 @@ To make Glanis deployable across the US, EU member states, and beyond without fo
 1. **Language & clinical UI translation:** Clinician workspace, Patient App, and patient-facing summaries localized independently of underlying coded concepts (supporting multilingual care across borders).
 2. **Measurement units:** Display and entry in metric (EU) or US customary (US) units while keeping underlying measurements unambiguous.
 3. **Clinical terminologies & drug registries:** International clinical baseline paired with local diagnosis, procedure, and medication catalogs.
-4. **Regulatory & privacy rules:** Configurable retention periods for sealed/medico-legal records, result-release timing policies, audit retention windows, and local legal compliance requirements (**US:** HIPAA Security/Privacy Rules & information blocking; **EU:** GDPR, national health-data hosting rules, and EHDS portability expectations).
+4. **Regulatory & privacy rules:** Configurable retention periods for sealed/medico-legal records, rules on when results and imaging reports reach the patient, audit retention windows, and local legal compliance requirements (**US:** HIPAA Security/Privacy Rules & information blocking; **EU:** GDPR, national health-data hosting rules, and EHDS portability expectations).
 5. **Document & print formats:** Country-appropriate templates for printed prescriptions, lab requisitions, referral letters, invoices/superbills, and patient visit summaries (e.g., Letter vs. A4, required clinician/practice identifiers).
 
 ---

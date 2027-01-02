@@ -49,6 +49,9 @@ export const standingVersions = (organizationId: string, recordIds: readonly str
 export const reportStatusOf = ({ header }: UnsignedRecordVersion) =>
   isExternalAuthor(header.body.author) ? header.body.author.status : undefined;
 
+/** The laboratory has more to report, or withdrew what it reported. */
+export const isIncomplete = (v: UnsignedRecordVersion) => ["partial", "cancelled"].includes(reportStatusOf(v) ?? "");
+
 /** When critical work that the clinic received at `receivedAt` is overdue. */
 export const criticalDueAt = (organizationId: string, receivedAt: string) =>
   Effect.map(getClinicalSettings(organizationId), ({ criticalReviewMinutes }) =>
@@ -96,7 +99,8 @@ export const settleOrder = (order: LabOrderRow) =>
     if (order.status === "draft" || order.status === "cancelled") return;
     const org = order.organizationId;
     const standing = yield* standingVersions(org, yield* listOrderRecords(org, order.id));
-    const status = !standing.some((v) => reportStatusOf(v) !== "partial")
+    // A result the laboratory withdrew is no result: the order waits for another or for its owner to cancel it.
+    const status = !standing.some((v) => !isIncomplete(v))
       ? "placed"
       : (yield* listOpenOrderReviews(org, order.id)).length > 0
         ? "resulted"

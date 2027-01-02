@@ -114,7 +114,8 @@ function clinic() {
       manifest: null,
       requests: [],
       resultReviews: reviews,
-      resultHolds: entries.flatMap((e) =>
+      resultHolds: [],
+      unreleased: entries.flatMap((e) =>
         e.releaseAt ? [{ recordId: e.id, versionId: e.id, releaseAt: e.releaseAt }] : [],
       ),
       summary: summary(),
