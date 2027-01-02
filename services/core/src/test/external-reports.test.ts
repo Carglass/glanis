@@ -1045,6 +1045,54 @@ describe("what a physician does with a review", () => {
     expect((await waiting()).map((f) => f.kind)).toEqual(["contact"]);
   });
 
+  it("never goes out if the result changes while both are held", async () => {
+    const wallet = await linkedWallet();
+    const hold = await holdOrder(orderId);
+    await deliver(report());
+    await acknowledge((await review()).id, { note: { text: "High." } });
+    await deliver(later(1, fixed));
+    await acknowledge((await review()).id, { note: { text: "Normal after all." } });
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
+    await wallet.sync();
+    expect(wallet.records().map((r) => r.version.content.text ?? "")).toEqual(
+      expect.arrayContaining(["", "Normal after all."]),
+    );
+    expect(wallet.records()).toHaveLength(2);
+    expect((await notes()).map((n) => n.content.text)).toContain("High.");
+  });
+
+  it("keeps the right contact when an older note is corrected or the note itself is retracted", async () => {
+    await deliver(report());
+    await acknowledge((await review()).id, { note: { text: "High." } });
+    const [old] = await notes();
+    if (!old) throw new Error("The note should be on the chart");
+    t.clock.advance(1000);
+    await deliver(later(1, fixed));
+    await acknowledge((await review()).id, { note: { text: "Normal after all." } });
+    const [contact] = await waiting();
+    await physician().encounters.correctRecord({
+      params: { recordId: old.header.body.recordId },
+      payload: {
+        expectedVersionId: old.header.body.versionId,
+        content: { ...old.content, text: "Was high." },
+        labels: [],
+        reason: "Clearer",
+      },
+    });
+    expect(await waiting()).toEqual([contact]);
+    const close = (as = physician()) =>
+      as.reports.closeFollowUp({ params: { id: contact?.id ?? "" }, payload: { note: "Moved abroad" } });
+    await expect(close(nurse())).rejects.toMatchObject({ status: 403 });
+
+    const current = (await notes()).find((n) => n.content.text === "Normal after all.")?.header.body;
+    await physician().encounters.retractRecord({
+      params: { recordId: current?.recordId ?? ("" as RecordId) },
+      payload: { status: "entered-in-error", versionId: current?.versionId as VersionId, reason: "Wrong text" },
+    });
+    expect(await waiting()).toEqual([]);
+    await expect(attempt(contact?.id ?? "", "reached")).rejects.toMatchObject({ status: 409 });
+  });
+
   it("is anyone's once its owner has left", async () => {
     await linkedWallet();
     await deliver(report());

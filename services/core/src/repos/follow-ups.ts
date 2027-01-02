@@ -54,8 +54,9 @@ export const listFollowUps = (organizationId: string, subject: string) =>
 /** The clinic's open ones: what is due soonest, then the oldest. */
 export const listOpenFollowUps = (organizationId: string) => select("f.closed_at IS NULL", [organizationId]);
 
+/** Those about this result or this note. */
 export const listOpenRecordFollowUps = (organizationId: string, recordId: string) =>
-  select("f.record_id = $2 AND f.closed_at IS NULL", [organizationId, recordId]);
+  select("$2 IN (f.record_id, f.note_record_id) AND f.closed_at IS NULL", [organizationId, recordId]);
 
 export const getFollowUp = (organizationId: string, id: string) =>
   Effect.map(select("f.id = $2", [organizationId, id]), (rows) => rows[0]);

@@ -24,7 +24,7 @@ import {
   listOpenRecordFollowUps,
 } from "../repos/follow-ups";
 import { getPatient } from "../repos/patients";
-import { listUnreleased } from "../repos/unreleased-versions";
+import { deleteUnreleased, listUnreleased } from "../repos/unreleased-versions";
 import { actorOf, nowIso, orgRead, orgTransaction } from "./context";
 import { recordState } from "./encounters/chart";
 import { CLINICAL, PHYSICIAN, requireRole } from "./encounters/context";
@@ -87,7 +87,10 @@ export const openTask = (
   at: string,
 ) => open(c.organizationId, { kind: "task", ...about, noteRecordId: null, ...task }, c, at);
 
-/** After a note about a result was signed: it answers for earlier ones, and staff tell a patient without the app. */
+/**
+ * After a note about a result was signed: it answers for outdated ones, and staff tell a patient without the app. A
+ * corrected note about a value that no longer stands does neither.
+ */
 export const followSignedNote = (
   c: ClinicianPrincipal,
   { header: { body }, content: { interprets } }: RecordVersion,
@@ -98,14 +101,12 @@ export const followSignedNote = (
     if (!interprets) return;
     const org = c.organizationId;
     const { active } = yield* recordState(org, body.subject);
+    if (active.get(interprets.recordId)?.header.body.versionId !== interprets.versionId) return;
     const waiting = yield* listOpenRecordFollowUps(org, interprets.recordId);
-    if (active.get(interprets.recordId)?.header.body.versionId === interprets.versionId)
-      for (const f of waiting) if (f.kind === "outdated-note") yield* close(org, f, c, at);
+    for (const f of waiting) if (f.kind === "outdated-note") yield* close(org, f, c, at);
     const patient = yield* getPatient(org, body.subject);
     if (patient?.linked && patient.deviceRevokedAt === null) return;
-    const contacts = waiting.filter((f) => f.kind === "contact");
-    if (contacts.some((f) => f.noteRecordId === body.recordId)) return;
-    for (const f of contacts) yield* close(org, f, null, at);
+    if (waiting.some((f) => f.kind === "contact" && f.noteRecordId === body.recordId)) return;
     yield* open(
       org,
       {
@@ -123,34 +124,49 @@ export const followSignedNote = (
   });
 
 /**
- * After a result was replaced, withdrawn or taken off the chart: the last note signed about it may no longer hold.
- * Nobody should still tell the patient about that note, so its contact ends.
+ * After a result was replaced, withdrawn or taken off the chart: what was signed about it may no longer hold. Nobody
+ * should still tell the patient, so contacts end. A note about a version that no longer stands, and that a hold kept
+ * from the patient, never goes out. The author of the last note decides what the patient needs to know.
  */
 export const flagOutdatedNote = (organizationId: OrganizationId, subject: Subject, recordId: RecordId, at: string) =>
   Effect.gen(function* () {
     const { active } = yield* recordState(organizationId, subject);
-    const note = [...active.values()]
+    const notes = [...active.values()]
       .filter((v) => v.content.interprets?.recordId === recordId)
-      .sort((a, b) => a.header.body.signedOffAt.localeCompare(b.header.body.signedOffAt))
-      .at(-1)?.header.body;
-    if (!note?.author || isExternalAuthor(note.author)) return;
+      .sort((a, b) => a.header.body.signedOffAt.localeCompare(b.header.body.signedOffAt));
+    const standing = active.get(recordId)?.header.body.versionId;
+    for (const { header, content } of notes)
+      if (content.interprets?.versionId !== standing)
+        yield* deleteUnreleased(organizationId, { recordId: header.body.recordId });
+    const last = notes.at(-1)?.header.body;
+    if (!last || isExternalAuthor(last.author)) return;
     const waiting = yield* listOpenRecordFollowUps(organizationId, recordId);
     for (const f of waiting) if (f.kind === "contact") yield* close(organizationId, f, null, at);
-    if (waiting.some((f) => f.kind === "outdated-note" && f.noteRecordId === note.recordId)) return;
+    if (waiting.some((f) => f.kind === "outdated-note" && f.noteRecordId === last.recordId)) return;
     yield* open(
       organizationId,
       {
         kind: "outdated-note",
         subject,
         recordId,
-        noteRecordId: note.recordId,
-        ownerId: note.author.clinicianId,
+        noteRecordId: last.recordId,
+        ownerId: last.author.clinicianId,
         instructions: null,
         dueOn: null,
       },
       null,
       at,
     );
+  });
+
+/** After a record was retracted: if it was a note, nobody should still tell the patient about it. */
+export const endContactAbout = (c: ClinicianPrincipal, subject: Subject, noteRecordId: RecordId, at: string) =>
+  Effect.gen(function* () {
+    const org = c.organizationId;
+    // Retracting a version that was already replaced leaves the current one standing.
+    if ((yield* recordState(org, subject)).active.has(noteRecordId)) return;
+    for (const f of yield* listOpenRecordFollowUps(org, noteRecordId))
+      if (f.kind === "contact") yield* close(org, f, c, at);
   });
 
 const itemView = (f: FollowUpRow, staff: Map<string, StaffRow>): Omit<FollowUpItem, "patient"> => {
@@ -283,11 +299,14 @@ export const recordContactAttempt = (c: ClinicianPrincipal, id: string, input: C
     }),
   );
 
-/** Ends a follow-up with what was done. Only a physician decides that an outdated note needs nothing more. */
+/**
+ * Ends a follow-up with what was done. Only a physician decides that an outdated note needs nothing more, or that
+ * nobody tries to reach the patient any longer.
+ */
 export const closeFollowUp = (c: ClinicianPrincipal, id: string, note: string) =>
   change(c, id, (followUp, at) =>
     Effect.gen(function* () {
-      if (followUp.kind === "outdated-note") yield* requireRole(c, PHYSICIAN);
+      if (followUp.kind !== "task") yield* requireRole(c, PHYSICIAN);
       if (followUp.closedAt === null) return yield* close(c.organizationId, followUp, c, at, note);
       // A repeated request, whose first answer may have been lost.
       if (followUp.closedBy !== c.clinicianId || followUp.closingNote !== note) return yield* conflict(ALREADY_CLOSED);

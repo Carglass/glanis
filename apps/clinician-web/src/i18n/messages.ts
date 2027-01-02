@@ -207,7 +207,7 @@ const en = {
   "followUp.forAnyone": "For any colleague",
   "followUp.note": "Signed note: “{text}”",
   "followUp.outdated":
-    "The laboratory has changed or withdrawn the result this note is about. Send a new note when you review the result, or record here why none is needed.",
+    "The laboratory has changed or withdrawn the result this note is about. If it was still held, the patient never receives it. Send a new note when you review the result, or record here why none is needed.",
   "followUp.held": "A physician holds this result from the patient. Do not tell them until the hold is lifted.",
   "followUp.done": "What was done",
   "followUp.closeWithoutContact": "Or stop trying, because",

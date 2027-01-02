@@ -125,7 +125,7 @@ function OpenFollowUp({ subject, chart, followUp: f }: { subject: Subject; chart
       ) : (
         f.kind === "contact" && <ContactForm subject={subject} followUp={f} />
       )}
-      {(f.kind !== "outdated-note" || session.clinician.role === "physician") && (
+      {(f.kind === "task" || session.clinician.role === "physician") && (
         <form
           className="stack"
           onSubmit={(e) => {
