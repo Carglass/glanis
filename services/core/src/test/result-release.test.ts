@@ -22,7 +22,13 @@ const desk = () => t.clinician("dev-desk");
 
 const releasePolicy = (resultRelease: "immediate" | "clinician-review", resultHoldDays = 2) =>
   admin().terminology.putClinicalSettings({
-    payload: { terminologyRegion: "eu", unitSystem: "metric", resultRelease, resultHoldDays },
+    payload: {
+      terminologyRegion: "eu",
+      unitSystem: "metric",
+      resultRelease,
+      resultHoldDays,
+      criticalReviewMinutes: 60,
+    },
   });
 
 /** A patient whose app is linked and synced. */

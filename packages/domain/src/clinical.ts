@@ -40,6 +40,10 @@ export const isAbnormal = (content: Pick<RecordContent, "observations">): boolea
     return flag !== undefined && NOT_NORMAL.includes(flag);
   });
 
+/** A result with any observation the laboratory reported as critical. */
+export const isCritical = (content: Pick<RecordContent, "observations">): boolean =>
+  (content.observations ?? []).some((o) => o.interpretation === "critical-low" || o.interpretation === "critical-high");
+
 /**
  * Structural problems with content for a category, as short codes: structured fields belong to one
  * category, and a medication's status agrees with its `clinicalStatus`. Empty when consistent.
@@ -151,6 +155,10 @@ export const ResultHoldDays = Schema.Number.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: RESULT_HOLD_DAYS_MAX }),
 );
+
+/** How long a critical result may wait for its physician before it is escalated, in minutes. */
+export const CRITICAL_REVIEW_MINUTES = { minimum: 5, maximum: 24 * 60 } as const;
+export const CriticalReviewMinutes = Schema.Number.check(Schema.isInt(), Schema.isBetween(CRITICAL_REVIEW_MINUTES));
 
 /** The categories the result release policy covers. */
 export const RELEASE_REVIEWED_CATEGORIES: readonly CategoryId[] = ["results", "imaging"];

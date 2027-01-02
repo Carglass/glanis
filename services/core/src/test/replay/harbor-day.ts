@@ -14,6 +14,8 @@
  *   its first report and then corrects it. It also reports on a cancelled order, which is held.
  *   Yesterday's orders are still waiting. A cancelled and a retracted visit leave theirs flagged, and the
  *   physician records how the first was settled with the laboratory.
+ * - Results wait for review through the night. The physician reviews one, and its laboratory then corrects it to a
+ *   critical value. Nobody acts for an hour, so it goes to the covering physician, who reviews it.
  */
 import assert from "node:assert/strict";
 import type { ChartRecord, Client, DocumentationInput } from "@glanis/api-contract";
@@ -26,6 +28,8 @@ import type { Practice } from "./practice";
 
 const HARBOR = OrganizationId.make("org-harbor");
 const OKAFOR = ClinicianId.make("clin-okafor");
+/** The colleague who covers for them. */
+const LINDGREN = ClinicianId.make("clin-lindgren");
 /** What a wallet reports when it syncs while the clinic is closed. */
 const OFFLINE = "Transport error (GET https://harbor.test/v1/feed): The clinic is closed";
 const TIME_ZONE = "America/New_York";
@@ -90,6 +94,7 @@ const staffOf = (practice: Practice) => ({
   desk: practice.staff("dev-harbor-desk"),
   nurse: practice.staff("dev-harbor-nurse"),
   doctor: practice.staff("dev-okafor"),
+  cover: practice.staff("dev-lindgren"),
   admin: practice.staff("dev-harbor-admin"),
 });
 
@@ -136,6 +141,7 @@ async function room(practice: Practice, nurse: Client, encounterId: string, pati
 
 const reportsIn = (records: readonly ChartRecord[]) => records.filter((r) => isExternalAuthor(r.header.body.author));
 
+const CRITICAL_POTASSIUM = 6.8;
 const KIDNEY = { potassium: 4.4, creatinine: 1.4 };
 
 /** What the laboratory received for an order. */
@@ -302,6 +308,17 @@ const outstanding = async (doctor: Client) =>
     flag: flag?.reason ?? null,
   }));
 
+/** The results in-basket, without random ids. */
+const inBasket = async (doctor: Client) =>
+  (await doctor.reports.unreviewed()).results.map((r) => ({
+    patient: r.patient.displayName,
+    reason: r.reason,
+    openedAt: r.openedAt,
+    dueAt: r.dueAt,
+    escalated: r.escalated,
+    physician: r.physician?.clinicianId ?? null,
+  }));
+
 async function document(
   practice: Practice,
   doctor: Client,
@@ -361,7 +378,7 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
   const subjects = await subjectsOf(doctor, seed);
   const charts: Record<string, unknown> = {};
   for (const [role, { name }] of Object.entries(patients) as [Role, DemoPatient][]) {
-    const { records } = await doctor.clinician.chart({ params: { subject: subjects[role] } });
+    const { records, resultReviews } = await doctor.clinician.chart({ params: { subject: subjects[role] } });
     const replaced = new Set(records.map((r) => r.header.body.previousVersionId));
     const wallet = wallets[role];
     if (wallet) {
@@ -372,6 +389,14 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
     }
     charts[name] = {
       linked: wallet !== undefined,
+      reviews: resultReviews.map(({ reason, open, escalated, openedAt, dueAt, reviewed }) => ({
+        reason,
+        open,
+        escalated,
+        openedAt,
+        dueAt,
+        reviewed: reviewed && [reviewed.by.clinicianId, reviewed.at],
+      })),
       records: records
         .map(({ header: { body }, content: { encounterId: _, interprets, order: signedOrder, ...content } }) =>
           JSON.stringify({
@@ -394,6 +419,7 @@ async function observe(practice: Practice, wallets: Partial<Record<Role, Patient
   const { reports: held } = await doctor.reports.held();
   practice.observe({
     outstandingOrders: await outstanding(doctor),
+    unreviewed: await inBasket(doctor),
     // What the laboratory itself holds, to compare with what the clinic believes.
     laboratory: practice.lab.orders().map(({ order: received, ...rest }) => {
       assert(received);
@@ -740,6 +766,11 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
   assert.equal(left.clinician?.clinicianId, OKAFOR);
   const params = { encounterId: left.id };
   const { desk, nurse, admin } = staffOf(practice);
+  assert.deepEqual(
+    (await inBasket(doctor)).map((r) => [r.patient, r.reason, r.physician, r.escalated]),
+    [[patients.booked.name, "reported", OKAFOR, false]],
+    "Yesterday's unreviewed result should still wait for its physician",
+  );
   const attached = await resolveHeldReports(practice, { nurse, doctor }, left.subject);
   const { revision, documentation } = await doctor.encounters.get({ params });
   assert.equal(documentation.sections[0]?.text, "Asthma flare after a cold.", "Yesterday's note should be kept");
@@ -811,8 +842,17 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     !(await doctor.labOrders.outstanding()).orders.some((o) => o.id === contested.id),
     "A complete report should end the wait for its order",
   );
+  const reviewOf = async (client: Client) => {
+    const { results } = await client.reports.unreviewed();
+    const found = results.find((r) => r.orderId === contested.id);
+    assert(found, "The result should wait for a review");
+    return found;
+  };
+  const acknowledge = (client: Client, id: string) => client.reports.acknowledge({ params: { id } });
+  const complete = await reviewOf(doctor);
+  await practice.act("physician", "reviews the complete result", () => acknowledge(doctor, complete.id));
   await practice.advanceTo(local(TOMORROW, "08:05"));
-  await deliver(contested.id, "TW-1001", "corrected", 5.4);
+  await deliver(contested.id, "TW-1001", "corrected", CRITICAL_POTASSIUM);
   const versions = await filed();
   const record = versions[0]?.[2];
   assert.deepEqual(
@@ -820,9 +860,19 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
     [
       ["partial", 4.4, record],
       ["final", 4.4, record],
-      ["corrected", 5.4, record],
+      ["corrected", CRITICAL_POTASSIUM, record],
     ],
     "A correction should replace the result on the chart and keep what it replaced",
+  );
+
+  const corrected = await reviewOf(doctor);
+  assert.deepEqual([corrected.reason, corrected.escalated], ["corrected", false]);
+  const { cover } = staffOf(practice);
+  await practice.fails("nurse", "tries to review the corrected result", "refused 403", () =>
+    acknowledge(nurse, corrected.id),
+  );
+  await practice.fails("covering physician", "acknowledges the version before the correction", "refused 409", () =>
+    acknowledge(cover, complete.id),
   );
 
   // A visit is cancelled after its order went out. Only the physician then cancels the order at the laboratory.
@@ -921,5 +971,23 @@ async function replayNextMorning(practice: Practice, seed: number): Promise<void
 
   await practice.advanceTo(local(TOMORROW, "08:15"));
   assert(waiting.records().length > recordsBefore, "The visit signed today should reach the wallet");
+
+  // Nobody reviews the corrected critical result within the clinic's hour, so the covering physician does.
+  await practice.advanceTo(local(TOMORROW, "09:04"));
+  assert.equal((await reviewOf(cover)).escalated, false);
+  await practice.advanceTo(local(TOMORROW, "09:05"));
+  const overdue = await reviewOf(cover);
+  assert.deepEqual([overdue.id, overdue.escalated, overdue.physician?.clinicianId], [corrected.id, true, OKAFOR]);
+  const review = await practice.act("covering physician", "reviews the overdue critical result", () =>
+    acknowledge(cover, overdue.id),
+  );
+  assert.deepEqual(review.reviewed?.by.clinicianId, LINDGREN);
+  assert.equal((await reviewOf(cover).catch(() => null)) ?? null, null, "The review should be closed for everyone");
+  const shown = reportsIn(wallets.booked?.records().map((r) => r.version) ?? []);
+  assert.deepEqual(
+    shown.map((r) => r.header.body.versionId),
+    [overdue.versionId],
+    "The patient should see the corrected result only",
+  );
   await observe(practice, wallets, seed);
 }

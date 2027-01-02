@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   createVisitType,
+  type GlanisStack,
   linkClinicInPatientApp,
   openClinicianContext,
   openPatientContext,
@@ -377,6 +378,39 @@ test("encounters edge cases: blocked draft plan withdrawal, note citation reset 
   }
 });
 
+/** Dr. Brandt orders a potassium test on a new visit. */
+async function placePotassiumOrder(stack: GlanisStack, subject: string): Promise<string> {
+  const visitTypeId = await createVisitType(stack, "Follow-up visit");
+  const visit = `/encounters/${await walkIn(stack, subject, visitTypeId, "Checkup")}`;
+  const arrived = await stack.api<EncounterResponse>("dev-brandt", visit);
+  const roomed = await stack.api<EncounterResponse>("dev-brandt", `${visit}/rooming/complete`, {
+    body: { expectedRevision: arrived.data.revision },
+  });
+  const code = { system: "http://hl7.org/fhir/sid/icd-10", code: "I10" };
+  await stack.api("dev-brandt", `${visit}/documentation`, {
+    method: "PUT",
+    body: {
+      expectedRevision: roomed.data.revision,
+      documentation: {
+        ...roomed.data.documentation,
+        diagnoses: [{ code, title: "Hypertension", primary: true, addToProblemList: false }],
+      },
+    },
+  });
+  const order = await stack.api<{ id: string }>("dev-brandt", `${visit}/lab-orders`, {
+    body: {
+      submissionId: crypto.randomUUID(),
+      title: "Potassium",
+      code: { system: "http://loinc.org", code: "2823-3" },
+      instructions: "Fasting",
+      diagnoses: [code],
+      expectedBy: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10),
+    },
+  });
+  expect((await stack.api("dev-brandt", `/lab-orders/${order.data.id}/authorize`, { body: {} })).ok).toBe(true);
+  return order.data.id;
+}
+
 test("laboratory requisition: a physician prints a placed order from its visit", async ({ browser }) => {
   const stack = await startStack();
   let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
@@ -390,40 +424,13 @@ test("laboratory requisition: a physician prints a placed order from its visit",
     const patient = await stack.api<{ subject: string }>("dev-desk", "/patients", {
       body: { displayName: "Noor Requisition", birthDate: "1979-03-22", mrn: "NS-3003" },
     });
-    const visitTypeId = await createVisitType(stack, "Follow-up visit");
-    const visit = `/encounters/${await walkIn(stack, patient.data.subject, visitTypeId, "Checkup")}`;
-    const arrived = await stack.api<EncounterResponse>("dev-brandt", visit);
-    const roomed = await stack.api<EncounterResponse>("dev-brandt", `${visit}/rooming/complete`, {
-      body: { expectedRevision: arrived.data.revision },
-    });
-    const code = { system: "http://hl7.org/fhir/sid/icd-10", code: "I10" };
-    await stack.api("dev-brandt", `${visit}/documentation`, {
-      method: "PUT",
-      body: {
-        expectedRevision: roomed.data.revision,
-        documentation: {
-          ...roomed.data.documentation,
-          diagnoses: [{ code, title: "Hypertension", primary: true, addToProblemList: false }],
-        },
-      },
-    });
-    const order = await stack.api<{ id: string }>("dev-brandt", `${visit}/lab-orders`, {
-      body: {
-        submissionId: crypto.randomUUID(),
-        title: "Potassium",
-        code: { system: "http://loinc.org", code: "2823-3" },
-        instructions: "Fasting",
-        diagnoses: [code],
-        expectedBy: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10),
-      },
-    });
-    expect((await stack.api("dev-brandt", `/lab-orders/${order.data.id}/authorize`, { body: {} })).ok).toBe(true);
+    const orderId = await placePotassiumOrder(stack, patient.data.subject);
 
     await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
     await page.getByRole("link", { name: "Noor Requisition" }).first().click();
     await page.getByRole("button", { name: "Print requisition for Potassium" }).click();
     const printed = page.locator("body");
-    await expect(printed).toHaveAttribute("data-printed", new RegExp(order.data.id));
+    await expect(printed).toHaveAttribute("data-printed", new RegExp(orderId));
     await expect(printed).toHaveAttribute("data-printed", /Noor Requisition/);
     await expect(printed).toHaveAttribute("data-printed", /Specimen source/);
 
@@ -451,6 +458,78 @@ test("laboratory requisition: a physician prints a placed order from its visit",
     await expect(printed).not.toHaveAttribute("data-printed");
   } finally {
     await clinician?.context.close();
+    await stack.close();
+  }
+});
+
+test("laboratory result review: a critical result and its correction each wait on the chart and in the in-basket", async ({
+  browser,
+}) => {
+  const stack = await startStack();
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  let patient: Awaited<ReturnType<typeof openPatientContext>> | undefined;
+  try {
+    clinician = await openClinicianContext(browser, stack);
+    patient = await openPatientContext(browser, stack);
+    const [cPage, pPage] = [clinician.page, patient.page];
+    const person = { displayName: "Noor Result", birthDate: "1979-03-22", mrn: "NS-3004" };
+    const { subject } = (await stack.api<{ subject: string }>("dev-desk", "/patients", { body: person })).data;
+    const orderId = await placePotassiumOrder(stack, subject);
+    const code = await stack.api<{ code: string }>("dev-desk", `/patients/${subject}/link-codes`, { body: {} });
+    await linkClinicInPatientApp(pPage, stack.coreUrl, code.data.code, "Northside Hospital");
+    const laboratory = "Tidewater Laboratory (demo)";
+    const source = await stack.api<{ token: string }>("dev-admin", "/report-sources", {
+      body: { name: "Bayside Exchange (demo)", authors: [laboratory] },
+    });
+    const issued = Date.now();
+    const deliver = async (status: "final" | "corrected", value: number, interpretation: string) => {
+      const sent = await stack.api(source.data.token, "/report-deliveries", {
+        body: {
+          reportId: "TW-1",
+          status,
+          orderId,
+          author: { organization: laboratory },
+          patient: person,
+          issuedAt: new Date(issued + (status === "final" ? 0 : 1000)).toISOString(),
+          result: {
+            title: "Potassium",
+            code: { system: "http://loinc.org", code: "2823-3" },
+            observations: [{ name: "Potassium", value, unit: "mmol/L", interpretation }],
+          },
+        },
+      });
+      expect(sent.ok).toBe(true);
+    };
+
+    await deliver("final", 6.9, "critical-high");
+    await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
+    await cPage.getByRole("link", { name: "Results 1" }).click();
+    const waiting = cPage.getByRole("main").getByRole("listitem");
+    await expect(waiting).toContainText(/Noor Result.*Urgent · review by.*For Dr\. Lucas Brandt/);
+    await waiting.getByRole("link", { name: "Noor Result" }).click();
+    const panel = cPage.getByRole("region", { name: "1 result to review" });
+    await expect(panel).toContainText("Potassium 6.9 mmol/L");
+    await panel.getByRole("button", { name: "Acknowledge and close review" }).click();
+    await expect(panel).toHaveCount(0);
+    const results = cPage.getByRole("region", { name: "Recent results" });
+    await expect(results).toContainText("Reviewed by Dr. Lucas Brandt");
+
+    await deliver("corrected", 4.1, "normal");
+    await cPage.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(panel).toContainText("Corrected by the laboratory");
+    await expect(panel).toContainText("Potassium 4.1 mmol/L");
+    await expect(panel).toContainText("Dr. Lucas Brandt reviewed what the laboratory reported before");
+    await expect(cPage.getByRole("link", { name: "Results 1" })).toBeVisible();
+
+    // The patient has the corrected result although nobody has reviewed it yet.
+    await pPage.getByRole("tab", { name: /^Records/ }).click();
+    await syncPatientWallet(pPage);
+    await expect(pPage.getByText("Corrected by the laboratory: this replaces what it reported before.")).toBeVisible();
+    await expect(pPage.getByText(/Potassium 4\.1 mmol\/L/)).toBeVisible();
+    await expect(pPage.getByText(/Potassium 6\.9/)).toHaveCount(0);
+  } finally {
+    await clinician?.context.close();
+    await patient?.context.close();
     await stack.close();
   }
 });

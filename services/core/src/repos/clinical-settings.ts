@@ -13,6 +13,7 @@ const getClinicalSettingsRows = rowsOf({
   units: UnitSystem,
   release: ResultRelease,
   holdDays: Schema.Int,
+  criticalReviewMinutes: Schema.Int,
   updatedAt: DbTimestamp,
 });
 
@@ -22,7 +23,8 @@ export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings>
     const [row] = getClinicalSettingsRows(
       yield* sql`
       SELECT terminology_region AS region, unit_system AS units, result_release AS release,
-             result_hold_days AS "holdDays", updated_at AS "updatedAt"
+             result_hold_days AS "holdDays",
+             critical_review_minutes AS "criticalReviewMinutes", updated_at AS "updatedAt"
         FROM clinical_settings WHERE organization_id = ${organizationId}`,
     );
     if (!row) return DEFAULT_CLINICAL_SETTINGS;
@@ -31,6 +33,7 @@ export const getClinicalSettings = (organizationId: string): Q<ClinicalSettings>
       unitSystem: row.units,
       resultRelease: row.release,
       resultHoldDays: row.holdDays,
+      criticalReviewMinutes: row.criticalReviewMinutes,
       updatedAt: iso(row.updatedAt),
     };
   });
@@ -44,14 +47,16 @@ export const putClinicalSettings = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
       INSERT INTO clinical_settings
-        (organization_id, terminology_region, unit_system, result_release, result_hold_days, updated_by, updated_at)
+        (organization_id, terminology_region, unit_system, result_release, result_hold_days,
+         critical_review_minutes, updated_by, updated_at)
       VALUES (${organizationId}, ${s.terminologyRegion}, ${s.unitSystem}, ${s.resultRelease}, ${s.resultHoldDays},
-              ${updatedBy}, ${at}::timestamptz)
+              ${s.criticalReviewMinutes}, ${updatedBy}, ${at}::timestamptz)
       ON CONFLICT (organization_id) DO UPDATE SET
         terminology_region = EXCLUDED.terminology_region,
         unit_system = EXCLUDED.unit_system,
         result_release = EXCLUDED.result_release,
         result_hold_days = EXCLUDED.result_hold_days,
+        critical_review_minutes = EXCLUDED.critical_review_minutes,
         updated_by = EXCLUDED.updated_by,
         updated_at = EXCLUDED.updated_at`),
   );

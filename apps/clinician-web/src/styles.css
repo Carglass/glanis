@@ -510,6 +510,10 @@ a.button {
   background: var(--warn-soft);
   color: var(--warn);
 }
+.badge.urgent {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
 .link-code {
   display: flex;
   flex-direction: column;

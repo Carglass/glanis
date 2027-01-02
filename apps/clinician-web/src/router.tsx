@@ -13,6 +13,7 @@ import { validateChartSearch } from "./search";
 import { useSignedIn } from "./session/session";
 import { Home } from "./workspace/Home";
 import { Patients } from "./workspace/Patients";
+import { Results } from "./workspace/Results";
 import { Shell } from "./workspace/Shell";
 
 const RouteFallback = <div className="empty">Loading…</div>;
@@ -58,6 +59,7 @@ const clinicalRoute = createRoute({
   component: ClinicalRoute,
 });
 const patientsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/patients", component: Patients });
+const resultsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/results", component: Results });
 
 function TrackerRoute() {
   const navigate = useNavigate();
@@ -118,6 +120,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   chartRoute,
   patientsRoute,
+  resultsRoute,
   practiceRoute,
   templatesRoute,
   clinicalRoute,

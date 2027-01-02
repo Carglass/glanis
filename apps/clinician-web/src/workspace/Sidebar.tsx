@@ -4,21 +4,31 @@ import { useI18n } from "../i18n/context";
 import type { MessageKey } from "../i18n/messages";
 import { preloadRoute } from "../routes";
 import { useSignedIn } from "../session/session";
+import { ResultsCount } from "./Results";
 import { Today } from "./Today";
 import { byStage } from "./today";
 import { useToday } from "./useToday";
 
 type Item = readonly [
-  to: "/" | "/schedule" | "/patients" | "/practice" | "/practice/templates" | "/practice/clinical" | "/clinic/tracker",
+  to:
+    | "/"
+    | "/results"
+    | "/schedule"
+    | "/patients"
+    | "/practice"
+    | "/practice/templates"
+    | "/practice/clinical"
+    | "/clinic/tracker",
   label: MessageKey,
   preload?: () => void,
 ];
 
 const SCHEDULE: Item = ["/schedule", "nav.schedule", preloadRoute.deskCalendar];
 const PATIENTS: Item = ["/patients", "nav.patients"];
+const RESULTS: Item = ["/results", "nav.results"];
 const NAV: Record<string, readonly Item[]> = {
-  physician: [["/", "nav.myDay"], SCHEDULE, PATIENTS],
-  nurse: [["/", "nav.today"], SCHEDULE, PATIENTS],
+  physician: [["/", "nav.myDay"], RESULTS, SCHEDULE, PATIENTS],
+  nurse: [["/", "nav.today"], RESULTS, SCHEDULE, PATIENTS],
   receptionist: [SCHEDULE, PATIENTS],
   admin: [
     ["/practice", "nav.staff", preloadRoute.practice],
@@ -54,7 +64,7 @@ export function Sidebar({ onSignOut }: { onSignOut: () => void }) {
             onPointerEnter={preload}
             onFocus={preload}
           >
-            {t(label)}
+            {t(label)} {to === "/results" && <ResultsCount />}
           </Link>
         ))}
       </nav>

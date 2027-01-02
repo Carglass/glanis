@@ -6,6 +6,8 @@ import { patientEncountersKey, summaryKey } from "../encounters/client";
 import { useSignedIn } from "../session/session";
 
 export const patientsKey = ["patients"] as const;
+/** The results in-basket. */
+export const resultsKey = ["results"] as const;
 export const chartKey = (subject: Subject) => ["chart", subject] as const;
 
 /** The list is large and never compressed, so views that only show names tolerate one this old. */
@@ -63,6 +65,7 @@ export function useRefreshChart(subject: Subject) {
     await Promise.all([
       qc.invalidateQueries({ queryKey: chartKey(subject) }),
       qc.invalidateQueries({ queryKey: patientsKey }),
+      qc.invalidateQueries({ queryKey: resultsKey }),
       // The visit page's summary reads the same record.
       qc.invalidateQueries({ queryKey: summaryKey(subject) }),
       qc.invalidateQueries({ queryKey: patientEncountersKey(subject) }),

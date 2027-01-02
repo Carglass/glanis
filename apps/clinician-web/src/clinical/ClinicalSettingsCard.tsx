@@ -1,5 +1,6 @@
 import { type ClinicalSettings, type ClinicalSettingsInput, DEFAULT_CLINICAL_SETTINGS } from "@glanis/api-contract";
 import {
+  CRITICAL_REVIEW_MINUTES,
   RESULT_HOLD_DAYS_MAX,
   RESULT_RELEASE_POLICIES,
   type ResultRelease,
@@ -34,6 +35,7 @@ const fields = (s: ClinicalSettings): ClinicalSettingsInput => ({
   unitSystem: s.unitSystem,
   resultRelease: s.resultRelease,
   resultHoldDays: s.resultHoldDays,
+  criticalReviewMinutes: s.criticalReviewMinutes,
 });
 
 /**
@@ -67,6 +69,12 @@ export function ClinicalSettingsCard() {
     Number.isInteger(draft.resultHoldDays) &&
     draft.resultHoldDays >= 1 &&
     draft.resultHoldDays <= RESULT_HOLD_DAYS_MAX;
+  const { minimum, maximum } = CRITICAL_REVIEW_MINUTES;
+  const validLimit =
+    draft !== null &&
+    Number.isInteger(draft.criticalReviewMinutes) &&
+    draft.criticalReviewMinutes >= minimum &&
+    draft.criticalReviewMinutes <= maximum;
   return (
     <section className="card stack" aria-labelledby="clinical-settings">
       <h1 id="clinical-settings">Clinical coding and units</h1>
@@ -147,8 +155,20 @@ export function ClinicalSettingsCard() {
                 />
               </label>
             )}
+            <label>
+              Escalate an unreviewed critical result to every physician after (minutes)
+              <input
+                type="number"
+                min={minimum}
+                max={maximum}
+                step={1}
+                value={Number.isNaN(draft.criticalReviewMinutes) ? "" : draft.criticalReviewMinutes}
+                aria-invalid={!validLimit || undefined}
+                onChange={(e) => setDraft({ ...draft, criticalReviewMinutes: e.target.valueAsNumber })}
+              />
+            </label>
             <div className="row-actions">
-              <button type="submit" className="primary" disabled={unchanged || !validHold}>
+              <button type="submit" className="primary" disabled={unchanged || !validHold || !validLimit}>
                 {save.isPending ? "Saving…" : "Save clinical settings"}
               </button>
             </div>

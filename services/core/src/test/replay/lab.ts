@@ -35,7 +35,7 @@ export const kidneyPanel = (
         value: values.potassium,
         unit: "mmol/L",
         referenceRange: { low: 3.5, high: 5.1 },
-        interpretation: "normal",
+        interpretation: values.potassium >= 6.5 ? "critical-high" : values.potassium > 5.1 ? "high" : "normal",
       },
       {
         name: "Creatinine",

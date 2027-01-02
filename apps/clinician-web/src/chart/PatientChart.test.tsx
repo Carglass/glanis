@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { ActiveRecord, Chart, ClinicalSummary } from "@glanis/api-contract";
+import type { ActiveRecord, Chart, ClinicalSummary, ResultReview, StaffRef } from "@glanis/api-contract";
 import type { ExternalAuthor, RecordContent, Subject } from "@glanis/domain";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
@@ -44,6 +44,9 @@ interface Entry {
   readonly title: string;
   readonly releaseAt?: string;
   readonly reportedBy?: ExternalAuthor;
+  /** The version it replaces. */
+  readonly replaces?: string;
+  readonly interprets?: RecordContent["interprets"];
 }
 
 /** The clinic's record of one patient, answering as Core does: the chart and its summary come from the same rows. */
@@ -52,13 +55,23 @@ function clinic() {
     { id: "asthma", category: "conditions", title: "Asthma" },
     { id: "lipids", category: "results", title: "Lipid panel", releaseAt: "2999-01-01T00:00:00.000Z" },
   ];
+  let reviews: ResultReview[] = [];
   let drafts = [
     { id: "draft-1", revision: "r1", subject: maya, category: "conditions", labels: [], updatedAt: AT },
   ].map((d) => ({ ...d, content: { title: "Migraine" } as RecordContent }));
   const active = (category: Entry["category"]) =>
     entries
-      .filter((e) => e.category === category)
-      .map((e) => ({ ...e, recordId: e.id, versionId: e.id, labels: [], signedOffAt: AT }) as unknown as ActiveRecord);
+      .filter((e) => e.category === category && !entries.some((x) => x.replaces === e.id))
+      .map(
+        (e) =>
+          ({
+            ...e,
+            recordId: e.replaces ?? e.id,
+            versionId: e.id,
+            labels: [],
+            signedOffAt: AT,
+          }) as unknown as ActiveRecord,
+      );
   const summary = () =>
     ({
       subject: maya,
@@ -82,8 +95,9 @@ function clinic() {
       records: entries.map((e) => ({
         header: {
           body: {
-            recordId: e.id,
+            recordId: e.replaces ?? e.id,
             versionId: e.id,
+            previousVersionId: e.replaces ?? null,
             subject: maya,
             category: e.category,
             labels: [],
@@ -91,7 +105,7 @@ function clinic() {
             signedOffAt: AT,
           },
         },
-        content: { title: e.title },
+        content: { title: e.title, interprets: e.interprets },
       })),
       recordStatuses: [],
       drafts,
@@ -99,6 +113,7 @@ function clinic() {
       grants: [],
       manifest: null,
       requests: [],
+      resultReviews: reviews,
       resultHolds: entries.flatMap((e) =>
         e.releaseAt ? [{ recordId: e.id, versionId: e.id, releaseAt: e.releaseAt }] : [],
       ),
@@ -108,6 +123,9 @@ function clinic() {
     /** What another clinician signs meanwhile. */
     add: (e: Entry) => {
       entries = [...entries, e];
+    },
+    review: (r: Partial<ResultReview>) => {
+      reviews = [...reviews, r as ResultReview];
     },
     /** The saved draft, now an interpretation of an outside report. */
     interpret: (interprets: RecordContent["interprets"]) => {
@@ -139,6 +157,15 @@ function clinic() {
         },
         releaseResult: async () => {
           entries = entries.map(({ releaseAt: _, ...e }) => e);
+        },
+      },
+      reports: {
+        acknowledge: async ({ params }: { params: { id: string } }) => {
+          reviews = reviews.map((r) =>
+            r.id === params.id
+              ? { ...r, open: false, reviewed: { by: { displayName: "Dr. Cover" } as StaffRef, at: AT } }
+              : r,
+          );
         },
       },
       terminology: { clinicalSettings: async () => ({ unitSystem: "metric" }) },
@@ -247,19 +274,60 @@ it("updates the summary on Refresh", async () => {
   expect(node.views).toEqual(["chart", "chart"]);
 });
 
+const LAB: ExternalAuthor = {
+  kind: "external",
+  organization: "Tidewater Laboratory",
+  source: { id: "s", name: "Bayside Exchange" },
+  reportId: "R-1",
+  status: "corrected",
+  reportHash: "" as ExternalAuthor["reportHash"],
+};
+
+it("keeps a corrected result and the interpretation it outdates on top of the chart until a physician reviews it", async () => {
+  const okafor = { displayName: "Dr. Okafor" } as StaffRef;
+  const waiting = { recordId: "k1", dueAt: null, physician: okafor, escalated: false, reviewed: null } as never;
+  server.add({ id: "k1", category: "results", title: "Potassium", reportedBy: LAB });
+  const interprets = { recordId: "k1", versionId: "k1" } as RecordContent["interprets"];
+  server.add({ id: "note", category: "results", title: "Low potassium", interprets });
+  server.add({ id: "k2", category: "results", title: "Potassium", reportedBy: LAB, replaces: "k1" });
+  server.review({
+    ...(waiting as object),
+    id: "r1",
+    versionId: "k1" as never,
+    reason: "reported",
+    open: false,
+    reviewed: { by: okafor, at: AT },
+  });
+  server.review({
+    ...(waiting as object),
+    id: "r2",
+    versionId: "k2" as never,
+    reason: "corrected",
+    open: true,
+    dueAt: AT,
+    escalated: true,
+  });
+  await open();
+  const panel = () => container.querySelector(".result-reviews")?.textContent ?? "";
+  expect(panel()).toContain("1 result to review");
+  expect(panel()).toContain("Corrected by the laboratory Urgent · overdue since");
+  expect(panel()).toContain("Dr. Okafor reviewed what the laboratory reported before");
+  expect(panel()).toContain("“Low potassium” was signed for what the laboratory reported before");
+  expect(card("Recent results")).toContain("Based on an earlier report · needs re-review");
+
+  await click("Acknowledge and close review");
+  await until(() => panel() === "");
+  expect(card("Recent results")).toContain("Reviewed by Dr. Cover");
+  expect(card("Recent results")).toContain("Low potassiumBased on an earlier report");
+  expect(card("Recent results")).not.toContain("needs re-review");
+});
+
 it("shows who reported an outside result, and that no one here reviewed it", async () => {
   server.add({
     id: "potassium",
     category: "results",
     title: "Potassium",
-    reportedBy: {
-      kind: "external",
-      organization: "Tidewater Laboratory",
-      source: { id: "s", name: "Bayside Exchange" },
-      reportId: "R-1",
-      status: "partial",
-      reportHash: "" as ExternalAuthor["reportHash"],
-    },
+    reportedBy: { ...LAB, status: "partial" },
   });
   await open();
   const origin =

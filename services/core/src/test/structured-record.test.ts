@@ -73,7 +73,13 @@ describe("terminology search", () => {
     expect(eu.concepts[0]?.system).toBe(CODE_SYSTEMS.icd10);
 
     await admin().terminology.putClinicalSettings({
-      payload: { terminologyRegion: "us", unitSystem: "us-customary", resultRelease: "immediate", resultHoldDays: 3 },
+      payload: {
+        terminologyRegion: "us",
+        unitSystem: "us-customary",
+        resultRelease: "immediate",
+        resultHoldDays: 3,
+        criticalReviewMinutes: 60,
+      },
     });
     const us = await physician().terminology.search({ params: { domain: "condition" }, query: { q: "J45.909" } });
     expect(us.concepts[0]).toMatchObject({ system: CODE_SYSTEMS.icd10cm, code: "J45.909", display: "Asthma" });
@@ -112,11 +118,18 @@ describe("clinical settings", () => {
       unitSystem: "metric",
       resultRelease: "immediate",
       resultHoldDays: 3,
+      criticalReviewMinutes: 60,
       updatedAt: null,
     });
     await expect(
       physician().terminology.putClinicalSettings({
-        payload: { terminologyRegion: "us", unitSystem: "metric", resultRelease: "immediate", resultHoldDays: 3 },
+        payload: {
+          terminologyRegion: "us",
+          unitSystem: "metric",
+          resultRelease: "immediate",
+          resultHoldDays: 3,
+          criticalReviewMinutes: 60,
+        },
       }),
     ).rejects.toMatchObject({ status: 403 });
     const saved = await admin().terminology.putClinicalSettings({
@@ -125,6 +138,7 @@ describe("clinical settings", () => {
         unitSystem: "us-customary",
         resultRelease: "clinician-review",
         resultHoldDays: 5,
+        criticalReviewMinutes: 60,
       },
     });
     expect(await nurse().terminology.clinicalSettings()).toEqual(saved);
@@ -136,6 +150,7 @@ describe("clinical settings", () => {
         unitSystem: "us-customary",
         resultRelease: "clinician-review",
         resultHoldDays: 5,
+        criticalReviewMinutes: 60,
       },
     });
   });
@@ -144,7 +159,13 @@ describe("clinical settings", () => {
 describe("structured sign-off", () => {
   it("publishes coded, structured, individually labelled records from a visit", async () => {
     await admin().terminology.putClinicalSettings({
-      payload: { terminologyRegion: "us", unitSystem: "us-customary", resultRelease: "immediate", resultHoldDays: 3 },
+      payload: {
+        terminologyRegion: "us",
+        unitSystem: "us-customary",
+        resultRelease: "immediate",
+        resultHoldDays: 3,
+        criticalReviewMinutes: 60,
+      },
     });
     const { subject } = await roomedVisit();
     const med = await signDraft(subject, {

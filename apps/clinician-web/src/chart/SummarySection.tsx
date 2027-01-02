@@ -9,6 +9,7 @@ import { usePatientEncounters } from "../encounters/client";
 import { StatusBadge } from "../encounters/shared";
 import { useI18n } from "../i18n/context";
 import { HeldResult } from "./ReleaseResult";
+import { OutdatedInterpretation, outdatedInterpretations, reviewsByVersion } from "./ResultReviews";
 import { ReceivedContent } from "./SharedSection";
 import { receivedByCategory, uncoveredCategories } from "./summary";
 
@@ -73,7 +74,7 @@ export function SummarySection({ subject, chart }: { subject: Subject; chart: Ch
         </SummaryCard>
         <SummaryCard title={t("summary.results")}>
           {results.length > 0 ? (
-            <Entries records={results} subject={subject} />
+            <Entries records={results} chart={chart} />
           ) : (
             <p className="muted">{t("summary.noResults")}</p>
           )}
@@ -116,14 +117,18 @@ function SummaryCard({ title, pending, children }: { title: string; pending?: bo
   );
 }
 
-function Entries({ records, subject }: { records: readonly ActiveRecord[]; subject?: Subject }) {
+function Entries({ records, chart }: { records: readonly ActiveRecord[]; chart?: Chart }) {
+  const subject = chart?.patient.subject;
+  const reviews = reviewsByVersion(chart?.resultReviews ?? []);
+  const outdated = chart && outdatedInterpretations(chart);
   return (
     <ul className="summary-list">
       {records.map((r) => (
         <li key={r.recordId} className={r.abnormal ? "flagged" : undefined}>
           <strong>{r.title}</strong>
           {r.abnormal && <span className="badge warn">Abnormal</span>}
-          {r.reportedBy && <ReportedBy author={r.reportedBy} />}
+          {r.reportedBy && <ReportedBy author={r.reportedBy} review={reviews.get(r.versionId)} />}
+          <OutdatedInterpretation open={outdated?.get(r.versionId)} />
           <RecordDetails category={r.category} content={r} />
           {subject && r.releaseAt && (
             <HeldResult subject={subject} recordId={r.recordId} versionId={r.versionId} releaseAt={r.releaseAt} />

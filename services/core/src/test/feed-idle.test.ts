@@ -166,6 +166,7 @@ describe("idle feed polls", () => {
         unitSystem: "metric",
         resultRelease: "clinician-review",
         resultHoldDays: 1,
+        criticalReviewMinutes: 60,
       },
     });
     const { subject, wallet, poll, freshTag } = await linkedPatient("Ada Hold");

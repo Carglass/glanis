@@ -49,6 +49,7 @@ import {
   wasSignedOff,
 } from "../repos/records";
 import { listResultHolds } from "../repos/result-holds";
+import { listResultReviews } from "../repos/result-reviews";
 import { accessRequestView } from "./consent";
 import { actorOf, type ClinicianPrincipal, NodeIdentity, nowIso, orgTransaction, orgWrite } from "./context";
 import { heldUntil, recordState, sameInterpretation, stateOf, summarize } from "./encounters/chart";
@@ -56,6 +57,7 @@ import { nodeVerifiedEvaluationContext, toVerifiedHeldHeader } from "./evaluatio
 import { signAsOrganization } from "./org-keys";
 import { readableReceived } from "./received-access";
 import { feedOrHold } from "./result-release";
+import { reviewViews } from "./result-reviews";
 import { requireCurrentActor } from "./staff-authority";
 
 // Bind the full reviewed note to its patient and draft, even for edits in the same millisecond.
@@ -250,7 +252,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
       yield* requireCurrentActor(c);
       // Read the clock once the organization lock is held, right before access is evaluated.
       const at = yield* nowIso;
-      const [patient, statuses, versions, drafts, held, manifest, requests, grants, holds] = yield* batch([
+      const [patient, statuses, versions, drafts, held, manifest, requests, grants, holds, reviews] = yield* batch([
         getPatient(org, subject),
         listStatusAssertions(org, subject),
         listVersions(org, subject),
@@ -260,6 +262,7 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
         listRequests(org, subject),
         listGrants(org, subject),
         listResultHolds(org, { subject }),
+        listResultReviews(org, subject),
       ]);
       if (!patient) return yield* notFound("Patient");
       const stats = grants.length > 0 ? yield* disclosureStats(org, subject) : new Map();
@@ -318,6 +321,11 @@ export const chart = (c: ClinicianPrincipal, subject: string) => {
           versionId: VersionId.make(h.versionId),
           releaseAt: h.releaseAt,
         })),
+        resultReviews: yield* reviewViews(
+          org,
+          reviews.filter((r) => !wrongPatient.has(r.recordId)),
+          at,
+        ),
         // From every version and assertion: `records` leaves out wrong-patient records, the summary lists their retractions.
         summary: summarize(stateOf(versions, statuses), patient.subject, heldUntil(holds)),
       };
