@@ -46,6 +46,7 @@ import { chainHeads, listRecordVersions, listVersions } from "../../repos/record
 import { deleteUnreleased } from "../../repos/unreleased-versions";
 import { type ClinicianPrincipal, nowIso, orgTransaction } from "../context";
 import { returnWithdrawnReport } from "../external-reports";
+import { followSignedNote } from "../follow-ups";
 import { auditFlagged } from "../lab-orders";
 import { signAsOrganization } from "../org-keys";
 import { requireCurrentActor } from "../staff-authority";
@@ -198,6 +199,7 @@ export const correctRecord = (
           at,
           at,
         );
+        yield* followSignedNote(c, version, at);
         // The order goes to the laboratory with the labels of its signed record.
         const orderId = head.content.order?.id;
         const order = orderId === undefined ? undefined : yield* getLabOrder(c.organizationId, orderId);

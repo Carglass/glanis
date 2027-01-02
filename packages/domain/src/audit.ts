@@ -60,6 +60,9 @@ export const AUDIT_EVENT_TYPES = [
   "held-report-viewed",
   "report-resolved",
   "result-acknowledged",
+  "follow-up-opened",
+  "follow-up-closed",
+  "patient-contact-recorded",
   // Laboratory orders.
   "lab-order-placed",
   "lab-order-cancelled",
@@ -96,6 +99,10 @@ export const PATIENT_VISIBLE_EVENTS: ReadonlySet<AuditEventType> = new Set(
       t !== "report-held" &&
       t !== "held-report-viewed" &&
       t !== "report-resolved" &&
+      // The clinic's own work. What comes of it for the patient is the signed note.
+      t !== "follow-up-opened" &&
+      t !== "follow-up-closed" &&
+      t !== "patient-contact-recorded" &&
       t !== "lab-order-answered" &&
       t !== "lab-orders-flagged" &&
       t !== "lab-order-reconciled",

@@ -29,6 +29,14 @@ export function usePatients(staleTime: QueryObserverOptions<PatientList>["staleT
   });
 }
 
+/** The active nurses and physicians of the clinic. */
+export const useCareTeam = () =>
+  useQuery({
+    queryKey: ["care-team"],
+    queryFn: () => call((api) => api.practice.careTeam()),
+    staleTime: PATIENTS_STALE_MS,
+  });
+
 /** The patient's list entry, for labels shown before (or without) opening the chart. */
 export function usePatient(subject: Subject): Patient | undefined {
   const find = (list: PatientList | undefined) => list?.patients.find((p) => p.subject === subject);

@@ -1,5 +1,6 @@
 import {
   ClinicalDate,
+  ClinicianId,
   ClinicianLabel,
   Coding,
   Identifier,
@@ -14,8 +15,11 @@ import {
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
-import { PatientRef, ResultReview, StaffRef } from "./encounters";
+import { ContactAttemptInput, FollowUp, FollowUpItem, PatientRef, ResultReview, StaffRef } from "./encounters";
 import { DomainErrors } from "./errors";
+
+const Written = (max: number) =>
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max), Schema.isPattern(/\S/u));
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 
@@ -100,7 +104,7 @@ export const HeldReportDetail = Schema.Struct({ ...HeldReport.fields, report: Ex
 export type HeldReportDetail = typeof HeldReportDetail.Type;
 
 /** Why the physician decided so. Kept in the clinic's audit log. */
-const DecisionNote = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1000), Schema.isPattern(/\S/u));
+const DecisionNote = Written(1000);
 
 /** The physician names the patient as well as the order, so a mistaken order number is refused. */
 export const ReportAttachment = Schema.Struct({ subject: Subject, orderId: Identifier, note: DecisionNote });
@@ -122,6 +126,27 @@ export type ReportSource = typeof ReportSource.Type;
 /** An outside result that waits for a physician's review. */
 export const UnreviewedResult = Schema.Struct({ ...ResultReview.fields, patient: PatientRef });
 export type UnreviewedResult = typeof UnreviewedResult.Type;
+
+/** What a physician does about a result in the same step as acknowledging it. */
+export const ResultAcknowledgement = Schema.Struct({
+  followUp: Schema.optionalKey(
+    Schema.Struct({
+      /** An active nurse or physician of the clinic. */
+      ownerId: ClinicianId,
+      instructions: Written(1000),
+      dueOn: IsoDate,
+    }),
+  ),
+  /** A note to the patient, signed by the physician. It reaches their app under the same holds as the result. */
+  note: Schema.optionalKey(
+    Schema.Struct({
+      text: Written(5000),
+      /** Who tells a patient whose app cannot receive the note. Defaults to the physician. */
+      contactOwnerId: Schema.optionalKey(ClinicianId),
+    }),
+  ),
+});
+export type ResultAcknowledgement = typeof ResultAcknowledgement.Type;
 
 /** What a partner's connection calls, with its own credential. */
 export class ReportIntakeApi extends HttpApiGroup.make("reportIntake").add(
@@ -174,9 +199,35 @@ export class ReportsApi extends HttpApiGroup.make("reports")
   )
   .add(
     // Closes one review. If the result changed since, that opened another one and this is refused with 409.
+    // Repeating the same request changes nothing, so a lost answer never sends a note twice.
     HttpApiEndpoint.post("acknowledge", "/result-reviews/:id/acknowledge", {
       params: { id: Identifier },
+      payload: ResultAcknowledgement,
       success: ResultReview,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Whatever is due soonest comes first, then the oldest.
+    HttpApiEndpoint.get("followUps", "/follow-ups", {
+      success: Schema.Struct({ followUps: Schema.Array(FollowUpItem) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("recordContact", "/follow-ups/:id/attempts", {
+      params: { id: Identifier },
+      payload: ContactAttemptInput,
+      success: FollowUp,
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("closeFollowUp", "/follow-ups/:id/close", {
+      params: { id: Identifier },
+      /** What was done, or why nothing more is needed. */
+      payload: Schema.Struct({ note: Written(1000) }),
+      success: FollowUp,
       error: DomainErrors,
     }),
   )

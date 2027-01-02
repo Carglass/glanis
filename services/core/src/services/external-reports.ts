@@ -60,6 +60,7 @@ import { deleteUnreleased, listUnreleased } from "../repos/unreleased-versions";
 import { hashSecret, randomToken } from "../tokens";
 import { actorOf, NodeIdentity, nowIso, orgRead, orgTransaction } from "./context";
 import { staffRef } from "./encounters/views";
+import { flagOutdatedNote } from "./follow-ups";
 import { labOrderLabels } from "./lab-orders";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
@@ -574,6 +575,7 @@ export const returnWithdrawnReport = (c: ClinicianPrincipal, recordId: string, a
     if (!head || !isExternalAuthor(head.header.body.author)) return;
     // Retracting a version that was already replaced leaves the current one standing.
     if ((yield* standingVersions(org, [recordId])).length > 0) return;
+    yield* flagOutdatedNote(org, head.header.body.subject, head.header.body.recordId, at);
     const report = yield* getReportFiledAs(org, head.header.body.versionId);
     if (!report) return;
     yield* insertReportDecision(org, {

@@ -19,6 +19,8 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `result-release` sends `Laboratory results` to the Patient App at once, unless a physician holds those of one patient, order or result for a stated reason. `Imaging` sign-offs follow the clinic's `Release imaging reports to the patient` setting.
 - `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels of its order and those its codes suggest, moves its order to `resulted`, and holds one whose origin, patient or order is uncertain until a physician attaches or rejects it.
 - `result-review` puts every unreviewed outside result on top of its chart and in the physician's `Results` list. A physician closes it with `Acknowledge and close review`. A correction or a cancellation by the laboratory asks again. An urgent one that waits longer than the clinic allows is for every physician.
+- `result-follow-up` lets the physician sign a note to the patient and assign a follow-up in the same step as the acknowledgement. Staff record how they contact a patient without the app. A note about a value that has since changed is flagged to its author.
+- `held-report` lets a physician read a report held for reconciliation under `Results` → `Open report`, then attach it to a patient's order or reject it.
 
 ## How to get to it (user POV)
 
@@ -130,13 +132,14 @@ Preconditions:
 
   ```bash
   review=$(as dev-moreau "$base/result-reviews" | jq -er '.results[] | select(.reason == "corrected") | .id')
-  ack() { as "$1" -X POST "$base/result-reviews/$2/acknowledge" -o /dev/null -w '%{http_code}\n' || true; }
+  ack() { as "$1" -X POST "$base/result-reviews/$2/acknowledge" -d '{}' -o /dev/null -w '%{http_code}\n' || true; }
   ack dev-moreau "$review"
   older=$(as dev-brandt "$base/patients/$subject/chart" | jq -er '.resultReviews[0].id')
   ack dev-brandt "$older"
   ```
 
   Prints `403` and `409`. To cancel a result, `report R-1 "Demo Laboratory" "Rosa Mendes" cancelled 3`: both apps show the last values as `Cancelled by the laboratory`, the review opens again and the order returns to `placed`. Without that, `click` `"Acknowledge and close review"`: the panel and the count disappear, `Recent results` shows `Reviewed by Dr. Lucas Brandt`, and `status` prints `["reviewed"]`. Escalation needs the clock: run `pnpm clinic:replay`, where the covering physician reviews an overdue corrected result.
+- **Follow-up (both apps).** Instead of closing that review with an empty form, `type` a text in `"Note to the patient (optional)"`, `click` checkbox `"Assign a follow-up"`, fill `"What to do"` and `"Due"`, `select` `Ines Moreau` on `"Assign to"`, then `click` `"Acknowledge and close review"`. The chart shows `1 open follow-up` for her, and after `Sync now` the Patient App's `Records` shows the text under `A note from your clinician about this result:`. Send the laboratory's next version with a later issue time: the chart adds a follow-up `Note to the patient is out of date` for `Dr. Lucas Brandt`. A new note with the next review closes it. For a patient who has not linked the app, the form asks `"Who contacts the patient"`. That colleague then records each try with `"Record attempt"`, and `Reached and told` closes the follow-up.
 - **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release imaging reports to the patient"`, then save, so later recipes see metric labels and immediate imaging reports.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
   - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;

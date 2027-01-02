@@ -63,6 +63,9 @@ export function RecordsScreen() {
             return (
               <Card key={h.versionId}>
                 <Text style={s.title}>{r.version.content.title}</Text>
+                {r.version.content.interprets && (
+                  <Text style={s.body}>A note from your clinician about this result:</Text>
+                )}
                 <RecordFacts category={h.category} content={r.version.content} units={units} />
                 {r.version.content.text ? <Text style={s.body}>{r.version.content.text}</Text> : null}
                 {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}

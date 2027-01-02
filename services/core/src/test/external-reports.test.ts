@@ -1,4 +1,4 @@
-import type { ExternalReport } from "@glanis/api-contract";
+import type { ExternalReport, ResultAcknowledgement } from "@glanis/api-contract";
 import {
   ClinicianId,
   isExternalAuthor,
@@ -435,6 +435,7 @@ describe("a report's later versions", () => {
     await deliver(later(1, { status: "cancelled" }));
     await physician().reports.acknowledge({
       params: { id: (await nurse().reports.unreviewed()).results[0]?.id ?? "" },
+      payload: {},
     });
     await deliver(later(4, { status: "cancelled" }));
     const unsure = await deliver(later(5, { status: "cancelled", orderId: "unknown" }));
@@ -702,7 +703,8 @@ describe("the review of a result", () => {
   const MINUTE = 60_000;
   const reviews = async () => (await chart()).resultReviews;
   const basket = async () => (await nurse().reports.unreviewed()).results;
-  const acknowledge = (id: string, as = physician()) => as.reports.acknowledge({ params: { id } });
+  const acknowledge = (id: string, as = physician(), payload: ResultAcknowledgement = {}) =>
+    as.reports.acknowledge({ params: { id }, payload });
   /** The nurse becomes a second physician of the clinic, who covers for the first. */
   const addColleague = () =>
     admin().practice.updateStaff({
@@ -863,6 +865,195 @@ describe("the review of a result", () => {
     expect(await basket()).toEqual([]);
     expect(await reviews()).toEqual([]);
     expect(await orderStatus()).toBe("placed");
+  });
+});
+
+describe("what a physician does with a review", () => {
+  const MOREAU = ClinicianId.make("clin-moreau");
+  const followUp = { ownerId: MOREAU, instructions: "Book a repeat test", dueOn: "2026-06-20" };
+  const review = async () => {
+    const [found] = (await nurse().reports.unreviewed()).results;
+    if (!found) throw new Error("A review should be open");
+    return found;
+  };
+  const acknowledge = (id: string, payload: ResultAcknowledgement, as = physician()) =>
+    as.reports.acknowledge({ params: { id }, payload });
+  const followUps = async () => (await chart()).followUps;
+  const waiting = async () => (await nurse().reports.followUps()).followUps;
+  const notes = async () => (await chart()).records.filter((r) => r.content.interprets);
+  const attempt = (id: string, outcome: "reached" | "no-answer", submissionId = crypto.randomUUID(), as = nurse()) =>
+    as.reports.recordContact({ params: { id }, payload: { submissionId, method: "phone", outcome } });
+  const later = (hours: number, change: Partial<ExternalReport>) =>
+    report({ issuedAt: new Date(Date.parse(report().issuedAt) + hours * 3_600_000).toISOString(), ...change });
+  const fixed = {
+    status: "corrected" as const,
+    result: { ...report().result, observations: [{ name: "Potassium", value: 4.1, unit: "mmol/L" }] },
+  };
+
+  it("is saved once however often it is sent, and reaches the patient's app", async () => {
+    const wallet = await linkedWallet();
+    await deliver(report());
+    const { id, versionId, recordId } = await review();
+    const decision = { note: { text: "Please come in today." }, followUp };
+    const done = await acknowledge(id, decision);
+    t.clock.advance(1000);
+    expect(await acknowledge(id, decision)).toEqual(done);
+    await expect(acknowledge(id, { ...decision, note: { text: "Other" } })).rejects.toMatchObject({ status: 409 });
+    await expect(acknowledge(id, {})).rejects.toMatchObject({ status: 409 });
+
+    const [note, ...others] = await notes();
+    expect(others).toEqual([]);
+    expect(note?.header.body).toMatchObject({
+      author: { clinicianId: "clin-brandt", role: "physician" },
+      labels: ["genetic"],
+    });
+    expect(note?.content).toEqual({
+      title: "Note: Potassium",
+      text: "Please come in today.",
+      interprets: { recordId, versionId },
+    });
+    await wallet.sync();
+    await wallet.sync();
+    const received = wallet.records().filter((r) => r.version.content.interprets);
+    expect(received.map((r) => r.version.header.body)).toEqual([note?.header.body]);
+    expect(await followUps()).toMatchObject([
+      { kind: "task", instructions: followUp.instructions, dueOn: "2026-06-20", owner: { clinicianId: MOREAU } },
+    ]);
+  });
+
+  it("is saved entirely or not at all, and only by a physician for an active clinical owner", async () => {
+    await deliver(report());
+    const { id } = await review();
+    const decision = { note: { text: "All good." }, followUp };
+    for (const staff of [nurse(), desk(), admin()])
+      await expect(acknowledge(id, decision, staff)).rejects.toMatchObject({ status: 403 });
+    for (const ownerId of ["clin-desk", "clin-okafor", "nobody"].map((x) => ClinicianId.make(x))) {
+      await expect(acknowledge(id, { ...decision, followUp: { ...followUp, ownerId } })).rejects.toMatchObject({
+        status: 422,
+      });
+      await expect(acknowledge(id, { note: { text: "Hi", contactOwnerId: ownerId } })).rejects.toMatchObject({
+        status: 422,
+      });
+    }
+    expect(await review()).toMatchObject({ id, open: true });
+    expect(await notes()).toEqual([]);
+    expect(await followUps()).toEqual([]);
+    for (const staff of [desk(), admin()]) {
+      await expect(staff.reports.followUps()).rejects.toMatchObject({ status: 403 });
+      await expect(staff.practice.careTeam()).rejects.toMatchObject({ status: 403 });
+    }
+    expect((await nurse().practice.careTeam()).staff.map((s) => s.clinicianId)).toContain(MOREAU);
+  });
+
+  it("follows the hold on the result, and is flagged when the result changes", async () => {
+    const wallet = await linkedWallet();
+    const shown = () => wallet.records().map((r) => r.version.content.text);
+    const hold = await holdOrder(orderId);
+    await deliver(report());
+    const first = await review();
+    await acknowledge(first.id, { note: { text: "High." } });
+    await wallet.sync();
+    expect(shown()).toEqual([]);
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
+    await wallet.sync();
+    expect(shown().sort()).toEqual(["High.", undefined]);
+
+    await deliver(later(1, fixed));
+    expect(await waiting()).toMatchObject([
+      { kind: "outdated-note", patient: { subject }, owner: { clinicianId: "clin-brandt" } },
+    ]);
+    const [flag] = await waiting();
+    const close = (as = physician(), note = "Called them") =>
+      as.reports.closeFollowUp({ params: { id: flag?.id ?? "" }, payload: { note } });
+    await expect(close(nurse())).rejects.toMatchObject({ status: 403 });
+    // Reviewing the correction does not settle what the patient was told.
+    t.clock.advance(1000);
+    await acknowledge((await review()).id, {});
+    expect(await waiting()).toHaveLength(1);
+    const closed = await close();
+    expect(closed.closed).toMatchObject({ by: { clinicianId: "clin-brandt" }, note: "Called them" });
+    expect(await close()).toEqual(closed);
+    await expect(close(physician(), "Something else")).rejects.toMatchObject({ status: 409 });
+
+    await deliver(later(2, { status: "cancelled" }));
+    expect(await waiting()).toMatchObject([{ kind: "outdated-note" }]);
+    await acknowledge((await review()).id, { note: { text: "The laboratory withdrew it." } });
+    expect(await waiting()).toEqual([]);
+    // Signed as it was: the flag changes nothing in the note.
+    expect((await notes()).map((n) => n.content.text).sort()).toEqual(["High.", "The laboratory withdrew it."]);
+  });
+
+  it("flags a note about a report that is taken off the chart, unless it was about another patient", async () => {
+    await linkedWallet();
+    const about = await filed();
+    await acknowledge((await review()).id, { note: { text: "High." } });
+    await physician().encounters.retractRecord({
+      params: { recordId: about.recordId },
+      payload: { status: "entered-in-error", versionId: about.versionId, reason: "Typed wrong" },
+    });
+    expect(await waiting()).toMatchObject([{ kind: "outdated-note" }]);
+    await physician().encounters.retractRecord({
+      params: { recordId: about.recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Another patient's" },
+    });
+    expect(await waiting()).toEqual([]);
+    expect(await followUps()).toEqual([]);
+  });
+
+  it("is told to a patient without the app by staff, who record each attempt once", async () => {
+    await deliver(report());
+    await acknowledge((await review()).id, { note: { text: "High.", contactOwnerId: MOREAU } });
+    const [contact] = await waiting();
+    expect(contact).toMatchObject({ kind: "contact", owner: { clinicianId: MOREAU }, dueOn: null });
+    const id = contact?.id ?? "";
+    await expect(attempt(id, "reached", undefined, desk())).rejects.toMatchObject({ status: 403 });
+    await expect(attempt(id, "reached", undefined, t.clinician("dev-okafor"))).rejects.toMatchObject({ status: 404 });
+    const submission = crypto.randomUUID();
+    await attempt(id, "no-answer", submission);
+    t.clock.advance(1000);
+    expect((await attempt(id, "no-answer", submission)).attempts).toHaveLength(1);
+    await expect(attempt(id, "reached", submission)).rejects.toMatchObject({ status: 409 });
+    const told = await attempt(id, "reached", undefined, physician());
+    expect(told.attempts.map((a) => [a.outcome, a.by.clinicianId])).toEqual([
+      ["no-answer", MOREAU],
+      ["reached", "clin-brandt"],
+    ]);
+    expect(told.closed).toMatchObject({ by: { clinicianId: "clin-brandt" } });
+    await expect(attempt(id, "no-answer")).rejects.toMatchObject({ status: 409 });
+    expect(await waiting()).toEqual([]);
+
+    // The patient links later and has the note too.
+    const wallet = await linkedWallet();
+    expect(wallet.records().map((r) => r.version.content.text)).toContain("High.");
+  });
+
+  it("is not told while the result is held, nor once the note is out of date", async () => {
+    const hold = await holdOrder(orderId);
+    await deliver(report());
+    await acknowledge((await review()).id, { note: { text: "High." } });
+    const [contact] = await waiting();
+    expect(contact).toMatchObject({ kind: "contact", owner: { clinicianId: "clin-brandt" } });
+    await expect(attempt(contact?.id ?? "", "reached")).rejects.toMatchObject({ status: 409 });
+    await physician().encounters.liftResultHold({ params: { id: hold.id } });
+    await attempt(contact?.id ?? "", "no-answer");
+
+    await deliver(later(1, fixed));
+    expect((await waiting()).map((f) => f.kind)).toEqual(["outdated-note"]);
+    await expect(attempt(contact?.id ?? "", "reached")).rejects.toMatchObject({ status: 409 });
+    expect((await followUps()).find((f) => f.kind === "contact")?.closed).toMatchObject({ by: null });
+    await acknowledge((await review()).id, { note: { text: "Normal after all." } });
+    expect((await waiting()).map((f) => f.kind)).toEqual(["contact"]);
+  });
+
+  it("is anyone's once its owner has left", async () => {
+    await linkedWallet();
+    await deliver(report());
+    await acknowledge((await review()).id, { followUp });
+    await admin().practice.updateStaff({
+      params: { id: MOREAU },
+      payload: { role: "nurse", active: false, previousRole: "nurse", previousActive: true },
+    });
+    expect((await physician().reports.followUps()).followUps).toMatchObject([{ kind: "task", owner: null }]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { ResultReviewReason } from "@glanis/api-contract";
-import { ClinicianId, RecordId, Subject, VersionId } from "@glanis/domain";
+import { ClinicianId, Digest, RecordId, Subject, VersionId } from "@glanis/domain";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -17,6 +17,7 @@ const reviewRows = rowsOf({
   dueAt: Schema.NullOr(DbTimestamp),
   reviewedBy: Schema.NullOr(ClinicianId),
   reviewedAt: Schema.NullOr(DbTimestamp),
+  requestHash: Schema.NullOr(Digest),
   current: Schema.Boolean,
 });
 const toReview = (r: ReturnType<typeof reviewRows>[number]) => ({
@@ -41,7 +42,7 @@ const select = (where: string, params: readonly unknown[]) =>
       sql.unsafe(
         `SELECT r.id, r.record_id AS "recordId", r.version_id AS "versionId", r.subject, r.order_id AS "orderId",
                 r.reason, r.opened_at AS "openedAt", r.due_at AS "dueAt", r.reviewed_by AS "reviewedBy",
-                r.reviewed_at AS "reviewedAt", ${CURRENT} AS current
+                r.reviewed_at AS "reviewedAt", r.request_hash AS "requestHash", ${CURRENT} AS current
            FROM result_reviews r WHERE r.organization_id = $1 AND ${where}`,
         params,
       ),
@@ -67,7 +68,7 @@ export const getLatestReview = (organizationId: string, recordId: string) =>
 
 export const insertResultReview = (
   organizationId: string,
-  r: Omit<ResultReviewRow, "reviewedBy" | "reviewedAt" | "current">,
+  r: Omit<ResultReviewRow, "reviewedBy" | "reviewedAt" | "requestHash" | "current">,
 ) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
@@ -77,9 +78,9 @@ export const insertResultReview = (
               ${r.openedAt}::timestamptz, ${r.dueAt}::timestamptz)`),
   );
 
-export const closeResultReview = (organizationId: string, id: string, by: string, at: string) =>
+export const closeResultReview = (organizationId: string, id: string, by: string, at: string, requestHash: Digest) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.asVoid(sql`
-      UPDATE result_reviews SET reviewed_by = ${by}, reviewed_at = ${at}::timestamptz
+      UPDATE result_reviews SET reviewed_by = ${by}, reviewed_at = ${at}::timestamptz, request_hash = ${requestHash}
        WHERE organization_id = ${organizationId} AND id = ${id} AND reviewed_by IS NULL`),
   );

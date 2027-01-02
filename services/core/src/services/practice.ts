@@ -6,6 +6,7 @@ import { conflict, forbidden, notFound } from "../errors";
 import { appendAudit, listAudit } from "../repos/audit";
 import { staffRows } from "../repos/encounters";
 import { actorOf, nowIso, orgRead, orgTransaction } from "./context";
+import { CLINICAL } from "./encounters/context";
 import { requireCurrentActor } from "./staff-authority";
 
 export const staff = (p: ClinicianPrincipal) =>
@@ -18,6 +19,13 @@ export const staff = (p: ClinicianPrincipal) =>
       );
     }),
   );
+
+export const careTeam = (p: ClinicianPrincipal) =>
+  Effect.map(staff(p), (all) => ({
+    staff: all
+      .filter((s) => s.active && CLINICAL.some((role) => role === s.role))
+      .map(({ id, displayName, role }) => ({ clinicianId: id, displayName, role })),
+  }));
 
 export const updateStaff = (
   p: ClinicianPrincipal,

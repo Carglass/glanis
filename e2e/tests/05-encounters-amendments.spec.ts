@@ -462,6 +462,34 @@ test("laboratory requisition: a physician prints a placed order from its visit",
   }
 });
 
+/** A laboratory that reports on one order of one patient, and can correct and cancel its report. */
+async function simulatedLab(stack: GlanisStack, patient: Record<string, string>, orderId: string) {
+  const laboratory = "Tidewater Laboratory (demo)";
+  const source = await stack.api<{ token: string }>("dev-admin", "/report-sources", {
+    body: { name: "Bayside Exchange (demo)", authors: [laboratory] },
+  });
+  const issued = Date.now();
+  const deliver = async (status: "final" | "corrected" | "cancelled", value: number, interpretation: string) => {
+    const sent = await stack.api(source.data.token, "/report-deliveries", {
+      body: {
+        reportId: "TW-1",
+        status,
+        orderId,
+        author: { organization: laboratory },
+        patient,
+        issuedAt: new Date(issued + { final: 0, corrected: 1000, cancelled: 2000 }[status]).toISOString(),
+        result: {
+          title: "Potassium",
+          code: { system: "http://loinc.org", code: "2823-3" },
+          observations: [{ name: "Potassium", value, unit: "mmol/L", interpretation }],
+        },
+      },
+    });
+    expect(sent.ok).toBe(true);
+  };
+  return { deliver };
+}
+
 test("laboratory result review: a critical result and its correction each wait on the chart and in the in-basket", async ({
   browser,
 }) => {
@@ -477,29 +505,7 @@ test("laboratory result review: a critical result and its correction each wait o
     const orderId = await placePotassiumOrder(stack, subject);
     const code = await stack.api<{ code: string }>("dev-desk", `/patients/${subject}/link-codes`, { body: {} });
     await linkClinicInPatientApp(pPage, stack.coreUrl, code.data.code, "Northside Hospital");
-    const laboratory = "Tidewater Laboratory (demo)";
-    const source = await stack.api<{ token: string }>("dev-admin", "/report-sources", {
-      body: { name: "Bayside Exchange (demo)", authors: [laboratory] },
-    });
-    const issued = Date.now();
-    const deliver = async (status: "final" | "corrected" | "cancelled", value: number, interpretation: string) => {
-      const sent = await stack.api(source.data.token, "/report-deliveries", {
-        body: {
-          reportId: "TW-1",
-          status,
-          orderId,
-          author: { organization: laboratory },
-          patient: person,
-          issuedAt: new Date(issued + { final: 0, corrected: 1000, cancelled: 2000 }[status]).toISOString(),
-          result: {
-            title: "Potassium",
-            code: { system: "http://loinc.org", code: "2823-3" },
-            observations: [{ name: "Potassium", value, unit: "mmol/L", interpretation }],
-          },
-        },
-      });
-      expect(sent.ok).toBe(true);
-    };
+    const { deliver } = await simulatedLab(stack, person, orderId);
 
     await deliver("final", 6.9, "critical-high");
     await signInClinician(cPage, "Dr. Lucas Brandt physician · Northside Hospital");
@@ -509,21 +515,38 @@ test("laboratory result review: a critical result and its correction each wait o
     await waiting.getByRole("link", { name: "Noor Result" }).click();
     const panel = cPage.getByRole("region", { name: "1 result to review" });
     await expect(panel).toContainText("Potassium 6.9 mmol/L");
+    await panel.getByLabel("Note to the patient (optional)").fill("Your potassium is high. Please come in today.");
+    await expect(panel).toContainText("It goes to the patient’s app when you close the review.");
+    await panel.getByLabel("Assign a follow-up").check();
+    await panel.getByLabel("What to do").fill("Repeat the test today");
+    await panel.getByLabel("Assign to").selectOption({ label: "Ines Moreau" });
+    await panel.getByLabel("Due").fill(new Date().toISOString().slice(0, 10));
     await panel.getByRole("button", { name: "Acknowledge and close review" }).click();
     await expect(panel).toHaveCount(0);
     const results = cPage.getByRole("region", { name: "Recent results" });
     await expect(results).toContainText("Reviewed by Dr. Lucas Brandt");
+    const followUps = cPage.getByRole("region", { name: "1 open follow-up" });
+    await expect(followUps).toContainText(/Due.*For Ines Moreau/);
+    await pPage.getByRole("tab", { name: /^Records/ }).click();
+    await syncPatientWallet(pPage);
+    await expect(pPage.getByText("Your potassium is high. Please come in today.")).toHaveCount(1);
 
     await deliver("corrected", 4.1, "normal");
     await cPage.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(panel).toContainText("Corrected by the laboratory");
     await expect(panel).toContainText("Potassium 4.1 mmol/L");
     await expect(panel).toContainText("Dr. Lucas Brandt reviewed what the laboratory reported before");
-    await expect(cPage.getByRole("link", { name: "Results 1" })).toBeVisible();
+    // The result to review, and the note that is now about a replaced value.
+    await expect(cPage.getByRole("link", { name: "Results 2" })).toBeVisible();
+    await expect(cPage.getByRole("region", { name: "2 open follow-ups" })).toContainText(
+      "Note to the patient is out of date",
+    );
 
     // The patient has the corrected result although nobody has reviewed it yet.
-    await pPage.getByRole("tab", { name: /^Records/ }).click();
     await syncPatientWallet(pPage);
+    await expect(
+      pPage.getByText("Your clinic signed this for an earlier version of the report, which has changed since."),
+    ).toBeVisible();
     await expect(pPage.getByText("Corrected by the laboratory: this replaces what it reported before.")).toBeVisible();
     await expect(pPage.getByText(/Potassium 4\.1 mmol\/L/)).toBeVisible();
     await expect(pPage.getByText(/Potassium 6\.9/)).toHaveCount(0);
@@ -537,6 +560,63 @@ test("laboratory result review: a critical result and its correction each wait o
   } finally {
     await clinician?.context.close();
     await patient?.context.close();
+    await stack.close();
+  }
+});
+
+test("a result under another name: a physician matches it, and a nurse tells the patient, who has no app", async ({
+  browser,
+}) => {
+  const stack = await startStack();
+  let clinician: Awaited<ReturnType<typeof openClinicianContext>> | undefined;
+  try {
+    clinician = await openClinicianContext(browser, stack);
+    const { page } = clinician;
+    const person = { displayName: "Noor Unlinked", birthDate: "1979-03-22", mrn: "NS-3005" };
+    const { subject } = (await stack.api<{ subject: string }>("dev-desk", "/patients", { body: person })).data;
+    const orderId = await placePotassiumOrder(stack, subject);
+    const { deliver } = await simulatedLab(stack, { ...person, displayName: "Noor Married" }, orderId);
+    await deliver("final", 4.1, "normal");
+
+    await signInClinician(page, "Dr. Lucas Brandt physician · Northside Hospital");
+    await page.getByRole("link", { name: "Results 1" }).click();
+    const held = page.getByRole("region", { name: "Reports not on a chart yet" });
+    await expect(held).toContainText("Patient name differs");
+    await held.getByRole("button", { name: "Open report" }).click();
+    await expect(held).toContainText(/The laboratory names Noor Married.*MRN NS-3005/);
+    await expect(held).toContainText("Potassium 4.1 mmol/L");
+    await held.getByLabel("Reason for your decision").fill("Confirmed the new name by telephone");
+    await held.getByLabel("Find the patient").fill("NS-3005");
+    await held.getByRole("combobox", { name: /^Patient/ }).selectOption({ index: 1 });
+    await held.getByRole("combobox", { name: /^Order/ }).selectOption({ index: 1 });
+    await held.getByRole("button", { name: "Attach to this order" }).click();
+    await expect(held).toHaveCount(0);
+
+    await page.getByRole("main").getByRole("link", { name: "Noor Unlinked" }).click();
+    const review = page.getByRole("region", { name: "1 result to review" });
+    await review.getByLabel("Note to the patient (optional)").fill("Your potassium is normal.");
+    await review.getByLabel("Who contacts the patient").selectOption({ label: "Ines Moreau" });
+    await review.getByRole("button", { name: "Acknowledge and close review" }).click();
+    await expect(review).toHaveCount(0);
+
+    await signOutClinician(page);
+    await signInClinician(page, "Ines Moreau nurse · Northside Hospital");
+    await page.getByRole("link", { name: "Results 1" }).click();
+    const followUps = page.getByRole("region", { name: "Follow-ups" });
+    await expect(followUps).toContainText(/Noor Unlinked.*Contact the patient.*For Ines Moreau/);
+    await followUps.getByRole("link", { name: "Noor Unlinked" }).click();
+    const contact = page.getByRole("region", { name: "1 open follow-up" });
+    await expect(contact).toContainText("Signed note: “Your potassium is normal.”");
+    await contact.getByRole("button", { name: "Record attempt" }).click();
+    await expect(contact).toContainText("Phone · No answer · Ines Moreau");
+    await contact.getByLabel("Outcome").selectOption({ label: "Reached and told" });
+    await contact.getByRole("button", { name: "Record attempt" }).click();
+    await expect(contact).toHaveCount(0);
+    const done = page.getByRole("region", { name: "0 open follow-ups" });
+    await done.getByText("1 closed follow-up").click();
+    await expect(done).toContainText("Phone · Reached and told · Ines Moreau");
+  } finally {
+    await clinician?.context.close();
     await stack.close();
   }
 });
