@@ -252,6 +252,15 @@ export const listRecordVersions = (
   });
 
 /**
+ * When to sign a version at `at`: always later than the version it replaces, so that whoever misses a version in between
+ * can still order the others.
+ */
+export const signingTime = (at: string, previous: UnsignedRecordVersion | null | undefined) => {
+  const last = previous ? Date.parse(previous.header.body.signedOffAt) : 0;
+  return last < Date.parse(at) ? at : new Date(last + 1).toISOString();
+};
+
+/**
  * The head of each record's version chain: the version no other version names as its previous one.
  * Corrections and encounter updates always extend the current head, so each record has one.
  */

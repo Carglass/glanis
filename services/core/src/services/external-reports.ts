@@ -49,7 +49,13 @@ import {
 } from "../repos/external-reports";
 import { recordsInFeed } from "../repos/feed";
 import { getLabOrder, type LabOrderRow, updateLabOrder } from "../repos/lab-orders";
-import { chainHeads, insertVersion, listRecordVersions, type UnsignedRecordVersion } from "../repos/records";
+import {
+  chainHeads,
+  insertVersion,
+  listRecordVersions,
+  signingTime,
+  type UnsignedRecordVersion,
+} from "../repos/records";
 import { deleteUnreleased, listUnreleased } from "../repos/unreleased-versions";
 import { hashSecret, randomToken } from "../tokens";
 import { actorOf, NodeIdentity, nowIso, orgRead, orgTransaction } from "./context";
@@ -366,7 +372,7 @@ const fileReport = (
         reportHash: hash,
       },
       authoredAt: report.issuedAt,
-      signedOffAt: at,
+      signedOffAt: signingTime(at, previous),
       category: "results",
       labels: labelsAtSignOff("results", [...new Set(labels)]),
       taxonomyVersion: TAXONOMY_VERSION,

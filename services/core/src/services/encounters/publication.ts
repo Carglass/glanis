@@ -17,7 +17,7 @@ import {
 import * as Effect from "effect/Effect";
 import { OrgSigner } from "../../crypto/org-signer";
 import { appendAudit, appendAuditBatch } from "../../repos/audit";
-import { insertVersion, insertVersionsBatch, type UnsignedRecordVersion } from "../../repos/records";
+import { insertVersion, insertVersionsBatch, type UnsignedRecordVersion, signingTime } from "../../repos/records";
 import { type ClinicianPrincipal, NodeIdentity } from "../context";
 import { followCommittedKey, signAsOrganization } from "../org-keys";
 import { feedOrHold, type SignedVersionRef } from "../result-release";
@@ -52,7 +52,7 @@ export const publish = (c: ClinicianPrincipal, subject: Subject, p: Publication,
       subject,
       author: { clinicianId: c.clinicianId, role: c.role },
       authoredAt,
-      signedOffAt: at,
+      signedOffAt: signingTime(at, p.previous),
       category: p.category,
       // A new version never drops a sensitivity label its predecessor carried.
       labels: labelsAtSignOff(p.category, [...new Set([...prevLabels, ...p.labels])]),
@@ -114,7 +114,7 @@ export const publishBatch = (
         subject,
         author: { clinicianId: c.clinicianId, role: c.role },
         authoredAt,
-        signedOffAt: at,
+        signedOffAt: signingTime(at, p.previous),
         category: p.category,
         labels: labelsAtSignOff(p.category, [...new Set([...prevLabels, ...p.labels])]),
         taxonomyVersion: TAXONOMY_VERSION,

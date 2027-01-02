@@ -60,7 +60,6 @@ import {
   verifyRecordVersion,
   type WithheldWarning,
   withheldWarnings,
-  type RecordVersionHeader,
 } from "@glanis/domain";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -329,15 +328,6 @@ export class PatientWallet {
     // discoverable and eligible for delivery. A retraction never revives an older version.
     const records = Object.values(this.state.records);
     const superseded = new Set<string>();
-    /** For two versions signed in the same instant: whether the first one's chain is complete without the other. */
-    const startsBefore = (first: RecordVersionHeader, other: RecordVersionHeader) => {
-      let at: RecordVersionHeader | undefined = first;
-      while (at && at.versionId !== other.versionId) {
-        if (at.previousVersionId === null) return true;
-        at = this.state.records[at.previousVersionId]?.version.header.body;
-      }
-      return false;
-    };
     for (const r of records) {
       const h = r.version.header.body;
       const previous = h.previousVersionId && this.state.records[h.previousVersionId]?.version.header.body;
@@ -348,7 +338,8 @@ export class PatientWallet {
         previous.subject === h.subject
       )
         superseded.add(previous.versionId);
-      // The clinic never released the version in between, so this one replaces every earlier version of the record.
+      // The clinic never released the version in between, so this one replaces every earlier version of the record. A
+      // clinic signs each version later than the one it replaces.
       else if (h.previousVersionId && !previous)
         for (const { version } of records) {
           const older = version.header.body;
@@ -356,7 +347,7 @@ export class PatientWallet {
             older.organizationId === h.organizationId &&
             older.recordId === h.recordId &&
             older.subject === h.subject &&
-            (older.signedOffAt < h.signedOffAt || (older.signedOffAt === h.signedOffAt && startsBefore(older, h)))
+            older.signedOffAt < h.signedOffAt
           )
             superseded.add(older.versionId);
         }

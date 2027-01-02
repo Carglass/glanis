@@ -394,7 +394,7 @@ describe("a report's later versions", () => {
   });
 
   it("reach a patient who has the result when they cancel it, whatever is held, without the held values", async () => {
-    // The clock stands still, so every version is signed in the same instant.
+    // The clock stands still, so only the clinic tells which version is later.
     const wallet = await linkedWallet();
     await deliver(report({ status: "partial", ...potassium(4.1) }));
     await wallet.sync();
@@ -412,6 +412,13 @@ describe("a report's later versions", () => {
       ["final", 6.9],
       ["partial", 4.1],
     ]);
+
+    // Again, so that the app misses two versions.
+    await holdOrder(orderId);
+    await deliver(later(3, { status: "corrected", ...potassium(5) }));
+    await deliver(later(4, { status: "cancelled" }));
+    await wallet.sync();
+    expect(values(wallet)).toEqual([4.1]);
   });
 
   it("count no cancellation that a physician rejected", async () => {
