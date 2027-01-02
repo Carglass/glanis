@@ -1,4 +1,4 @@
-import type { ExternalReport, ResultAcknowledgement } from "@glanis/api-contract";
+import type { ChartRecord, ExternalReport, ResultAcknowledgement } from "@glanis/api-contract";
 import {
   ClinicianId,
   isExternalAuthor,
@@ -881,6 +881,11 @@ describe("what a physician does with a review", () => {
   const followUps = async () => (await chart()).followUps;
   const waiting = async () => (await nurse().reports.followUps()).followUps;
   const notes = async () => (await chart()).records.filter((r) => r.content.interprets);
+  const correctNote = ({ header: { body }, content }: ChartRecord, text: string) =>
+    physician().encounters.correctRecord({
+      params: { recordId: body.recordId },
+      payload: { expectedVersionId: body.versionId, content: { ...content, text }, labels: [], reason: "Clearer" },
+    });
   const attempt = (id: string, outcome: "reached" | "no-answer", submissionId = crypto.randomUUID(), as = nurse()) =>
     as.reports.recordContact({ params: { id }, payload: { submissionId, method: "phone", outcome } });
   const later = (hours: number, change: Partial<ExternalReport>) =>
@@ -1051,6 +1056,9 @@ describe("what a physician does with a review", () => {
     await deliver(report());
     await acknowledge((await review()).id, { note: { text: "High." } });
     await deliver(later(1, fixed));
+    const [old] = await notes();
+    if (!old) throw new Error("The note should be on the chart");
+    await correctNote(old, "Was high.");
     await acknowledge((await review()).id, { note: { text: "Normal after all." } });
     await physician().encounters.liftResultHold({ params: { id: hold.id } });
     await wallet.sync();
@@ -1070,15 +1078,7 @@ describe("what a physician does with a review", () => {
     await deliver(later(1, fixed));
     await acknowledge((await review()).id, { note: { text: "Normal after all." } });
     const [contact] = await waiting();
-    await physician().encounters.correctRecord({
-      params: { recordId: old.header.body.recordId },
-      payload: {
-        expectedVersionId: old.header.body.versionId,
-        content: { ...old.content, text: "Was high." },
-        labels: [],
-        reason: "Clearer",
-      },
-    });
+    await correctNote(old, "Was high.");
     expect(await waiting()).toEqual([contact]);
     const close = (as = physician()) =>
       as.reports.closeFollowUp({ params: { id: contact?.id ?? "" }, payload: { note: "Moved abroad" } });
