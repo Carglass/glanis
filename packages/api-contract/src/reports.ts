@@ -14,7 +14,7 @@ import {
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Schema from "effect/Schema";
-import { StaffRef } from "./encounters";
+import { PatientRef, ResultReview, StaffRef } from "./encounters";
 import { DomainErrors } from "./errors";
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
@@ -89,6 +89,8 @@ export const HeldReport = Schema.Struct({
   /** Who chases that order. Without one, the report is for any physician of the clinic. */
   owner: Schema.NullOr(StaffRef),
   receivedAt: IsoDateTime,
+  /** Only if the laboratory reported a critical value: when it is overdue. Any physician may resolve it before. */
+  dueAt: Schema.NullOr(IsoDateTime),
   reasons: Schema.Array(ReportHoldReason),
 });
 export type HeldReport = typeof HeldReport.Type;
@@ -116,6 +118,10 @@ export const ReportSource = Schema.Struct({
   revokedAt: Schema.NullOr(IsoDateTime),
 });
 export type ReportSource = typeof ReportSource.Type;
+
+/** An outside result that waits for a physician's review. */
+export const UnreviewedResult = Schema.Struct({ ...ResultReview.fields, patient: PatientRef });
+export type UnreviewedResult = typeof UnreviewedResult.Type;
 
 /** What a partner's connection calls, with its own credential. */
 export class ReportIntakeApi extends HttpApiGroup.make("reportIntake").add(
@@ -156,6 +162,21 @@ export class ReportsApi extends HttpApiGroup.make("reports")
       params: { id: Identifier },
       payload: Schema.Struct({ note: DecisionNote }),
       success: Schema.Struct({ id: Identifier }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Whatever is due soonest comes first, then the oldest.
+    HttpApiEndpoint.get("unreviewed", "/result-reviews", {
+      success: Schema.Struct({ results: Schema.Array(UnreviewedResult) }),
+      error: DomainErrors,
+    }),
+  )
+  .add(
+    // Closes one review. If the result changed since, that opened another one and this is refused with 409.
+    HttpApiEndpoint.post("acknowledge", "/result-reviews/:id/acknowledge", {
+      params: { id: Identifier },
+      success: ResultReview,
       error: DomainErrors,
     }),
   )

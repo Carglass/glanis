@@ -1,5 +1,6 @@
 import {
   AllergyDetails,
+  CriticalReviewMinutes,
   IsoDateTime,
   ResultHoldDays,
   ResultRelease,
@@ -25,6 +26,8 @@ export const ClinicalSettingsInput = Schema.Struct({
   resultRelease: ResultRelease,
   /** Under `clinician-review`, how many days a result waits before it releases on its own. */
   resultHoldDays: ResultHoldDays,
+  /** How long a critical result waits for the physician responsible before it is for every physician. */
+  criticalReviewMinutes: CriticalReviewMinutes,
 });
 export type ClinicalSettingsInput = typeof ClinicalSettingsInput.Type;
 
@@ -39,6 +42,7 @@ export const DEFAULT_CLINICAL_SETTINGS: ClinicalSettings = {
   unitSystem: "metric",
   resultRelease: "immediate",
   resultHoldDays: 3,
+  criticalReviewMinutes: 60,
   updatedAt: null,
 };
 

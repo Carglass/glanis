@@ -57,6 +57,7 @@ export const AUDIT_EVENT_TYPES = [
   "report-held",
   "held-report-viewed",
   "report-resolved",
+  "result-acknowledged",
   // Laboratory orders.
   "lab-order-placed",
   "lab-order-cancelled",

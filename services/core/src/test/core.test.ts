@@ -153,7 +153,13 @@ describe("chart", () => {
     const at = t.clock.now().toISOString();
     const api = northside().clinician;
     await t.clinician("dev-admin").terminology.putClinicalSettings({
-      payload: { terminologyRegion: "eu", unitSystem: "metric", resultRelease: "clinician-review", resultHoldDays: 2 },
+      payload: {
+        terminologyRegion: "eu",
+        unitSystem: "metric",
+        resultRelease: "clinician-review",
+        resultHoldDays: 2,
+        criticalReviewMinutes: 60,
+      },
     });
     const draft = (category: "conditions" | "results", title: string) =>
       api.createDraft({
@@ -217,6 +223,7 @@ describe("chart", () => {
           requester: "Dr. Lucas Brandt",
         },
       ],
+      resultReviews: [],
       resultHolds: [
         {
           recordId: result.header.body.recordId,

@@ -15,6 +15,7 @@ import {
   contentIssues,
   type Digest,
   hashCanonical,
+  isCritical,
   isExternalAuthor,
   labelsAtSignOff,
   newId,
@@ -29,7 +30,7 @@ import {
 import * as Effect from "effect/Effect";
 import { conflict, invalid, notFound, unauthorized } from "../errors";
 import { appendAudit } from "../repos/audit";
-import { getStaff, listRecordStatusAssertions } from "../repos/encounters";
+import { getStaff } from "../repos/encounters";
 import {
   getReport,
   getReportContent,
@@ -39,7 +40,6 @@ import {
   insertReportSource,
   listDeliveries,
   listHeldReports,
-  listOrderRecords,
   listReportSources,
   lockReportSource,
   matchPatient,
@@ -51,10 +51,10 @@ import { getLabOrder, type LabOrderRow, updateLabOrder } from "../repos/lab-orde
 import { chainHeads, insertVersion, listRecordVersions, type UnsignedRecordVersion } from "../repos/records";
 import { hashSecret, randomToken } from "../tokens";
 import { actorOf, NodeIdentity, nowIso, orgRead, orgTransaction } from "./context";
-import { stateOf } from "./encounters/chart";
 import { staffRef } from "./encounters/views";
 import { signAsOrganization } from "./org-keys";
 import { feedOrHold } from "./result-release";
+import { criticalDueAt, openReview, reportStatusOf, settleOrder, standingVersions } from "./result-reviews";
 import { requireCurrentActor } from "./staff-authority";
 
 /**
@@ -86,18 +86,6 @@ const nameParts = (name: string) =>
     .sort()
     .join(" ");
 
-/** The current version of each of these records, leaving out retracted ones. */
-const standingVersions = (organizationId: string, recordIds: readonly string[]) =>
-  Effect.gen(function* () {
-    const standing: UnsignedRecordVersion[] = [];
-    for (const recordId of new Set(recordIds)) {
-      const versions = yield* listRecordVersions(organizationId, recordId);
-      const { active } = stateOf(versions, yield* listRecordStatusAssertions(organizationId, recordId));
-      standing.push(...active.values());
-    }
-    return standing;
-  });
-
 /** The version of this report that is on a chart now, and its order. Only one record at a time stands for a report. */
 const currentFiling = (organizationId: string, deliveries: readonly ReportRow[]) =>
   Effect.gen(function* () {
@@ -110,11 +98,36 @@ const currentFiling = (organizationId: string, deliveries: readonly ReportRow[])
     return { version, orderId: deliveries.find((d) => d.versionId === versionId)?.orderId };
   });
 
-const statusOf = ({ header }: UnsignedRecordVersion) =>
-  isExternalAuthor(header.body.author) ? header.body.author.status : undefined;
-
 const msIssuedAfter = (report: ExternalReport, { header }: UnsignedRecordVersion) =>
   Date.parse(report.issuedAt) - Date.parse(header.body.authoredAt);
+
+/**
+ * Whether a cancellation is about the patient whose chart has the result. A report attached by hand may name a wrong
+ * order or record number, so only one about another known patient is left to the queue.
+ */
+const concerns = (organizationId: string, { patient }: ExternalReport, { header }: UnsignedRecordVersion) =>
+  Effect.map(
+    matchPatient(organizationId, patient),
+    (found) => found === undefined || found.subject === header.body.subject,
+  );
+
+/** Whether a cancellation withdraws the filed version, and no later one of the same result came first. */
+const withdraws = (
+  organizationId: string,
+  report: ExternalReport,
+  filed: UnsignedRecordVersion,
+  deliveries: readonly ReportRow[],
+) =>
+  Effect.gen(function* () {
+    if (msIssuedAfter(report, filed) <= 0 || !(yield* concerns(organizationId, report, filed))) return false;
+    for (const { id, status } of deliveries) {
+      if (status !== "cancelled") continue;
+      const other = yield* getReportContent(organizationId, id);
+      if (!other || Date.parse(other.issuedAt) < Date.parse(report.issuedAt)) continue;
+      if (yield* concerns(organizationId, other, filed)) return false;
+    }
+    return true;
+  });
 
 export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) =>
   orgTransaction(
@@ -156,7 +169,7 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
       else if (order.status === "cancelled") reasons.add("order-cancelled");
       else if (order.flag !== null) reasons.add("order-flagged");
       // While its own report is partial, only another report can have completed the order.
-      else if (order.status !== "placed" && (!current || statusOf(current.version) === "partial"))
+      else if (order.status !== "placed" && (!current || reportStatusOf(current.version) === "partial"))
         reasons.add("order-already-resulted");
 
       if (report.status === "cancelled") reasons.add("cancelled-by-laboratory");
@@ -167,7 +180,7 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
           current.orderId === order?.id &&
           !earlier.some((r) => r.held) &&
           msIssuedAfter(report, current.version) > 0 &&
-          (statusOf(current.version) === "partial" || report.status === "corrected");
+          (reportStatusOf(current.version) === "partial" || report.status === "corrected");
         if (!replaces) reasons.add("report-changed");
       } else if (report.status === "corrected") reasons.add("earlier-report-missing");
 
@@ -175,7 +188,7 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
       const id = newId();
       const filed =
         reasons.size === 0 && order
-          ? yield* fileReport(org, source, { report, hash, order, previous: current?.version }, at, {
+          ? yield* fileReport(org, source, { report, hash, order, previous: current?.version, receivedAt: at }, at, {
               kind: "system",
               id: source.id,
             })
@@ -193,6 +206,22 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
         versionId: filed?.versionId ?? null,
         holdReasons: [...reasons],
       });
+      // The chart keeps the result until a physician decides, but they must look at it again.
+      if (
+        report.status === "cancelled" &&
+        current?.orderId &&
+        (yield* withdraws(org, report, current.version, earlier))
+      ) {
+        yield* openReview(org, current.version.header.body, {
+          orderId: current.orderId,
+          reason: "cancelled",
+          contents: [current.version.content],
+          receivedAt: at,
+          at,
+        });
+        const withdrawn = yield* getLabOrder(org, current.orderId);
+        if (withdrawn) yield* settleOrder(withdrawn);
+      }
       if (!filed)
         yield* appendAudit(org, {
           type: "report-held",
@@ -207,7 +236,7 @@ export const deliverReport = (p: ReportSourcePrincipal, report: ExternalReport) 
 
 /**
  * Files a report for an order as a record version by its external author, then feeds or holds it like any result.
- * A complete report moves the order to `resulted`, also one that was reviewed: a correction needs a new review.
+ * It opens a review. A complete report moves the order to `resulted`, also one that was reviewed.
  */
 const fileReport = (
   organizationId: OrganizationId,
@@ -217,12 +246,14 @@ const fileReport = (
     hash,
     order,
     previous,
+    receivedAt,
   }: {
     readonly report: ExternalReport;
     readonly hash: Digest;
     readonly order: LabOrderRow;
     /** The version this one replaces. */
     readonly previous: UnsignedRecordVersion | undefined;
+    readonly receivedAt: string;
   },
   at: string,
   actor: AuditActor,
@@ -265,8 +296,15 @@ const fileReport = (
       contentHash: contentHash(crypto, content),
     };
     yield* insertVersion({ header: yield* signAsOrganization(organizationId, body), content });
-    const completesPartial = previous !== undefined && statusOf(previous) === "partial";
+    const completesPartial = previous !== undefined && reportStatusOf(previous) === "partial";
     yield* feedOrHold(organizationId, order.subject, [{ ...body, completesPartial }], at);
+    yield* openReview(organizationId, body, {
+      orderId: order.id,
+      reason: status === "corrected" ? "corrected" : "reported",
+      contents: [content, ...(previous ? [previous.content] : [])],
+      receivedAt,
+      at,
+    });
     if (status !== "partial" && order.status !== "cancelled") yield* updateLabOrder({ ...order, status: "resulted" });
     yield* appendAudit(organizationId, {
       type: "report-filed",
@@ -284,7 +322,7 @@ const fileReport = (
     return body;
   });
 
-/** Held reports name no patient and no content. Each shows who chases the order it names. */
+/** Held reports name no patient and no content, only whether it is critical. Each shows who chases the order it names. */
 const heldViews = (organizationId: string, reports: readonly ReportRow[]) =>
   Effect.gen(function* () {
     const owners = new Map<string, LabOrderRow["ownerId"]>();
@@ -293,6 +331,11 @@ const heldViews = (organizationId: string, reports: readonly ReportRow[]) =>
       if (order) owners.set(orderId, order.ownerId);
     }
     const staff = yield* getStaff(organizationId, [...new Set(owners.values())]);
+    const due = new Map<string, string>();
+    for (const { id, receivedAt } of reports) {
+      const content = yield* getReportContent(organizationId, id);
+      if (content && isCritical(content.result)) due.set(id, yield* criticalDueAt(organizationId, receivedAt));
+    }
     return reports.map((r): HeldReport => ({
       id: r.id,
       sourceName: r.sourceName,
@@ -302,6 +345,7 @@ const heldViews = (organizationId: string, reports: readonly ReportRow[]) =>
       orderId: r.orderId,
       owner: r.orderId === null ? null : staffRef(staff, owners.get(r.orderId) ?? null),
       receivedAt: r.receivedAt,
+      dueAt: due.get(r.id) ?? null,
       reasons: r.reasons,
     }));
   });
@@ -393,7 +437,7 @@ export const attachHeldReport = (c: ClinicianPrincipal, id: string, { subject, o
       if (
         current &&
         (msIssuedAfter(report, current.version) < 0 ||
-          (report.status === "partial" && statusOf(current.version) !== "partial"))
+          (report.status === "partial" && reportStatusOf(current.version) !== "partial"))
       )
         return yield* conflict("The chart already has a later version of this report.");
 
@@ -401,7 +445,7 @@ export const attachHeldReport = (c: ClinicianPrincipal, id: string, { subject, o
       const { recordId, versionId } = yield* fileReport(
         org,
         { id: held.sourceId, name: held.sourceName },
-        { report, hash: held.reportHash, order, previous: current?.version },
+        { report, hash: held.reportHash, order, previous: current?.version, receivedAt: held.receivedAt },
         at,
         actorOf(c),
       );
@@ -449,9 +493,7 @@ export const returnWithdrawnReport = (c: ClinicianPrincipal, recordId: string, a
       details: { externalReportId: report.id, reasons: ["filing-withdrawn"] },
     });
     const order = report.orderId === null ? undefined : yield* getLabOrder(org, report.orderId);
-    if (order?.status !== "resulted" && order?.status !== "reviewed") return;
-    const others = yield* standingVersions(org, yield* listOrderRecords(org, order.id));
-    if (!others.some((v) => statusOf(v) !== "partial")) yield* updateLabOrder({ ...order, status: "placed" });
+    if (order) yield* settleOrder(order);
   });
 
 export const reportSources = (c: ClinicianPrincipal) =>

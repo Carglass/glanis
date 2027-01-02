@@ -7,6 +7,7 @@ import { useSignedIn } from "../session/session";
 import { AmendRecord, isCorrectable } from "./AmendRecord";
 import { DataTable, recordColumns } from "./DataTable";
 import { HeldResult } from "./ReleaseResult";
+import { OutdatedInterpretation, outdatedInterpretations, reviewsByVersion } from "./ResultReviews";
 import { currentRecords, inError, superseded } from "./summary";
 import { sortingFor, TableToolbar, useTableView } from "./TableToolbar";
 
@@ -23,11 +24,13 @@ export function RecordSection({
   records,
   statuses,
   holds,
+  reviews,
 }: {
   subject: Subject;
   records: Chart["records"];
   statuses: Chart["recordStatuses"];
   holds: Chart["resultHolds"];
+  reviews: Chart["resultReviews"];
 }) {
   const { session } = useSignedIn();
   const [editing, setEditing] = useState<OwnRecord | null>(null);
@@ -36,6 +39,11 @@ export function RecordSection({
   const errorVersions = useMemo(() => inError(statuses), [statuses]);
   const current = useMemo(() => currentRecords(records, statuses), [records, statuses]);
   const held = useMemo(() => new Map(holds.map((h) => [h.versionId, h])), [holds]);
+  const reviewed = useMemo(() => reviewsByVersion(reviews), [reviews]);
+  const outdated = useMemo(
+    () => outdatedInterpretations({ records, recordStatuses: statuses, resultReviews: reviews }),
+    [records, statuses, reviews],
+  );
   const shown = history ? records : current;
   const i18n = useI18n();
   const { t } = i18n;
@@ -67,7 +75,10 @@ export function RecordSection({
               {historical && <span className="badge">Previous version</span>}
               <strong>{r.content.title}</strong>
               {r.content.clinicalStatus && <span className="muted"> · {r.content.clinicalStatus}</span>}
-              {isExternalAuthor(r.header.body.author) && <ReportedBy author={r.header.body.author} />}
+              {isExternalAuthor(r.header.body.author) && (
+                <ReportedBy author={r.header.body.author} review={reviewed.get(version)} />
+              )}
+              <OutdatedInterpretation open={outdated.get(version)} />
               <RecordDetails category={r.header.body.category} content={r.content} />
               {r.content.text && <p className="muted">{r.content.text}</p>}
               {r.content.stopReason && <p>{r.content.stopReason}</p>}
@@ -114,7 +125,7 @@ export function RecordSection({
         },
       }),
     ],
-    [i18n, t, previous, errorVersions, session.clinician.role, isEditing, held, subject],
+    [i18n, t, previous, errorVersions, session.clinician.role, isEditing, held, reviewed, outdated, subject],
   );
   const data = useMemo(
     () => (view.cat ? shown.filter((r) => r.header.body.category === view.cat) : shown),

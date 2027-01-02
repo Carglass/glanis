@@ -1,3 +1,4 @@
+import type { ResultReview } from "@glanis/api-contract";
 import {
   type CategoryId,
   type Coding,
@@ -31,12 +32,24 @@ export function CodeTag({ code }: { code: Coding | undefined }) {
   );
 }
 
-/** Who reported an entry that nobody at the clinic wrote or signed. */
-export function ReportedBy({ author }: { author: ExternalAuthor }) {
-  const { t } = useI18n();
+/** Who reported an entry that nobody at the clinic wrote or signed, and which physician here reviewed this version. */
+export function ReportedBy({ author, review }: { author: ExternalAuthor; review?: ResultReview | undefined }) {
+  const { t, dateTime } = useI18n();
+  const reviewed = review?.reviewed;
   return (
     <p className="small-text">
-      <span className="badge">{t("record.unreviewed")}</span>{" "}
+      {reviewed ? (
+        <span className="badge ok">
+          {t("record.reviewed", { name: reviewed.by.displayName, time: dateTime(reviewed.at) })}
+        </span>
+      ) : (
+        <span className={review?.open ? "badge warn" : "badge"}>{t("record.unreviewed")}</span>
+      )}{" "}
+      {review?.reason === "cancelled" && (
+        <>
+          <span className="badge warn">{t("review.reason.cancelled")}</span>{" "}
+        </>
+      )}
       {author.status !== "final" && <span className="badge warn">{t(`record.report.${author.status}`)}</span>}{" "}
       {t("record.reportedBy", {
         author: [author.organization, author.responsible].filter(Boolean).join(", "),

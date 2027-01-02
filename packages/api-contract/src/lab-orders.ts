@@ -16,7 +16,7 @@ const NonBlank = (max: number) =>
 
 /**
  * The clinic's side of the order. `resulted`: a complete report is on the chart; a partial one leaves it `placed`.
- * Nothing sets `reviewed` yet.
+ * `reviewed`: a physician has acknowledged every report on it. A later version of one makes it `resulted` again.
  */
 export const LabOrderStatus = Schema.Literals(["draft", "placed", "resulted", "reviewed", "cancelled"]);
 export type LabOrderStatus = typeof LabOrderStatus.Type;

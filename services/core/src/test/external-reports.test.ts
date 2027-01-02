@@ -175,7 +175,13 @@ describe("a matched, verified report", () => {
 
   it("waits for release where the clinic holds results", async () => {
     await admin().terminology.putClinicalSettings({
-      payload: { terminologyRegion: "eu", unitSystem: "metric", resultRelease: "clinician-review", resultHoldDays: 2 },
+      payload: {
+        terminologyRegion: "eu",
+        unitSystem: "metric",
+        resultRelease: "clinician-review",
+        resultHoldDays: 2,
+        criticalReviewMinutes: 60,
+      },
     });
     const wallet = await linkedWallet();
     await deliver(report());
@@ -257,7 +263,13 @@ describe("a report's later versions", () => {
 
   it("wait for their own release when they complete a partial report that was released", async () => {
     await admin().terminology.putClinicalSettings({
-      payload: { terminologyRegion: "eu", unitSystem: "metric", resultRelease: "clinician-review", resultHoldDays: 2 },
+      payload: {
+        terminologyRegion: "eu",
+        unitSystem: "metric",
+        resultRelease: "clinician-review",
+        resultHoldDays: 2,
+        criticalReviewMinutes: 60,
+      },
     });
     const wallet = await linkedWallet();
     await deliver(report({ status: "partial", ...potassium(4.1) }));
@@ -477,6 +489,175 @@ describe("resolving a held report", () => {
     await retract(right.recordId, right.versionId);
     expect(await orderStatus()).toBe("placed");
     expect(await held()).toHaveLength(1);
+  });
+});
+
+describe("the review of a result", () => {
+  const MINUTE = 60_000;
+  const reviews = async () => (await chart()).resultReviews;
+  const basket = async () => (await nurse().reports.unreviewed()).results;
+  const acknowledge = (id: string, as = physician()) => as.reports.acknowledge({ params: { id } });
+  /** The nurse becomes a second physician of the clinic, who covers for the first. */
+  const addColleague = () =>
+    admin().practice.updateStaff({
+      params: { id: ClinicianId.make("clin-moreau") },
+      payload: { role: "physician", active: true, previousRole: "nurse", previousActive: true },
+    });
+  const firstReview = async () => {
+    const [review] = await basket();
+    if (!review) throw new Error("A review should be open");
+    return review;
+  };
+
+  it("is for the ordering physician, and for every physician once a critical result is overdue", async () => {
+    await deliver(report());
+    const review = await firstReview();
+    expect(review).toMatchObject({
+      reason: "reported",
+      physician: { clinicianId: "clin-brandt" },
+      patient: { subject },
+      dueAt: new Date(t.clock.now().getTime() + 60 * MINUTE).toISOString(),
+      escalated: false,
+    });
+    await expect(acknowledge(review.id, nurse())).rejects.toMatchObject({ status: 403 });
+    await expect(acknowledge(review.id, t.clinician("dev-okafor"))).rejects.toMatchObject({ status: 404 });
+    await expect(admin().reports.unreviewed()).rejects.toMatchObject({ status: 403 });
+
+    await addColleague();
+    t.clock.advance(60 * MINUTE - 1);
+    expect(await firstReview()).toMatchObject({ escalated: false });
+    t.clock.advance(1);
+    expect(await firstReview()).toMatchObject({ escalated: true, physician: { clinicianId: "clin-brandt" } });
+
+    const at = t.clock.now().toISOString();
+    const done = await acknowledge(review.id, nurse());
+    expect(done).toMatchObject({ open: false, escalated: false, reviewed: { by: { clinicianId: "clin-moreau" }, at } });
+    expect(await basket()).toEqual([]);
+    expect(await orderStatus()).toBe("reviewed");
+    t.clock.advance(MINUTE);
+    expect(await acknowledge(review.id, nurse())).toEqual(done);
+    await expect(acknowledge(review.id)).rejects.toMatchObject({ status: 409 });
+    const events = await t.node.runEffect(orgRead(ORG, listAudit(ORG)));
+    expect(events.filter((e) => e.type === "result-acknowledged")).toMatchObject([
+      {
+        at,
+        actor: { kind: "clinician", id: "clin-moreau" },
+        subject,
+        details: { orderId, versionId: review.versionId },
+      },
+    ]);
+  });
+
+  it("starts again when the laboratory corrects or cancels the result, whatever was acknowledged before", async () => {
+    await deliver(report());
+    const first = await firstReview();
+    const interpretation = await interpret(first);
+    await physician().clinician.signOffDraft({
+      params: { draftId: interpretation.id },
+      payload: { expectedRevision: interpretation.revision },
+    });
+    await acknowledge(first.id);
+
+    // The corrected value is normal, but someone may have treated the critical one.
+    t.clock.advance(MINUTE);
+    await deliver(later(1, { status: "corrected", ...potassium(4.1) }));
+    const second = await firstReview();
+    expect(second).toMatchObject({ reason: "corrected", dueAt: expect.any(String) });
+    expect(second.versionId).not.toBe(first.versionId);
+    expect(await orderStatus()).toBe("resulted");
+    await acknowledge(first.id);
+    expect(await firstReview()).toEqual(second);
+
+    // Nobody has reviewed the correction yet, so its deadline stands.
+    t.clock.advance(MINUTE);
+    await deliver(later(2, { status: "cancelled" }));
+    const third = await firstReview();
+    expect(third).toMatchObject({ reason: "cancelled", versionId: second.versionId, dueAt: second.dueAt });
+    await expect(acknowledge(second.id)).rejects.toMatchObject({ status: 409 });
+    expect(await basket()).toEqual([third]);
+    await acknowledge(third.id);
+    expect(await orderStatus()).toBe("reviewed");
+
+    expect((await reviews()).map((r) => [r.reason, r.open, r.reviewed?.by.clinicianId])).toEqual([
+      ["reported", false, "clin-brandt"],
+      ["corrected", false, undefined],
+      ["cancelled", false, "clin-brandt"],
+    ]);
+    const signed = (await chart()).records.find((r) => r.content.interprets);
+    expect(signed?.content.interprets?.versionId).toBe(first.versionId);
+  });
+
+  it("ignores a cancellation that is out of date or about another patient", async () => {
+    await deliver(later(2));
+    await acknowledge((await firstReview()).id);
+    await deliver(later(1, { status: "cancelled" }));
+    expect(await basket()).toEqual([]);
+    await otherPatient();
+    const other = { mrn: "DEMO-8", displayName: "Otto Other", birthDate: "1971-05-06" };
+    await deliver(later(9, { status: "cancelled", patient: other }));
+    expect(await basket()).toEqual([]);
+
+    await deliver(later(5, { status: "cancelled" }));
+    await acknowledge((await firstReview()).id);
+    await deliver(later(4, { status: "cancelled" }));
+    expect(await basket()).toEqual([]);
+  });
+
+  it("neither releases the result to the patient nor waits for its release", async () => {
+    await admin().terminology.putClinicalSettings({
+      payload: {
+        terminologyRegion: "eu",
+        unitSystem: "metric",
+        resultRelease: "clinician-review",
+        resultHoldDays: 2,
+        criticalReviewMinutes: 5,
+      },
+    });
+    const wallet = await linkedWallet();
+    const shown = () => wallet.records().map((r) => r.version.header.body.versionId);
+    await deliver(report());
+    const first = await firstReview();
+    expect(Date.parse(first.dueAt ?? "") - t.clock.now().getTime()).toBe(5 * MINUTE);
+    await acknowledge(first.id);
+    await wallet.sync();
+    expect(shown()).toEqual([]);
+
+    await physician().encounters.releaseResult({
+      params: { recordId: first.recordId },
+      payload: { expectedVersionId: first.versionId },
+    });
+    await deliver(later(1, { status: "corrected", ...potassium(4.1) }));
+    await wallet.sync();
+    const second = await firstReview();
+    expect(shown()).toEqual([second.versionId]);
+    expect(second).toMatchObject({ open: true, reviewed: null });
+  });
+
+  it("counts the time a critical report was held, and is anyone's when its physician has left", async () => {
+    const { id } = await deliver(report({ patient: { ...PATIENT, displayName: "Lena Newname" } }));
+    const [waiting] = await held();
+    const dueAt = new Date(t.clock.now().getTime() + 60 * MINUTE).toISOString();
+    expect(waiting).toMatchObject({ id, dueAt });
+    t.clock.advance(10 * MINUTE);
+    await addColleague();
+    await nurse().reports.attachHeld({ params: { id }, payload: { subject, orderId, note: "Name confirmed" } });
+    expect(await firstReview()).toMatchObject({ dueAt, escalated: false });
+    await admin().practice.updateStaff({
+      params: { id: ClinicianId.make("clin-brandt") },
+      payload: { role: "physician", active: false, previousRole: "physician", previousActive: true },
+    });
+    expect(await firstReview()).toMatchObject({ physician: null, escalated: true });
+  });
+
+  it("ends when the result is retracted, and its order waits again", async () => {
+    const { recordId } = await filed();
+    await physician().encounters.retractRecord({
+      params: { recordId },
+      payload: { status: "retracted-wrong-patient", reason: "Another patient's sample" },
+    });
+    expect(await basket()).toEqual([]);
+    expect(await reviews()).toEqual([]);
+    expect(await orderStatus()).toBe("placed");
   });
 });
 

@@ -22,7 +22,7 @@ import { useWallet } from "../WalletContext";
 export function RecordsScreen() {
   const { wallet, revision } = useWallet();
   const { units } = useUnits();
-  const { records, orgName, grouped } = useMemo(() => {
+  const { records, versions, orgName, grouped } = useMemo(() => {
     void revision;
     const all = wallet.records();
     const names = Object.fromEntries(wallet.connections().map((c) => [c.organizationId, c.organizationName]));
@@ -30,7 +30,20 @@ export function RecordsScreen() {
       category,
       items: all.filter((r) => r.version.header.body.category === category),
     })).filter((g) => g.items.length > 0);
-    return { records: all, orgName: names, grouped: groups };
+    return {
+      records: all,
+      versions: new Map(
+        all.map(
+          ({
+            version: {
+              header: { body },
+            },
+          }) => [body.recordId, body.versionId],
+        ),
+      ),
+      orgName: names,
+      grouped: groups,
+    };
   }, [wallet, revision]);
   if (records.length === 0) {
     return (
@@ -55,8 +68,12 @@ export function RecordsScreen() {
                 {r.version.content.stopReason ? <Text style={s.body}>{r.version.content.stopReason}</Text> : null}
                 {isExternalAuthor(h.author) && (
                   <Text style={s.body}>
-                    {REPORT_STATUS[h.author.status]}Reported by {h.author.organization}. No review by your clinic is
-                    recorded.
+                    {REPORT_STATUS[h.author.status]}Reported by {h.author.organization}. Your clinic did not write it.
+                  </Text>
+                )}
+                {replaced(r.version.content.interprets, versions) && (
+                  <Text style={s.body}>
+                    Your clinic signed this for an earlier version of the report, which has changed since.
                   </Text>
                 )}
                 <Muted>
@@ -80,10 +97,14 @@ export function RecordsScreen() {
   );
 }
 
+/** The patient may not have the report at all yet, so only another version of it counts. */
+const replaced = (interprets: RecordContent["interprets"], current: ReadonlyMap<string, string>) =>
+  interprets !== undefined && (current.get(interprets.recordId) ?? interprets.versionId) !== interprets.versionId;
+
 const REPORT_STATUS = {
   partial: "Partial result: more will follow. ",
   final: "",
-  corrected: "Corrected by the laboratory. ",
+  corrected: "Corrected by the laboratory: this replaces what it reported before. ",
 } as const;
 
 const MEDICATION_SOURCES = {

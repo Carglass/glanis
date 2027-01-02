@@ -11,6 +11,7 @@ vi.mock("../api/runtime", () => ({
     unitSystem: "metric",
     resultRelease: "clinician-review",
     resultHoldDays: 5,
+    criticalReviewMinutes: 60,
     updatedAt: "2026-12-01T00:00:00.000Z",
   }),
   classify: (e: unknown) => ({ message: String(e) }),
@@ -38,6 +39,6 @@ it("restores a valid hold period when a blank one would be hidden by switching t
     s.closest("label")?.textContent?.startsWith("Release results to the patient"),
   ) as HTMLSelectElement;
   await act(async () => enter(policy, "immediate"));
-  expect(container.querySelector('input[type="number"]')).toBeNull();
+  expect(container.textContent).not.toContain("Release automatically after");
   expect(save.disabled).toBe(false);
 });

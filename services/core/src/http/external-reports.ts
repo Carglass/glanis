@@ -11,8 +11,9 @@ import {
   rejectHeldReport,
   reportSources,
 } from "../services/external-reports";
+import { acknowledgeResult, unreviewedResults } from "../services/result-reviews";
 import { allowRoles } from "./clinician";
-import { toHandler } from "./handler";
+import { asClinician, toHandler } from "./handler";
 
 const admin = allowRoles("admin");
 const physician = allowRoles("physician");
@@ -23,6 +24,8 @@ export const reportHandlers = HttpApiBuilder.group(GlanisApi, "reports", (h) =>
     heldReport: ({ params }) => physician((p) => heldReport(p, params.id)),
     attachHeld: ({ params, payload }) => physician((p) => attachHeldReport(p, params.id, payload)),
     rejectHeld: ({ params, payload }) => physician((p) => rejectHeldReport(p, params.id, payload.note)),
+    unreviewed: () => asClinician(unreviewedResults),
+    acknowledge: ({ params }) => asClinician((p) => acknowledgeResult(p, params.id)),
     sources: () => admin(reportSources),
     addSource: ({ payload }) => admin((p) => addReportSource(p, payload)),
     revokeSource: ({ params }) => admin((p) => endReportSource(p, params.sourceId)),

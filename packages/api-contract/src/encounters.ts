@@ -452,7 +452,7 @@ export const ActiveRecord = Schema.Struct({
   releaseAt: Schema.optionalKey(IsoDateTime),
   labels: Schema.Array(ClinicianLabel),
   signedOffAt: IsoDateTime,
-  /** Who reported it, when that was not this clinic. No clinician here has reviewed or signed it. */
+  /** Who reported it, when that was not this clinic. No clinician here wrote or signed it. */
   reportedBy: Schema.optionalKey(ExternalAuthor),
 });
 export type ActiveRecord = typeof ActiveRecord.Type;
@@ -492,6 +492,33 @@ export const ClinicalSummary = Schema.Struct({
 });
 export type ClinicalSummary = typeof ClinicalSummary.Type;
 
+/**
+ * Why an outside result needs a review: it arrived, a corrected version replaced it, or its laboratory withdrew it
+ * after it was filed. A withdrawn result stays on the chart until a physician retracts it.
+ */
+export const ResultReviewReason = Schema.Literals(["reported", "corrected", "cancelled"]);
+export type ResultReviewReason = typeof ResultReviewReason.Type;
+
+/** One request for a physician to review an outside result, and who did. */
+export const ResultReview = Schema.Struct({
+  id: Identifier,
+  recordId: RecordId,
+  versionId: VersionId,
+  orderId: Identifier,
+  reason: ResultReviewReason,
+  openedAt: IsoDateTime,
+  /** Still to be done. False with no `reviewed` when a later review replaced it or the result was retracted. */
+  open: Schema.Boolean,
+  /** Only for critical work: when it is overdue. */
+  dueAt: Schema.NullOr(IsoDateTime),
+  /** Whose review it is, while that physician is active. */
+  physician: Schema.NullOr(StaffRef),
+  /** Open and overdue, or without a physician of its own: it is for every physician of the clinic. */
+  escalated: Schema.Boolean,
+  reviewed: Schema.NullOr(Schema.Struct({ by: StaffRef, at: IsoDateTime })),
+});
+export type ResultReview = typeof ResultReview.Type;
+
 /** One patient's chart at the clinic. Here, not in `schemas.ts`, because it embeds `ClinicalSummary`. */
 export const Chart = Schema.Struct({
   patient: Patient,
@@ -504,6 +531,8 @@ export const Chart = Schema.Struct({
   requests: Schema.Array(RequestSummary),
   /** Results and imaging reports held for review, not yet sent to the patient. */
   resultHolds: Schema.Array(Schema.Struct({ recordId: RecordId, versionId: VersionId, releaseAt: IsoDateTime })),
+  /** Every review of the outside results in `records`, oldest first. */
+  resultReviews: Schema.Array(ResultReview),
   /** Same as `clinicalSummary`, from the same read as `records`: opening a chart is one request and one audited view. */
   summary: ClinicalSummary,
 });

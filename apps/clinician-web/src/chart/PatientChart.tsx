@@ -11,6 +11,7 @@ import { AccessSection } from "./AccessSection";
 import { NotesSection } from "./NotesSection";
 import { PatientVisits } from "./PatientVisits";
 import { RecordSection } from "./RecordSection";
+import { ResultReviews } from "./ResultReviews";
 import { SharedSection } from "./SharedSection";
 import { currentRecords } from "./summary";
 import { SummarySection } from "./SummarySection";
@@ -33,6 +34,7 @@ export function PatientChart({ subject }: { subject: Subject }) {
   return (
     <div className="chart">
       <IdentityBanner subject={subject} chart={c} fetching={chart.isFetching} />
+      <ResultReviews subject={subject} chart={c} />
       <Tabs.Root
         value={section}
         onValueChange={(value) =>
@@ -52,7 +54,13 @@ export function PatientChart({ subject }: { subject: Subject }) {
           <SummarySection subject={subject} chart={c} />
         </Tabs.Content>
         <Tabs.Content value="record" className="section">
-          <RecordSection subject={subject} records={c.records} statuses={c.recordStatuses} holds={c.resultHolds} />
+          <RecordSection
+            subject={subject}
+            records={c.records}
+            statuses={c.recordStatuses}
+            holds={c.resultHolds}
+            reviews={c.resultReviews}
+          />
         </Tabs.Content>
         <Tabs.Content value="visits" className="section">
           <PatientVisits subject={subject} />

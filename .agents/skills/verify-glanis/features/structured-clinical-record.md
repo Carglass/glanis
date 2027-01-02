@@ -18,6 +18,7 @@ Clinicians record conditions, allergies, medications, procedures, orders and res
 - `patient-units` switches the Patient App's `Units` between `Metric (°C, cm, kg)` and `US (°F, in, lb)`.
 - `result-release` holds `Laboratory results` and `Imaging` sign-offs from the Patient App under `After physician review` until a physician clicks `Release now` or the hold period ends.
 - `external-report` files a laboratory's report under the laboratory's name, as `No review recorded`, adds the sensitivity labels its codes suggest, moves its order to `resulted`, and holds one whose origin, patient or order is uncertain until a physician attaches or rejects it.
+- `result-review` puts every unreviewed outside result on top of its chart and in the physician's `Results` list. A physician closes it with `Acknowledge and close review`. A correction or a cancellation by the laboratory asks again. An urgent one that waits longer than the clinic allows is for every physician.
 
 ## How to get to it (user POV)
 
@@ -122,7 +123,18 @@ Preconditions:
     jq -c '.records[].header.body | select(.author.kind == "external") | [.author.reportId, .author.status, .labels]'
   ```
 
-  Prints a receipt, `["placed"]`, a receipt and `["resulted"]`: the partial report leaves the order waiting, and the name's spelling holds neither. Then `["R-1","Dr. Lucas Brandt",["patient-name-differs"]]` and `["R-2","Dr. Lucas Brandt",["unknown-author","order-already-resulted"]]`, in either order, `403`, `"Rosa Silva"`, `["recordId","versionId"]`, `["id"]` and `{"reports":[]}`. The chart keeps `R-1` three times, as `partial`, `final` and `corrected`, each `["hiv-sti"]`. After `Refresh`, `Recent results` shows `HIV screening` once, with `No review recorded`, `Corrected result` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Corrected by the laboratory. Reported by Demo Laboratory. No review by your clinic is recorded.`
+  Prints a receipt, `["placed"]`, a receipt and `["resulted"]`: the partial report leaves the order waiting, and the name's spelling holds neither. Then `["R-1","Dr. Lucas Brandt",["patient-name-differs"]]` and `["R-2","Dr. Lucas Brandt",["unknown-author","order-already-resulted"]]`, in either order, `403`, `"Rosa Silva"`, `["recordId","versionId"]`, `["id"]` and `{"reports":[]}`. The chart keeps `R-1` three times, as `partial`, `final` and `corrected`, each `["hiv-sti"]`. After `Refresh`, `Recent results` shows `HIV screening` once, with `No review recorded`, `Corrected result` and `Reported by Demo Laboratory, received through Demo Exchange`; its `Record` row reads `Filed <time>`. After `Sync now`, the Patient App's `Records` shows `Corrected by the laboratory: this replaces what it reported before. Reported by Demo Laboratory. Your clinic did not write it.`
+- **Result review (API and browser).** Continue from the external report. The chart shows `1 result to review` above its sections, and `Results` in the navigation shows `1`:
+
+  ```bash
+  review=$(as dev-moreau "$base/result-reviews" | jq -er '.results[] | select(.reason == "corrected") | .id')
+  ack() { as "$1" -X POST "$base/result-reviews/$2/acknowledge" -o /dev/null -w '%{http_code}\n' || true; }
+  ack dev-moreau "$review"
+  older=$(as dev-brandt "$base/patients/$subject/chart" | jq -er '.resultReviews[0].id')
+  ack dev-brandt "$older"
+  ```
+
+  Prints `403` and `409`. `click` `"Acknowledge and close review"`: the panel and the count disappear, `Recent results` shows `Reviewed by Dr. Lucas Brandt`, and `status` prints `["reviewed"]`. Escalation needs the clock: run `pnpm clinic:replay`, where the covering physician reviews an overdue corrected result.
 - **Restore defaults.** As `Alex Chen`, `click` link `"Clinical settings"`, then `select` `values: ["metric"]` on `"Unit system"` and `values: ["immediate"]` on `"Release results to the patient"`, then save, so later recipes see metric labels and immediate results.
 - **Proof.** Save the following under `.verify-artifacts/structured-clinical-record/<run-id>/`:
   - screenshots, each with `.aria.txt`: `settings.png`, `rooming-us.png`, `review-labels.png`, `summary.png`, `result-flagged.png`, `history.png`, `patient-units-us.png`, `patient-units-metric.png`, `release-settings.png`, `held-summary.png`, `patient-before-release.png`, `patient-after-release.png` and `patient-activity-released.png`;
